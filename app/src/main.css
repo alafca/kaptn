@@ -1,0 +1,8 @@
+:root {
+  --bg: #071324;
+  --text: #c7bbb2;
+  --line: #363331;
+  --muted: #736860;
+}
+html, body, #root { height: 100%; margin: 0; background: var(--bg); color: var(--text); overflow: hidden; }
+.pane { position: absolute; inset: 8px; }

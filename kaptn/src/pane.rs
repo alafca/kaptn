@@ -1,0 +1,271 @@
+//! A pane: one PTY child, mirrored into a VT grid so a client that attaches late
+//! gets the exact screen, then the live byte stream.
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+pub const FG: Rgb = Rgb { r: 0xc7, g: 0xbb, b: 0xb2 };
+pub const BG: Rgb = Rgb { r: 0x07, g: 0x13, b: 0x24 };
+
+type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+
+#[derive(Clone)]
+struct Listener {
+    writer: Writer,
+    size: Arc<Mutex<(u16, u16)>>,
+}
+
+impl EventListener for Listener {
+    // The daemon is the one terminal that answers queries (cursor position,
+    // device attributes, colors): ConPTY and TUIs block on them even with no
+    // window attached. The UI swallows the same queries so nobody answers twice.
+    fn send_event(&self, event: Event) {
+        let reply = match event {
+            Event::PtyWrite(s) => s,
+            Event::ColorRequest(i, f) => f(match i {
+                i if i == NamedColor::Background as usize => BG,
+                _ => FG, // ponytail: palette indices answer fg; add a real palette if an agent cares
+            }),
+            Event::TextAreaSizeRequest(f) => {
+                let (cols, rows) = *self.size.lock().unwrap();
+                f(WindowSize { num_lines: rows, num_cols: cols, cell_width: 8, cell_height: 16 })
+            }
+            _ => return,
+        };
+        let mut w = self.writer.lock().unwrap();
+        let _ = w.write_all(reply.as_bytes());
+        let _ = w.flush();
+    }
+}
+
+pub struct Pane {
+    pub id: u32,
+    pub title: String,
+    term: Mutex<Term<Listener>>,
+    writer: Writer,
+    /// Taken on exit: dropping it closes the pseudoconsole, which ends the reader on Windows.
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    size: Arc<Mutex<(u16, u16)>>,
+    /// Dropped when the child exits, which ends every attached stream.
+    tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
+}
+
+impl Pane {
+    /// Spawns `cmd` in a PTY. `on_exit` runs on the reader thread when the child's output ends.
+    pub fn spawn(
+        id: u32,
+        cmd: &[String],
+        cwd: Option<&str>,
+        cols: u16,
+        rows: u16,
+        on_exit: impl FnOnce() + Send + 'static,
+    ) -> anyhow::Result<Arc<Pane>> {
+        let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+        // PATHEXT-aware lookup: npm installs agents as `.cmd` shims on Windows.
+        let program = which::which(&cmd[0])?;
+        let mut cb = CommandBuilder::new(&program);
+        cb.args(&cmd[1..]);
+        cb.cwd(cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into()));
+        // Strip agent env inherited from whoever started the daemon: a leaked
+        // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
+        for (k, _) in std::env::vars_os() {
+            let k = k.to_string_lossy();
+            if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || k.starts_with("KAPTN_") {
+                cb.env_remove(&*k);
+            }
+        }
+        cb.env("TERM", "xterm-256color");
+        cb.env("COLORTERM", "truecolor");
+        cb.env("KAPTN_PANE_ID", id.to_string());
+        let mut child = pair.slave.spawn_command(cb)?;
+        drop(pair.slave);
+
+        let writer: Writer = Arc::new(Mutex::new(pair.master.take_writer()?));
+        let size = Arc::new(Mutex::new((cols, rows)));
+        let term = Term::new(
+            Config::default(),
+            &TermSize::new(cols as usize, rows as usize),
+            Listener { writer: writer.clone(), size: size.clone() },
+        );
+        let (tx, _) = broadcast::channel(1024);
+        let pane = Arc::new(Pane {
+            id,
+            title: program.file_stem().unwrap_or_default().to_string_lossy().into(),
+            term: Mutex::new(term),
+            writer,
+            killer: Mutex::new(child.clone_killer()),
+            master: Mutex::new(Some(pair.master)),
+            size,
+            tx: Mutex::new(Some(tx)),
+        });
+
+        let mut reader = pane.master.lock().unwrap().as_ref().unwrap().try_clone_reader()?;
+        let p = pane.clone();
+        std::thread::spawn(move || {
+            let mut parser: Processor = Processor::new();
+            let mut buf = [0u8; 16384];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                // Parse and broadcast under one lock, so `attach` sees no gap or duplicate.
+                let mut term = p.term.lock().unwrap();
+                parser.advance(&mut *term, &buf[..n]);
+                if let Some(tx) = &*p.tx.lock().unwrap() {
+                    let _ = tx.send(buf[..n].into());
+                }
+            }
+        });
+        // ConPTY keeps the output pipe open after the child dies, so exit comes from wait(), not EOF.
+        let p = pane.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            std::thread::sleep(std::time::Duration::from_millis(100)); // let the last output drain
+            p.master.lock().unwrap().take();
+            p.tx.lock().unwrap().take();
+            on_exit();
+        });
+        Ok(pane)
+    }
+
+    pub fn input(&self, bytes: &[u8]) {
+        let mut w = self.writer.lock().unwrap();
+        let _ = w.write_all(bytes);
+        let _ = w.flush();
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        if cols == 0 || rows == 0 || *self.size.lock().unwrap() == (cols, rows) {
+            return;
+        }
+        *self.size.lock().unwrap() = (cols, rows);
+        let mut term = self.term.lock().unwrap();
+        term.resize(TermSize::new(cols as usize, rows as usize));
+        if let Some(m) = &*self.master.lock().unwrap() {
+            let _ = m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
+    }
+
+    pub fn kill(&self) {
+        let _ = self.killer.lock().unwrap().kill();
+    }
+
+    /// Screen snapshot as escape sequences plus a receiver for everything after it.
+    pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+        let term = self.term.lock().unwrap();
+        let rx = match &*self.tx.lock().unwrap() {
+            Some(tx) => tx.subscribe(),
+            None => broadcast::channel(1).1,
+        };
+        (snapshot(&term).into_bytes(), rx)
+    }
+}
+
+/// Re-draws the grid (scrollback included) on a freshly reset xterm of the same size.
+fn snapshot<T>(term: &Term<T>) -> String {
+    let grid = term.grid();
+    let mode = *term.mode();
+    let mut out = String::from("\x1bc");
+    if mode.contains(TermMode::ALT_SCREEN) {
+        out.push_str("\x1b[?1049h");
+    }
+    let mut style = String::new();
+    let top = -(grid.history_size() as i32);
+    for l in top..grid.screen_lines() as i32 {
+        if l > top {
+            out.push_str("\r\n");
+        }
+        let row = &grid[Line(l)];
+        let end = (0..grid.columns()).rposition(|c| !is_blank(&row[Column(c)])).map_or(0, |c| c + 1);
+        for c in 0..end {
+            let cell = &row[Column(c)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let s = sgr(cell);
+            if s != style {
+                out.push_str(&s);
+                style = s;
+            }
+            out.push(cell.c);
+            out.extend(cell.zerowidth().into_iter().flatten());
+        }
+        if !style.is_empty() {
+            out.push_str("\x1b[0m");
+            style.clear();
+        }
+    }
+    for (flag, code) in [
+        (TermMode::APP_CURSOR, "?1"),
+        (TermMode::MOUSE_REPORT_CLICK, "?1000"),
+        (TermMode::MOUSE_DRAG, "?1002"),
+        (TermMode::MOUSE_MOTION, "?1003"),
+        (TermMode::FOCUS_IN_OUT, "?1004"),
+        (TermMode::SGR_MOUSE, "?1006"),
+        (TermMode::BRACKETED_PASTE, "?2004"),
+    ] {
+        if mode.contains(flag) {
+            let _ = write!(out, "\x1b[{code}h");
+        }
+    }
+    if mode.contains(TermMode::APP_KEYPAD) {
+        out.push_str("\x1b=");
+    }
+    // ponytail: scroll region and SGR-at-cursor aren't restored; TUIs redraw them on the next frame.
+    let p = grid.cursor.point;
+    let _ = write!(out, "\x1b[{};{}H", p.line.0 + 1, p.column.0 + 1);
+    out.push_str(if mode.contains(TermMode::SHOW_CURSOR) { "\x1b[?25h" } else { "\x1b[?25l" });
+    out
+}
+
+fn is_blank(cell: &Cell) -> bool {
+    cell.c == ' '
+        && cell.bg == Color::Named(NamedColor::Background)
+        && !cell.flags.intersects(Flags::INVERSE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT)
+}
+
+fn sgr(cell: &Cell) -> String {
+    let mut s = String::new();
+    for (flag, code) in [
+        (Flags::BOLD, "1"),
+        (Flags::DIM, "2"),
+        (Flags::ITALIC, "3"),
+        (Flags::UNDERLINE, "4"),
+        (Flags::DOUBLE_UNDERLINE, "21"),
+        (Flags::INVERSE, "7"),
+        (Flags::HIDDEN, "8"),
+        (Flags::STRIKEOUT, "9"),
+    ] {
+        if cell.flags.contains(flag) {
+            s.push(';');
+            s.push_str(code);
+        }
+    }
+    color(&mut s, cell.fg, 30);
+    color(&mut s, cell.bg, 40);
+    if s.is_empty() { s } else { format!("\x1b[0{s}m") }
+}
+
+/// `base` is 30 for foreground, 40 for background.
+fn color(s: &mut String, c: Color, base: u8) {
+    let _ = match c {
+        Color::Spec(Rgb { r, g, b }) => write!(s, ";{};2;{r};{g};{b}", base + 8),
+        Color::Indexed(i) => write!(s, ";{};5;{i}", base + 8),
+        Color::Named(n) => match n as usize {
+            n @ 0..8 => write!(s, ";{}", base as usize + n),
+            n @ 8..16 => write!(s, ";{}", base as usize + 60 + n - 8),
+            // Dim variants of the eight base colors.
+            n @ 259..267 => write!(s, ";{}", base as usize + n - 259),
+            _ => Ok(()),
+        },
+    };
+}
