@@ -1,4 +1,5 @@
 //! Agent definitions (agents/*.toml, built in) and accounts (one config dir each).
+//! Everything that differs between agents lives in their TOML; the code dispatches on its fields.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +14,24 @@ pub enum StateSource {
     Activity,
 }
 
+/// Where an agent's token use and limits are recorded (see usage.rs).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum UsageSource {
+    ClaudeTranscripts,
+    CodexRollouts,
+    OpencodeDb,
+}
+
+/// One settings file kaptn can edit. `paths`: relative to the account's config dir, or `~/…`;
+/// the first that exists is used, else the last.
+#[derive(Deserialize, Clone)]
+pub struct SettingsFile {
+    pub id: String,
+    pub paths: Vec<String>,
+    pub format: crate::config::Format,
+}
+
 #[derive(Deserialize, Clone)]
 pub struct Agent {
     #[serde(skip)]
@@ -24,6 +43,14 @@ pub struct Agent {
     /// Env var that points the agent at an account's own config dir.
     pub account_env: String,
     pub state: StateSource,
+    /// Config dir of an account registered with "use my existing login" (`~/` = home).
+    pub default_dir: String,
+    pub usage: UsageSource,
+    /// The agent's own setting for continuing after a usage limit resets (on unless set to false).
+    #[serde(default)]
+    pub continues_itself: Option<String>,
+    #[serde(default)]
+    pub settings: Vec<SettingsFile>,
 }
 
 // ponytail: built-in only; read user overrides from <state dir>/agents/*.toml when someone needs a new agent.
@@ -38,6 +65,18 @@ pub fn agents() -> Vec<Agent> {
         .iter()
         .map(|(id, src)| Agent { id: id.to_string(), ..toml::from_str(src).expect("built-in agent toml") })
         .collect()
+}
+
+pub fn agent(id: &str) -> Option<Agent> {
+    agents().into_iter().find(|a| a.id == id)
+}
+
+/// `~/x` → home/x; anything else as is.
+pub fn expand(p: &str) -> PathBuf {
+    match p.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
+        None => PathBuf::from(p),
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -62,14 +101,23 @@ impl Accounts {
     }
 
     pub fn list(&self) -> Vec<Account> {
-        std::fs::read(self.dir.join("accounts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        crate::read_json(&self.dir.join("accounts.json")).unwrap_or_default()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Account> {
+        self.list().into_iter().find(|a| a.id == id)
+    }
+
+    fn save(&self, all: &[Account]) -> anyhow::Result<()> {
+        std::fs::write(self.dir.join("accounts.json"), serde_json::to_vec_pretty(all)?)?;
+        Ok(())
     }
 
     /// `existing`: register the agent's current login instead of making a new config dir.
     pub fn add(&self, agent: &str, name: &str, existing: bool) -> anyhow::Result<Account> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "account name is empty");
-        anyhow::ensure!(agents().iter().any(|a| a.id == agent), "unknown agent {agent}");
+        anyhow::ensure!(self::agent(agent).is_some(), "unknown agent {agent}");
         let mut all = self.list();
         anyhow::ensure!(!all.iter().any(|a| a.agent == agent && a.name.eq_ignore_ascii_case(name)), "{agent} already has an account named {name}");
         anyhow::ensure!(!existing || !all.iter().any(|a| a.agent == agent && a.existing), "{agent}'s existing login is already registered");
@@ -83,24 +131,27 @@ impl Accounts {
             std::fs::create_dir_all(self.account_dir(&acct.id))?;
         }
         all.push(acct.clone());
-        std::fs::write(self.dir.join("accounts.json"), serde_json::to_vec_pretty(&all)?)?;
+        self.save(&all)?;
         Ok(acct)
     }
 
     /// Forgets the account. Its config dir (and login) stays on disk, so re-adding it is harmless.
     pub fn remove(&self, id: &str) -> anyhow::Result<()> {
-        let all: Vec<_> = self.list().into_iter().filter(|a| a.id != id).collect();
-        std::fs::write(self.dir.join("accounts.json"), serde_json::to_vec_pretty(&all)?)?;
-        Ok(())
+        self.save(&self.list().into_iter().filter(|a| a.id != id).collect::<Vec<_>>())
     }
 
     pub fn account_dir(&self, id: &str) -> PathBuf {
         self.dir.join("accounts").join(id)
     }
 
-    /// The config dir to point the agent at; None = its usual one.
+    /// The config dir kaptn must point the agent at; None = it uses its usual one unaided.
     pub fn config_dir(&self, a: &Account) -> Option<PathBuf> {
         (!a.existing).then(|| self.account_dir(&a.id))
+    }
+
+    /// The config dir the account actually uses (its own, or the agent's usual one).
+    pub fn resolved_dir(&self, agent: &Agent, a: &Account) -> PathBuf {
+        self.config_dir(a).unwrap_or_else(|| expand(&agent.default_dir))
     }
 }
 
@@ -113,24 +164,19 @@ pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, 
 pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> (Vec<String>, Vec<(String, String)>) {
     let mut cmd = agent.cmd.clone();
     let env = account_env(agent, account_dir);
-    let exe = kaptn_exe();
     match agent.state {
         StateSource::ClaudeHooks => {
             cmd.push("--settings".into());
             cmd.push(claude_hooks_file(state_dir).to_string_lossy().into());
         }
         StateSource::CodexNotify => {
+            // TOML inside a command-line argument: a quote-free, forward-slash path.
             cmd.push("-c".into());
-            cmd.push(format!("notify=[\"{exe}\",\"notify\",\"done\"]"));
+            cmd.push(format!("notify=[\"{}\",\"notify\",\"done\"]", crate::statusline::shell_safe_exe()));
         }
         StateSource::Activity => {}
     }
     (cmd, env)
-}
-
-/// This binary, with forward slashes (Codex's notify is TOML inside a command-line argument).
-fn kaptn_exe() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| "kaptn".into())
 }
 
 /// Extra settings passed with `claude --settings`: hooks that report state. Claude adds them to the
@@ -170,6 +216,9 @@ mod tests {
     fn builtin_agents_parse_and_accounts_roundtrip() {
         let ids: Vec<_> = agents().into_iter().map(|a| a.id).collect();
         assert_eq!(ids, ["claude", "codex", "opencode"]);
+        let claude = agent("claude").unwrap();
+        assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
+        assert!(expand(&claude.default_dir).ends_with(".claude"));
 
         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
         let accts = Accounts::new(&dir);
@@ -180,8 +229,10 @@ mod tests {
         assert!(accts.account_dir(&a.id).is_dir());
         let mine = accts.add("claude", "me", true).unwrap();
         assert_eq!(accts.config_dir(&mine), None, "existing login uses the usual config");
+        assert!(accts.resolved_dir(&claude, &mine).ends_with(".claude"));
         assert!(!accts.account_dir(&mine.id).exists());
         assert!(accts.add("claude", "me again", true).is_err(), "only one existing login per agent");
+        assert_eq!(accts.get(&a.id).map(|x| x.name), Some("Work Stuff".into()));
         accts.remove(&a.id).unwrap();
         accts.remove(&mine.id).unwrap();
         assert!(accts.list().is_empty());

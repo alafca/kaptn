@@ -5,3 +5,10 @@ account_env = "CODEX_HOME"
 # "done" from Codex's notify (turn complete); "working" from output activity.
 # Not hooks: injected hooks make Codex show its "Hooks need review" dialog.
 state = "codex-notify"
+default_dir = "~/.codex"
+usage = "codex-rollouts"
+
+[[settings]]
+id = "config"
+paths = ["config.toml"]
+format = "toml"

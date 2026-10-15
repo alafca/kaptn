@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent } from "./Settings";
+import { AccountNav } from "./Palette";
 
 type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 
@@ -36,20 +37,7 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
   return (
     <div className="vs">
       <nav className="vs-nav">
-        {agents
-          .filter((a) => accounts.some((x) => x.agent === a.id))
-          .map((a) => (
-            <div key={a.id}>
-              <div className="vs-agent">{a.name}</div>
-              {accounts
-                .filter((x) => x.agent === a.id)
-                .map((x) => (
-                  <button key={x.id} className={"vs-account" + (x.id === sel ? " on" : "")} onClick={() => setSel(x.id)}>
-                    {x.name}
-                  </button>
-                ))}
-            </div>
-          ))}
+        <AccountNav agents={agents} accounts={accounts} sel={sel} onSel={setSel} />
       </nav>
       <section className="vs-body">
         {account && spec && (

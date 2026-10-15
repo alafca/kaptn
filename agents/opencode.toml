@@ -4,3 +4,17 @@ login = ["opencode", "auth", "login"]
 # Login lives in $XDG_DATA_HOME/opencode/auth.json; config stays shared.
 account_env = "XDG_DATA_HOME"
 state = "activity"
+default_dir = "~/.local/share"
+usage = "opencode-db"
+
+# Shared by all opencode accounts: accounts only separate its data dir (logins).
+# The first path that exists is used, else the last.
+[[settings]]
+id = "config"
+paths = ["~/.config/opencode/opencode.jsonc", "~/.config/opencode/opencode.json"]
+format = "json"
+
+[[settings]]
+id = "tui"
+paths = ["~/.config/opencode/tui.jsonc", "~/.config/opencode/tui.json"]
+format = "json"

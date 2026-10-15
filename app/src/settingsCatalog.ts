@@ -20,9 +20,8 @@ const f = (file: string, key: string, type: Field["type"], help: string, options
   label: label ?? key,
 });
 
-export const AGENT_SETTINGS: Record<string, { file: string; groups: [string, Field[]][] }> = {
+export const AGENT_SETTINGS: Record<string, { groups: [string, Field[]][] }> = {
   claude: {
-    file: "settings.json",
     groups: [
       ["model", [
         f("settings", "model", "string", "Default model for new sessions (alias like opus/sonnet or a full model id)."),
@@ -58,7 +57,6 @@ export const AGENT_SETTINGS: Record<string, { file: string; groups: [string, Fie
     ],
   },
   codex: {
-    file: "config.toml",
     groups: [
       ["model", [
         f("config", "model", "string", "Model to use, e.g. gpt-5.6-luna."),
@@ -90,7 +88,6 @@ export const AGENT_SETTINGS: Record<string, { file: string; groups: [string, Fie
     ],
   },
   opencode: {
-    file: "opencode.jsonc · tui.jsonc (shared by all opencode accounts)",
     groups: [
       ["model", [
         f("config", "model", "string", "Default model, as provider/model."),

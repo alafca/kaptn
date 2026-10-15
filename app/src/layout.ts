@@ -90,3 +90,45 @@ export function move<T>(list: T[], from: number, to: number): T[] {
   out.splice(to, 0, ...out.splice(from, 1));
   return out;
 }
+
+export const newWorkspace = (path: string): Workspace => {
+  const tab = uid();
+  return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
+};
+
+export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
+export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
+/** The focused pane of the active tab. */
+export const focused = (l: Layout) => activeTab(activeWs(l)).focus;
+export const allPanes = (l: Layout) => l.workspaces.flatMap((w) => w.tabs.flatMap((t) => leaves(t.root)));
+export const mapWs = (l: Layout, f: (w: Workspace) => Workspace, id = activeWs(l).id): Layout => ({
+  ...l,
+  workspaces: l.workspaces.map((w) => (w.id === id ? f(w) : w)),
+});
+export const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
+  mapWs(l, (w) => {
+    const target = id ?? activeTab(w).id;
+    return { ...w, tabs: w.tabs.map((t) => (t.id === target ? f(t) : t)) };
+  });
+
+/** The most urgent state among panes: needs you > working > done > idle. */
+const RANK = ["idle", "done", "working", "needs"];
+export const worst = (states: (string | undefined)[]) =>
+  states.reduce<string>((a, s) => (RANK.indexOf(s ?? "idle") > RANK.indexOf(a) ? s! : a), "idle");
+
+/** Turns whatever the daemon stored into a valid layout over the panes that are actually alive. */
+export function restore(raw: unknown, alive: number[]): Layout {
+  const r = (raw ?? {}) as Partial<Layout>;
+  let l: Layout = r.workspaces?.length
+    ? prune({ workspaces: r.workspaces, workspace: r.workspace ?? "", names: r.names }, new Set(alive))
+    : { workspaces: [newWorkspace("")], workspace: "" };
+  if (!l.workspaces.some((w) => w.id === l.workspace)) l = { ...l, workspace: l.workspaces[0].id };
+  // Panes the layout doesn't know about (an older window, the CLI) get a tab so they're never invisible.
+  const orphans = alive.filter((id) => !allPanes(l).includes(id));
+  if (orphans.length) {
+    const root = orphans.slice(1).reduce<Node>((n, id, i) => split(n, orphans[i], "row", id), { pane: orphans[0] });
+    const tab: Tab = { id: uid(), root, focus: orphans[0] };
+    l = { ...l, workspaces: l.workspaces.map((w, i) => (i === 0 ? { ...w, tabs: [...w.tabs, tab] } : w)) };
+  }
+  return l;
+}

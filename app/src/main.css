@@ -358,3 +358,6 @@ body.dragging-pane .leaf-body { pointer-events: none; }
 .limit-head b { font-size: 13px; }
 .limit-reset { color: var(--muted); font-size: 11px; margin-top: 4px; }
 .resume-badge { color: var(--yellow); font-size: 10px; text-transform: none; white-space: nowrap; }
+
+/* xterm stacks its own layers with z-index; keep them inside the terminal so overlays sit above */
+.leaf-body, .login-term { isolation: isolate; }

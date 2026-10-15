@@ -3,9 +3,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client } from "./client";
 import { applyUi, themeById, THEMES } from "./themes";
-import { basename, leaves, move, place, prune, setRatio, split, swap, uid, type Layout, type Node, type Side, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, allPanes, basename, focused, leaves, mapTab, mapWs, move, newWorkspace, place, prune, restore, setRatio, split, swap, uid, worst, type Layout, type Node, type Side, type Tab, type Workspace } from "./layout";
 import { swallowNextClick, useReorder } from "./drag";
-import { Ask, ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
+import { ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
 import { Settings, type Account, type Agent, type Section } from "./Settings";
 import { Usage } from "./Usage";
 
@@ -46,51 +46,8 @@ const store = (k: string, v: string) => {
 type PaneInfo = { title: string; cwd: string; state: string; resume_at?: number | null };
 const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 
-/** The most urgent state among panes: needs you > working > done > idle. */
-const RANK = ["idle", "done", "working", "needs"];
-const worst = (states: (string | undefined)[]) => states.reduce<string>((a, s) => (RANK.indexOf(s ?? "idle") > RANK.indexOf(a) ? s! : a), "idle");
-
-const newWorkspace = (path: string): Workspace => {
-  const tab = uid();
-  return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
-};
-
-const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
-const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
-const allPanes = (l: Layout) => l.workspaces.flatMap((w) => w.tabs.flatMap((t) => leaves(t.root)));
-const mapWs = (l: Layout, f: (w: Workspace) => Workspace, id = activeWs(l).id): Layout => ({
-  ...l,
-  workspaces: l.workspaces.map((w) => (w.id === id ? f(w) : w)),
-});
-const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
-  mapWs(l, (w) => {
-    const target = id ?? activeTab(w).id;
-    return { ...w, tabs: w.tabs.map((t) => (t.id === target ? f(t) : t)) };
-  });
-
-/** Turns whatever the daemon stored into a valid layout over the panes that are actually alive. */
-function restore(raw: unknown, alive: number[]): Layout {
-  // `alive` excludes sign-in panes: those belong to the settings pop-up, not the layout.
-  const r = (raw ?? {}) as Partial<Layout> & { projects?: Workspace[]; project?: string };
-  // Layouts saved before "projects" became "workspaces": names were automatic then, so drop them.
-  const workspaces = r.workspaces ?? r.projects?.map((p) => ({ ...p, name: undefined, tabs: p.tabs.map((t) => ({ ...t, name: undefined })) }));
-  let l: Layout = workspaces?.length
-    ? prune({ workspaces, workspace: r.workspace ?? r.project ?? "", names: r.names }, new Set(alive))
-    : { workspaces: [newWorkspace("")], workspace: "" };
-  if (!l.workspaces.some((w) => w.id === l.workspace)) l = { ...l, workspace: l.workspaces[0].id };
-  // Panes the layout doesn't know about (an older window, the CLI) get a tab so they're never invisible.
-  const orphans = alive.filter((id) => !allPanes(l).includes(id));
-  if (orphans.length) {
-    const root = orphans.slice(1).reduce<Node>((n, id, i) => split(n, orphans[i], "row", id), { pane: orphans[0] });
-    const tab: Tab = { id: uid(), root, focus: orphans[0] };
-    l = { ...l, workspaces: l.workspaces.map((w, i) => (i === 0 ? { ...w, tabs: [...w.tabs, tab] } : w)) };
-  }
-  return l;
-}
-
 type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
-  | { ask: string; onAnswer: (v: string) => void }
   | { settings: true; section?: Section }
   | { usage: true }
   | null;
@@ -130,8 +87,11 @@ export default function App() {
     setAgentInfo(v);
   };
 
+  // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
+  const [modalKey, setModalKey] = useState(0);
   const setModal = (m: Modal) => {
     modalRef.current = m;
+    setModalKey((k) => k + 1);
     setModalState(m);
   };
   /** Applies `f` to the layout; `send` = persist in the daemon and share with other windows. */
@@ -345,7 +305,7 @@ export default function App() {
   };
   /** Moves focus to the nearest pane on screen in direction (dx, dy). */
   const moveFocus = (dx: number, dy: number) => {
-    const cur = ref.current && activeTab(activeWs(ref.current)).focus;
+    const cur = ref.current && focused(ref.current);
     const els = [...document.querySelectorAll<HTMLElement>(".stage [data-pane]")];
     const from = els.find((e) => +e.dataset.pane! === cur)?.getBoundingClientRect();
     if (!from) return;
@@ -404,7 +364,7 @@ export default function App() {
     { label: "Split right", keys: K.right, run: () => spawnPane("right") },
     { label: "Split down", keys: K.down, run: () => spawnPane("down") },
     { label: "New tab", keys: K.tab, run: () => spawnPane("tab") },
-    { label: "Close pane", keys: K.close, run: () => closePane(layout ? activeTab(activeWs(layout)).focus : undefined) },
+    { label: "Close pane", keys: K.close, run: () => closePane(layout ? focused(layout) : undefined) },
     { label: "Close tab", run: () => layout && closeTab(activeTab(activeWs(layout)).id) },
     { label: "New workspace…", keys: K.workspace, run: startWorkspace },
     { label: "Rename workspace", run: () => layout && setRenaming({ kind: "ws", id: activeWs(layout).id }) },
@@ -424,7 +384,8 @@ export default function App() {
     client.onOpen = async () => {
       const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
       setAgents({ agents: am.agents, accounts: am.accounts });
-      const list: ({ id: number } & PaneInfo)[] = pm.panes.filter((p: PaneInfo) => !p.title.startsWith("login · "));
+      // Sign-in panes belong to the settings pop-up, not the layout.
+      const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
       setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
       ref.current = restore(lm.layout, list.map((p) => p.id));
       update((l) => l);
@@ -457,7 +418,7 @@ export default function App() {
       KeyD: () => spawnPane("right"),
       KeyE: () => spawnPane("down"),
       KeyT: () => spawnPane("tab"),
-      KeyW: () => closePane(ref.current ? activeTab(activeWs(ref.current)).focus : undefined),
+      KeyW: () => closePane(ref.current ? focused(ref.current) : undefined),
       KeyN: startWorkspace,
       KeyL: nextTheme,
       Comma: () => setModal({ settings: true }),
@@ -499,7 +460,7 @@ export default function App() {
   const notifyIfAway = async (id: number, state: string) => {
     if (state !== "needs" && state !== "done") return;
     const l = ref.current;
-    const looking = document.hasFocus() && l && activeTab(activeWs(l)).focus === id;
+    const looking = document.hasFocus() && l && focused(l) === id;
     if (looking) return;
     if (!(await isPermissionGranted()) && (await requestPermission()) !== "granted") return;
     const name = l?.names?.[id] || panesRef.current[id]?.title || "pane";
@@ -659,10 +620,9 @@ export default function App() {
         />
       )}
       {modal && "usage" in modal && <Usage agents={agentInfo.agents} onClose={() => setModal(null)} />}
-      {modal && "ask" in modal && <Ask title={modal.ask} onAnswer={modal.onAnswer} onClose={() => setModal(null)} />}
       {modal && "items" in modal && (
         <Palette
-          key={modal.title} // a new modal is a fresh list: no leftover filter text or selection
+          key={modalKey}
           title={modal.title}
           start={modal.start}
           filter={modal.filter}
@@ -737,6 +697,7 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, o
     return () => {
       ro.disconnect();
       e.el.remove();
+      client.hide(id);
     };
   }, [id]);
   return (

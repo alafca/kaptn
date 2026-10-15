@@ -9,7 +9,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -75,6 +75,7 @@ pub struct Pane {
     pub agent: Option<(String, PathBuf)>,
     /// When kaptn will type "continue" (unix seconds): the agent stopped on a usage limit.
     pub resume_at: Mutex<Option<i64>>,
+    pub login: bool,
 }
 
 /// How a pane is started.
@@ -89,6 +90,64 @@ pub struct Spawn<'a> {
     pub activity: bool,
     /// Agent id and the config dir it runs with (for limits); None for shells and sign-ins.
     pub agent: Option<(String, PathBuf)>,
+    /// A sign-in pane (settings → accounts), not part of any layout.
+    pub login: bool,
+}
+
+/// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
+/// started in `cwd` with a clean environment plus `env`.
+fn command(id: u32, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> anyhow::Result<(CommandBuilder, PathBuf)> {
+    let program = which::which(&cmd[0])?;
+    let mut cb = CommandBuilder::new(&program);
+    cb.args(&cmd[1..]);
+    cb.cwd(cwd);
+    // Strip agent env inherited from whoever started the daemon: a leaked
+    // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy();
+        if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || k.starts_with("KAPTN_") {
+            cb.env_remove(&*k);
+        }
+    }
+    cb.env("TERM", "xterm-256color");
+    cb.env("COLORTERM", "truecolor");
+    cb.env("KAPTN_PANE_ID", id.to_string());
+    // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Ok(p) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))) {
+            cb.env("PATH", p);
+        }
+    }
+    for (k, v) in env {
+        cb.env(k, v);
+    }
+    Ok((cb, program))
+}
+
+/// Mirrors the child's output into the grid and out to attached clients, and notices cwd changes
+/// and activity on the way. Runs on its own thread until the output ends.
+fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool) {
+    let mut parser: Processor = Processor::new();
+    let mut buf = [0u8; 16384];
+    while let Ok(n @ 1..) = reader.read(&mut buf) {
+        // Parse and broadcast under one lock, so `attach` sees no gap or duplicate.
+        let mut term = p.term.lock().unwrap();
+        parser.advance(&mut *term, &buf[..n]);
+        if let Some(tx) = &*p.tx.lock().unwrap() {
+            let _ = tx.send(buf[..n].into());
+        }
+        let found = osc7_cwd(&buf[..n]).or_else(|| scrape_prompt.then(|| prompt_cwd(&cursor_line(&term))).flatten());
+        drop(term);
+        if let Some(dir) = found {
+            p.set_cwd(dir);
+        }
+        // Output that isn't just the echo of what the user typed means the agent is busy.
+        if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input().elapsed() > Duration::from_millis(500) {
+            *p.last_output.lock().unwrap() = Instant::now();
+            p.set_state("working");
+        }
+    }
 }
 
 impl Pane {
@@ -98,37 +157,10 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
-        // PATHEXT-aware lookup: npm installs agents as `.cmd` shims on Windows.
-        let program = which::which(&cmd[0])?;
-        let mut cb = CommandBuilder::new(&program);
-        cb.args(&cmd[1..]);
-        let start_dir = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
-        cb.cwd(&start_dir);
-        // Strip agent env inherited from whoever started the daemon: a leaked
-        // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
-        for (k, _) in std::env::vars_os() {
-            let k = k.to_string_lossy();
-            // KAPTN_STATE_DIR stays: `kaptn` inside the pane must reach the daemon that started it.
-            if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || (k.starts_with("KAPTN_") && k != "KAPTN_STATE_DIR") {
-                cb.env_remove(&*k);
-            }
-        }
-        cb.env("TERM", "xterm-256color");
-        cb.env("COLORTERM", "truecolor");
-        cb.env("KAPTN_PANE_ID", id.to_string());
-        // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
-        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)));
-            if let Ok(p) = joined {
-                cb.env("PATH", p);
-            }
-        }
-        for (k, v) in env {
-            cb.env(k, v);
-        }
+        let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+        let (cb, program) = command(id, cmd, &start_dir, env)?;
         let mut child = pair.slave.spawn_command(cb)?;
         drop(pair.slave);
 
@@ -158,40 +190,14 @@ impl Pane {
             emit: Box::new(emit),
             agent,
             resume_at: Mutex::new(None),
+            login,
         });
-        let scrape_prompt = matches!(pane.title.to_lowercase().as_str(), "pwsh" | "powershell");
-
-        let mut reader = pane.master.lock().unwrap().as_ref().unwrap().try_clone_reader()?;
+        // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
+        let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+        let scrape_prompt = matches!(stem.as_str(), "pwsh" | "powershell");
+        let reader = pane.master.lock().unwrap().as_ref().unwrap().try_clone_reader()?;
         let p = pane.clone();
-        std::thread::spawn(move || {
-            let mut parser: Processor = Processor::new();
-            let mut buf = [0u8; 16384];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                // Parse and broadcast under one lock, so `attach` sees no gap or duplicate.
-                let mut term = p.term.lock().unwrap();
-                parser.advance(&mut *term, &buf[..n]);
-                if let Some(tx) = &*p.tx.lock().unwrap() {
-                    let _ = tx.send(buf[..n].into());
-                }
-                let found = osc7_cwd(&buf[..n]).or_else(|| scrape_prompt.then(|| prompt_cwd(&cursor_line(&term))).flatten());
-                drop(term);
-                if let Some(dir) = found {
-                    let mut cwd = p.cwd.lock().unwrap();
-                    if *cwd != dir {
-                        (p.emit)(serde_json::json!({"t": "cwd", "id": p.id, "cwd": dir}));
-                        *cwd = dir;
-                    }
-                }
-                // Output that isn't just the echo of what the user typed means the agent is busy.
-                if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input.lock().unwrap().elapsed() > Duration::from_millis(500) {
-                    *p.last_output.lock().unwrap() = Instant::now();
-                    p.set_state("working");
-                }
-            }
-        });
+        std::thread::spawn(move || read_loop(p, reader, scrape_prompt));
         // ConPTY keeps the output pipe open after the child dies, so exit comes from wait(), not EOF.
         let p = pane.clone();
         std::thread::spawn(move || {
@@ -202,6 +208,26 @@ impl Pane {
             on_exit(ok);
         });
         Ok(pane)
+    }
+
+    /// What clients need to know about the pane (list and spawned replies).
+    pub fn info(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "title": self.title,
+            "cwd": *self.cwd.lock().unwrap(),
+            "state": *self.state.lock().unwrap(),
+            "resume_at": *self.resume_at.lock().unwrap(),
+            "login": self.login,
+        })
+    }
+
+    fn set_cwd(&self, dir: String) {
+        let mut cwd = self.cwd.lock().unwrap();
+        if *cwd != dir {
+            (self.emit)(serde_json::json!({"t": "cwd", "id": self.id, "cwd": dir}));
+            *cwd = dir;
+        }
     }
 
     pub fn set_state(&self, s: &'static str) {
@@ -233,19 +259,17 @@ impl Pane {
         }
     }
 
-    /// The visible screen as plain text.
-    pub fn screen_text(&self) -> String {
-        let term = self.term.lock().unwrap();
-        let g = term.grid();
-        (0..g.screen_lines() as i32)
-            .map(|l| (0..g.columns()).map(|c| g[Line(l)][Column(c)].c).collect::<String>().trim_end().to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
+    /// When the user last typed into the pane.
+    pub fn last_input(&self) -> Instant {
+        *self.last_input.lock().unwrap()
     }
 
     pub fn input(&self, bytes: &[u8]) {
         // The user took over: whatever they type replaces a pending automatic "continue".
-        self.set_resume(None);
+        // Focus and mouse reports the terminal sends on its own (clicking between panes) don't count.
+        if !is_terminal_report(bytes) {
+            self.set_resume(None);
+        }
         *self.last_input.lock().unwrap() = Instant::now();
         self.armed.store(true, Ordering::Relaxed);
         let mut w = self.writer.lock().unwrap();
@@ -289,6 +313,7 @@ fn snapshot<T>(term: &Term<T>) -> String {
         out.push_str("\x1b[?1049h");
     }
     let mut style = String::new();
+    let mut last: Option<(Color, Color, Flags)> = None;
     let top = -(grid.history_size() as i32);
     for l in top..grid.screen_lines() as i32 {
         if l > top {
@@ -301,10 +326,13 @@ fn snapshot<T>(term: &Term<T>) -> String {
             if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 continue;
             }
-            let s = sgr(cell);
-            if s != style {
-                out.push_str(&s);
-                style = s;
+            if last != Some((cell.fg, cell.bg, cell.flags)) {
+                last = Some((cell.fg, cell.bg, cell.flags));
+                let s = sgr(cell);
+                if s != style {
+                    out.push_str(&s);
+                    style = s;
+                }
             }
             out.push(cell.c);
             out.extend(cell.zerowidth().into_iter().flatten());
@@ -313,6 +341,7 @@ fn snapshot<T>(term: &Term<T>) -> String {
             out.push_str("\x1b[0m");
             style.clear();
         }
+        last = None;
     }
     for (flag, code) in [
         (TermMode::APP_CURSOR, "?1"),
@@ -380,6 +409,11 @@ fn color(s: &mut String, c: Color, base: u8) {
     };
 }
 
+/// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
+fn is_terminal_report(b: &[u8]) -> bool {
+    b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
+}
+
 fn cursor_line<T>(term: &Term<T>) -> String {
     let g = term.grid();
     let row = &g[g.cursor.point.line];
@@ -397,23 +431,28 @@ fn osc7_cwd(chunk: &[u8]) -> Option<String> {
         Some(r) => &r[r.find('/')?..], // drop the host
         None => uri,
     };
-    let mut bytes = Vec::new();
-    let mut it = path.bytes();
-    while let Some(b) = it.next() {
-        if b == b'%' {
-            let hex = [it.next()?, it.next()?];
-            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
-        } else {
-            bytes.push(b);
-        }
-    }
-    let path = String::from_utf8(bytes).ok()?;
+    let path = percent_decode(path)?;
     // file:///C:/Users → C:/Users on Windows.
     let path = match path.as_bytes() {
         [b'/', d, b':', ..] if d.is_ascii_alphabetic() => path[1..].to_string(),
         _ => path,
     };
     (!path.is_empty()).then_some(path)
+}
+
+/// `%20` → space, etc. None on a malformed escape or invalid UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut it = s.bytes();
+    while let Some(b) = it.next() {
+        if b != b'%' {
+            bytes.push(b);
+            continue;
+        }
+        let hex = [it.next()?, it.next()?];
+        bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// PowerShell's default prompt, `PS C:\path> `, possibly after a prefix like `(base) `.
@@ -439,5 +478,14 @@ mod tests {
         assert_eq!(prompt_cwd(r"(base) PS C:\Users\me\kaptn> git status").as_deref(), Some(r"C:\Users\me\kaptn"));
         assert_eq!(prompt_cwd(r"PS D:\> ").as_deref(), Some(r"D:\"));
         assert_eq!(prompt_cwd("echo PS hello"), None);
+        assert_eq!(percent_decode("a%20b%2Fc").as_deref(), Some("a b/c"));
+        assert_eq!(percent_decode("bad%2"), None);
+    }
+
+    #[test]
+    fn terminal_reports_are_not_typing() {
+        assert!(is_terminal_report(b"\x1b[I") && is_terminal_report(b"\x1b[O"), "focus in/out");
+        assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
+        assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
     }
 }

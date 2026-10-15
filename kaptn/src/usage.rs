@@ -1,6 +1,8 @@
 //! Usage per account, read from what each agent already writes locally:
 //! - Claude: transcripts `<config>/projects/**/*.jsonl` (`message.usage`), limits from `kaptn statusline`.
 //! - Codex: rollouts `<CODEX_HOME>/sessions/YYYY/MM/DD/*.jsonl` (`token_count` events, with rate limits).
+//! - opencode: `<data>/opencode/opencode.db`, per-session totals (no limits of its own).
+use crate::agents::UsageSource;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -16,6 +18,10 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+
     fn add(&mut self, o: Tokens) {
         self.input += o.input;
         self.output += o.output;
@@ -49,24 +55,44 @@ fn since() -> SystemTime {
     SystemTime::now() - Duration::from_secs(DAYS * 86400)
 }
 
-fn recent(p: &Path) -> bool {
-    p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= since())
+/// Token use and limits for an account whose config (or data) dir is `dir`.
+pub fn read(source: UsageSource, dir: &Path, state_dir: &Path) -> Usage {
+    match source {
+        UsageSource::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir)),
+        UsageSource::CodexRollouts => codex(dir),
+        UsageSource::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db")),
+    }
 }
 
+/// Only the latest limits (cheap; runs each time an agent finishes a turn, for auto-continue).
+pub fn limits(source: UsageSource, dir: &Path, state_dir: &Path) -> Vec<Limit> {
+    match source {
+        UsageSource::ClaudeTranscripts => claude_limits(&crate::statusline::limits_file(state_dir, dir)).1,
+        UsageSource::CodexRollouts => codex_latest_limits(dir),
+        UsageSource::OpencodeDb => vec![], // opencode's limits are its providers'
+    }
+}
+
+/// `*.jsonl` under `dir` modified in the last DAYS days. `DirEntry` metadata is free on Windows.
 fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            jsonl_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "jsonl") && recent(&p) {
-            out.push(p);
+        let Ok(meta) = e.metadata() else { continue };
+        if meta.is_dir() {
+            jsonl_files(&e.path(), out);
+        } else if e.path().extension().is_some_and(|x| x == "jsonl") && meta.modified().is_ok_and(|t| t >= since()) {
+            out.push(e.path());
         }
     }
 }
 
-fn lines(p: &Path) -> impl Iterator<Item = serde_json::Value> {
+/// Lines of a JSONL file that contain one of `needles`, parsed. Transcripts are mostly huge tool
+/// output; checking the raw text first skips parsing almost all of it.
+fn lines<'a>(p: &Path, needles: &'a [&'a str]) -> impl Iterator<Item = serde_json::Value> + 'a {
     let f = std::fs::File::open(p).ok();
-    f.into_iter().flat_map(|f| BufReader::new(f).lines().map_while(Result::ok)).filter_map(|l| serde_json::from_str(&l).ok())
+    f.into_iter()
+        .flat_map(|f| BufReader::new(f).lines().map_while(Result::ok))
+        .filter(move |l| needles.iter().any(|n| l.contains(n)))
+        .filter_map(|l| serde_json::from_str(&l).ok())
 }
 
 fn day(ts: &serde_json::Value) -> Option<String> {
@@ -78,22 +104,22 @@ fn n(v: &serde_json::Value, k: &str) -> u64 {
 }
 
 /// `config`: the account's Claude config dir; `limits_file`: what `kaptn statusline` saved for it.
-pub fn claude(config: &Path, limits_file: &Path) -> Usage {
+fn claude(config: &Path, limits_file: &Path) -> Usage {
     let mut u = Usage::default();
     let mut files = vec![];
     jsonl_files(&config.join("projects"), &mut files);
-    let cutoff = day(&serde_json::json!(chrono_day(since())));
+    let cutoff = chrono_day(since());
     let mut seen = HashSet::new();
     for f in &files {
         let mut counted = false;
-        for v in lines(f) {
+        for v in lines(f, &["\"usage\""]) {
             let Some(usage) = v.pointer("/message/usage") else { continue };
             // A streamed message is logged more than once; count each message id once.
             let id = v.pointer("/message/id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
             if !id.is_empty() && !seen.insert(id) {
                 continue;
             }
-            let Some(d) = day(&v["timestamp"]).filter(|d| Some(d) >= cutoff.as_ref()) else { continue };
+            let Some(d) = day(&v["timestamp"]).filter(|d| *d >= cutoff) else { continue };
             let t = Tokens {
                 input: n(usage, "input_tokens"),
                 output: n(usage, "output_tokens"),
@@ -102,30 +128,32 @@ pub fn claude(config: &Path, limits_file: &Path) -> Usage {
             };
             u.days.entry(d).or_default().add(t);
             if let Some(m) = v.pointer("/message/model").and_then(|x| x.as_str()) {
-                *u.models.entry(m.into()).or_default() += t.input + t.output + t.cache_read + t.cache_write;
+                *u.models.entry(m.into()).or_default() += t.total();
             }
             counted = true;
         }
         u.sessions += counted as usize;
     }
-    if let Some(v) = std::fs::read(limits_file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
-        u.limits_at = v["at"].as_i64();
-        for (key, label) in [("five_hour", "5-hour"), ("seven_day", "weekly")] {
-            if let Some(l) = v.pointer(&format!("/rate_limits/{key}")) {
-                u.limits.push(Limit {
-                    label: label.into(),
-                    used_percent: l["used_percentage"].as_f64().unwrap_or(0.0),
-                    resets_at: l["resets_at"].as_i64(),
-                });
-            }
-        }
-    }
+    (u.limits_at, u.limits) = claude_limits(limits_file);
     u
+}
+
+/// What `kaptn statusline` recorded: when, and Claude's windows.
+fn claude_limits(file: &Path) -> (Option<i64>, Vec<Limit>) {
+    let Some(v) = crate::read_json::<serde_json::Value>(file) else { return (None, vec![]) };
+    let limits = [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)")]
+        .into_iter()
+        .filter_map(|(key, label)| {
+            let l = v.pointer(&format!("/rate_limits/{key}"))?;
+            Some(Limit { label: label.into(), used_percent: l["used_percentage"].as_f64().unwrap_or(0.0), resets_at: l["resets_at"].as_i64() })
+        })
+        .collect();
+    (v["at"].as_i64(), limits)
 }
 
 /// `db`: opencode's `<data>/opencode/opencode.db`. Reads only the per-session totals table
 /// (the same database holds credentials; those tables are never touched).
-pub fn opencode(db: &Path) -> Usage {
+fn opencode(db: &Path) -> Usage {
     let mut u = Usage::default();
     let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return u };
     let since_ms = since().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
@@ -149,14 +177,14 @@ pub fn opencode(db: &Path) -> Usage {
         let t = Tokens { input, output: output + reasoning, cache_read, cache_write };
         u.days.entry(chrono_day(SystemTime::UNIX_EPOCH + Duration::from_millis(created as u64))).or_default().add(t);
         let m = model.and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok()).and_then(|m| m["id"].as_str().map(String::from));
-        *u.models.entry(m.unwrap_or_else(|| "unknown".into())).or_default() += input + output + reasoning + cache_read + cache_write;
+        *u.models.entry(m.unwrap_or_else(|| "unknown".into())).or_default() += t.total();
         u.sessions += 1;
     }
     u
 }
 
 /// `home`: the account's CODEX_HOME.
-pub fn codex(home: &Path) -> Usage {
+fn codex(home: &Path) -> Usage {
     let mut u = Usage::default();
     let mut files = vec![];
     jsonl_files(&home.join("sessions"), &mut files);
@@ -164,7 +192,8 @@ pub fn codex(home: &Path) -> Usage {
     for f in &files {
         let mut counted = false;
         let mut model = None;
-        for v in lines(f) {
+        // Models come from turn_context lines, tokens and limits from token_count events.
+        for v in lines(f, &["token_count", "turn_context"]) {
             let p = &v["payload"];
             if let Some(m) = p.get("model").and_then(|x| x.as_str()) {
                 model = Some(m.to_string());
@@ -173,19 +202,12 @@ pub fn codex(home: &Path) -> Usage {
                 continue;
             }
             let ts = v["timestamp"].as_str().unwrap_or_default().to_string();
-            if let Some(last) = p.pointer("/info/last_token_usage") {
-                let cached = n(last, "cached_input_tokens");
-                let t = Tokens {
-                    input: n(last, "input_tokens").saturating_sub(cached), // Codex's input includes the cached part
-                    output: n(last, "output_tokens"),
-                    cache_read: cached,
-                    cache_write: 0,
-                };
+            if let Some(t) = p.pointer("/info/last_token_usage").map(codex_tokens) {
                 if let Some(d) = day(&v["timestamp"]) {
                     u.days.entry(d).or_default().add(t);
                 }
                 if let Some(m) = &model {
-                    *u.models.entry(m.clone()).or_default() += t.input + t.output + t.cache_read;
+                    *u.models.entry(m.clone()).or_default() += t.total();
                 }
                 counted = true;
             }
@@ -197,26 +219,31 @@ pub fn codex(home: &Path) -> Usage {
     }
     if let Some((ts, rl)) = latest {
         u.limits_at = parse_unix(&ts);
-        for key in ["primary", "secondary"] {
-            let l = &rl[key];
-            if l.is_object() {
-                let mins = l["window_minutes"].as_u64().unwrap_or(0);
-                u.limits.push(Limit { label: window_label(mins), used_percent: l["used_percent"].as_f64().unwrap_or(0.0), resets_at: l["resets_at"].as_i64() });
-            }
-        }
+        u.limits = codex_limits(&rl);
     }
     u
 }
 
-/// The rate limits in the most recently written rollout of `home` (cheap: one file).
-pub fn codex_latest_limits(home: &Path) -> Vec<Limit> {
+/// The rate limits in the newest rollout of `home`, looking only at today's and yesterday's folders
+/// (`sessions/YYYY/MM/DD`): this runs each time a Codex turn ends.
+fn codex_latest_limits(home: &Path) -> Vec<Limit> {
+    let now = SystemTime::now();
     let mut files = vec![];
-    jsonl_files(&home.join("sessions"), &mut files);
+    for t in [now, now - Duration::from_secs(86400)] {
+        let d = chrono_day(t); // YYYY-MM-DD
+        jsonl_files(&home.join("sessions").join(&d[0..4]).join(&d[5..7]).join(&d[8..10]), &mut files);
+    }
     let newest = files.into_iter().max_by_key(|f| f.metadata().and_then(|m| m.modified()).ok());
-    let Some(rl) = newest.and_then(|f| lines(&f).filter_map(|v| v["payload"]["rate_limits"].as_object().cloned()).last()) else { return vec![] };
+    let last = newest.and_then(|f| lines(&f, &["rate_limits"]).filter(|v| v["payload"]["rate_limits"].is_object()).last());
+    last.map(|v| codex_limits(&v["payload"]["rate_limits"])).unwrap_or_default()
+}
+
+/// Codex's `rate_limits` object → its windows (primary, then secondary when present).
+fn codex_limits(rl: &serde_json::Value) -> Vec<Limit> {
     ["primary", "secondary"]
         .iter()
-        .filter_map(|k| rl.get(*k).filter(|l| l.is_object()))
+        .map(|k| &rl[*k])
+        .filter(|l| l.is_object())
         .map(|l| Limit {
             label: window_label(l["window_minutes"].as_u64().unwrap_or(0)),
             used_percent: l["used_percent"].as_f64().unwrap_or(0.0),
@@ -225,13 +252,24 @@ pub fn codex_latest_limits(home: &Path) -> Vec<Limit> {
         .collect()
 }
 
+fn codex_tokens(last: &serde_json::Value) -> Tokens {
+    let cached = n(last, "cached_input_tokens");
+    Tokens {
+        input: n(last, "input_tokens").saturating_sub(cached), // Codex's input includes the cached part
+        output: n(last, "output_tokens"),
+        cache_read: cached,
+        cache_write: 0,
+    }
+}
+
+/// Display name of a Codex limit window, from its length.
 fn window_label(mins: u64) -> String {
     match mins {
-        300 => "5-hour".into(),
-        10080 => "weekly".into(),
-        m if m >= 1440 && m % 1440 == 0 => format!("{}-day", m / 1440),
-        m if m >= 60 => format!("{}-hour", m / 60),
-        m => format!("{m}-minute"),
+        300 => "Session (5h)".into(),
+        10080 => "Weekly".into(),
+        m if m >= 1440 && m % 1440 == 0 => format!("{}-day window", m / 1440),
+        m if m >= 60 => format!("{}-hour window", m / 60),
+        m => format!("{m}-minute window"),
     }
 }
 
@@ -273,8 +311,8 @@ mod tests {
     fn dates_and_windows() {
         assert_eq!(chrono_day(SystemTime::UNIX_EPOCH + Duration::from_secs(1_792_020_000)), "2026-10-14");
         assert_eq!(parse_unix("2026-10-14T23:20:00.5Z"), Some(1_792_020_000));
-        assert_eq!(window_label(300), "5-hour");
-        assert_eq!(window_label(10080), "weekly");
-        assert_eq!(window_label(43200), "30-day");
+        assert_eq!(window_label(300), "Session (5h)");
+        assert_eq!(window_label(10080), "Weekly");
+        assert_eq!(window_label(43200), "30-day window");
     }
 }

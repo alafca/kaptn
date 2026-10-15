@@ -39,7 +39,7 @@ export function Settings(props: {
 
   const close = () => {
     // Leaving mid-login cancels it; the account stays listed so it can be retried or removed.
-    if (loginRef.current?.pane !== undefined && !loginRef.current.failed) client.send({ t: "kill", id: loginRef.current.pane });
+    endLogin();
     props.onClose();
   };
 

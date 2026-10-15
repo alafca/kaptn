@@ -3,7 +3,7 @@
 #[tauri::command]
 async fn daemon_info() -> Result<serde_json::Value, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let kaptn = exe.with_file_name(if cfg!(windows) { "kaptn.exe" } else { "kaptn" });
+    let kaptn = exe.with_file_name(format!("kaptn{}", std::env::consts::EXE_SUFFIX));
     let mut cmd = std::process::Command::new(&kaptn);
     cmd.arg("ensure");
     #[cfg(windows)]

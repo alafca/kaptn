@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import type { Agent } from "./Settings";
+import { AccountNav, useEscape } from "./Palette";
 
 type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
 type Limit = { label: string; used_percent: number; resets_at?: number };
@@ -17,26 +18,24 @@ const fmt = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 /** "resets in 3h 31m" / "resets in 5d 17h" / "resets in 12m". */
 const resetsIn = (unix: number) => {
-  const mins = Math.max(0, Math.round((unix * 1000 - Date.now()) / 60000));
+  if (unix * 1000 <= Date.now()) return "reset since (waiting for the agent's next report)";
+  const mins = Math.round((unix * 1000 - Date.now()) / 60000);
   const [d, h, m] = [Math.floor(mins / 1440), Math.floor((mins % 1440) / 60), mins % 60];
   return "resets in " + (d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`);
 };
-/** Claude's names for its windows; Codex windows keep their length. */
-const windowName = (agent: string, label: string) =>
-  label === "5-hour" ? "Session (5h)" : label === "weekly" ? (agent === "claude" ? "Weekly (all models)" : "Weekly") : label.replace(/^(\d+)-/, "$1 ") + " window";
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "opencode" };
-
-/** The account's rate-limit windows, as the agent last reported them. */
-function Limits({ a }: { a: AccountUsage }) {
+/** The account's rate-limit windows, as the agent last reported them (labels come from the daemon). */
+function Limits({ a, agentName }: { a: AccountUsage; agentName: string }) {
   const u = a.usage!;
   return (
     <div className="limits">
-      <div className="limits-title">{AGENT_NAMES[a.agent] ?? a.agent} usage · {a.name}</div>
+      <div className="limits-title">
+        {agentName} usage · {a.name}
+      </div>
       {u.limits.length ? (
         u.limits.map((l) => (
           <div key={l.label} className="limit">
             <div className="limit-head">
-              <span>{windowName(a.agent, l.label)}</span>
+              <span>{l.label}</span>
               <b>{Math.round(l.used_percent)}%</b>
             </div>
             <div className="meter-track">
@@ -70,10 +69,8 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
       setData({ days: m.days, accounts: m.accounts });
       setSel((s) => s ?? m.accounts[0]?.id);
     });
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
   }, []);
+  useEscape(onClose);
 
   const acct = data?.accounts.find((a) => a.id === sel);
   return (
@@ -88,24 +85,20 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
         <div className="vs">
           <nav className="vs-nav">
             {!data && <div className="settings-help">// reading…</div>}
-            {agents
-              .filter((a) => data?.accounts.some((x) => x.agent === a.id))
-              .map((a) => (
-                <div key={a.id}>
-                  <div className="vs-agent">{a.name}</div>
-                  {data!.accounts
-                    .filter((x) => x.agent === a.id)
-                    .map((x) => (
-                      <button key={x.id} className={"vs-account" + (x.id === sel ? " on" : "")} onClick={() => setSel(x.id)}>
-                        {x.name}
-                        <span className="vs-hint">{fmt(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}</span>
-                      </button>
-                    ))}
-                </div>
-              ))}
+            {data && (
+              <AccountNav
+                agents={agents}
+                accounts={data.accounts}
+                sel={sel}
+                onSel={setSel}
+                hint={(x) => fmt(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
+              />
+            )}
             {data && !data.accounts.length && <div className="settings-help">// no accounts yet</div>}
           </nav>
-          <section className="vs-body">{acct && <AccountView a={acct} days={data!.days} />}</section>
+          <section className="vs-body">
+            {acct && <AccountView a={acct} days={data!.days} agentName={agents.find((x) => x.id === acct.agent)?.name ?? acct.agent} />}
+          </section>
         </div>
         <div className="settings-foot">
           <span>// from the agents' own local records; limits as last reported by the agent</span>
@@ -118,7 +111,7 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
   );
 }
 
-function AccountView({ a, days }: { a: AccountUsage; days: number }) {
+function AccountView({ a, days, agentName }: { a: AccountUsage; days: number; agentName: string }) {
   const u = a.usage;
   if (!u) return <div className="settings-help">// no usage data for this agent.</div>;
   // The last `days` UTC days, oldest first, including days with no use.
@@ -131,7 +124,7 @@ function AccountView({ a, days }: { a: AccountUsage; days: number }) {
 
   return (
     <div className="usage-body">
-      <Limits a={a} />
+      <Limits a={a} agentName={agentName} />
       <div className="tiles">
         <Tile label="today" value={fmt(sum(1))} />
         <Tile label="last 7 days" value={fmt(sum(7))} />

@@ -9,7 +9,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 
 export type Msg = { t: string; rid?: number; [k: string]: any };
 
-type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean };
+/** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
+type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
 
 /** The daemon answers terminal queries; xterm must not answer them a second time. */
 function swallowQueries(term: Terminal) {
@@ -73,11 +74,11 @@ export class Client {
     };
   }
 
-  send(m: Msg | Omit<Msg, "rid">) {
+  send(m: Msg) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
-  request(m: Omit<Msg, "rid">): Promise<Msg> {
+  request(m: Msg): Promise<Msg> {
     const rid = ++this.rid;
     return new Promise((resolve) => {
       this.pending.set(rid, resolve);
@@ -100,7 +101,12 @@ export class Client {
     term.loadAddon(fit);
     swallowQueries(term);
     term.onData((data) => this.send({ t: "input", id, data }));
-    term.onResize(({ cols, rows }) => this.send({ t: "resize", id, cols, rows }));
+    // The view refits live; the daemon (and the program in the pane) hears about it once the size
+    // settles: every resize makes it reflow its scrollback and a TUI repaint its whole screen.
+    term.onResize(({ cols, rows }) => {
+      clearTimeout(e!.resizeTimer);
+      e!.resizeTimer = window.setTimeout(() => this.send({ t: "resize", id, cols, rows }), 120);
+    });
     const el = document.createElement("div");
     el.className = "term";
     e = { term, fit, el, opened: false };
@@ -112,19 +118,30 @@ export class Client {
   show(id: number) {
     const e = this.terms.get(id);
     if (!e) return; // dropped: a late resize callback must not resurrect it
-    if (!e.opened) {
+    const first = !e.opened;
+    if (first) {
       e.term.open(e.el);
+      e.opened = true;
+    }
+    if (!e.gl) {
       try {
         const gl = new WebglAddon();
-        gl.onContextLoss(() => gl.dispose()); // browsers cap WebGL contexts; fall back to DOM
+        gl.onContextLoss(() => (gl.dispose(), (e.gl = undefined))); // fall back to the DOM renderer
         e.term.loadAddon(gl);
+        e.gl = gl;
       } catch {
         // DOM renderer
       }
-      e.opened = true;
-      e.fit.fit();
-      this.attach(id);
-    } else e.fit.fit();
+    }
+    e.fit.fit();
+    if (first) this.attach(id);
+  }
+
+  /** The pane left the screen (other tab or workspace): give its WebGL context back. */
+  hide(id: number) {
+    const e = this.terms.get(id);
+    e?.gl?.dispose();
+    if (e) e.gl = undefined;
   }
 
   private attach(id: number) {

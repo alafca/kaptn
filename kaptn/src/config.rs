@@ -1,10 +1,11 @@
-//! Reading and editing each agent's own settings file, key by key, keeping everything else intact.
-//! Claude: `<config>/settings.json`. Codex: `<CODEX_HOME>/config.toml` (comments preserved).
-//! opencode: `~/.config/opencode/opencode.json(c)` and `tui.json(c)`, shared by all its accounts.
+//! Reading and editing each agent's own settings files, key by key, keeping everything else intact.
+//! Which files: the `[[settings]]` entries of the agent's TOML. TOML is edited with comments preserved;
+//! JSON with comments (JSONC) is shown read-only.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Format {
     Json,
     Toml,
@@ -12,31 +13,27 @@ pub enum Format {
 
 /// One settings file of an account: `id` is what the UI refers to ("settings", "config", "tui").
 pub struct File {
-    pub id: &'static str,
+    pub id: String,
     pub path: PathBuf,
     pub format: Format,
 }
 
-/// The settings files for `agent`, given the account's config dir (None = the agent's usual one).
-pub fn files(agent: &str, dir: Option<&Path>) -> Vec<File> {
-    let home = dirs::home_dir().unwrap_or_default();
-    match agent {
-        "claude" => vec![File { id: "settings", path: dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".claude")).join("settings.json"), format: Format::Json }],
-        "codex" => vec![File { id: "config", path: dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".codex")).join("config.toml"), format: Format::Toml }],
-        "opencode" => {
-            // Accounts only separate opencode's data dir (logins); its config is shared.
-            let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config")).join("opencode");
-            let pick = |name: &str| {
-                let c = base.join(format!("{name}.jsonc"));
-                if c.exists() { c } else { base.join(format!("{name}.json")) }
-            };
-            vec![
-                File { id: "config", path: pick("opencode"), format: Format::Json },
-                File { id: "tui", path: pick("tui"), format: Format::Json },
-            ]
-        }
-        _ => vec![],
-    }
+/// The agent's settings files for an account whose config dir is `dir`.
+pub fn files(agent: &crate::agents::Agent, dir: &Path) -> Vec<File> {
+    let resolve = |p: &String| if p.starts_with("~/") { crate::agents::expand(p) } else { dir.join(p) };
+    agent
+        .settings
+        .iter()
+        .map(|s| {
+            let candidates: Vec<PathBuf> = s.paths.iter().map(resolve).collect();
+            let path = candidates.iter().find(|p| p.exists()).or(candidates.last()).cloned().unwrap_or_default();
+            File { id: s.id.clone(), path, format: s.format }
+        })
+        .collect()
+}
+
+fn has_comments(text: &str) -> bool {
+    text.lines().any(|l| l.trim_start().starts_with("//")) || text.contains("/*")
 }
 
 /// The file's settings as JSON, and whether kaptn can edit it safely (JSON files with comments are read-only).
@@ -48,8 +45,7 @@ pub fn read(f: &File) -> anyhow::Result<(Value, bool)> {
     };
     Ok(match f.format {
         Format::Json => {
-            let has_comments = text.lines().any(|l| l.trim_start().starts_with("//")) || text.contains("/*");
-            if has_comments {
+            if has_comments(&text) {
                 (serde_json::from_str(&strip_comments(&text)).unwrap_or_default(), false)
             } else {
                 (serde_json::from_str(&text)?, true)
@@ -66,29 +62,10 @@ pub fn write(f: &File, key: &str, value: &Value) -> anyhow::Result<()> {
     let old = std::fs::read_to_string(&f.path).unwrap_or_default();
     let new = match f.format {
         Format::Json => {
-            let (_, editable) = read(f)?;
-            anyhow::ensure!(editable, "{} has comments; edit it in your editor", f.path.display());
-            let mut root: Value = if old.trim().is_empty() { serde_json::json!({}) } else { serde_json::from_str(&old)? };
-            set_json(&mut root, &parts, value);
-            serde_json::to_string_pretty(&root)? + "\n"
+            anyhow::ensure!(!has_comments(&old), "{} has comments; edit it in your editor", f.path.display());
+            edit_json(&old, &parts, value)?
         }
-        Format::Toml => {
-            let mut doc: toml_edit::DocumentMut = old.parse()?;
-            let (last, path) = parts.split_last().unwrap();
-            let mut table = doc.as_table_mut();
-            for p in path {
-                table = table.entry(p).or_insert(toml_edit::table()).as_table_mut().ok_or_else(|| anyhow::anyhow!("{p} is not a table"))?;
-            }
-            match to_toml(value) {
-                Some(v) => {
-                    table.insert(last, toml_edit::Item::Value(v));
-                }
-                None => {
-                    table.remove(last);
-                }
-            }
-            doc.to_string()
-        }
+        Format::Toml => edit_toml(&old, &parts, value)?,
     };
     if let Some(dir) = f.path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -98,6 +75,27 @@ pub fn write(f: &File, key: &str, value: &Value) -> anyhow::Result<()> {
     std::fs::write(&tmp, new)?;
     std::fs::rename(tmp, &f.path)?;
     Ok(())
+}
+
+fn edit_json(old: &str, parts: &[&str], value: &Value) -> anyhow::Result<String> {
+    let mut root: Value = if old.trim().is_empty() { serde_json::json!({}) } else { serde_json::from_str(old)? };
+    set_json(&mut root, parts, value);
+    Ok(serde_json::to_string_pretty(&root)? + "\n")
+}
+
+/// Edits one key in place, so the rest of the file (comments, order, tables) stays as the user wrote it.
+fn edit_toml(old: &str, parts: &[&str], value: &Value) -> anyhow::Result<String> {
+    let mut doc: toml_edit::DocumentMut = old.parse()?;
+    let (last, path) = parts.split_last().unwrap();
+    let mut table = doc.as_table_mut();
+    for p in path {
+        table = table.entry(p).or_insert(toml_edit::table()).as_table_mut().ok_or_else(|| anyhow::anyhow!("{p} is not a table"))?;
+    }
+    match to_toml(value) {
+        Some(v) => drop(table.insert(last, toml_edit::Item::Value(v))),
+        None => drop(table.remove(last)),
+    }
+    Ok(doc.to_string())
 }
 
 fn set_json(node: &mut Value, parts: &[&str], value: &Value) {
@@ -178,7 +176,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kaptn-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
-        let j = File { id: "settings", path: dir.join("settings.json"), format: Format::Json };
+        let j = File { id: "settings".into(), path: dir.join("settings.json"), format: Format::Json };
         std::fs::write(&j.path, r#"{"model":"opus","hooks":{"Stop":[]}}"#).unwrap();
         write(&j, "permissions.defaultMode", &serde_json::json!("plan")).unwrap();
         write(&j, "model", &Value::Null).unwrap();
@@ -188,7 +186,7 @@ mod tests {
         write(&j, "permissions.defaultMode", &Value::Null).unwrap();
         assert_eq!(read(&j).unwrap().0, serde_json::json!({"hooks": {"Stop": []}}), "empty parent removed");
 
-        let t = File { id: "config", path: dir.join("config.toml"), format: Format::Toml };
+        let t = File { id: "config".into(), path: dir.join("config.toml"), format: Format::Toml };
         std::fs::write(&t.path, "# mine\nmodel = \"gpt\"\n\n[projects.'C:\\x']\ntrust_level = \"trusted\"\n").unwrap();
         write(&t, "tui.animations", &serde_json::json!(false)).unwrap();
         write(&t, "model_reasoning_effort", &serde_json::json!("high")).unwrap();
@@ -199,7 +197,7 @@ mod tests {
         assert_eq!(v["model_reasoning_effort"], "high");
         assert_eq!(v["projects"]["C:\\x"]["trust_level"], "trusted");
 
-        let c = File { id: "config", path: dir.join("c.jsonc"), format: Format::Json };
+        let c = File { id: "config".into(), path: dir.join("c.jsonc"), format: Format::Json };
         std::fs::write(&c.path, "{\n  // note\n  \"theme\": \"x\" /* y */\n}").unwrap();
         let (v, ok) = read(&c).unwrap();
         assert!(!ok && v["theme"] == "x");

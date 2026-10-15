@@ -7,3 +7,15 @@ login = ["claude", "auth", "login"]
 account_env = "CLAUDE_CONFIG_DIR"
 # State comes from Claude's own hooks (see hooks in the daemon), not from the screen.
 state = "claude-hooks"
+# Config dir of an account registered with "use my existing login".
+default_dir = "~/.claude"
+# Where kaptn reads token use and limits.
+usage = "claude-transcripts"
+# Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
+continues_itself = "autoContinueAtUsageLimit"
+
+# Settings kaptn can edit; paths are relative to the account's config dir (or start with ~/).
+[[settings]]
+id = "settings"
+paths = ["settings.json"]
+format = "json"

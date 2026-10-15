@@ -77,5 +77,5 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     return { transform: t(shift) };
   };
 
-  return { start, style, dragging: !!drag && !drag.settling };
+  return { start, style };
 }

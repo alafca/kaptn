@@ -58,15 +58,52 @@ export function Keys({ k }: { k: string }) {
   return <kbd>{caps.replace("PageUp", " PGUP").replace("PageDown", " PGDN")}</kbd>;
 }
 
+/** Calls `onClose` on Escape while the component is mounted. Capture phase: a focused terminal
+ *  (xterm) stops Escape from bubbling, and while something is open on top, Escape is its. */
+export function useEscape(onClose: () => void) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
+}
+
+type NavAccount = { id: string; agent: string; name: string };
+
+/** Accounts grouped under their agent (the left column of usage and agent settings). */
+export function AccountNav<A extends NavAccount>(props: {
+  agents: { id: string; name: string }[];
+  accounts: A[];
+  sel?: string;
+  onSel: (id: string) => void;
+  hint?: (a: A) => string;
+}) {
+  return (
+    <>
+      {props.agents
+        .filter((a) => props.accounts.some((x) => x.agent === a.id))
+        .map((a) => (
+          <div key={a.id}>
+            <div className="vs-agent">{a.name}</div>
+            {props.accounts
+              .filter((x) => x.agent === a.id)
+              .map((x) => (
+                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} onClick={() => props.onSel(x.id)}>
+                  {x.name}
+                  {props.hint && <span className="vs-hint">{props.hint(x)}</span>}
+                </button>
+              ))}
+          </div>
+        ))}
+    </>
+  );
+}
+
 export type MenuItem = { label: string; run: () => void; danger?: boolean };
 
 /** Right-click menu at (x, y). Any click outside, Escape, or picking an item closes it. */
 export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, []);
+  useEscape(props.onClose);
   const x = Math.min(props.x, window.innerWidth - 200);
   const y = Math.min(props.y, window.innerHeight - 36 * props.items.length - 16);
   return (
@@ -105,28 +142,6 @@ export function Rename(props: { value: string; onDone: (v: string | null) => voi
       }}
       onBlur={(e) => finish(e.target.value)}
     />
-  );
-}
-
-/** One-line question, e.g. a new account's name. Enter answers, Escape cancels. */
-export function Ask(props: { title: string; placeholder?: string; onAnswer: (v: string) => void; onClose: () => void }) {
-  return (
-    <div className="overlay" onMouseDown={props.onClose}>
-      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="palette-title">// {props.title}</div>
-        <input
-          autoFocus
-          placeholder={props.placeholder}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") props.onClose();
-            if (e.key === "Enter" && e.currentTarget.value.trim()) {
-              props.onClose();
-              props.onAnswer(e.currentTarget.value.trim());
-            }
-          }}
-        />
-      </div>
-    </div>
   );
 }
 
