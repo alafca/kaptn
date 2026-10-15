@@ -7,7 +7,7 @@ import { Keys, type Item } from "./Palette";
 export type Agent = { id: string; name: string };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
 
-export const SECTIONS = ["theme", "coding agent accounts", "coding agent settings", "keyboard shortcuts"] as const;
+export const SECTIONS = ["kaptn", "theme", "coding agent accounts", "coding agent settings", "keyboard shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** A running sign-in: the account being logged in and its terminal pane. */
@@ -30,7 +30,7 @@ export function Settings(props: {
   onPaneExit: (id: number, cb: (ok: boolean) => void) => void;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<Section>(props.section ?? "theme");
+  const [section, setSection] = useState<Section>(props.section ?? "kaptn");
   const [adding, setAdding] = useState<string | null>(null); // agent whose "add account" field is open
   const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
   const [login, setLogin] = useState<Login | null>(null);
@@ -102,6 +102,8 @@ export function Settings(props: {
             <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
           ) : (
             <>
+              {section === "kaptn" && <KaptnSettings />}
+
               {section === "theme" && (
                 <>
                   <div className="settings-help">
@@ -249,5 +251,33 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
         <div className="login-term" ref={box} />
       )}
     </div>
+  );
+}
+
+/** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. */
+function KaptnSettings() {
+  const [values, setValues] = useState<Record<string, unknown> | null>(null);
+  useEffect(() => {
+    client.request({ t: "settings" }).then((m) => m.t === "settings" && setValues(m.settings));
+  }, []);
+  const set = (key: string, value: unknown) =>
+    client.request({ t: "setsetting", key, value }).then((m) => m.t === "settings" && setValues(m.settings));
+  if (!values) return <div className="settings-help">// loading…</div>;
+  return (
+    <>
+      <div className="settings-help">// how kaptn itself behaves</div>
+      <label className="check">
+        <input type="checkbox" checked={!!values.auto_continue} onChange={(e) => set("auto_continue", e.target.checked)} />
+        <span>
+          <b>continue automatically after a usage limit resets</b>
+          <span className="vs-help">
+            when an agent stops because its account hit its 5-hour or weekly limit, kaptn types "continue" into that pane
+            right after the limit resets. the pane shows when. typing in the pane yourself cancels it. claude code already
+            does this on its own (its autoContinueAtUsageLimit setting, on by default), so kaptn only steps in for claude
+            accounts where that is turned off.
+          </span>
+        </span>
+      </label>
+    </>
   );
 }

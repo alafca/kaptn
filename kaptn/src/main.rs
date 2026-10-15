@@ -1,6 +1,7 @@
 mod agents;
 mod config;
 mod pane;
+mod resume;
 mod statusline;
 mod usage;
 
@@ -152,9 +153,19 @@ struct St {
     /// Workspaces, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
     layout: Mutex<serde_json::Value>,
     accounts: agents::Accounts,
+    /// kaptn's own settings (`<state>/settings.json`), e.g. `auto_continue`.
+    settings: Mutex<serde_json::Value>,
+}
+
+fn settings_path() -> PathBuf {
+    state_dir().join("settings.json")
 }
 
 impl St {
+    fn auto_continue(&self) -> bool {
+        self.settings.lock().unwrap()["auto_continue"].as_bool().unwrap_or(false)
+    }
+
     fn emit(&self, from: u64, v: serde_json::Value) {
         let _ = self.events.send((from, v.to_string()));
     }
@@ -187,6 +198,7 @@ async fn daemon() -> anyhow::Result<()> {
         next_conn: AtomicU64::new(1),
         layout: Mutex::new(layout),
         accounts: agents::Accounts::new(&state_dir()),
+        settings: Mutex::new(std::fs::read(settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}))),
     });
     let ticking = st.clone();
     tokio::spawn(async move {
@@ -194,6 +206,15 @@ async fn daemon() -> anyhow::Result<()> {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let panes: Vec<_> = ticking.panes.lock().unwrap().values().cloned().collect();
             panes.iter().for_each(|p| p.tick());
+            // Due automatic "continue"s (the setting may have been turned off meanwhile).
+            for p in panes.iter().filter(|p| p.resume_at.lock().unwrap().is_some_and(|at| at <= resume::now())) {
+                p.set_resume(None);
+                if ticking.auto_continue() && *p.state.lock().unwrap() != "working" {
+                    p.input(b"\x1b[200~continue\x1b[201~");
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    p.input(b"\r");
+                }
+            }
         }
     });
     let app = axum::Router::new()
@@ -300,6 +321,9 @@ enum Req {
     SetConfig { account: String, file: String, key: String, value: serde_json::Value },
     /// Opens one of the account's settings files in the system's default editor.
     OpenConfig { account: String, file: String },
+    /// kaptn's own settings.
+    Settings,
+    SetSetting { key: String, value: serde_json::Value },
 }
 
 type Out = mpsc::UnboundedSender<Message>;
@@ -356,12 +380,13 @@ fn handle(
     let pane = |id| st.panes.lock().unwrap().get(&id).cloned();
     match req {
         Req::List => {
-            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title, "cwd": *p.cwd.lock().unwrap(), "state": *p.state.lock().unwrap()})).collect();
+            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title, "cwd": *p.cwd.lock().unwrap(), "state": *p.state.lock().unwrap(), "resume_at": *p.resume_at.lock().unwrap()})).collect();
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
         Req::Spawn { cmd, agent, account, login, cwd, cols, rows } => {
             let id = st.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut agent_info = None;
             let (cmd, env, title, activity) = match agent {
                 Some(agent) => {
                     let Some(a) = agents::agents().into_iter().find(|a| a.id == agent) else {
@@ -374,6 +399,14 @@ fn handle(
                         None => a.name.clone(),
                     };
                     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
+                    // Where this agent's limits are recorded: its config dir, or its usual one.
+                    let home = dirs::home_dir().unwrap_or_default();
+                    let usual = match a.id.as_str() {
+                        "claude" => home.join(".claude"),
+                        "codex" => home.join(".codex"),
+                        _ => home.join(".local").join("share"),
+                    };
+                    agent_info = (!login).then(|| (a.id.clone(), dir.clone().unwrap_or(usual)));
                     if login {
                         (a.login.clone(), agents::account_env(&a, dir), Some(format!("login · {title}")), false)
                     } else {
@@ -389,8 +422,22 @@ fn handle(
                 st2.emit(0, serde_json::json!({"t": "exit", "id": id, "ok": ok}));
             };
             let st3 = st.clone();
-            let emit = move |v: serde_json::Value| st3.emit(0, v);
-            let spawn = Spawn { id, title, cmd: &cmd, env: &env, cwd: cwd.as_deref(), cols, rows, activity };
+            let emit = move |v: serde_json::Value| {
+                // An agent that finished may have stopped on a usage limit: schedule its "continue".
+                if v["t"] == "state" && v["state"] == "done" && st3.auto_continue() {
+                    let st4 = st3.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(500)); // let the limit message and status line land
+                        if let Some(p) = st4.panes.lock().unwrap().get(&id).cloned() {
+                            if let Some(at) = resume::limited_until(&p, &state_dir()) {
+                                p.set_resume(Some(at));
+                            }
+                        }
+                    });
+                }
+                st3.emit(0, v)
+            };
+            let spawn = Spawn { id, title, cmd: &cmd, env: &env, cwd: cwd.as_deref(), cols, rows, activity, agent: agent_info };
             Some(match Pane::spawn(spawn, on_exit, emit) {
                 Ok(p) => {
                     let reply = serde_json::json!({"t": "spawned", "id": id, "title": p.title, "cwd": *p.cwd.lock().unwrap()});
@@ -417,6 +464,23 @@ fn handle(
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
         Req::Agents => Some(accounts_msg(st)),
         Req::Config { account } => Some(config_msg(st, &account)),
+        Req::Settings => Some(serde_json::json!({"t": "settings", "settings": *st.settings.lock().unwrap()})),
+        Req::SetSetting { key, value } => {
+            let msg = {
+                // Released before anything below reads the settings again (the lock isn't reentrant).
+                let mut s = st.settings.lock().unwrap();
+                s[key.as_str()] = value;
+                if let Err(e) = write_private(&settings_path(), &serde_json::to_vec_pretty(&*s).unwrap()) {
+                    return Some(serde_json::json!({"t": "error", "error": e.to_string()}));
+                }
+                serde_json::json!({"t": "settings", "settings": *s})
+            };
+            st.emit(me, msg.clone());
+            if !st.auto_continue() {
+                st.panes.lock().unwrap().values().for_each(|p| p.set_resume(None));
+            }
+            Some(msg)
+        }
         Req::SetConfig { account, file, key, value } => Some(
             match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
                 Ok(()) => config_msg(st, &account),

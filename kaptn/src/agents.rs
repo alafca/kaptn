@@ -151,6 +151,8 @@ fn claude_hooks_file(state_dir: &Path) -> PathBuf {
             // Not idle_prompt: that's the 60-second "still there?" reminder, not a request.
             "Notification": [{ "matcher": "permission_prompt|elicitation_dialog", "hooks": run("needs") }],
             "Stop": on("done"),
+            // A turn that ends on an API error (a usage limit, among others) fires this instead of Stop.
+            "StopFailure": on("done"),
         },
         // Records the account's 5-hour/weekly limits, then shows the user's own status line unchanged.
         "statusLine": { "type": "command", "command": format!("{} statusline", crate::statusline::shell_safe_exe()) },

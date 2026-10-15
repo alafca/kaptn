@@ -42,7 +42,8 @@ const store = (k: string, v: string) => {
   }
 };
 
-type PaneInfo = { title: string; cwd: string; state: string };
+/** `resume_at`: when kaptn will type "continue" (unix seconds), after a usage limit resets. */
+type PaneInfo = { title: string; cwd: string; state: string; resume_at?: number | null };
 const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 
 /** The most urgent state among panes: needs you > working > done > idle. */
@@ -424,7 +425,7 @@ export default function App() {
       const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
       setAgents({ agents: am.agents, accounts: am.accounts });
       const list: ({ id: number } & PaneInfo)[] = pm.panes.filter((p: PaneInfo) => !p.title.startsWith("login · "));
-      setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state }])));
+      setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
       ref.current = restore(lm.layout, list.map((p) => p.id));
       update((l) => l);
     };
@@ -443,6 +444,8 @@ export default function App() {
       } else if (m.t === "state") {
         setPanes((p) => ({ ...p, [m.id]: { ...BLANK, ...p[m.id], state: m.state } }));
         notifyIfAway(m.id, m.state);
+      } else if (m.t === "resume") {
+        setPanes((p) => ({ ...p, [m.id]: { ...BLANK, ...p[m.id], resume_at: m.at } }));
       } else if (m.t === "agents") {
         setAgents({ agents: m.agents, accounts: m.accounts });
       } else if (m.t === "error") setStatus(m.error);
@@ -606,6 +609,7 @@ export default function App() {
               focus={tab.focus}
               name={paneName}
               state={(id) => panes[id]?.state}
+              resumeAt={(id) => panes[id]?.resume_at ?? undefined}
               renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
               onRename={(v) => applyRename(renaming!, v)}
               onFocus={focusPane}
@@ -677,6 +681,7 @@ type SplitProps = {
   focus?: number;
   name: (id: number) => string;
   state: (id: number) => string | undefined;
+  resumeAt: (id: number) => number | undefined;
   renaming?: number;
   onRename: (v: string | null) => void;
   onFocus: (id: number) => void;
@@ -721,7 +726,7 @@ function SplitView(props: SplitProps) {
   );
 }
 
-function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
+function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
@@ -746,6 +751,11 @@ function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, on
         <span className="num">#{id}</span>
         <Dot state={state(id)} />
         {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+        {resumeAt(id) && (
+          <span className="resume-badge" title="usage limit: kaptn types &quot;continue&quot; then. typing here cancels it.">
+            ⏳ continues {new Date(resumeAt(id)! * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </span>
+        )}
         <span className="x" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
           ×
         </span>

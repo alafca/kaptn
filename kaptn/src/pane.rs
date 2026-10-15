@@ -9,6 +9,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -71,6 +72,9 @@ pub struct Pane {
     last_output: Mutex<Instant>,
     /// Sends a JSON event (cwd, state) to every client.
     emit: Box<dyn Fn(serde_json::Value) + Send + Sync>,
+    pub agent: Option<(String, PathBuf)>,
+    /// When kaptn will type "continue" (unix seconds): the agent stopped on a usage limit.
+    pub resume_at: Mutex<Option<i64>>,
 }
 
 /// How a pane is started.
@@ -83,6 +87,8 @@ pub struct Spawn<'a> {
     pub cols: u16,
     pub rows: u16,
     pub activity: bool,
+    /// Agent id and the config dir it runs with (for limits); None for shells and sign-ins.
+    pub agent: Option<(String, PathBuf)>,
 }
 
 impl Pane {
@@ -92,7 +98,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         // PATHEXT-aware lookup: npm installs agents as `.cmd` shims on Windows.
         let program = which::which(&cmd[0])?;
@@ -150,6 +156,8 @@ impl Pane {
             last_input: Mutex::new(Instant::now()),
             last_output: Mutex::new(Instant::now()),
             emit: Box::new(emit),
+            agent,
+            resume_at: Mutex::new(None),
         });
         let scrape_prompt = matches!(pane.title.to_lowercase().as_str(), "pwsh" | "powershell");
 
@@ -216,7 +224,28 @@ impl Pane {
         }
     }
 
+    /// Schedules (or with None cancels) an automatic "continue".
+    pub fn set_resume(&self, at: Option<i64>) {
+        let mut cur = self.resume_at.lock().unwrap();
+        if *cur != at {
+            *cur = at;
+            (self.emit)(serde_json::json!({"t": "resume", "id": self.id, "at": at}));
+        }
+    }
+
+    /// The visible screen as plain text.
+    pub fn screen_text(&self) -> String {
+        let term = self.term.lock().unwrap();
+        let g = term.grid();
+        (0..g.screen_lines() as i32)
+            .map(|l| (0..g.columns()).map(|c| g[Line(l)][Column(c)].c).collect::<String>().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn input(&self, bytes: &[u8]) {
+        // The user took over: whatever they type replaces a pending automatic "continue".
+        self.set_resume(None);
         *self.last_input.lock().unwrap() = Instant::now();
         self.armed.store(true, Ordering::Relaxed);
         let mut w = self.writer.lock().unwrap();

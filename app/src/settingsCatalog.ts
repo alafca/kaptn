@@ -44,6 +44,7 @@ export const AGENT_SETTINGS: Record<string, { file: string; groups: [string, Fie
         f("settings", "preferredNotifChannel", "enum", "How Claude notifies you.", ["auto", "terminal_bell", "iterm2", "iterm2_with_bell", "kitty", "ghostty", "notifications_disabled"]),
       ]],
       ["behaviour", [
+        f("settings", "autoContinueAtUsageLimit", "bool", "Wait and continue by itself after a usage limit resets (on by default)."),
         f("settings", "autoCompactEnabled", "bool", "Compact the conversation automatically when context fills."),
         f("settings", "cleanupPeriodDays", "number", "Days to keep transcripts (min 1, default 30)."),
         f("settings", "respectGitignore", "bool", "The @ file picker skips gitignored files."),

@@ -208,6 +208,23 @@ pub fn codex(home: &Path) -> Usage {
     u
 }
 
+/// The rate limits in the most recently written rollout of `home` (cheap: one file).
+pub fn codex_latest_limits(home: &Path) -> Vec<Limit> {
+    let mut files = vec![];
+    jsonl_files(&home.join("sessions"), &mut files);
+    let newest = files.into_iter().max_by_key(|f| f.metadata().and_then(|m| m.modified()).ok());
+    let Some(rl) = newest.and_then(|f| lines(&f).filter_map(|v| v["payload"]["rate_limits"].as_object().cloned()).last()) else { return vec![] };
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| rl.get(*k).filter(|l| l.is_object()))
+        .map(|l| Limit {
+            label: window_label(l["window_minutes"].as_u64().unwrap_or(0)),
+            used_percent: l["used_percent"].as_f64().unwrap_or(0.0),
+            resets_at: l["resets_at"].as_i64(),
+        })
+        .collect()
+}
+
 fn window_label(mins: u64) -> String {
     match mins {
         300 => "5-hour".into(),

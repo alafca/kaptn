@@ -15,12 +15,50 @@ type AccountUsage = {
 const total = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0);
 const fmt = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
-const when = (unix: number) => {
-  const d = new Date(unix * 1000);
-  const mins = Math.round((d.getTime() - Date.now()) / 60000);
-  const rel = mins <= 0 ? "now" : mins < 60 ? `in ${mins} min` : mins < 48 * 60 ? `in ${Math.round(mins / 60)} h` : `in ${Math.round(mins / 1440)} days`;
-  return `${rel} (${d.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })})`;
+/** "resets in 3h 31m" / "resets in 5d 17h" / "resets in 12m". */
+const resetsIn = (unix: number) => {
+  const mins = Math.max(0, Math.round((unix * 1000 - Date.now()) / 60000));
+  const [d, h, m] = [Math.floor(mins / 1440), Math.floor((mins % 1440) / 60), mins % 60];
+  return "resets in " + (d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`);
 };
+/** Claude's names for its windows; Codex windows keep their length. */
+const windowName = (agent: string, label: string) =>
+  label === "5-hour" ? "Session (5h)" : label === "weekly" ? (agent === "claude" ? "Weekly (all models)" : "Weekly") : label.replace(/^(\d+)-/, "$1 ") + " window";
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "opencode" };
+
+/** The account's rate-limit windows, as the agent last reported them. */
+function Limits({ a }: { a: AccountUsage }) {
+  const u = a.usage!;
+  return (
+    <div className="limits">
+      <div className="limits-title">{AGENT_NAMES[a.agent] ?? a.agent} usage · {a.name}</div>
+      {u.limits.length ? (
+        u.limits.map((l) => (
+          <div key={l.label} className="limit">
+            <div className="limit-head">
+              <span>{windowName(a.agent, l.label)}</span>
+              <b>{Math.round(l.used_percent)}%</b>
+            </div>
+            <div className="meter-track">
+              <div className={"meter-fill" + (l.used_percent >= 90 ? " high" : "")} style={{ width: `${Math.max(1, Math.min(100, l.used_percent))}%` }} />
+            </div>
+            {l.resets_at && <div className="limit-reset">{resetsIn(l.resets_at)}</div>}
+          </div>
+        ))
+      ) : (
+        <div className="settings-help">
+          //{" "}
+          {a.agent === "claude"
+            ? "Claude reports its limits only inside a running session: open a Claude pane for this account in kaptn and send it one message."
+            : a.agent === "codex"
+              ? "Codex reports its limits after this account's first session."
+              : "opencode has no limits of its own; they're its providers'."}
+        </div>
+      )}
+      {u.limits_at && <div className="limit-reset">as of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
+    </div>
+  );
+}
 
 export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
@@ -93,6 +131,7 @@ function AccountView({ a, days }: { a: AccountUsage; days: number }) {
 
   return (
     <div className="usage-body">
+      <Limits a={a} />
       <div className="tiles">
         <Tile label="today" value={fmt(sum(1))} />
         <Tile label="last 7 days" value={fmt(sum(7))} />
@@ -100,27 +139,6 @@ function AccountView({ a, days }: { a: AccountUsage; days: number }) {
         <Tile label="sessions" value={String(u.sessions)} />
       </div>
 
-      <div className="vs-group-name">limits</div>
-      {u.limits.length ? (
-        u.limits.map((l) => (
-          <div key={l.label} className="meter">
-            <div className="meter-head">
-              <span>{l.label}</span>
-              <span>
-                <b>{Math.round(l.used_percent)}%</b> used{l.resets_at ? ` · resets ${when(l.resets_at)}` : ""}
-              </span>
-            </div>
-            <div className="meter-track">
-              <div className={"meter-fill" + (l.used_percent >= 90 ? " high" : "")} style={{ width: `${Math.min(100, l.used_percent)}%` }} />
-            </div>
-          </div>
-        ))
-      ) : (
-        <div className="settings-help">
-          // {a.agent === "claude" ? "Claude reports limits once a kaptn session gets a reply (Pro/Max plans)." : a.agent === "codex" ? "Codex reports limits once this account has run a session." : "opencode's limits are its providers'."}
-        </div>
-      )}
-      {u.limits_at && <div className="vs-help">as of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
 
       <div className="vs-group-name">tokens per day</div>
       <DailyBars series={series} />
@@ -188,7 +206,7 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
             {h.t && ` (input ${fmt(h.t.input)} · output ${fmt(h.t.output)} · cache read ${fmt(h.t.cache_read)} · cache write ${fmt(h.t.cache_write)})`}
           </>
         ) : (
-          <>peak {fmt(max)} tokens/day · hover a bar for details</>
+          <>{series.some((x) => total(x.t)) ? `peak ${fmt(max)} tokens/day · hover a bar for details` : "no use in this period"}</>
         )}
       </div>
     </div>

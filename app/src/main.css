@@ -197,9 +197,10 @@ body.dragging .leaf-body { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }
 
 /* settings pop-up (herdr-style: section tabs, body, esc close) */
+/* One size for every tab (no jumping between tabs), never larger than the window. */
 .settings {
-  width: min(680px, 92vw);
-  max-height: 76vh;
+  width: min(980px, calc(100vw - 32px));
+  height: min(720px, calc(100vh - 32px));
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -211,7 +212,8 @@ body.dragging .leaf-body { pointer-events: none; }
 .settings-tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
 .settings-tabs button { padding: 6px 10px; color: var(--muted); text-transform: uppercase; font-size: 11px; border-radius: 4px 4px 0 0; }
 .settings-tabs button.active { color: var(--bg); background: var(--focus); font-weight: 700; }
-.settings-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.settings-body { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.overlay:has(.settings) { align-items: center; padding: 16px; }
 .settings-help { color: var(--muted); margin-bottom: 8px; }
 .settings .choice { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; text-align: left; }
 .settings .choice:hover { background: color-mix(in srgb, var(--focus) 18%, transparent); }
@@ -285,7 +287,6 @@ body.dragging-pane .leaf-body { pointer-events: none; }
 .close-x:hover { color: var(--red); }
 
 /* VS Code-style two-column panes (coding agent settings, usage) */
-.settings:has(.vs) { width: min(980px, 94vw); height: min(720px, 86vh); max-height: none; }
 .settings-body:has(.vs) { flex: 1; padding: 0; overflow: hidden; }
 .vs { display: flex; flex: 1; min-height: 0; height: 100%; }
 .vs-nav { width: 200px; flex: none; border-right: 1px solid var(--line); padding: 12px 8px; overflow-y: auto; }
@@ -336,3 +337,24 @@ body.dragging-pane .leaf-body { pointer-events: none; }
 .models { border-collapse: collapse; width: 100%; font-size: 12px; }
 .models td { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
 .models td:last-child { text-align: right; color: var(--muted); }
+
+@media (max-height: 640px) {
+  .settings-title { padding: 8px 12px 6px; font-size: 18px; }
+  .settings-foot { padding: 6px 12px; }
+}
+.settings-tabs { flex-wrap: wrap; }
+
+/* kaptn settings */
+.check { display: flex; gap: 12px; align-items: flex-start; padding: 10px 8px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--focus); }
+.check b { display: block; }
+
+/* usage: limits in the style of Claude's own usage card */
+.limits { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin-bottom: 6px; }
+.limits-title { font: 600 15px/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px; }
+.limit { margin-bottom: 12px; }
+.limit:last-child { margin-bottom: 0; }
+.limit-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.limit-head b { font-size: 13px; }
+.limit-reset { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.resume-badge { color: var(--yellow); font-size: 10px; text-transform: none; white-space: nowrap; }
