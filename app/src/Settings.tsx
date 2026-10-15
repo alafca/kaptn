@@ -1,43 +1,78 @@
-import { useEffect, useState } from "react";
-import type { ThemeName } from "./client";
+import { useEffect, useRef, useState } from "react";
+import { client } from "./client";
+import { THEMES } from "./themes";
 import { Keys, type Item } from "./Palette";
 
 export type Agent = { id: string; name: string };
-export type Account = { id: string; agent: string; name: string; dir?: string };
+export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
 
-const SECTIONS = ["theme", "coding agent accounts", "commands"] as const;
-type Section = (typeof SECTIONS)[number];
+export const SECTIONS = ["theme", "coding agent accounts", "commands"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+/** A running sign-in: the account being logged in and its terminal pane. */
+type Login = { account: Account; agentName: string; pane?: number; failed?: boolean };
 
 /** Settings pop-up, laid out like herdr's: section tabs on top, the section below, esc to close. */
 export function Settings(props: {
-  theme: ThemeName;
-  setTheme: (t: ThemeName) => void;
+  section?: Section;
+  theme: string;
+  setTheme: (id: string) => void;
   agents: Agent[];
   accounts: Account[];
   commands: Item[];
-  onAddAccount: (agent: string, name: string) => void;
-  onRemoveAccount: (id: string) => void;
-  /** Open a pane with this agent (account undefined = its default login). */
-  onOpen: (agent: string, account?: string) => void;
+  /** Registers an account; resolves to it, or null on error (already reported). */
+  addAccount: (agent: string, name: string, existing: boolean) => Promise<Account | null>;
+  removeAccount: (id: string) => void;
+  /** Starts the agent's sign-in for an account; resolves to the pane id. */
+  startLogin: (account: Account) => Promise<number | null>;
+  /** Calls back once with whether the pane's process exited successfully. */
+  onPaneExit: (id: number, cb: (ok: boolean) => void) => void;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<Section>("theme");
-  const [adding, setAdding] = useState<string | null>(null); // agent id whose "add account" field is open
-  const [confirm, setConfirm] = useState<string | null>(null); // account id awaiting "remove?" confirmation
+  const [section, setSection] = useState<Section>(props.section ?? "theme");
+  const [adding, setAdding] = useState<string | null>(null); // agent whose "add account" field is open
+  const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
+  const [login, setLogin] = useState<Login | null>(null);
+  const loginRef = useRef(login);
+  loginRef.current = login;
+
+  const close = () => {
+    // Leaving mid-login cancels it; the account stays listed so it can be retried or removed.
+    if (loginRef.current?.pane !== undefined && !loginRef.current.failed) client.send({ t: "kill", id: loginRef.current.pane });
+    props.onClose();
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Escape") props.onClose();
-      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLTextAreaElement && e.key !== "Escape")) return;
+      if (e.key === "Escape") loginRef.current ? endLogin() : close();
+      else if (!loginRef.current && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
         const i = SECTIONS.indexOf(section) + (e.key === "ArrowRight" ? 1 : -1);
         setSection(SECTIONS[(i + SECTIONS.length) % SECTIONS.length]);
       } else return;
       e.preventDefault();
+      e.stopPropagation();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [section]);
+
+  const beginLogin = async (account: Account, agentName: string) => {
+    setLogin({ account, agentName });
+    const pane = await props.startLogin(account);
+    if (pane === null) return setLogin({ account, agentName, failed: true });
+    setLogin({ account, agentName, pane });
+    props.onPaneExit(pane, (ok) => {
+      client.drop(pane);
+      if (ok) setLogin(null); // signed in: back to the list
+      else setLogin((l) => l && { ...l, failed: true });
+    });
+  };
+  const endLogin = () => {
+    const l = loginRef.current;
+    if (l?.pane !== undefined && !l.failed) client.send({ t: "kill", id: l.pane });
+    setLogin(null);
+  };
 
   const run = (i: Item) => {
     props.onClose();
@@ -45,110 +80,166 @@ export function Settings(props: {
   };
 
   return (
-    <div className="overlay" onMouseDown={props.onClose}>
+    <div className="overlay" onMouseDown={close}>
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title">settings</div>
         <div className="settings-tabs">
           {SECTIONS.map((s) => (
-            <button key={s} className={s === section ? "active" : ""} onClick={() => setSection(s)}>
+            <button key={s} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
               {s}
             </button>
           ))}
         </div>
 
         <div className="settings-body">
-          {section === "theme" && (
+          {login ? (
+            <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
+          ) : (
             <>
-              <div className="settings-help">// colors for the window and the terminals</div>
-              {(["dark", "light"] as ThemeName[]).map((t) => (
-                <button key={t} className={"choice" + (t === props.theme ? " on" : "")} onClick={() => props.setTheme(t)}>
-                  <span className="radio">{t === props.theme ? "●" : "○"}</span>
-                  {t === "dark" ? "dark · navy" : "light · paper"}
-                </button>
-              ))}
-            </>
-          )}
-
-          {section === "coding agent accounts" && (
-            <>
-              <div className="settings-help">
-                // each account has its own config folder and login. adding one opens a pane where you log in.
-              </div>
-              {props.agents.map((a) => (
-                <div key={a.id} className="agent-block">
-                  <div className="agent-name">{a.name}</div>
-                  <div className="account-row">
-                    <span className="account-name">default</span>
-                    <span className="account-dir">your usual login</span>
-                    <button className="link" onClick={() => (props.onClose(), props.onOpen(a.id))}>
-                      open
-                    </button>
+              {section === "theme" && (
+                <>
+                  <div className="settings-help">
+                    // colors for the window and the terminals. the gbc ones are the 12 palettes a game boy color lets you
+                    pick at boot (hold the direction, plus a or b).
                   </div>
-                  {props.accounts
-                    .filter((x) => x.agent === a.id)
-                    .map((x) => (
-                      <div key={x.id} className="account-row">
-                        <span className="account-name">{x.name}</span>
-                        <span className="account-dir" title={x.dir}>
-                          {x.dir}
-                        </span>
-                        <button className="link" onClick={() => (props.onClose(), props.onOpen(a.id, x.id))}>
-                          open
-                        </button>
-                        {confirm === x.id ? (
-                          <button className="link danger" onClick={() => (setConfirm(null), props.onRemoveAccount(x.id))}>
-                            remove? (login stays on disk)
-                          </button>
-                        ) : (
-                          <button className="link danger" onClick={() => setConfirm(x.id)}>
-                            remove
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  {adding === a.id ? (
-                    <input
-                      className="account-input"
-                      autoFocus
-                      placeholder="account name, e.g. work · enter to add, esc to cancel"
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") setAdding(null);
-                        if (e.key === "Enter" && e.currentTarget.value.trim()) {
-                          props.onClose();
-                          props.onAddAccount(a.id, e.currentTarget.value.trim());
-                        }
-                      }}
-                      onBlur={() => setAdding(null)}
-                    />
-                  ) : (
-                    <button className="link add" onClick={() => setAdding(a.id)}>
-                      + add {a.name} account
+                  {THEMES.map((t) => (
+                    <button key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
+                      <span className="radio">{t.id === props.theme ? "●" : "○"}</span>
+                      <span className="swatch">
+                        {t.swatch.map((c, i) => (
+                          <i key={i} style={{ background: c }} />
+                        ))}
+                      </span>
+                      <span className="label">{t.label}</span>
+                      {t.combo && <kbd>{t.combo}</kbd>}
                     </button>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
+                  ))}
+                </>
+              )}
 
-          {section === "commands" && (
-            <ul className="settings-commands">
-              {props.commands.map((c) => (
-                <li key={c.label} onClick={() => run(c)}>
-                  <span className="label">{c.label}</span>
-                  {c.keys && <Keys k={c.keys} />}
-                </li>
-              ))}
-            </ul>
+              {section === "coding agent accounts" && (
+                <>
+                  <div className="settings-help">
+                    // an agent appears in the new-pane picker once it has an account. use the login you already have, or add
+                    another one: kaptn keeps it in its own folder and opens the sign-in here.
+                  </div>
+                  {props.agents.map((a) => {
+                    const mine = props.accounts.filter((x) => x.agent === a.id);
+                    return (
+                      <div key={a.id} className="agent-block">
+                        <div className="agent-name">{a.name}</div>
+                        {!mine.length && <div className="account-dir">not set up</div>}
+                        {mine.map((x) => (
+                          <div key={x.id} className="account-row">
+                            <span className="account-name">{x.name}</span>
+                            <span className="account-dir" title={x.dir ?? ""}>
+                              {x.existing ? "your existing login" : x.dir}
+                            </span>
+                            {!x.existing && (
+                              <button className="link" onClick={() => beginLogin(x, a.name)}>
+                                log in again
+                              </button>
+                            )}
+                            {confirm === x.id ? (
+                              <button className="link danger" onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
+                                {x.existing ? "remove? (your login is untouched)" : "remove? (its login stays on disk)"}
+                              </button>
+                            ) : (
+                              <button className="link danger" onClick={() => setConfirm(x.id)}>
+                                remove
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <div className="account-actions">
+                          {!mine.some((x) => x.existing) && (
+                            <button className="link add" onClick={() => props.addAccount(a.id, "my login", true)}>
+                              + use my existing login
+                            </button>
+                          )}
+                          {adding === a.id ? (
+                            <input
+                              className="account-input"
+                              autoFocus
+                              placeholder="name for the new account, e.g. work · enter to sign in, esc to cancel"
+                              onKeyDown={async (e) => {
+                                if (e.key === "Escape") setAdding(null);
+                                const name = e.currentTarget.value.trim();
+                                if (e.key === "Enter" && name) {
+                                  setAdding(null);
+                                  const acct = await props.addAccount(a.id, name, false);
+                                  if (acct) beginLogin(acct, a.name);
+                                }
+                              }}
+                              onBlur={() => setAdding(null)}
+                            />
+                          ) : (
+                            <button className="link add" onClick={() => setAdding(a.id)}>
+                              + add another account
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {section === "commands" && (
+                <ul className="settings-commands">
+                  {props.commands.map((c) => (
+                    <li key={c.label} onClick={() => run(c)}>
+                      <span className="label">{c.label}</span>
+                      {c.keys && <Keys k={c.keys} />}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </div>
 
         <div className="settings-foot">
-          <span>←/→ sections</span>
-          <button onClick={props.onClose}>
-            <kbd>ESC</kbd> close
+          <span>{login ? "follow the sign-in below; this closes by itself when you're logged in" : "←/→ sections"}</span>
+          <button onClick={() => (login ? endLogin() : close())}>
+            <kbd>ESC</kbd> {login ? "cancel" : "close"}
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The agent's own sign-in command, running in a small terminal inside the settings pop-up. */
+function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => void; onDone: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (login.pane === undefined || login.failed) return;
+    const e = client.entry(login.pane);
+    box.current!.appendChild(e.el);
+    client.show(login.pane);
+    client.focus(login.pane);
+    return () => e.el.remove();
+  }, [login.pane, login.failed]);
+  return (
+    <div className="login">
+      <div className="settings-help">
+        // signing in to {login.agentName} · {login.account.name}
+      </div>
+      {login.failed ? (
+        <div className="login-failed">
+          sign-in didn't finish.{" "}
+          <button className="link" onClick={onRetry}>
+            try again
+          </button>{" "}
+          ·{" "}
+          <button className="link" onClick={onDone}>
+            back
+          </button>
+        </div>
+      ) : (
+        <div className="login-term" ref={box} />
+      )}
     </div>
   );
 }

@@ -58,3 +58,35 @@ export function prune(l: Layout, alive: Set<number>): Layout {
     })),
   };
 }
+
+/** Swaps two panes' places in the tree. */
+export function swap(n: Node, a: number, b: number): Node {
+  if ("pane" in n) return n.pane === a ? { pane: b } : n.pane === b ? { pane: a } : n;
+  return { ...n, a: swap(n.a, a, b), b: swap(n.b, a, b) };
+}
+
+export type Side = "left" | "right" | "top" | "bottom";
+
+/** Moves pane `src` next to pane `target`, on `side` of it. */
+export function place(n: Node, src: number, target: number, side: Side): Node {
+  if (src === target) return n;
+  const without = remove(n, src);
+  if (!without) return n;
+  const put = (m: Node): Node => {
+    if ("pane" in m) {
+      if (m.pane !== target) return m;
+      const dir = side === "left" || side === "right" ? "row" : "col";
+      const first = side === "left" || side === "top";
+      return { dir, ratio: 0.5, a: first ? { pane: src } : m, b: first ? m : { pane: src } };
+    }
+    return { ...m, a: put(m.a), b: put(m.b) };
+  };
+  return put(without);
+}
+
+/** Returns `list` with the item at `from` moved to index `to`. */
+export function move<T>(list: T[], from: number, to: number): T[] {
+  const out = [...list];
+  out.splice(to, 0, ...out.splice(from, 1));
+  return out;
+}

@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, leaves, prune, remove, setRatio, split, type Layout } from "./layout.ts";
+import { basename, leaves, move, place, prune, remove, setRatio, split, swap, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -18,4 +18,11 @@ assert.deepEqual(leaves(pruned.workspaces[0].tabs[0].root), [1, 3]);
 assert.equal(pruned.workspaces[0].tabs[0].focus, 1);
 assert.equal(basename("C:\\Users\\me\\kaptn"), "kaptn");
 assert.equal(basename("/home/me/src/"), "src");
+// t = row(1, col(2, 3))
+assert.deepEqual(leaves(swap(t, 1, 3)), [3, 2, 1]);
+assert.deepEqual(place(t, 1, 3, "bottom"), { dir: "col", ratio: 0.5, a: { pane: 2 }, b: { dir: "col", ratio: 0.5, a: { pane: 3 }, b: { pane: 1 } } });
+assert.deepEqual(leaves(place(t, 3, 1, "left")), [3, 1, 2]);
+assert.equal(place(t, 2, 2, "left"), t, "dropping on itself changes nothing");
+assert.deepEqual(move(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
+assert.deepEqual(move(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
 console.log("layout ok");

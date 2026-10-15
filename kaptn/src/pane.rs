@@ -89,7 +89,7 @@ impl Pane {
     /// Spawns a PTY child. `on_exit` runs once the child has exited; `emit` carries cwd/state events.
     pub fn spawn(
         s: Spawn,
-        on_exit: impl FnOnce() + Send + 'static,
+        on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
         let Spawn { id, title, cmd, env, cwd, cols, rows, activity } = s;
@@ -104,7 +104,8 @@ impl Pane {
         // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
         for (k, _) in std::env::vars_os() {
             let k = k.to_string_lossy();
-            if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || k.starts_with("KAPTN_") {
+            // KAPTN_STATE_DIR stays: `kaptn` inside the pane must reach the daemon that started it.
+            if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || (k.starts_with("KAPTN_") && k != "KAPTN_STATE_DIR") {
                 cb.env_remove(&*k);
             }
         }
@@ -186,11 +187,11 @@ impl Pane {
         // ConPTY keeps the output pipe open after the child dies, so exit comes from wait(), not EOF.
         let p = pane.clone();
         std::thread::spawn(move || {
-            let _ = child.wait();
+            let ok = child.wait().map(|s| s.success()).unwrap_or(false);
             std::thread::sleep(std::time::Duration::from_millis(100)); // let the last output drain
             p.master.lock().unwrap().take();
             p.tx.lock().unwrap().take();
-            on_exit();
+            on_exit(ok);
         });
         Ok(pane)
     }

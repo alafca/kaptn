@@ -25,8 +25,11 @@ struct DaemonInfo {
     pid: u32,
 }
 
+/// `KAPTN_STATE_DIR` runs a separate daemon with its own state (tests, a second setup).
 fn state_dir() -> PathBuf {
-    dirs::data_local_dir().expect("no local data dir").join("kaptn")
+    std::env::var_os("KAPTN_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join("kaptn"))
 }
 
 fn info_path() -> PathBuf {
@@ -197,7 +200,11 @@ async fn upgrade(
     State(st): State<Arc<St>>,
 ) -> Response {
     let token_ok = q.get("token").is_some_and(|t| ct_eq(t.as_bytes(), st.token.as_bytes()));
-    let origin_ok = headers.get("origin").is_none_or(|o| ORIGINS.iter().any(|a| o == a));
+    let origin_ok = headers.get("origin").is_none_or(|o| {
+        let o = o.to_str().unwrap_or_default();
+        // Debug builds also accept any localhost dev server (a second dev instance runs on another port).
+        ORIGINS.contains(&o) || (cfg!(debug_assertions) && o.starts_with("http://localhost:"))
+    });
     if !token_ok || !origin_ok {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -236,7 +243,17 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 enum Req {
     List,
     /// `agent` (+ optional `account`) launches an agent; otherwise `cmd`, or the default shell.
-    Spawn { cmd: Option<Vec<String>>, agent: Option<String>, account: Option<String>, cwd: Option<String>, cols: u16, rows: u16 },
+    /// `login`: run the agent's sign-in command for `account` instead of the agent itself.
+    Spawn {
+        cmd: Option<Vec<String>>,
+        agent: Option<String>,
+        account: Option<String>,
+        #[serde(default)]
+        login: bool,
+        cwd: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
     Attach { id: u32, cols: u16, rows: u16 },
     Detach { id: u32 },
     Input { id: u32, data: String },
@@ -245,7 +262,12 @@ enum Req {
     Layout,
     SetLayout { layout: serde_json::Value },
     Agents,
-    AddAccount { agent: String, name: String },
+    AddAccount {
+        agent: String,
+        name: String,
+        #[serde(default)]
+        existing: bool,
+    },
     RemoveAccount { id: String },
     /// The user looked at the pane: "done" becomes "idle".
     Seen { id: u32 },
@@ -309,7 +331,7 @@ fn handle(
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
-        Req::Spawn { cmd, agent, account, cwd, cols, rows } => {
+        Req::Spawn { cmd, agent, account, login, cwd, cols, rows } => {
             let id = st.next_id.fetch_add(1, Ordering::Relaxed);
             let (cmd, env, title, activity) = match agent {
                 Some(agent) => {
@@ -321,15 +343,20 @@ fn handle(
                         Some(x) => format!("{} · {}", a.id, x.name),
                         None => a.id.clone(),
                     };
-                    let (cmd, env) = agents::launch(&a, acct.map(|x| st.accounts.account_dir(&x.id)), &state_dir());
-                    (cmd, env, Some(title), a.state != agents::StateSource::ClaudeHooks)
+                    let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
+                    if login {
+                        (a.login.clone(), agents::account_env(&a, dir), Some(format!("login · {title}")), false)
+                    } else {
+                        let (cmd, env) = agents::launch(&a, dir, &state_dir());
+                        (cmd, env, Some(title), a.state != agents::StateSource::ClaudeHooks)
+                    }
                 }
                 None => (cmd.filter(|c| !c.is_empty()).unwrap_or_else(default_shell), vec![], None, false),
             };
             let st2 = st.clone();
-            let on_exit = move || {
+            let on_exit = move |ok: bool| {
                 st2.panes.lock().unwrap().remove(&id);
-                st2.emit(0, serde_json::json!({"t": "exit", "id": id}));
+                st2.emit(0, serde_json::json!({"t": "exit", "id": id, "ok": ok}));
             };
             let st3 = st.clone();
             let emit = move |v: serde_json::Value| st3.emit(0, v);
@@ -359,7 +386,7 @@ fn handle(
         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
         Req::Agents => Some(accounts_msg(st)),
-        Req::AddAccount { agent, name } => Some(match st.accounts.add(&agent, &name) {
+        Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
             Ok(acct) => {
                 st.emit(me, accounts_msg(st));
                 serde_json::json!({"t": "account", "account": acct})
@@ -423,7 +450,7 @@ fn accounts_msg(st: &St) -> serde_json::Value {
         .accounts
         .list()
         .into_iter()
-        .map(|a| serde_json::json!({"id": a.id, "agent": a.agent, "name": a.name, "dir": st.accounts.account_dir(&a.id)}))
+        .map(|a| serde_json::json!({"id": a.id, "agent": a.agent, "name": a.name, "existing": a.existing, "dir": st.accounts.config_dir(&a)}))
         .collect();
     serde_json::json!({"t": "agents", "agents": agents, "accounts": accounts})
 }

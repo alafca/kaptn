@@ -5,14 +5,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 
-export type ThemeName = "dark" | "light";
-export const termThemes: Record<ThemeName, ITheme> = {
-  dark: { background: "#071324", foreground: "#c7bbb2", cursor: "#c7bbb2", selectionBackground: "#363331" },
-  light: {
-    background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea",
-    black: "#1a1a1a", white: "#8a8a8a", brightWhite: "#5a5a5a", yellow: "#9a6b00", brightYellow: "#8a5d00",
-  },
-};
+/** Terminal colors come from the active theme (themes.ts). */
 
 export type Msg = { t: string; rid?: number; [k: string]: any };
 
@@ -38,7 +31,7 @@ export class Client {
   private rid = 0;
   private pending = new Map<number, (m: Msg) => void>();
   private terms = new Map<number, Entry>();
-  private theme: ThemeName = "dark";
+  private theme: ITheme = {};
   /** Unsolicited messages: layout from another window, pane exits. */
   onEvent: (m: Msg) => void = () => {};
   /** Called after every (re)connect, once requests can be sent. */
@@ -97,7 +90,7 @@ export class Client {
     let e = this.terms.get(id);
     if (e) return e;
     const term = new Terminal({
-      theme: termThemes[this.theme],
+      theme: this.theme,
       fontFamily: '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace',
       fontSize: 13,
       scrollback: 10000,
@@ -148,9 +141,9 @@ export class Client {
     this.terms.delete(id);
   }
 
-  setTheme(t: ThemeName) {
+  setTheme(t: ITheme) {
     this.theme = t;
-    this.terms.forEach((e) => (e.term.options.theme = termThemes[t]));
+    this.terms.forEach((e) => (e.term.options.theme = t));
   }
 }
 

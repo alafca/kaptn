@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { client, type ThemeName } from "./client";
-import { basename, leaves, prune, setRatio, split, uid, type Layout, type Node, type Tab, type Workspace } from "./layout";
+import { client } from "./client";
+import { applyUi, themeById, THEMES } from "./themes";
+import { basename, leaves, move, place, prune, setRatio, split, swap, uid, type Layout, type Node, type Side, type Tab, type Workspace } from "./layout";
+import { swallowNextClick, useReorder } from "./drag";
 import { Ask, ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
-import { Settings, type Account, type Agent } from "./Settings";
+import { Settings, type Account, type Agent, type Section } from "./Settings";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
 type Choice = { label: string; hint: string; agent?: string; account?: string };
@@ -65,6 +67,7 @@ const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
 
 /** Turns whatever the daemon stored into a valid layout over the panes that are actually alive. */
 function restore(raw: unknown, alive: number[]): Layout {
+  // `alive` excludes sign-in panes: those belong to the settings pop-up, not the layout.
   const r = (raw ?? {}) as Partial<Layout> & { projects?: Workspace[]; project?: string };
   // Layouts saved before "projects" became "workspaces": names were automatic then, so drop them.
   const workspaces = r.workspaces ?? r.projects?.map((p) => ({ ...p, name: undefined, tabs: p.tabs.map((t) => ({ ...t, name: undefined })) }));
@@ -85,10 +88,23 @@ function restore(raw: unknown, alive: number[]): Layout {
 type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { ask: string; onAnswer: (v: string) => void }
-  | { settings: true }
+  | { settings: true; section?: Section }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
+/** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
+type Zone = Side | "center";
+type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
+
+/** Which zone of the pane under (x, y) the pointer is in: the middle swaps, the edges place beside. */
+function zoneAt(el: HTMLElement, x: number, y: number): Zone {
+  const r = el.getBoundingClientRect();
+  const fx = (x - r.left) / r.width;
+  const fy = (y - r.top) / r.height;
+  if (fx > 0.3 && fx < 0.7 && fy > 0.3 && fy < 0.7) return "center";
+  const edges: [Zone, number][] = [["left", fx], ["right", 1 - fx], ["top", fy], ["bottom", 1 - fy]];
+  return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
+}
 
 export default function App() {
   const [layout, setLayoutState] = useState<Layout | null>(null);
@@ -101,7 +117,7 @@ export default function App() {
   const modalRef = useRef<Modal>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
-  const [theme, setThemeState] = useState<ThemeName>(stored("theme", "dark") as ThemeName);
+  const [theme, setTheme] = useState(stored("theme", "dark"));
   // Ref for the once-registered key handler, state so the settings pop-up re-renders.
   const agentsRef = useRef<{ agents: Agent[]; accounts: Account[] }>({ agents: [], accounts: [] });
   const [agentInfo, setAgentInfo] = useState(agentsRef.current);
@@ -123,6 +139,45 @@ export default function App() {
     if (send) client.send({ t: "setlayout", layout: l });
   };
 
+  // ---- dragging: workspaces and tabs reorder, panes move around the split tree ----
+
+  const wsDrag = useReorder("y", (from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) })));
+  const tabDrag = useReorder("x", (from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) }))));
+  const [paneDrag, setPaneDrag] = useState<PaneDrag>(null);
+  const startPaneDrag = (e: React.PointerEvent, src: number) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let cur: PaneDrag = null;
+    const moveTo = (ev: PointerEvent) => {
+      if (!cur && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      document.body.classList.add("dragging-pane"); // terminals stop taking the pointer
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".stage [data-pane]");
+      const target = el ? +el.dataset.pane! : undefined;
+      const zone = el && target !== src ? zoneAt(el, ev.clientX, ev.clientY) : undefined;
+      cur = { src, x: ev.clientX, y: ev.clientY, target: zone ? target : undefined, zone };
+      setPaneDrag(cur);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", moveTo);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("dragging-pane");
+      setPaneDrag(null);
+      if (!cur) return;
+      swallowNextClick();
+      const { target, zone } = cur;
+      if (target === undefined || !zone) return;
+      update((l) =>
+        mapTab(l, (t) => ({
+          ...t,
+          root: t.root && (zone === "center" ? swap(t.root, src, target) : place(t.root, src, target, zone)),
+          focus: src,
+        })),
+      );
+    };
+    window.addEventListener("pointermove", moveTo);
+    window.addEventListener("pointerup", up);
+  };
+
   // ---- names: the user's, else derived from what's running ----
 
   const paneName = (id: number) => layout?.names?.[id] || panes[id]?.title || "pane";
@@ -133,53 +188,60 @@ export default function App() {
 
   // ---- actions (read state through refs: the key handler is registered once) ----
 
-  const choices = (): Choice[] => {
-    const { agents, accounts } = agentsRef.current;
-    return [
-      { label: "Shell", hint: "default shell" },
-      ...agents.flatMap((a) => [
-        { label: a.name, hint: "default account", agent: a.id },
-        ...accounts.filter((x) => x.agent === a.id).map((x) => ({ label: `${a.name} · ${x.name}`, hint: "account", agent: a.id, account: x.id })),
-      ]),
-    ];
-  };
+  /** New pane picker: the shell, then each agent that has an account (set up in settings).
+   *  An agent with several accounts asks a second time: which account. Enter repeats the last pick at each step. */
   const pickAgent = (title: string, then: (id: number) => void) => {
-    const all = choices();
-    const last = Math.max(0, all.findIndex((c) => c.label === stored("agent", "Shell")));
-    setModal({
-      title,
-      start: last,
-      items: [
-        ...all.map((c) => ({ label: c.label, hint: c.hint, run: () => runAgent(c, then) })),
-        { label: "+ Add account…", hint: "then log in", run: () => addAccount(then) },
-      ],
-    });
+    const { agents, accounts } = agentsRef.current;
+    const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
+    const items: Item[] = [
+      { label: "Shell", hint: "default shell", run: () => runAgent({ label: "Shell", hint: "" }, then) },
+      ...ready.map((a) => {
+        const mine = accounts.filter((x) => x.agent === a.id);
+        return {
+          label: a.name,
+          hint: mine.length === 1 ? mine[0].name : `${mine.length} accounts`,
+          run: () => (mine.length === 1 ? runAgent({ label: a.name, hint: "", agent: a.id, account: mine[0].id }, then) : pickAccount(a, mine, then)),
+        };
+      }),
+      { label: ready.length ? "Manage agents…" : "Set up coding agents…", hint: "settings", run: () => setModal({ settings: true, section: "coding agent accounts" }) },
+    ];
+    setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
   };
-  /** New account = its own config dir; the pane it opens in is where you log in. */
-  const addAccount = (then: (id: number) => void) =>
+  const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void) => {
+    const last = stored(`account:${a.id}`, "");
     setModal({
-      title: "add account for",
-      items: agentsRef.current.agents.map((a) => ({
-        label: a.name,
-        run: () => setModal({ ask: `name for the new ${a.name} account (e.g. work, personal)`, onAnswer: (name) => createAccount(a.id, name, then) }),
+      title: `${a.name} · which account`,
+      start: Math.max(0, mine.findIndex((x) => x.id === last)),
+      items: mine.map((x) => ({
+        label: x.name,
+        hint: x.existing ? "your existing login" : "",
+        run: () => {
+          store(`account:${a.id}`, x.id);
+          runAgent({ label: a.name, hint: "", agent: a.id, account: x.id }, then);
+        },
       })),
     });
-  /** Creates the account and opens a pane with it, where the user logs in. */
-  const createAccount = async (agent: string, name: string, then: (id: number) => void) => {
-    const m = await client.request({ t: "addaccount", agent, name });
-    if (m.t === "error") return setStatus(m.error);
+  };
+  /** Waiters for pane exits (sign-in panes in settings). */
+  const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
+  const addAccountReq = async (agent: string, name: string, existing: boolean): Promise<Account | null> => {
+    const m = await client.request({ t: "addaccount", agent, name, existing });
+    if (m.t === "error") {
+      setStatus(m.error);
+      return null;
+    }
     const cur = agentsRef.current;
     setAgents({ ...cur, accounts: [...cur.accounts.filter((x) => x.id !== m.account.id), m.account] });
-    openAgent(agent, m.account.id, then);
+    return m.account;
   };
-  const openAgent = (agent: string, account?: string, then = placePane) => {
-    const a = agentsRef.current.agents.find((x) => x.id === agent);
-    const acct = agentsRef.current.accounts.find((x) => x.id === account);
-    runAgent({ label: acct ? `${a?.name} · ${acct.name}` : (a?.name ?? agent), hint: "", agent, account }, then);
+  const startLogin = async (account: Account) => {
+    const m = await client.request({ t: "spawn", agent: account.agent, account: account.id, login: true, cols: 90, rows: 18 });
+    if (m.t === "error") {
+      setStatus(m.error);
+      return null;
+    }
+    return m.id as number;
   };
-  /** Puts a new pane next to the focused one (or fills an empty tab). */
-  const placePane = (id: number) =>
-    update((l) => mapTab(l, (t) => ({ ...t, root: t.root ? split(t.root, t.focus, "row", id) : { pane: id }, focus: id })));
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent(`new pane · enter repeats last`, (id) =>
       update((l) => {
@@ -241,7 +303,7 @@ export default function App() {
         {
           label: "Shell",
           hint: "in your home folder",
-          run: () => addWorkspace("", () => runAgent(choices()[0], (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
+          run: () => addWorkspace("", () => runAgent({ label: "Shell", hint: "" }, (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
         },
         {
           label: "Choose folder…",
@@ -261,12 +323,7 @@ export default function App() {
       }),
     );
   const gotoWorkspace = (i: number) => update((l) => (l.workspaces[i] ? { ...l, workspace: l.workspaces[i].id } : l));
-  const toggleTheme = () =>
-    setThemeState((t) => {
-      const n = t === "dark" ? "light" : "dark";
-      store("theme", n);
-      return n;
-    });
+  const nextTheme = () => setTheme((id) => THEMES[(THEMES.findIndex((t) => t.id === id) + 1) % THEMES.length].id);
   /** Saves a rename; an empty name goes back to the automatic one. */
   const applyRename = (r: NonNullable<Renaming>, v: string | null) => {
     setRenaming(null);
@@ -349,9 +406,10 @@ export default function App() {
     { label: "Rename workspace", run: () => layout && setRenaming({ kind: "ws", id: activeWs(layout).id }) },
     { label: "Close workspace", run: () => layout && closeWorkspace(activeWs(layout).id) },
     { label: "Settings…", keys: K.settings, run: () => setModal({ settings: true }) },
+    { label: "Coding agent accounts…", run: () => setModal({ settings: true, section: "coding agent accounts" }) },
     { label: "Next tab", keys: K.nextTab, run: () => cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => cycleTab(-1) },
-    { label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, keys: K.theme, run: toggleTheme },
+    { label: "Next theme", keys: K.theme, run: nextTheme },
   ];
 
   // ---- wiring ----
@@ -361,7 +419,7 @@ export default function App() {
     client.onOpen = async () => {
       const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
       setAgents({ agents: am.agents, accounts: am.accounts });
-      const list: ({ id: number } & PaneInfo)[] = pm.panes;
+      const list: ({ id: number } & PaneInfo)[] = pm.panes.filter((p: PaneInfo) => !p.title.startsWith("login · "));
       setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state }])));
       ref.current = restore(lm.layout, list.map((p) => p.id));
       update((l) => l);
@@ -371,6 +429,9 @@ export default function App() {
         ref.current = m.layout;
         setLayoutState(m.layout);
       } else if (m.t === "exit") {
+        const waiter = exitWaiters.current.get(m.id);
+        exitWaiters.current.delete(m.id);
+        waiter?.(m.ok);
         client.drop(m.id);
         update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
       } else if (m.t === "cwd") {
@@ -391,7 +452,7 @@ export default function App() {
       KeyT: () => spawnPane("tab"),
       KeyW: () => closePane(ref.current ? activeTab(activeWs(ref.current)).focus : undefined),
       KeyN: startWorkspace,
-      KeyL: toggleTheme,
+      KeyL: nextTheme,
       Comma: () => setModal({ settings: true }),
       ArrowLeft: () => moveFocus(-1, 0),
       ArrowRight: () => moveFocus(1, 0),
@@ -420,8 +481,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    client.setTheme(theme);
+    const t = themeById(theme);
+    applyUi(t);
+    client.setTheme(t.term);
+    store("theme", t.id);
   }, [theme]);
 
   /** Desktop notification when an agent needs you or finishes and you're not looking at it. */
@@ -460,7 +523,10 @@ export default function App() {
         {layout.workspaces.map((w, i) => (
           <div
             key={w.id}
-            className={"workspace" + (w.id === ws.id ? " active" : "")}
+            data-reorder
+            style={wsDrag.style(i)}
+            onPointerDown={(e) => wsDrag.start(e, i)}
+            className={"workspace reorder" + (w.id === ws.id ? " active" : "")}
             onClick={() => gotoWorkspace(i)}
             onContextMenu={(e) => wsMenu(e, w)}
           >
@@ -491,7 +557,10 @@ export default function App() {
           {ws.tabs.map((t, i) => (
             <div
               key={t.id}
-              className={"tab" + (t.id === tab.id ? " active" : "")}
+              data-reorder
+              style={tabDrag.style(i)}
+              onPointerDown={(e) => tabDrag.start(e, i)}
+              className={"tab reorder" + (t.id === tab.id ? " active" : "")}
               onClick={() => update((l) => mapWs(l, (w) => ({ ...w, tab: t.id })))}
               onContextMenu={(e) => tabMenu(e, t)}
             >
@@ -528,10 +597,16 @@ export default function App() {
               onFocus={focusPane}
               onClose={closePane}
               onMenu={paneMenu}
+              drag={paneDrag}
+              onDragStart={startPaneDrag}
               onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
             />
           ) : (
-            <div className="empty" onClick={() => spawnPane("here")}>
+            <div
+              className="empty"
+              onClick={() => spawnPane("here")}
+              onContextMenu={(e) => setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}
+            >
               <div className="empty-title">{wsName(ws)}</div>
               <div>
                 // no panes here. new pane <kbd>ENTER</kbd>
@@ -539,6 +614,11 @@ export default function App() {
             </div>
           )}
         </div>
+        {paneDrag && (
+          <div className="drag-ghost" style={{ left: paneDrag.x + 12, top: paneDrag.y + 12 }}>
+            #{paneDrag.src} {paneName(paneDrag.src)}
+          </div>
+        )}
         {status && (
           <div className="status" onClick={() => setStatus(null)}>
             {status}
@@ -549,13 +629,15 @@ export default function App() {
       {modal && "settings" in modal && (
         <Settings
           theme={theme}
-          setTheme={(t) => t !== theme && toggleTheme()}
+          setTheme={setTheme}
           agents={agentInfo.agents}
           accounts={agentInfo.accounts}
           commands={commands.filter((c) => c.label !== "Settings…")}
-          onAddAccount={(agent, name) => createAccount(agent, name, placePane)}
-          onRemoveAccount={(id) => client.request({ t: "removeaccount", id }).then((m) => m.t === "agents" && setAgents({ agents: m.agents, accounts: m.accounts }))}
-          onOpen={(agent, account) => openAgent(agent, account)}
+          section={modal.section}
+          addAccount={addAccountReq}
+          removeAccount={(id) => client.request({ t: "removeaccount", id }).then((m) => m.t === "agents" && setAgents({ agents: m.agents, accounts: m.accounts }))}
+          startLogin={startLogin}
+          onPaneExit={(id, cb) => exitWaiters.current.set(id, cb)}
           onClose={() => setModal(null)}
         />
       )}
@@ -586,6 +668,8 @@ type SplitProps = {
   onFocus: (id: number) => void;
   onClose: (id: number) => void;
   onMenu: (e: React.MouseEvent, id: number) => void;
+  drag: PaneDrag;
+  onDragStart: (e: React.PointerEvent, id: number) => void;
   onRatio: (path: string, ratio: number, done: boolean) => void;
 };
 
@@ -623,7 +707,7 @@ function SplitView(props: SplitProps) {
   );
 }
 
-function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, onMenu }: SplitProps & { id: number }) {
+function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
@@ -638,12 +722,13 @@ function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, on
   }, [id]);
   return (
     <div
-      className={"leaf" + (focus === id ? " focused" : "")}
+      className={"leaf" + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
       data-pane={id}
       onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
       onContextMenu={(e) => onMenu(e, id)}
     >
-      <div className="leaf-head">
+      {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
+      <div className="leaf-head" onPointerDown={(e) => onDragStart(e, id)} title="drag to move">
         <span className="num">#{id}</span>
         <Dot state={state(id)} />
         {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}

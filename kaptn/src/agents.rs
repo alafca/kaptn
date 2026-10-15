@@ -19,6 +19,8 @@ pub struct Agent {
     pub id: String,
     pub name: String,
     pub cmd: Vec<String>,
+    /// Signs in to an account and exits (run with the account's env).
+    pub login: Vec<String>,
     /// Env var that points the agent at an account's own config dir.
     pub account_env: String,
     pub state: StateSource,
@@ -43,10 +45,13 @@ pub struct Account {
     pub id: String,
     pub agent: String,
     pub name: String,
+    /// The agent's usual config (`~/.claude`, `~/.codex`, …) instead of a kaptn-made dir.
+    #[serde(default)]
+    pub existing: bool,
 }
 
-/// Accounts live in `<state>/accounts.json`; each one's config dir is `<state>/accounts/<id>`.
-/// The agent's normal config (`~/.claude`, `~/.codex`, …) is the implicit default account.
+/// Accounts live in `<state>/accounts.json`; each new login's config dir is `<state>/accounts/<id>`.
+/// An agent shows up in the picker only once it has an account.
 pub struct Accounts {
     dir: PathBuf,
 }
@@ -60,19 +65,23 @@ impl Accounts {
         std::fs::read(self.dir.join("accounts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub fn add(&self, agent: &str, name: &str) -> anyhow::Result<Account> {
+    /// `existing`: register the agent's current login instead of making a new config dir.
+    pub fn add(&self, agent: &str, name: &str, existing: bool) -> anyhow::Result<Account> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "account name is empty");
         anyhow::ensure!(agents().iter().any(|a| a.id == agent), "unknown agent {agent}");
         let mut all = self.list();
         anyhow::ensure!(!all.iter().any(|a| a.agent == agent && a.name.eq_ignore_ascii_case(name)), "{agent} already has an account named {name}");
+        anyhow::ensure!(!existing || !all.iter().any(|a| a.agent == agent && a.existing), "{agent}'s existing login is already registered");
         let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
         let mut id = format!("{agent}-{slug}");
         while all.iter().any(|a| a.id == id) {
             id.push('_');
         }
-        let acct = Account { id, agent: agent.into(), name: name.into() };
-        std::fs::create_dir_all(self.account_dir(&acct.id))?;
+        let acct = Account { id, agent: agent.into(), name: name.into(), existing };
+        if !existing {
+            std::fs::create_dir_all(self.account_dir(&acct.id))?;
+        }
         all.push(acct.clone());
         std::fs::write(self.dir.join("accounts.json"), serde_json::to_vec_pretty(&all)?)?;
         Ok(acct)
@@ -88,15 +97,22 @@ impl Accounts {
     pub fn account_dir(&self, id: &str) -> PathBuf {
         self.dir.join("accounts").join(id)
     }
+
+    /// The config dir to point the agent at; None = its usual one.
+    pub fn config_dir(&self, a: &Account) -> Option<PathBuf> {
+        (!a.existing).then(|| self.account_dir(&a.id))
+    }
+}
+
+/// Extra env so `agent` uses an account's config dir (None = its usual one).
+pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, String)> {
+    account_dir.map(|d| (agent.account_env.clone(), d.to_string_lossy().into())).into_iter().collect()
 }
 
 /// What to run for `agent` with `account` (None = the agent's default config): command line and extra env.
 pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> (Vec<String>, Vec<(String, String)>) {
     let mut cmd = agent.cmd.clone();
-    let mut env = vec![];
-    if let Some(dir) = account_dir {
-        env.push((agent.account_env.clone(), dir.to_string_lossy().into()));
-    }
+    let env = account_env(agent, account_dir);
     let exe = kaptn_exe();
     match agent.state {
         StateSource::ClaudeHooks => {
@@ -153,12 +169,17 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
         let accts = Accounts::new(&dir);
-        let a = accts.add("claude", "Work Stuff").unwrap();
+        let a = accts.add("claude", "Work Stuff", false).unwrap();
         assert_eq!(a.id, "claude-work-stuff");
-        assert!(accts.add("claude", "work stuff").is_err(), "duplicate name");
-        assert!(accts.add("nope", "x").is_err(), "unknown agent");
+        assert!(accts.add("claude", "work stuff", false).is_err(), "duplicate name");
+        assert!(accts.add("nope", "x", false).is_err(), "unknown agent");
         assert!(accts.account_dir(&a.id).is_dir());
+        let mine = accts.add("claude", "me", true).unwrap();
+        assert_eq!(accts.config_dir(&mine), None, "existing login uses the usual config");
+        assert!(!accts.account_dir(&mine.id).exists());
+        assert!(accts.add("claude", "me again", true).is_err(), "only one existing login per agent");
         accts.remove(&a.id).unwrap();
+        accts.remove(&mine.id).unwrap();
         assert!(accts.list().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert";
 import { fileURLToPath } from "node:url";
 
-const exe = fileURLToPath(new URL(`../target/debug/kaptn${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
+const target = process.env.CARGO_TARGET_DIR ?? "target";
+const exe = fileURLToPath(new URL(`../${target}/debug/kaptn${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 const { port, token } = JSON.parse(execFileSync(exe, ["ensure"]).toString());
 
 function connect() {
