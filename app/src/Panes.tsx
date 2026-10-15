@@ -1,7 +1,7 @@
 // The split tree on screen: terminals, the dividers between them, and dragging panes around.
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
-import { swallowNextClick } from "./drag";
+import { startDrag } from "./drag";
 import type { Node, Side } from "./layout";
 import { Dot, Rename } from "./Palette";
 
@@ -49,29 +49,19 @@ export function nearestPane(cur: number | undefined, dx: number, dy: number): nu
 export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) => void) {
   const [drag, setDrag] = useState<PaneDrag>(null);
   const start = (e: React.PointerEvent, src: number) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
-    const [x0, y0] = [e.clientX, e.clientY];
     let cur: PaneDrag = null;
-    const moveTo = (ev: PointerEvent) => {
-      if (!cur && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
-      document.body.classList.add("dragging-pane"); // terminals stop taking the pointer
+    const move = (ev: PointerEvent) => {
       const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".stage [data-pane]");
       const target = el ? paneOf(el) : undefined;
       const zone = el && target !== src ? zoneAt(el, ev.clientX, ev.clientY) : undefined;
       cur = { src, x: ev.clientX, y: ev.clientY, target: zone ? target : undefined, zone };
       setDrag(cur);
     };
-    const up = () => {
-      window.removeEventListener("pointermove", moveTo);
-      window.removeEventListener("pointerup", up);
-      document.body.classList.remove("dragging-pane");
+    const end = () => {
       setDrag(null);
-      if (!cur) return;
-      swallowNextClick();
-      if (cur.target !== undefined && cur.zone) onDrop(src, cur.target, cur.zone);
+      if (cur?.target !== undefined && cur.zone) onDrop(src, cur.target, cur.zone);
     };
-    window.addEventListener("pointermove", moveTo);
-    window.addEventListener("pointerup", up);
+    startDrag(e, { cursor: "grabbing", move, end });
   };
   return { drag, start };
 }
@@ -96,30 +86,25 @@ type SplitProps = {
 export function SplitView(props: SplitProps) {
   const { node, path } = props;
   if ("pane" in node) return <Leaf id={node.pane} {...props} />;
-  const drag = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const drag = (e: React.PointerEvent) => {
     const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
     let r = node.ratio;
-    const move = (ev: MouseEvent) => {
-      r = node.dir === "row" ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
-      props.onRatio(path, r, false); // live, local only
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      document.body.classList.remove("dragging", "row", "col");
-      props.onRatio(path, r, true); // persist once
-    };
-    document.body.classList.add("dragging", node.dir);
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    startDrag(e, {
+      cursor: node.dir === "row" ? "col-resize" : "row-resize",
+      threshold: 0,
+      move: (ev) => {
+        r = node.dir === "row" ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
+        props.onRatio(path, r, false); // live, local only
+      },
+      end: (dragged) => dragged && props.onRatio(path, r, true), // persist once
+    });
   };
   return (
     <div className={"split " + node.dir}>
       <div className="cell" style={{ flex: `${node.ratio} 1 0` }}>
         <SplitView {...props} node={node.a} path={path + "a"} />
       </div>
-      <div className="divider" onMouseDown={drag} />
+      <div className="divider" onPointerDown={drag} />
       <div className="cell" style={{ flex: `${1 - node.ratio} 1 0` }}>
         <SplitView {...props} node={node.b} path={path + "b"} />
       </div>

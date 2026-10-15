@@ -1,26 +1,68 @@
-// Drag-to-reorder for a row or column of items (tabs, workspaces).
-// While dragging, the item follows the pointer half-transparent and its neighbours slide aside;
-// on drop it eases into its new slot instead of jumping.
+// Dragging: one gesture for everything that drags (tabs, workspaces, panes, dividers), and
+// drag-to-reorder built on it.
 import { useRef, useState, type CSSProperties } from "react";
-
-type Drag = { from: number; to: number; delta: number; size: number; settling?: boolean };
 
 /** A press that moves less than this is a click, not a drag. */
 const THRESHOLD = 5;
 
 /** Swallows the click that the browser fires right after a drag ends. */
-export function swallowNextClick() {
+function swallowNextClick() {
   const stop = (e: MouseEvent) => (e.stopPropagation(), e.preventDefault());
   window.addEventListener("click", stop, { capture: true, once: true });
   setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 0);
 }
+
+type Gesture = {
+  /** The cursor everywhere while dragging. */
+  cursor: string;
+  /** How far to move before it's a drag; 0 = at once (dividers). */
+  threshold?: number;
+  move: (ev: PointerEvent) => void;
+  /** On release; `dragged` = false means it was a plain click. */
+  end?: (dragged: boolean) => void;
+};
+
+/** Starts a drag from a primary-button press. While dragging, `body.dragging` is set (terminals stop
+ *  taking the pointer, no text selection) and the pointer is captured (a release outside the window
+ *  still ends it); the click that follows the release is swallowed. Presses on text fields and close
+ *  buttons are left alone. */
+export function startDrag(e: React.PointerEvent, g: Gesture) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  const [x0, y0] = [e.clientX, e.clientY];
+  let dragged = false;
+  const move = (ev: PointerEvent) => {
+    if (!dragged && Math.hypot(ev.clientX - x0, ev.clientY - y0) < (g.threshold ?? THRESHOLD)) return;
+    if (!dragged) {
+      dragged = true;
+      document.body.style.setProperty("--drag-cursor", g.cursor);
+      document.body.classList.add("dragging");
+    }
+    g.move(ev);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    document.body.classList.remove("dragging");
+    if (dragged) swallowNextClick();
+    g.end?.(dragged);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+// ---- reorder a row or column of items (tabs, workspaces): the item follows the pointer
+// half-transparent and its neighbours slide aside; on drop it eases into its new slot ----
+
+type Drag = { from: number; to: number; delta: number; size: number; settling?: boolean };
 
 export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) => void) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const live = useRef<Drag | null>(null);
 
   const start = (e: React.PointerEvent, index: number) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
     const parent = (e.currentTarget as HTMLElement).parentElement!;
     const rects = [...parent.querySelectorAll<HTMLElement>(":scope > [data-reorder]")].map((el) => el.getBoundingClientRect());
     const lo = (r: DOMRect) => (axis === "x" ? r.left : r.top);
@@ -33,32 +75,25 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     // The dragged item stays within the row: no further than the first and last slots.
     const min = lo(rects[0]) - lo(rects[index]);
     const max = lo(rects[rects.length - 1]) - lo(rects[index]);
-    let moved = false;
 
     const move = (ev: PointerEvent) => {
       const raw = (axis === "x" ? ev.clientX : ev.clientY) - origin;
-      if (!moved && Math.abs(raw) < THRESHOLD) return;
       const delta = Math.max(min, Math.min(max, raw));
-      moved = true;
       const center = mid(rects[index]) + raw; // the target follows the pointer; only the drawing is clamped
       const to = rects.filter((r, i) => i !== index && mid(r) < center).length;
       live.current = { from: index, to, delta, size };
       setDrag(live.current);
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+    const end = () => {
       const d = live.current;
       live.current = null;
-      if (!moved || !d) return setDrag(null);
-      swallowNextClick();
+      if (!d) return setDrag(null);
       if (d.to !== d.from) onMove(d.from, d.to);
       // Settle: one frame at the drop position (no transitions), then let it ease into its slot.
       setDrag({ ...d, settling: true, delta: d.delta - (d.to - d.from) * d.size });
       requestAnimationFrame(() => requestAnimationFrame(() => setDrag(null)));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    startDrag(e, { cursor: "grabbing", move, end });
   };
 
   /** Inline style for the item at `index` (its index in the current order). */

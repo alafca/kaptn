@@ -133,6 +133,14 @@ step("split right and down make three panes", async (t) => {
   }
   await t.until(`${panes}.length === 3`, "three panes");
 });
+step("dragging a divider resizes the split", async (t) => {
+  const flex = `document.querySelector(".stage .split > .cell").style.flex`;
+  const before = await t.js(flex);
+  await t.drag(".stage .split > .divider", ".stage", 0.3);
+  const after = await t.js(flex);
+  assert.notEqual(after, before, "the first cell kept its size");
+  assert.ok(parseFloat(after) < 0.45, `expected the first cell to shrink, got ${after}`);
+});
 step("dragging a pane onto another's middle swaps them", async (t) => {
   const [a, b] = await t.js(panes);
   await t.drag(`[data-pane="${b}"] .leaf-head`, `[data-pane="${a}"]`);
