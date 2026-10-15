@@ -28,6 +28,8 @@ function connect() {
 }
 
 const a = await connect();
+a.send({ t: "layout", rid: 1 });
+const saved = (await a.until(() => a.msgs.find((m) => m.rid === 1))).layout; // restored at the end
 a.send({ t: "spawn", cols: 100, rows: 30 });
 const { id } = await a.until(() => a.msgs.find((m) => m.t === "spawned"));
 a.send({ t: "attach", id, cols: 100, rows: 30 });
@@ -36,9 +38,16 @@ await new Promise((r) => setTimeout(r, 1500)); // shell prompt
 const marker = `kaptn-${Date.now()}`;
 a.send({ t: "input", id, data: `echo ${marker}-ok\r` });
 await a.until(() => a.text().includes(`${marker}-ok`));
+const layout = { projects: [{ id: "p", name: "smoke", tabs: [{ id: "t", root: { pane: id } }] }], marker };
+a.send({ t: "setlayout", layout });
+await new Promise((r) => setTimeout(r, 200));
 a.ws.close();
 
 const b = await connect();
+b.send({ t: "layout", rid: 7 });
+const got = await b.until(() => b.msgs.find((m) => m.t === "layout"));
+assert.equal(got.rid, 7);
+assert.deepEqual(got.layout, layout, "layout survived the disconnect");
 b.send({ t: "list" });
 const { panes } = await b.until(() => b.msgs.find((m) => m.t === "panes"));
 assert(panes.some((p) => p.id === id), "pane survived the disconnect");
@@ -46,5 +55,7 @@ b.send({ t: "attach", id, cols: 100, rows: 30 });
 await b.until(() => b.text().includes(`${marker}-ok`));
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
+b.send({ t: "setlayout", layout: saved });
+await new Promise((r) => setTimeout(r, 200));
 b.ws.close();
 console.log("smoke ok");

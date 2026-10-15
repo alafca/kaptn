@@ -9,7 +9,7 @@ use pane::Pane;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
@@ -108,8 +108,15 @@ struct St {
     token: String,
     panes: Mutex<HashMap<u32, Arc<Pane>>>,
     next_id: AtomicU32,
-    /// JSON events for every connected client (pane exits).
-    events: broadcast::Sender<String>,
+    /// JSON events for every connected client, tagged with the sending connection (0 = daemon).
+    events: broadcast::Sender<(u64, String)>,
+    next_conn: AtomicU64,
+    /// Projects, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
+    layout: Mutex<serde_json::Value>,
+}
+
+fn layout_path() -> PathBuf {
+    state_dir().join("layout.json")
 }
 
 #[tokio::main]
@@ -126,7 +133,15 @@ async fn daemon() -> anyhow::Result<()> {
     write_private(&info_path(), &serde_json::to_vec(&info)?)?;
     eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
 
-    let st = Arc::new(St { token, panes: Default::default(), next_id: AtomicU32::new(1), events: broadcast::channel(64).0 });
+    let layout = std::fs::read(layout_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::Value::Null);
+    let st = Arc::new(St {
+        token,
+        panes: Default::default(),
+        next_id: AtomicU32::new(1),
+        events: broadcast::channel(64).0,
+        next_conn: AtomicU64::new(1),
+        layout: Mutex::new(layout),
+    });
     let app = axum::Router::new().route("/ws", axum::routing::get(upgrade)).with_state(st);
     axum::serve(listener, app).await?;
     Ok(())
@@ -162,6 +177,7 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
+// `rid`, when a request carries one, is echoed in its reply.
 enum Req {
     List,
     Spawn { cmd: Option<Vec<String>>, cwd: Option<String>, cols: u16, rows: u16 },
@@ -170,12 +186,15 @@ enum Req {
     Input { id: u32, data: String },
     Resize { id: u32, cols: u16, rows: u16 },
     Kill { id: u32 },
+    Layout,
+    SetLayout { layout: serde_json::Value },
 }
 
 type Out = mpsc::UnboundedSender<Message>;
 
 /// One client. Control is JSON text; terminal bytes are binary frames: u32 LE pane id + bytes.
 async fn conn(socket: WebSocket, st: Arc<St>) {
+    let me = st.next_conn.fetch_add(1, Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
     // ponytail: unbounded queue per client; add backpressure if a slow remote client ever matters.
     let (out, mut rx) = mpsc::unbounded_channel::<Message>();
@@ -189,8 +208,8 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
     let mut events = st.events.subscribe();
     let o = out.clone();
     tasks.push(tokio::spawn(async move {
-        while let Ok(e) = events.recv().await {
-            if o.send(Message::Text(e.into())).is_err() {
+        while let Ok((from, e)) = events.recv().await {
+            if from != me && o.send(Message::Text(e.into())).is_err() {
                 break;
             }
         }
@@ -199,11 +218,16 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
     let mut attached: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
     while let Some(Ok(msg)) = stream.next().await {
         let Message::Text(text) = msg else { continue };
-        let reply = match serde_json::from_str::<Req>(&text) {
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let rid = v.get("rid").cloned();
+        let reply = match serde_json::from_value::<Req>(v) {
             Err(e) => Some(serde_json::json!({"t": "error", "error": e.to_string()})),
-            Ok(req) => handle(req, &st, &out, &mut attached),
+            Ok(req) => handle(req, me, &st, &out, &mut attached),
         };
-        if let Some(r) = reply {
+        if let Some(mut r) = reply {
+            if let Some(rid) = rid {
+                r["rid"] = rid;
+            }
             let _ = out.send(Message::Text(r.to_string().into()));
         }
     }
@@ -212,6 +236,7 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
 
 fn handle(
     req: Req,
+    me: u64,
     st: &Arc<St>,
     out: &Out,
     attached: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
@@ -229,12 +254,13 @@ fn handle(
             let st2 = st.clone();
             let on_exit = move || {
                 st2.panes.lock().unwrap().remove(&id);
-                let _ = st2.events.send(serde_json::json!({"t": "exit", "id": id}).to_string());
+                let _ = st2.events.send((0, serde_json::json!({"t": "exit", "id": id}).to_string()));
             };
             Some(match Pane::spawn(id, &cmd, cwd.as_deref(), cols, rows, on_exit) {
                 Ok(p) => {
+                    let title = p.title.clone();
                     st.panes.lock().unwrap().insert(id, p);
-                    serde_json::json!({"t": "spawned", "id": id})
+                    serde_json::json!({"t": "spawned", "id": id, "title": title})
                 }
                 Err(e) => serde_json::json!({"t": "error", "error": format!("{}: {e}", cmd[0])}),
             })
@@ -254,6 +280,16 @@ fn handle(
         Req::Input { id, data } => pane(id).map(|p| p.input(data.as_bytes())).and(None),
         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
+        Req::Layout => Some(serde_json::json!({"t": "layout", "layout": st.layout.lock().unwrap().clone()})),
+        Req::SetLayout { layout } => {
+            if let Err(e) = std::fs::write(layout_path(), layout.to_string()) {
+                eprintln!("saving layout: {e}");
+            }
+            let msg = serde_json::json!({"t": "layout", "layout": layout}).to_string();
+            *st.layout.lock().unwrap() = layout;
+            let _ = st.events.send((me, msg));
+            None
+        }
     }
 }
 

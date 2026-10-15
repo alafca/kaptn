@@ -1,0 +1,157 @@
+// One WebSocket to the daemon, shared by every pane, plus the xterm instances.
+// Terminals live outside React so re-shaping the split tree never tears them down.
+import { invoke } from "@tauri-apps/api/core";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+
+export type ThemeName = "dark" | "light";
+export const termThemes: Record<ThemeName, ITheme> = {
+  dark: { background: "#071324", foreground: "#c7bbb2", cursor: "#c7bbb2", selectionBackground: "#363331" },
+  light: {
+    background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea",
+    black: "#1a1a1a", white: "#8a8a8a", brightWhite: "#5a5a5a", yellow: "#9a6b00", brightYellow: "#8a5d00",
+  },
+};
+
+export type Msg = { t: string; rid?: number; [k: string]: any };
+
+type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean };
+
+/** The daemon answers terminal queries; xterm must not answer them a second time. */
+function swallowQueries(term: Terminal) {
+  const csi: { prefix?: string; intermediates?: string; final: string }[] = [
+    { final: "n" }, { prefix: "?", final: "n" }, // DSR / cursor position
+    { final: "c" }, { prefix: ">", final: "c" }, { prefix: "=", final: "c" }, // device attributes
+    { intermediates: "$", final: "p" }, { prefix: "?", intermediates: "$", final: "p" }, // DECRQM
+    { prefix: ">", final: "q" }, // XTVERSION
+    { prefix: "?", final: "u" }, // kitty keyboard query
+  ];
+  csi.forEach((id) => term.parser.registerCsiHandler(id, () => true));
+  [4, 10, 11, 12].forEach((n) => term.parser.registerOscHandler(n, (data) => data.includes("?")));
+  term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, () => true); // DECRQSS
+  term.parser.registerDcsHandler({ intermediates: "+", final: "q" }, () => true); // XTGETTCAP
+}
+
+export class Client {
+  private ws?: WebSocket;
+  private rid = 0;
+  private pending = new Map<number, (m: Msg) => void>();
+  private terms = new Map<number, Entry>();
+  private theme: ThemeName = "dark";
+  /** Unsolicited messages: layout from another window, pane exits. */
+  onEvent: (m: Msg) => void = () => {};
+  /** Called after every (re)connect, once requests can be sent. */
+  onOpen: () => void = () => {};
+  onStatus: (s: string | null) => void = () => {};
+
+  async connect() {
+    let info: { port: number; token: string };
+    try {
+      info = await invoke("daemon_info");
+    } catch (e) {
+      this.onStatus(`daemon: ${e}`);
+      return void setTimeout(() => this.connect(), 2000);
+    }
+    const ws = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${info.token}`);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => {
+      this.ws = ws;
+      this.onStatus(null);
+      this.terms.forEach((e, id) => e.opened && this.attach(id));
+      this.onOpen();
+    };
+    ws.onmessage = (e) => {
+      if (e.data instanceof ArrayBuffer) {
+        this.terms.get(new DataView(e.data).getUint32(0, true))?.term.write(new Uint8Array(e.data, 4));
+        return;
+      }
+      const m: Msg = JSON.parse(e.data);
+      const done = m.rid !== undefined && this.pending.get(m.rid);
+      if (done) {
+        this.pending.delete(m.rid!);
+        done(m);
+      } else this.onEvent(m);
+    };
+    ws.onclose = () => {
+      this.ws = undefined;
+      this.onStatus("daemon disconnected, reconnecting…");
+      setTimeout(() => this.connect(), 1000);
+    };
+  }
+
+  send(m: Msg | Omit<Msg, "rid">) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  request(m: Omit<Msg, "rid">): Promise<Msg> {
+    const rid = ++this.rid;
+    return new Promise((resolve) => {
+      this.pending.set(rid, resolve);
+      this.send({ ...m, rid });
+    });
+  }
+
+  /** The terminal element for a pane; mount it into the DOM, then call `show`. */
+  entry(id: number): Entry {
+    let e = this.terms.get(id);
+    if (e) return e;
+    const term = new Terminal({
+      theme: termThemes[this.theme],
+      fontFamily: '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace',
+      fontSize: 13,
+      scrollback: 10000,
+      allowProposedApi: true,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    swallowQueries(term);
+    term.onData((data) => this.send({ t: "input", id, data }));
+    term.onResize(({ cols, rows }) => this.send({ t: "resize", id, cols, rows }));
+    const el = document.createElement("div");
+    el.className = "term";
+    e = { term, fit, el, opened: false };
+    this.terms.set(id, e);
+    return e;
+  }
+
+  /** Opens (first time), fits and attaches a pane whose element is now in the DOM. */
+  show(id: number) {
+    const e = this.terms.get(id);
+    if (!e) return; // dropped: a late resize callback must not resurrect it
+    if (!e.opened) {
+      e.term.open(e.el);
+      try {
+        const gl = new WebglAddon();
+        gl.onContextLoss(() => gl.dispose()); // browsers cap WebGL contexts; fall back to DOM
+        e.term.loadAddon(gl);
+      } catch {
+        // DOM renderer
+      }
+      e.opened = true;
+      e.fit.fit();
+      this.attach(id);
+    } else e.fit.fit();
+  }
+
+  private attach(id: number) {
+    const { term } = this.entry(id);
+    this.send({ t: "attach", id, cols: term.cols, rows: term.rows });
+  }
+
+  focus(id: number) {
+    this.terms.get(id)?.term.focus();
+  }
+
+  drop(id: number) {
+    this.terms.get(id)?.term.dispose();
+    this.terms.delete(id);
+  }
+
+  setTheme(t: ThemeName) {
+    this.theme = t;
+    this.terms.forEach((e) => (e.term.options.theme = termThemes[t]));
+  }
+}
+
+export const client = new Client();
