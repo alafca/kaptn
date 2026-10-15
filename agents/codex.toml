@@ -1,0 +1,6 @@
+name = "Codex"
+cmd = ["codex", "-c", "check_for_update_on_startup=false"]
+account_env = "CODEX_HOME"
+# "done" from Codex's notify (turn complete); "working" from output activity.
+# Not hooks: injected hooks make Codex show its "Hooks need review" dialog.
+state = "codex-notify"

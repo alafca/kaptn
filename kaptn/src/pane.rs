@@ -9,7 +9,9 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 pub const FG: Rgb = Rgb { r: 0xc7, g: 0xbb, b: 0xb2 };
@@ -59,19 +61,38 @@ pub struct Pane {
     tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
     /// Working directory as last reported by the shell (OSC 7 or the PowerShell prompt).
     pub cwd: Mutex<String>,
+    /// "idle" | "working" | "needs" | "done". Agents only; shells stay "idle".
+    pub state: Mutex<&'static str>,
+    /// Infer "working"/"done" from output (agents without precise signals).
+    activity: bool,
+    /// Activity counts only after the user typed something: startup redraws aren't work.
+    armed: AtomicBool,
+    last_input: Mutex<Instant>,
+    last_output: Mutex<Instant>,
+    /// Sends a JSON event (cwd, state) to every client.
+    emit: Box<dyn Fn(serde_json::Value) + Send + Sync>,
+}
+
+/// How a pane is started.
+pub struct Spawn<'a> {
+    pub id: u32,
+    pub title: Option<String>,
+    pub cmd: &'a [String],
+    pub env: &'a [(String, String)],
+    pub cwd: Option<&'a str>,
+    pub cols: u16,
+    pub rows: u16,
+    pub activity: bool,
 }
 
 impl Pane {
-    /// Spawns `cmd` in a PTY. `on_exit` runs on the reader thread when the child's output ends.
+    /// Spawns a PTY child. `on_exit` runs once the child has exited; `emit` carries cwd/state events.
     pub fn spawn(
-        id: u32,
-        cmd: &[String],
-        cwd: Option<&str>,
-        cols: u16,
-        rows: u16,
+        s: Spawn,
         on_exit: impl FnOnce() + Send + 'static,
-        on_cwd: impl Fn(&str) + Send + 'static,
+        emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         // PATHEXT-aware lookup: npm installs agents as `.cmd` shims on Windows.
         let program = which::which(&cmd[0])?;
@@ -90,6 +111,17 @@ impl Pane {
         cb.env("TERM", "xterm-256color");
         cb.env("COLORTERM", "truecolor");
         cb.env("KAPTN_PANE_ID", id.to_string());
+        // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path)));
+            if let Ok(p) = joined {
+                cb.env("PATH", p);
+            }
+        }
+        for (k, v) in env {
+            cb.env(k, v);
+        }
         let mut child = pair.slave.spawn_command(cb)?;
         drop(pair.slave);
 
@@ -103,7 +135,7 @@ impl Pane {
         let (tx, _) = broadcast::channel(1024);
         let pane = Arc::new(Pane {
             id,
-            title: program.file_stem().unwrap_or_default().to_string_lossy().into(),
+            title: title.unwrap_or_else(|| program.file_stem().unwrap_or_default().to_string_lossy().into()),
             term: Mutex::new(term),
             writer,
             killer: Mutex::new(child.clone_killer()),
@@ -111,6 +143,12 @@ impl Pane {
             size,
             tx: Mutex::new(Some(tx)),
             cwd: Mutex::new(start_dir.to_string_lossy().into()),
+            state: Mutex::new("idle"),
+            activity,
+            armed: AtomicBool::new(false),
+            last_input: Mutex::new(Instant::now()),
+            last_output: Mutex::new(Instant::now()),
+            emit: Box::new(emit),
         });
         let scrape_prompt = matches!(pane.title.to_lowercase().as_str(), "pwsh" | "powershell");
 
@@ -134,9 +172,14 @@ impl Pane {
                 if let Some(dir) = found {
                     let mut cwd = p.cwd.lock().unwrap();
                     if *cwd != dir {
-                        on_cwd(&dir);
+                        (p.emit)(serde_json::json!({"t": "cwd", "id": p.id, "cwd": dir}));
                         *cwd = dir;
                     }
+                }
+                // Output that isn't just the echo of what the user typed means the agent is busy.
+                if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input.lock().unwrap().elapsed() > Duration::from_millis(500) {
+                    *p.last_output.lock().unwrap() = Instant::now();
+                    p.set_state("working");
                 }
             }
         });
@@ -152,7 +195,29 @@ impl Pane {
         Ok(pane)
     }
 
+    pub fn set_state(&self, s: &'static str) {
+        let mut cur = self.state.lock().unwrap();
+        if s == "done" {
+            // Redraws after a finished turn aren't new work; only the next input starts some.
+            self.armed.store(false, Ordering::Relaxed);
+        }
+        if *cur != s {
+            *cur = s;
+            (self.emit)(serde_json::json!({"t": "state", "id": self.id, "state": s}));
+        }
+    }
+
+    /// Called every second: activity-watched panes that went quiet are done.
+    // ponytail: 4 s of silence = done; a pattern per agent if a TUI pauses mid-turn.
+    pub fn tick(&self) {
+        if self.activity && *self.state.lock().unwrap() == "working" && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4) {
+            self.set_state("done");
+        }
+    }
+
     pub fn input(&self, bytes: &[u8]) {
+        *self.last_input.lock().unwrap() = Instant::now();
+        self.armed.store(true, Ordering::Relaxed);
         let mut w = self.writer.lock().unwrap();
         let _ = w.write_all(bytes);
         let _ = w.flush();

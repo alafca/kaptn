@@ -1,3 +1,4 @@
+mod agents;
 mod pane;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -5,7 +6,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
-use pane::Pane;
+use pane::{Pane, Spawn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,8 +37,9 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("daemon") => daemon(),
         Some("ensure") => ensure(),
+        Some("notify") => notify(std::env::args().nth(2).unwrap_or_default()),
         _ => {
-            eprintln!("usage: kaptn daemon | kaptn ensure");
+            eprintln!("usage: kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }
@@ -97,6 +99,18 @@ fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Reports this pane's state (agent hooks call it). The pane comes from KAPTN_PANE_ID.
+/// Never fails loudly: a hook that errors would show up inside the agent's UI.
+fn notify(state: String) -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    let (Ok(pane), Some(info)) = (std::env::var("KAPTN_PANE_ID"), running()) else { return Ok(()) };
+    if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", info.port)) {
+        let _ = write!(s, "POST /notify?token={}&pane={pane}&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", info.token);
+        let _ = s.read_to_end(&mut Vec::new());
+    }
+    Ok(())
+}
+
 fn running() -> Option<DaemonInfo> {
     let info: DaemonInfo = serde_json::from_slice(&std::fs::read(info_path()).ok()?).ok()?;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
@@ -111,8 +125,15 @@ struct St {
     /// JSON events for every connected client, tagged with the sending connection (0 = daemon).
     events: broadcast::Sender<(u64, String)>,
     next_conn: AtomicU64,
-    /// Projects, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
+    /// Workspaces, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
     layout: Mutex<serde_json::Value>,
+    accounts: agents::Accounts,
+}
+
+impl St {
+    fn emit(&self, from: u64, v: serde_json::Value) {
+        let _ = self.events.send((from, v.to_string()));
+    }
 }
 
 fn layout_path() -> PathBuf {
@@ -141,8 +162,20 @@ async fn daemon() -> anyhow::Result<()> {
         events: broadcast::channel(64).0,
         next_conn: AtomicU64::new(1),
         layout: Mutex::new(layout),
+        accounts: agents::Accounts::new(&state_dir()),
     });
-    let app = axum::Router::new().route("/ws", axum::routing::get(upgrade)).with_state(st);
+    let ticking = st.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let panes: Vec<_> = ticking.panes.lock().unwrap().values().cloned().collect();
+            panes.iter().for_each(|p| p.tick());
+        }
+    });
+    let app = axum::Router::new()
+        .route("/ws", axum::routing::get(upgrade))
+        .route("/notify", axum::routing::post(notified))
+        .with_state(st);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -171,6 +204,28 @@ async fn upgrade(
     ws.on_upgrade(move |s| conn(s, st))
 }
 
+/// `kaptn notify` lands here: POST /notify?token=…&pane=…&state=…
+async fn notified(Query(q): Query<HashMap<String, String>>, State(st): State<Arc<St>>) -> StatusCode {
+    if !q.get("token").is_some_and(|t| ct_eq(t.as_bytes(), st.token.as_bytes())) {
+        return StatusCode::FORBIDDEN;
+    }
+    let state = match q.get("state").map(String::as_str) {
+        Some("working") => "working",
+        Some("needs") => "needs",
+        Some("done") => "done",
+        Some("idle") => "idle",
+        _ => return StatusCode::BAD_REQUEST,
+    };
+    let pane = q.get("pane").and_then(|p| p.parse().ok()).and_then(|id: u32| st.panes.lock().unwrap().get(&id).cloned());
+    match pane {
+        Some(p) => {
+            p.set_state(state);
+            StatusCode::NO_CONTENT
+        }
+        None => StatusCode::NOT_FOUND,
+    }
+}
+
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -180,7 +235,8 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 // `rid`, when a request carries one, is echoed in its reply.
 enum Req {
     List,
-    Spawn { cmd: Option<Vec<String>>, cwd: Option<String>, cols: u16, rows: u16 },
+    /// `agent` (+ optional `account`) launches an agent; otherwise `cmd`, or the default shell.
+    Spawn { cmd: Option<Vec<String>>, agent: Option<String>, account: Option<String>, cwd: Option<String>, cols: u16, rows: u16 },
     Attach { id: u32, cols: u16, rows: u16 },
     Detach { id: u32 },
     Input { id: u32, data: String },
@@ -188,6 +244,11 @@ enum Req {
     Kill { id: u32 },
     Layout,
     SetLayout { layout: serde_json::Value },
+    Agents,
+    AddAccount { agent: String, name: String },
+    RemoveAccount { id: String },
+    /// The user looked at the pane: "done" becomes "idle".
+    Seen { id: u32 },
 }
 
 type Out = mpsc::UnboundedSender<Message>;
@@ -244,23 +305,36 @@ fn handle(
     let pane = |id| st.panes.lock().unwrap().get(&id).cloned();
     match req {
         Req::List => {
-            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title, "cwd": *p.cwd.lock().unwrap()})).collect();
+            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title, "cwd": *p.cwd.lock().unwrap(), "state": *p.state.lock().unwrap()})).collect();
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
-        Req::Spawn { cmd, cwd, cols, rows } => {
+        Req::Spawn { cmd, agent, account, cwd, cols, rows } => {
             let id = st.next_id.fetch_add(1, Ordering::Relaxed);
-            let cmd = cmd.filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
+            let (cmd, env, title, activity) = match agent {
+                Some(agent) => {
+                    let Some(a) = agents::agents().into_iter().find(|a| a.id == agent) else {
+                        return Some(serde_json::json!({"t": "error", "error": format!("unknown agent {agent}")}));
+                    };
+                    let acct = account.and_then(|id| st.accounts.list().into_iter().find(|x| x.id == id && x.agent == a.id));
+                    let title = match &acct {
+                        Some(x) => format!("{} · {}", a.id, x.name),
+                        None => a.id.clone(),
+                    };
+                    let (cmd, env) = agents::launch(&a, acct.map(|x| st.accounts.account_dir(&x.id)), &state_dir());
+                    (cmd, env, Some(title), a.state != agents::StateSource::ClaudeHooks)
+                }
+                None => (cmd.filter(|c| !c.is_empty()).unwrap_or_else(default_shell), vec![], None, false),
+            };
             let st2 = st.clone();
             let on_exit = move || {
                 st2.panes.lock().unwrap().remove(&id);
-                let _ = st2.events.send((0, serde_json::json!({"t": "exit", "id": id}).to_string()));
+                st2.emit(0, serde_json::json!({"t": "exit", "id": id}));
             };
             let st3 = st.clone();
-            let on_cwd = move |cwd: &str| {
-                let _ = st3.events.send((0, serde_json::json!({"t": "cwd", "id": id, "cwd": cwd}).to_string()));
-            };
-            Some(match Pane::spawn(id, &cmd, cwd.as_deref(), cols, rows, on_exit, on_cwd) {
+            let emit = move |v: serde_json::Value| st3.emit(0, v);
+            let spawn = Spawn { id, title, cmd: &cmd, env: &env, cwd: cwd.as_deref(), cols, rows, activity };
+            Some(match Pane::spawn(spawn, on_exit, emit) {
                 Ok(p) => {
                     let reply = serde_json::json!({"t": "spawned", "id": id, "title": p.title, "cwd": *p.cwd.lock().unwrap()});
                     st.panes.lock().unwrap().insert(id, p);
@@ -284,6 +358,27 @@ fn handle(
         Req::Input { id, data } => pane(id).map(|p| p.input(data.as_bytes())).and(None),
         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
+        Req::Agents => Some(accounts_msg(st)),
+        Req::AddAccount { agent, name } => Some(match st.accounts.add(&agent, &name) {
+            Ok(acct) => {
+                st.emit(me, accounts_msg(st));
+                serde_json::json!({"t": "account", "account": acct})
+            }
+            Err(e) => serde_json::json!({"t": "error", "error": e.to_string()}),
+        }),
+        Req::RemoveAccount { id } => {
+            if let Err(e) = st.accounts.remove(&id) {
+                return Some(serde_json::json!({"t": "error", "error": e.to_string()}));
+            }
+            st.emit(me, accounts_msg(st));
+            Some(accounts_msg(st))
+        }
+        Req::Seen { id } => {
+            if let Some(p) = pane(id).filter(|p| *p.state.lock().unwrap() == "done") {
+                p.set_state("idle");
+            }
+            None
+        }
         Req::Layout => Some(serde_json::json!({"t": "layout", "layout": st.layout.lock().unwrap().clone()})),
         Req::SetLayout { layout } => {
             if let Err(e) = std::fs::write(layout_path(), layout.to_string()) {
@@ -320,6 +415,11 @@ fn forward(p: Arc<Pane>, out: Out) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+fn accounts_msg(st: &St) -> serde_json::Value {
+    let agents: Vec<_> = agents::agents().into_iter().map(|a| serde_json::json!({"id": a.id, "name": a.name})).collect();
+    serde_json::json!({"t": "agents", "agents": agents, "accounts": st.accounts.list()})
 }
 
 fn default_shell() -> Vec<String> {

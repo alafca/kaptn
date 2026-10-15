@@ -194,3 +194,11 @@ body.dragging .leaf-body { pointer-events: none; }
   outline: none;
 }
 .workspace-name .rename, .workspace-text .rename { font: 600 16px/1.1 var(--display); text-transform: uppercase; }
+
+/* pane state dots: yellow working, red needs you, green done */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.working { background: var(--yellow); animation: pulse 1.2s ease-in-out infinite; }
+.dot.needs { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 30%, transparent); }
+.dot.done { background: var(--green); }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }

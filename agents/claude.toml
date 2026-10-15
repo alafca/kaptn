@@ -1,0 +1,7 @@
+# How kaptn launches and watches Claude Code.
+name = "Claude Code"
+cmd = ["claude"]
+# Each account is its own config dir: login, settings, sessions, memory.
+account_env = "CLAUDE_CONFIG_DIR"
+# State comes from Claude's own hooks (see hooks in the daemon), not from the screen.
+state = "claude-hooks"

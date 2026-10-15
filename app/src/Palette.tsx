@@ -107,3 +107,33 @@ export function Rename(props: { value: string; onDone: (v: string | null) => voi
     />
   );
 }
+
+/** One-line question, e.g. a new account's name. Enter answers, Escape cancels. */
+export function Ask(props: { title: string; placeholder?: string; onAnswer: (v: string) => void; onClose: () => void }) {
+  return (
+    <div className="overlay" onMouseDown={props.onClose}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="palette-title">// {props.title}</div>
+        <input
+          autoFocus
+          placeholder={props.placeholder}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") props.onClose();
+            if (e.key === "Enter" && e.currentTarget.value.trim()) {
+              props.onClose();
+              props.onAnswer(e.currentTarget.value.trim());
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const STATE_LABEL: Record<string, string> = { working: "working", needs: "needs you", done: "done" };
+
+/** Status dot; nothing for idle. */
+export function Dot({ state }: { state?: string }) {
+  if (!state || !STATE_LABEL[state]) return null;
+  return <span className={"dot " + state} title={STATE_LABEL[state]} />;
+}

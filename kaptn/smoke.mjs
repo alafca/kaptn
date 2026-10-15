@@ -53,6 +53,9 @@ const { panes } = await b.until(() => b.msgs.find((m) => m.t === "panes"));
 assert(panes.some((p) => p.id === id), "pane survived the disconnect");
 b.send({ t: "attach", id, cols: 100, rows: 30 });
 await b.until(() => b.text().includes(`${marker}-ok`));
+// `kaptn` is on the pane's PATH and reports state for the pane it runs in.
+b.send({ t: "input", id, data: "kaptn notify needs\r" });
+await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state === "needs"));
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
 b.send({ t: "setlayout", layout: saved });

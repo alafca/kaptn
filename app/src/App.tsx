@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, type ThemeName } from "./client";
 import { basename, leaves, prune, setRatio, split, uid, type Layout, type Node, type Tab, type Workspace } from "./layout";
-import { ContextMenu, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
+import { Ask, ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
 
-// ponytail: agents are hardcoded until agents/*.toml lands with accounts (M3).
-const AGENTS: { label: string; hint: string; cmd?: string[] }[] = [
-  { label: "Shell", hint: "default shell" },
-  { label: "Claude Code", hint: "claude", cmd: ["claude"] },
-  { label: "Codex", hint: "codex", cmd: ["codex"] },
-  { label: "opencode", hint: "opencode", cmd: ["opencode"] },
-];
+type Agent = { id: string; name: string };
+type Account = { id: string; agent: string; name: string };
+/** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
+type Choice = { label: string; hint: string; agent?: string; account?: string };
 
 const K = {
   palette: "Ctrl+Shift+P",
@@ -40,7 +38,12 @@ const store = (k: string, v: string) => {
   }
 };
 
-type PaneInfo = { title: string; cwd: string };
+type PaneInfo = { title: string; cwd: string; state: string };
+const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
+
+/** The most urgent state among panes: needs you > working > done > idle. */
+const RANK = ["idle", "done", "working", "needs"];
+const worst = (states: (string | undefined)[]) => states.reduce<string>((a, s) => (RANK.indexOf(s ?? "idle") > RANK.indexOf(a) ? s! : a), "idle");
 
 const newWorkspace = (path: string): Workspace => {
   const tab = uid();
@@ -79,7 +82,7 @@ function restore(raw: unknown, alive: number[]): Layout {
   return l;
 }
 
-type Modal = { title: string; items: Item[]; start?: number; filter?: boolean } | null;
+type Modal = { title: string; items: Item[]; start?: number; filter?: boolean } | { ask: string; onAnswer: (v: string) => void } | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
 
@@ -95,6 +98,7 @@ export default function App() {
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setThemeState] = useState<ThemeName>(stored("theme", "dark") as ThemeName);
+  const agentsRef = useRef<{ agents: Agent[]; accounts: Account[] }>({ agents: [], accounts: [] });
 
   const setModal = (m: Modal) => {
     modalRef.current = m;
@@ -119,10 +123,54 @@ export default function App() {
 
   // ---- actions (read state through refs: the key handler is registered once) ----
 
-  const pickAgent = (title: string, then: (id: number) => void) => {
-    const last = Math.max(0, AGENTS.findIndex((a) => a.label === stored("agent", "Shell")));
-    setModal({ title, start: last, items: AGENTS.map((a) => ({ label: a.label, hint: a.hint, run: () => runAgent(a, then) })) });
+  const choices = (): Choice[] => {
+    const { agents, accounts } = agentsRef.current;
+    return [
+      { label: "Shell", hint: "default shell" },
+      ...agents.flatMap((a) => [
+        { label: a.name, hint: "default account", agent: a.id },
+        ...accounts.filter((x) => x.agent === a.id).map((x) => ({ label: `${a.name} · ${x.name}`, hint: "account", agent: a.id, account: x.id })),
+      ]),
+    ];
   };
+  const pickAgent = (title: string, then: (id: number) => void) => {
+    const all = choices();
+    const last = Math.max(0, all.findIndex((c) => c.label === stored("agent", "Shell")));
+    setModal({
+      title,
+      start: last,
+      items: [
+        ...all.map((c) => ({ label: c.label, hint: c.hint, run: () => runAgent(c, then) })),
+        { label: "+ Add account…", hint: "then log in", run: () => addAccount(then) },
+      ],
+    });
+  };
+  /** New account = its own config dir; the pane it opens in is where you log in. */
+  const addAccount = (then: (id: number) => void) =>
+    setModal({
+      title: "add account for",
+      items: agentsRef.current.agents.map((a) => ({
+        label: a.name,
+        run: () =>
+          setModal({
+            ask: `name for the new ${a.name} account (e.g. work, personal)`,
+            onAnswer: async (name) => {
+              const m = await client.request({ t: "addaccount", agent: a.id, name });
+              if (m.t === "error") return setStatus(m.error);
+              agentsRef.current = { ...agentsRef.current, accounts: [...agentsRef.current.accounts.filter((x) => x.id !== m.account.id), m.account] };
+              runAgent({ label: `${a.name} · ${name}`, hint: "", agent: a.id, account: m.account.id }, then);
+            },
+          }),
+      })),
+    });
+  const removeAccount = () =>
+    setModal({
+      title: "remove account (its login stays on disk)",
+      items: agentsRef.current.accounts.map((x) => ({
+        label: `${agentsRef.current.agents.find((a) => a.id === x.agent)?.name ?? x.agent} · ${x.name}`,
+        run: () => client.send({ t: "removeaccount", id: x.id }),
+      })),
+    });
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent(`new pane · enter repeats last`, (id) =>
       update((l) => {
@@ -137,14 +185,14 @@ export default function App() {
         }));
       }),
     );
-  const runAgent = async (a: (typeof AGENTS)[number], then: (id: number) => void) => {
-    store("agent", a.label);
+  const runAgent = async (c: Choice, then: (id: number) => void) => {
+    store("agent", c.label);
     // New panes start where the focused pane is now, so they follow `cd`.
     const w = ref.current && activeWs(ref.current);
     const cwd = w ? panesRef.current[activeTab(w).focus ?? -1]?.cwd || w.path : "";
-    const m = await client.request({ t: "spawn", cmd: a.cmd, cwd: cwd || undefined, cols: 80, rows: 24 });
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 });
     if (m.t === "error") return setStatus(m.error);
-    setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd } }));
+    setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle" } }));
     then(m.id);
   };
   const focusPane = (id: number) => update((l) => mapTab(l, (t) => ({ ...t, focus: id })));
@@ -184,7 +232,7 @@ export default function App() {
         {
           label: "Shell",
           hint: "in your home folder",
-          run: () => addWorkspace("", () => runAgent(AGENTS[0], (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
+          run: () => addWorkspace("", () => runAgent(choices()[0], (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
         },
         {
           label: "Choose folder…",
@@ -291,6 +339,8 @@ export default function App() {
     { label: "New workspace…", keys: K.workspace, run: startWorkspace },
     { label: "Rename workspace", run: () => layout && setRenaming({ kind: "ws", id: activeWs(layout).id }) },
     { label: "Close workspace", run: () => layout && closeWorkspace(activeWs(layout).id) },
+    { label: "Add account…", run: () => addAccount((id) => update((l) => mapTab(l, (t) => ({ ...t, root: split(t.root, t.focus, "row", id), focus: id })))) },
+    { label: "Remove account…", run: removeAccount },
     { label: "Next tab", keys: K.nextTab, run: () => cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => cycleTab(-1) },
     { label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, keys: K.theme, run: toggleTheme },
@@ -301,9 +351,10 @@ export default function App() {
   useEffect(() => {
     client.onStatus = setStatus;
     client.onOpen = async () => {
-      const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
+      const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
+      agentsRef.current = { agents: am.agents, accounts: am.accounts };
       const list: ({ id: number } & PaneInfo)[] = pm.panes;
-      setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd }])));
+      setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state }])));
       ref.current = restore(lm.layout, list.map((p) => p.id));
       update((l) => l);
     };
@@ -315,7 +366,12 @@ export default function App() {
         client.drop(m.id);
         update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
       } else if (m.t === "cwd") {
-        setPanes((p) => ({ ...p, [m.id]: { title: p[m.id]?.title ?? "pane", cwd: m.cwd } }));
+        setPanes((p) => ({ ...p, [m.id]: { ...BLANK, ...p[m.id], cwd: m.cwd } }));
+      } else if (m.t === "state") {
+        setPanes((p) => ({ ...p, [m.id]: { ...BLANK, ...p[m.id], state: m.state } }));
+        notifyIfAway(m.id, m.state);
+      } else if (m.t === "agents") {
+        agentsRef.current = { agents: m.agents, accounts: m.accounts };
       } else if (m.t === "error") setStatus(m.error);
     };
     client.connect();
@@ -359,8 +415,27 @@ export default function App() {
     client.setTheme(theme);
   }, [theme]);
 
+  /** Desktop notification when an agent needs you or finishes and you're not looking at it. */
+  const notifyIfAway = async (id: number, state: string) => {
+    if (state !== "needs" && state !== "done") return;
+    const l = ref.current;
+    const looking = document.hasFocus() && l && activeTab(activeWs(l)).focus === id;
+    if (looking) return;
+    if (!(await isPermissionGranted()) && (await requestPermission()) !== "granted") return;
+    const name = l?.names?.[id] || panesRef.current[id]?.title || "pane";
+    sendNotification({ title: state === "needs" ? `${name} needs you` : `${name} is done`, body: "kaptn" });
+  };
+
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
+  // Looking at a finished pane acknowledges it: done → idle.
+  const focusedState = tab?.focus !== undefined ? panes[tab.focus]?.state : undefined;
+  useEffect(() => {
+    const ack = () => tab?.focus !== undefined && focusedState === "done" && document.hasFocus() && client.send({ t: "seen", id: tab.focus });
+    ack();
+    window.addEventListener("focus", ack);
+    return () => window.removeEventListener("focus", ack);
+  }, [tab?.focus, focusedState]);
   useEffect(() => {
     if (!modal && !menu && !renaming && tab?.focus !== undefined) setTimeout(() => client.focus(tab.focus!), 0);
   }, [tab?.id, tab?.focus, modal, menu, renaming]);
@@ -381,6 +456,7 @@ export default function App() {
             onContextMenu={(e) => wsMenu(e, w)}
           >
             <span className="num">#{i + 1}</span>
+            <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
             <div className="workspace-text">
               {isRenaming("ws", w.id) ? (
                 <Rename value={w.name ?? wsName(w)} onDone={(v) => applyRename(renaming!, v)} />
@@ -414,6 +490,7 @@ export default function App() {
               onContextMenu={(e) => tabMenu(e, t)}
             >
               <span className="num">#{i + 1}</span>
+              <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
               {isRenaming("tab", t.id) ? (
                 <Rename value={t.name ?? ""} onDone={(v) => applyRename(renaming!, v)} />
               ) : (
@@ -439,6 +516,7 @@ export default function App() {
               path=""
               focus={tab.focus}
               name={paneName}
+              state={(id) => panes[id]?.state}
               renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
               onRename={(v) => applyRename(renaming!, v)}
               onFocus={focusPane}
@@ -462,8 +540,10 @@ export default function App() {
         )}
       </main>
 
-      {modal && (
+      {modal && "ask" in modal && <Ask title={modal.ask} onAnswer={modal.onAnswer} onClose={() => setModal(null)} />}
+      {modal && !("ask" in modal) && (
         <Palette
+          key={modal.title} // a new modal is a fresh list: no leftover filter text or selection
           title={modal.title}
           start={modal.start}
           filter={modal.filter}
@@ -481,6 +561,7 @@ type SplitProps = {
   path: string;
   focus?: number;
   name: (id: number) => string;
+  state: (id: number) => string | undefined;
   renaming?: number;
   onRename: (v: string | null) => void;
   onFocus: (id: number) => void;
@@ -523,7 +604,7 @@ function SplitView(props: SplitProps) {
   );
 }
 
-function Leaf({ id, focus, name, renaming, onRename, onFocus, onClose, onMenu }: SplitProps & { id: number }) {
+function Leaf({ id, focus, name, state, renaming, onRename, onFocus, onClose, onMenu }: SplitProps & { id: number }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
@@ -545,6 +626,7 @@ function Leaf({ id, focus, name, renaming, onRename, onFocus, onClose, onMenu }:
     >
       <div className="leaf-head">
         <span className="num">#{id}</span>
+        <Dot state={state(id)} />
         {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
         <span className="x" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
           ×

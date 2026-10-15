@@ -1,0 +1,5 @@
+name = "opencode"
+cmd = ["opencode"]
+# Login lives in $XDG_DATA_HOME/opencode/auth.json; config stays shared.
+account_env = "XDG_DATA_HOME"
+state = "activity"

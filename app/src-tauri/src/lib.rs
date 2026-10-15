@@ -19,6 +19,7 @@ async fn daemon_info() -> Result<serde_json::Value, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![daemon_info])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
