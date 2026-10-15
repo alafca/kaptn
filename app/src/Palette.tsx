@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type Item = { label: string; hint?: string; keys?: string; run: () => void };
 
@@ -26,7 +26,8 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
 
   return (
     <div className="overlay" onMouseDown={props.onClose}>
-      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+      {/* preventDefault: clicks must not steal focus from the input that handles the keys */}
+      <div className="palette" onMouseDown={(e) => (e.stopPropagation(), e.target !== e.currentTarget.querySelector("input") && e.preventDefault())}>
         <div className="palette-title">// {props.title}</div>
         <input
           autoFocus
@@ -35,7 +36,6 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           placeholder="type to filter"
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
-          onBlur={(e) => e.target.focus()}
         />
         <ul>
           {items.map((i, n) => (
@@ -56,4 +56,54 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
 export function Keys({ k }: { k: string }) {
   const caps = k.replace("Ctrl+", "CTRL").replace("Shift+", "⇧").replace("Alt+", "ALT");
   return <kbd>{caps.replace("PageUp", " PGUP").replace("PageDown", " PGDN")}</kbd>;
+}
+
+export type MenuItem = { label: string; run: () => void; danger?: boolean };
+
+/** Right-click menu at (x, y). Any click outside, Escape, or picking an item closes it. */
+export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+  const x = Math.min(props.x, window.innerWidth - 200);
+  const y = Math.min(props.y, window.innerHeight - 36 * props.items.length - 16);
+  return (
+    <div className="menu-backdrop" onMouseDown={props.onClose} onContextMenu={(e) => (e.preventDefault(), props.onClose())}>
+      <ul className="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()}>
+        {props.items.map((i) => (
+          <li key={i.label} className={i.danger ? "danger" : ""} onClick={() => (props.onClose(), i.run())}>
+            {i.label}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** In-place text field: Enter or blur saves, Escape cancels (onDone(null)). */
+export function Rename(props: { value: string; onDone: (v: string | null) => void }) {
+  const done = useRef(false);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    props.onDone(v);
+  };
+  return (
+    <input
+      className="rename"
+      autoFocus
+      defaultValue={props.value}
+      onFocus={(e) => e.target.select()}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(e.currentTarget.value);
+        if (e.key === "Escape") finish(null);
+      }}
+      onBlur={(e) => finish(e.target.value)}
+    />
+  );
 }

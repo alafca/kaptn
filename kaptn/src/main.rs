@@ -244,7 +244,7 @@ fn handle(
     let pane = |id| st.panes.lock().unwrap().get(&id).cloned();
     match req {
         Req::List => {
-            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title})).collect();
+            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| serde_json::json!({"id": p.id, "title": p.title, "cwd": *p.cwd.lock().unwrap()})).collect();
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
@@ -256,11 +256,15 @@ fn handle(
                 st2.panes.lock().unwrap().remove(&id);
                 let _ = st2.events.send((0, serde_json::json!({"t": "exit", "id": id}).to_string()));
             };
-            Some(match Pane::spawn(id, &cmd, cwd.as_deref(), cols, rows, on_exit) {
+            let st3 = st.clone();
+            let on_cwd = move |cwd: &str| {
+                let _ = st3.events.send((0, serde_json::json!({"t": "cwd", "id": id, "cwd": cwd}).to_string()));
+            };
+            Some(match Pane::spawn(id, &cmd, cwd.as_deref(), cols, rows, on_exit, on_cwd) {
                 Ok(p) => {
-                    let title = p.title.clone();
+                    let reply = serde_json::json!({"t": "spawned", "id": id, "title": p.title, "cwd": *p.cwd.lock().unwrap()});
                     st.panes.lock().unwrap().insert(id, p);
-                    serde_json::json!({"t": "spawned", "id": id, "title": title})
+                    reply
                 }
                 Err(e) => serde_json::json!({"t": "error", "error": format!("{}: {e}", cmd[0])}),
             })

@@ -56,7 +56,7 @@ kbd {
 }
 .brand { font: 600 26px/1 var(--display); letter-spacing: 0.08em; padding: 0 6px 14px; }
 .section { color: var(--muted); padding: 6px 6px; }
-.project {
+.workspace {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -65,11 +65,11 @@ kbd {
   cursor: pointer;
   border-left: 2px solid transparent;
 }
-.project:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
-.project.active { border-left-color: var(--focus); background: color-mix(in srgb, var(--line) 45%, transparent); }
-.project-text { flex: 1; min-width: 0; }
-.project-name { font: 600 17px/1.1 var(--display); text-transform: uppercase; letter-spacing: 0.04em; }
-.project-path { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.workspace:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
+.workspace.active { border-left-color: var(--focus); background: color-mix(in srgb, var(--line) 45%, transparent); }
+.workspace-text { flex: 1; min-width: 0; }
+.workspace-name { font: 600 17px/1.1 var(--display); text-transform: uppercase; letter-spacing: 0.04em; }
+.workspace-path { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .action {
   display: flex;
   justify-content: space-between;
@@ -152,7 +152,7 @@ body.dragging .leaf-body { pointer-events: none; }
 }
 
 /* palette / picker */
-.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
+.overlay { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / 0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
 .palette { width: min(520px, 90vw); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.4); }
 .palette-title { color: var(--muted); padding: 2px 6px 8px; }
 .palette input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; outline: none; margin-bottom: 6px; }
@@ -163,3 +163,34 @@ body.dragging .leaf-body { pointer-events: none; }
 .palette li.sel { background: color-mix(in srgb, var(--focus) 22%, transparent); }
 .palette .label { flex: 1; }
 .palette .hint { color: var(--muted); }
+
+/* right-click menu */
+.menu-backdrop { position: fixed; inset: 0; z-index: 110; } /* above xterm's own z-indexed layers */
+.menu {
+  position: fixed;
+  min-width: 180px;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+}
+.menu li { padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+.menu li:hover { background: color-mix(in srgb, var(--focus) 22%, transparent); }
+.menu li.danger:hover { background: color-mix(in srgb, var(--red) 22%, transparent); }
+
+/* in-place rename */
+.rename {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--focus);
+  border-radius: 3px;
+  padding: 0 4px;
+  width: 100%;
+  min-width: 80px;
+  outline: none;
+}
+.workspace-name .rename, .workspace-text .rename { font: 600 16px/1.1 var(--display); text-transform: uppercase; }

@@ -1,9 +1,14 @@
-// Layout model: projects → tabs → binary split tree of panes. Pure functions only.
+// Layout model: workspaces → tabs → binary split tree of panes. Pure functions only.
 
 export type Node = { pane: number } | { dir: "row" | "col"; ratio: number; a: Node; b: Node };
-export type Tab = { id: string; name: string; root: Node | null; focus?: number };
-export type Project = { id: string; name: string; path: string; tabs: Tab[]; tab: string };
-export type Layout = { projects: Project[]; project: string };
+/** `name` is set only when the user renamed it; otherwise the UI derives one. */
+export type Tab = { id: string; name?: string; root: Node | null; focus?: number };
+export type Workspace = { id: string; name?: string; path: string; tabs: Tab[]; tab: string };
+/** `names`: user-given pane names by pane id. */
+export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string> };
+
+/** Last path segment, for either slash style. */
+export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -44,7 +49,7 @@ export function prune(l: Layout, alive: Set<number>): Layout {
     leaves(n).filter((p) => !alive.has(p)).reduce<Node | null>((acc, p) => remove(acc, p), n);
   return {
     ...l,
-    projects: l.projects.map((p) => ({
+    workspaces: l.workspaces.map((p) => ({
       ...p,
       tabs: p.tabs.map((t) => {
         const root = keep(t.root);

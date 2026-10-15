@@ -57,6 +57,8 @@ pub struct Pane {
     size: Arc<Mutex<(u16, u16)>>,
     /// Dropped when the child exits, which ends every attached stream.
     tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
+    /// Working directory as last reported by the shell (OSC 7 or the PowerShell prompt).
+    pub cwd: Mutex<String>,
 }
 
 impl Pane {
@@ -68,13 +70,15 @@ impl Pane {
         cols: u16,
         rows: u16,
         on_exit: impl FnOnce() + Send + 'static,
+        on_cwd: impl Fn(&str) + Send + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         // PATHEXT-aware lookup: npm installs agents as `.cmd` shims on Windows.
         let program = which::which(&cmd[0])?;
         let mut cb = CommandBuilder::new(&program);
         cb.args(&cmd[1..]);
-        cb.cwd(cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into()));
+        let start_dir = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+        cb.cwd(&start_dir);
         // Strip agent env inherited from whoever started the daemon: a leaked
         // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
         for (k, _) in std::env::vars_os() {
@@ -106,7 +110,9 @@ impl Pane {
             master: Mutex::new(Some(pair.master)),
             size,
             tx: Mutex::new(Some(tx)),
+            cwd: Mutex::new(start_dir.to_string_lossy().into()),
         });
+        let scrape_prompt = matches!(pane.title.to_lowercase().as_str(), "pwsh" | "powershell");
 
         let mut reader = pane.master.lock().unwrap().as_ref().unwrap().try_clone_reader()?;
         let p = pane.clone();
@@ -122,6 +128,15 @@ impl Pane {
                 parser.advance(&mut *term, &buf[..n]);
                 if let Some(tx) = &*p.tx.lock().unwrap() {
                     let _ = tx.send(buf[..n].into());
+                }
+                let found = osc7_cwd(&buf[..n]).or_else(|| scrape_prompt.then(|| prompt_cwd(&cursor_line(&term))).flatten());
+                drop(term);
+                if let Some(dir) = found {
+                    let mut cwd = p.cwd.lock().unwrap();
+                    if *cwd != dir {
+                        on_cwd(&dir);
+                        *cwd = dir;
+                    }
                 }
             }
         });
@@ -268,4 +283,66 @@ fn color(s: &mut String, c: Color, base: u8) {
             _ => Ok(()),
         },
     };
+}
+
+fn cursor_line<T>(term: &Term<T>) -> String {
+    let g = term.grid();
+    let row = &g[g.cursor.point.line];
+    (0..g.columns()).map(|c| row[Column(c)].c).collect()
+}
+
+/// `ESC ] 7 ; file://host/path BEL` → the path. Only looks inside one read chunk.
+// ponytail: a sequence split across two reads is missed; the next prompt reports again.
+fn osc7_cwd(chunk: &[u8]) -> Option<String> {
+    let start = chunk.windows(4).rposition(|w| w == b"\x1b]7;")? + 4;
+    let rest = &chunk[start..];
+    let end = rest.iter().position(|&b| b == 0x07 || b == 0x1b)?;
+    let uri = std::str::from_utf8(&rest[..end]).ok()?;
+    let path = match uri.strip_prefix("file://") {
+        Some(r) => &r[r.find('/')?..], // drop the host
+        None => uri,
+    };
+    let mut bytes = Vec::new();
+    let mut it = path.bytes();
+    while let Some(b) = it.next() {
+        if b == b'%' {
+            let hex = [it.next()?, it.next()?];
+            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            bytes.push(b);
+        }
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    // file:///C:/Users → C:/Users on Windows.
+    let path = match path.as_bytes() {
+        [b'/', d, b':', ..] if d.is_ascii_alphabetic() => path[1..].to_string(),
+        _ => path,
+    };
+    (!path.is_empty()).then_some(path)
+}
+
+/// PowerShell's default prompt, `PS C:\path> `, possibly after a prefix like `(base) `.
+fn prompt_cwd(line: &str) -> Option<String> {
+    let i = line.rfind("PS ")? + 3;
+    let rest = &line[i..];
+    let b = rest.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return None;
+    }
+    Some(rest[..rest.find('>')?].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cwd_detection() {
+        assert_eq!(osc7_cwd(b"x\x1b]7;file://host/tmp/my%20repo\x07y").as_deref(), Some("/tmp/my repo"));
+        assert_eq!(osc7_cwd(b"\x1b]7;file:///C:/Users/me\x1b\\").as_deref(), Some("C:/Users/me"));
+        assert_eq!(osc7_cwd(b"no osc here"), None);
+        assert_eq!(prompt_cwd(r"(base) PS C:\Users\me\kaptn> git status").as_deref(), Some(r"C:\Users\me\kaptn"));
+        assert_eq!(prompt_cwd(r"PS D:\> ").as_deref(), Some(r"D:\"));
+        assert_eq!(prompt_cwd("echo PS hello"), None);
+    }
 }
