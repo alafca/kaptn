@@ -6,6 +6,8 @@ import { BLANK, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent } from "./Settings";
 
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
+/** kaptn's own settings (the daemon's `Settings`). */
+export type KaptnSettings = { auto_continue: boolean; notifications: boolean };
 
 type LayoutApi = { update: (f: (l: Layout) => Layout, send?: boolean) => void; replace: (l: Layout) => void };
 
@@ -14,6 +16,7 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setStatus] = useState<string | null>(null);
+  const [settings, setSettings] = useState<KaptnSettings | null>(null);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -32,14 +35,16 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
       state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
+      settings: (m) => setSettings(m.settings),
       error: (m) => setStatus(m.error),
     };
     client.onStatus = setStatus;
     client.onEvent = (m) => on[m.t]?.(m);
     client.onOpen = async () => {
       try {
-        const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
+        const [lm, pm, am, sm] = await Promise.all(["layout", "list", "agents", "settings"].map((t) => client.request({ t })));
         setAgentInfo({ agents: am.agents, accounts: am.accounts });
+        setSettings(sm.settings);
         // Sign-in panes belong to the settings pop-up, not the layout.
         const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
         setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
@@ -52,5 +57,5 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
     client.connect();
   }, [update, replace, onState]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, status, setStatus, exitWaiters };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters };
 }

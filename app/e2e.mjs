@@ -12,6 +12,11 @@ import assert from "node:assert/strict";
 
 const CDP = 9334;
 const VITE = 1430;
+// A window left over from E2E_KEEP would be the one tested instead of this build.
+if (await fetch(`http://127.0.0.1:${CDP}/json`).then(() => true, () => false)) {
+  console.log(`FAIL port ${CDP} is taken: close the test window left running (E2E_KEEP) first`);
+  process.exit(1);
+}
 const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

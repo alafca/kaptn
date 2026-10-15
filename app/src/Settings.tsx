@@ -281,6 +281,17 @@ function KaptnSettings() {
           </span>
         </span>
       </label>
+      <label className="check">
+        <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
+        <span>
+          <b>desktop notifications</b>
+          <span className="vs-help">
+            a system notification when an agent needs you or finishes while you're looking elsewhere. the dots next to
+            workspaces, tabs and panes show the same thing either way. windows shows nothing if notifications are turned
+            off in its own settings (system → notifications).
+          </span>
+        </span>
+      </label>
     </>
   );
 }

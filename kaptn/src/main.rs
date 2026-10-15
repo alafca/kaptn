@@ -172,11 +172,19 @@ struct St {
 }
 
 /// kaptn's own settings (`<state>/settings.json`).
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 struct Settings {
     /// Type "continue" into an agent that stopped on a usage limit, once the limit resets.
-    #[serde(default)]
     auto_continue: bool,
+    /// Desktop notification when an agent needs you or finishes while you're not looking at it.
+    notifications: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { auto_continue: false, notifications: true }
+    }
 }
 
 fn settings_path() -> PathBuf {
@@ -464,7 +472,7 @@ fn handle(
         Req::Agents => Some(accounts_msg(st)),
         Req::Config { account } => Some(config_msg(st, &account)),
         Req::Settings => Some(serde_json::json!({"t": "settings", "settings": *st.settings.lock().unwrap()})),
-        Req::SetSetting { key, value } => Some(set_setting(st, me, &key, value)),
+        Req::SetSetting { key, value } => Some(set_setting(st, &key, value)),
         Req::SetConfig { account, file, key, value } => Some(
             match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
                 Ok(()) => config_msg(st, &account),
@@ -591,7 +599,7 @@ fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
 }
 
 /// Sets one setting; unknown keys and wrong types are refused (the client is untrusted input).
-fn set_setting(st: &St, me: u64, key: &str, value: serde_json::Value) -> serde_json::Value {
+fn set_setting(st: &St, key: &str, value: serde_json::Value) -> serde_json::Value {
     let mut s = st.settings.lock().unwrap();
     let mut v = serde_json::to_value(&*s).unwrap();
     if v.get(key).is_none() {
@@ -610,7 +618,8 @@ fn set_setting(st: &St, me: u64, key: &str, value: serde_json::Value) -> serde_j
     }
     *s = new;
     let msg = serde_json::json!({"t": "settings", "settings": *s});
-    st.emit(me, msg.clone());
+    // To every window, this one included: the app acts on settings, not only the settings pop-up.
+    st.emit(0, msg.clone());
     msg
 }
 

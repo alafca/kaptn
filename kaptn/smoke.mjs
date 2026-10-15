@@ -63,6 +63,13 @@ b.send({ t: "seen", id, rid: 21 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");
 b.send({ t: "config", account: "nope", rid: 22 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 22))).t, "error");
+
+// Settings: notifications are on by default; a change reaches the window that made it too (as an event).
+b.send({ t: "settings", rid: 23 });
+assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 23))).settings.notifications, true);
+b.send({ t: "setsetting", key: "notifications", value: false, rid: 24 });
+await b.until(() => b.msgs.find((m) => m.rid === 24));
+assert.equal((await b.until(() => b.msgs.find((m) => m.t === "settings" && !m.rid))).settings.notifications, false);
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
 b.send({ t: "setlayout", layout: saved });

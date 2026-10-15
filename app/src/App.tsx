@@ -68,8 +68,8 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
 
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
-  const onState = useLatest((id: number, state: string) => void notifyIfAway(ref.current, panes, id, state));
-  const { panes, setPanes, agentInfo, setAgentInfo, status, setStatus, exitWaiters } = useDaemon({ update, replace }, onState);
+  const onState = useLatest((id: number, state: string) => settings?.notifications && void notifyIfAway(ref.current, panes, id, state));
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters } = useDaemon({ update, replace }, onState);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
