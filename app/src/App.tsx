@@ -7,6 +7,7 @@ import { basename, leaves, move, place, prune, setRatio, split, swap, uid, type 
 import { swallowNextClick, useReorder } from "./drag";
 import { Ask, ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
 import { Settings, type Account, type Agent, type Section } from "./Settings";
+import { Usage } from "./Usage";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
 type Choice = { label: string; hint: string; agent?: string; account?: string };
@@ -22,6 +23,7 @@ const K = {
   nextTab: "Ctrl+PageDown",
   theme: "Ctrl+Shift+L",
   settings: "Ctrl+Shift+,",
+  usage: "Ctrl+Shift+U",
 };
 
 // Per-window conveniences only; the layout itself lives in the daemon.
@@ -89,6 +91,7 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { ask: string; onAnswer: (v: string) => void }
   | { settings: true; section?: Section }
+  | { usage: true }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
@@ -406,6 +409,7 @@ export default function App() {
     { label: "Rename workspace", run: () => layout && setRenaming({ kind: "ws", id: activeWs(layout).id }) },
     { label: "Close workspace", run: () => layout && closeWorkspace(activeWs(layout).id) },
     { label: "Settings…", keys: K.settings, run: () => setModal({ settings: true }) },
+    { label: "Usage…", keys: K.usage, run: () => setModal({ usage: true }) },
     { label: "Coding agent accounts…", run: () => setModal({ settings: true, section: "coding agent accounts" }) },
     { label: "Next tab", keys: K.nextTab, run: () => cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => cycleTab(-1) },
@@ -454,6 +458,7 @@ export default function App() {
       KeyN: startWorkspace,
       KeyL: nextTheme,
       Comma: () => setModal({ settings: true }),
+      KeyU: () => setModal({ usage: true }),
       ArrowLeft: () => moveFocus(-1, 0),
       ArrowRight: () => moveFocus(1, 0),
       ArrowUp: () => moveFocus(0, -1),
@@ -527,9 +532,11 @@ export default function App() {
             style={wsDrag.style(i)}
             onPointerDown={(e) => wsDrag.start(e, i)}
             className={"workspace reorder" + (w.id === ws.id ? " active" : "")}
+            title="drag to reorder · right-click for options"
             onClick={() => gotoWorkspace(i)}
             onContextMenu={(e) => wsMenu(e, w)}
           >
+            <span className="grip" title="drag to reorder">⠿</span>
             <span className="num">#{i + 1}</span>
             <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
             <div className="workspace-text">
@@ -543,10 +550,13 @@ export default function App() {
             {i < 9 && <Keys k={`Ctrl+Shift+${i + 1}`} />}
           </div>
         ))}
-        <button className="action" onClick={startWorkspace}>
+        <button className="action new-ws" onClick={startWorkspace}>
           + new workspace <Keys k={K.workspace} />
         </button>
         <div className="grow" />
+        <button className="action" onClick={() => setModal({ usage: true })}>
+          usage <Keys k={K.usage} />
+        </button>
         <button className="action" onClick={() => setModal({ settings: true })}>
           settings <Keys k={K.settings} />
         </button>
@@ -564,6 +574,7 @@ export default function App() {
               onClick={() => update((l) => mapWs(l, (w) => ({ ...w, tab: t.id })))}
               onContextMenu={(e) => tabMenu(e, t)}
             >
+              <span className="grip" title="drag to reorder">⠿</span>
               <span className="num">#{i + 1}</span>
               <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
               {isRenaming("tab", t.id) ? (
@@ -584,7 +595,10 @@ export default function App() {
             split <Keys k={K.right} /> <Keys k={K.down} /> close <Keys k={K.close} /> move <kbd>CTRL⇧←↑→↓</kbd>
           </span>
         </div>
-        <div className="stage">
+        <div
+          className="stage"
+          onContextMenu={(e) => !tab.root && setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}
+        >
           {tab.root ? (
             <SplitView
               node={tab.root}
@@ -605,7 +619,6 @@ export default function App() {
             <div
               className="empty"
               onClick={() => spawnPane("here")}
-              onContextMenu={(e) => setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}
             >
               <div className="empty-title">{wsName(ws)}</div>
               <div>
@@ -641,6 +654,7 @@ export default function App() {
           onClose={() => setModal(null)}
         />
       )}
+      {modal && "usage" in modal && <Usage agents={agentInfo.agents} onClose={() => setModal(null)} />}
       {modal && "ask" in modal && <Ask title={modal.ask} onAnswer={modal.onAnswer} onClose={() => setModal(null)} />}
       {modal && "items" in modal && (
         <Palette

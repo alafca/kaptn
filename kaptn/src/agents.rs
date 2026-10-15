@@ -151,7 +151,9 @@ fn claude_hooks_file(state_dir: &Path) -> PathBuf {
             // Not idle_prompt: that's the 60-second "still there?" reminder, not a request.
             "Notification": [{ "matcher": "permission_prompt|elicitation_dialog", "hooks": run("needs") }],
             "Stop": on("done"),
-        }
+        },
+        // Records the account's 5-hour/weekly limits, then shows the user's own status line unchanged.
+        "statusLine": { "type": "command", "command": format!("{} statusline", crate::statusline::shell_safe_exe()) },
     });
     let path = state_dir.join("claude-hooks.json");
     let _ = std::fs::write(&path, serde_json::to_vec_pretty(&settings).unwrap());

@@ -1,5 +1,8 @@
 mod agents;
+mod config;
 mod pane;
+mod statusline;
+mod usage;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -41,6 +44,7 @@ fn main() -> anyhow::Result<()> {
         Some("daemon") => daemon(),
         Some("ensure") => ensure(),
         Some("notify") => notify(std::env::args().nth(2).unwrap_or_default()),
+        Some("statusline") => statusline::run(&state_dir()),
         _ => {
             eprintln!("usage: kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
@@ -288,6 +292,14 @@ enum Req {
     RemoveAccount { id: String },
     /// The user looked at the pane: "done" becomes "idle".
     Seen { id: u32 },
+    /// Token use and limits per account, from the agents' own local files.
+    Usage,
+    /// An account's settings files and their current values.
+    Config { account: String },
+    /// Sets (or with a null value, removes) one setting in one of the account's files.
+    SetConfig { account: String, file: String, key: String, value: serde_json::Value },
+    /// Opens one of the account's settings files in the system's default editor.
+    OpenConfig { account: String, file: String },
 }
 
 type Out = mpsc::UnboundedSender<Message>;
@@ -357,8 +369,9 @@ fn handle(
                     };
                     let acct = account.and_then(|id| st.accounts.list().into_iter().find(|x| x.id == id && x.agent == a.id));
                     let title = match &acct {
-                        Some(x) => format!("{} · {}", a.id, x.name),
-                        None => a.id.clone(),
+                        // "Claude Code · work": the agent and the name the user gave the account.
+                        Some(x) => format!("{} · {}", a.name, x.name),
+                        None => a.name.clone(),
                     };
                     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
                     if login {
@@ -403,6 +416,19 @@ fn handle(
         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
         Req::Agents => Some(accounts_msg(st)),
+        Req::Config { account } => Some(config_msg(st, &account)),
+        Req::SetConfig { account, file, key, value } => Some(
+            match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
+                Ok(()) => config_msg(st, &account),
+                Err(e) => serde_json::json!({"t": "error", "error": e.to_string()}),
+            },
+        ),
+        Req::OpenConfig { account, file } => match config_file(st, &account, &file).and_then(|f| open_in_editor(&f.path)) {
+            Ok(()) => None,
+            Err(e) => Some(serde_json::json!({"t": "error", "error": e.to_string()})),
+        },
+        // Scanning transcripts takes a moment; don't hold up this worker's other tasks.
+        Req::Usage => Some(tokio::task::block_in_place(|| usage_msg(st))),
         Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
             Ok(acct) => {
                 st.emit(me, accounts_msg(st));
@@ -459,6 +485,77 @@ fn forward(p: Arc<Pane>, out: Out) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+fn usage_msg(st: &St) -> serde_json::Value {
+    let home = dirs::home_dir().unwrap_or_default();
+    let accounts: Vec<_> = st
+        .accounts
+        .list()
+        .into_iter()
+        .map(|a| {
+            let dir = st.accounts.config_dir(&a);
+            let usage = match a.agent.as_str() {
+                "claude" => {
+                    let config = dir.unwrap_or_else(|| home.join(".claude"));
+                    serde_json::to_value(usage::claude(&config, &statusline::limits_file(&state_dir(), &config)))
+                }
+                "codex" => serde_json::to_value(usage::codex(&dir.unwrap_or_else(|| home.join(".codex")))),
+                "opencode" => {
+                    let data = dir.unwrap_or_else(|| home.join(".local").join("share"));
+                    serde_json::to_value(usage::opencode(&data.join("opencode").join("opencode.db")))
+                }
+                _ => Ok(serde_json::Value::Null),
+            };
+            serde_json::json!({"id": a.id, "agent": a.agent, "name": a.name, "usage": usage.unwrap_or_default()})
+        })
+        .collect();
+    serde_json::json!({"t": "usage", "days": usage::DAYS, "accounts": accounts})
+}
+
+/// The settings file `file` of `account`; the path always comes from the account, never the client.
+fn config_file(st: &St, account: &str, file: &str) -> anyhow::Result<config::File> {
+    let a = st.accounts.list().into_iter().find(|a| a.id == account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
+    let dir = st.accounts.config_dir(&a);
+    config::files(&a.agent, dir.as_deref()).into_iter().find(|f| f.id == file).ok_or_else(|| anyhow::anyhow!("no settings file {file}"))
+}
+
+fn config_msg(st: &St, account: &str) -> serde_json::Value {
+    let Some(a) = st.accounts.list().into_iter().find(|a| a.id == account) else {
+        return serde_json::json!({"t": "error", "error": format!("no account {account}")});
+    };
+    let dir = st.accounts.config_dir(&a);
+    let files: Vec<_> = config::files(&a.agent, dir.as_deref())
+        .into_iter()
+        .map(|f| match config::read(&f) {
+            Ok((values, editable)) => serde_json::json!({"id": f.id, "path": f.path, "values": values, "editable": editable}),
+            Err(e) => serde_json::json!({"id": f.id, "path": f.path, "values": {}, "editable": false, "error": e.to_string()}),
+        })
+        .collect();
+    serde_json::json!({"t": "config", "account": account, "files": files})
+}
+
+/// Opens a file with the OS's default app for it (creating it first, so there's something to open).
+fn open_in_editor(path: &std::path::Path) -> anyhow::Result<()> {
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, if path.extension().is_some_and(|e| e == "toml") { "" } else { "{}\n" })?;
+    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(path);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    cmd.spawn()?;
+    Ok(())
 }
 
 fn accounts_msg(st: &St) -> serde_json::Value {

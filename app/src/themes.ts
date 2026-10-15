@@ -26,10 +26,12 @@ function mix(a: string, b: string, t: number) {
   return "#" + [0, 1, 2].map((i) => Math.round(p(a, i) * (1 - t) + p(b, i) * t).toString(16).padStart(2, "0")).join("");
 }
 
-const isLight = (c: string) => {
+/** Perceived brightness, 0–255. */
+const lum = (c: string) => {
   const n = parseInt(c.slice(1), 16);
-  return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 140;
+  return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
 };
+const isLight = (c: string) => lum(c) > 140;
 
 export const THEMES: Theme[] = [
   {
@@ -64,6 +66,20 @@ export const THEMES: Theme[] = [
         cursor: c3,
         selectionBackground: mix(c0, c1, 0.5),
       },
+    };
+  }),
+  // Dark twins: the same four shades, darkest (tinted by the next one) as background, lightest as text.
+  ...GBC.map((p): Theme => {
+    const [dark, deep, mid, light] = [...p.bg].sort((a, b) => lum(a) - lum(b));
+    const bg = mix(dark, deep, 0.14);
+    const accent = lum(p.obj0[1]) > 60 && p.obj0[1] !== light ? p.obj0[1] : mid;
+    return {
+      id: "gbc-" + p.name.replace(/ /g, "-") + "-dark",
+      label: "gbc · " + p.name + " · dark",
+      combo: p.combo,
+      swatch: [bg, deep, mid, light],
+      ui: { bg, panel: mix(dark, deep, 0.24), text: light, line: mix(bg, mid, 0.45), muted: mix(light, bg, 0.45), focus: accent },
+      term: { background: bg, foreground: light, cursor: accent, selectionBackground: mix(bg, mid, 0.5) },
     };
   }),
 ];

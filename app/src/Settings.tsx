@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { THEMES } from "./themes";
+import { AgentSettings } from "./AgentSettings";
 import { Keys, type Item } from "./Palette";
 
 export type Agent = { id: string; name: string };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
 
-export const SECTIONS = ["theme", "coding agent accounts", "commands"] as const;
+export const SECTIONS = ["theme", "coding agent accounts", "coding agent settings", "keyboard shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** A running sign-in: the account being logged in and its terminal pane. */
@@ -82,7 +83,12 @@ export function Settings(props: {
   return (
     <div className="overlay" onMouseDown={close}>
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-title">settings</div>
+        <div className="settings-title">
+          settings
+          <button className="close-x" title="close (esc)" onClick={() => (login ? endLogin() : close())}>
+            ×
+          </button>
+        </div>
         <div className="settings-tabs">
           {SECTIONS.map((s) => (
             <button key={s} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
@@ -185,7 +191,9 @@ export function Settings(props: {
                 </>
               )}
 
-              {section === "commands" && (
+              {section === "coding agent settings" && <AgentSettings agents={props.agents} accounts={props.accounts} />}
+
+              {section === "keyboard shortcuts" && (
                 <ul className="settings-commands">
                   {props.commands.map((c) => (
                     <li key={c.label} onClick={() => run(c)}>
