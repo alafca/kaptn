@@ -1,11 +1,12 @@
 // Daemon smoke test: spawn a shell, type, disconnect, reconnect, check the snapshot.
-// usage: cargo build && node kaptn/smoke.mjs
+// usage: cargo build && node kaptn/smoke.mjs   (or `node check.mjs`, which runs it isolated)
 import { execFileSync } from "node:child_process";
 import assert from "node:assert";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
-const target = process.env.CARGO_TARGET_DIR ?? "target";
-const exe = fileURLToPath(new URL(`../${target}/debug/kaptn${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
 const { port, token } = JSON.parse(execFileSync(exe, ["ensure"]).toString());
 
 function connect() {

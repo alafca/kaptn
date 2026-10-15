@@ -18,3 +18,7 @@ tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "sync", "
 toml = "1.1.8"
 toml_edit = "0.25.17"
 which = "8.0.6"
+
+[lints.clippy]
+# Branchy functions get split into named pieces (threshold in /clippy.toml).
+cognitive_complexity = "warn"

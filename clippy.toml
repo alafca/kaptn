@@ -1,0 +1,2 @@
+# Guardrail: functions above this get split (see docs/ARCHITECTURE.md).
+cognitive-complexity-threshold = 20

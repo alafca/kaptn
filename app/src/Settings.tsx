@@ -46,7 +46,10 @@ export function Settings(props: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLTextAreaElement && e.key !== "Escape")) return;
-      if (e.key === "Escape") loginRef.current ? endLogin() : close();
+      if (e.key === "Escape") {
+        if (loginRef.current) endLogin();
+        else close();
+      }
       else if (!loginRef.current && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
         const i = SECTIONS.indexOf(section) + (e.key === "ArrowRight" ? 1 : -1);
         setSection(SECTIONS[(i + SECTIONS.length) % SECTIONS.length]);

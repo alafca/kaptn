@@ -1,0 +1,233 @@
+// End-to-end UI test: starts an isolated kaptn (own daemon state, own build dir, own ports), drives
+// the real window over the Chrome DevTools Protocol, and shuts it all down. Shell panes only: no
+// agent logins, no usage spent.
+//
+// usage (from app/): node e2e.mjs            -- WebView2 (Windows) exposes the DevTools port
+//        E2E_KEEP=1 node e2e.mjs             -- leave the instance running afterwards
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+
+const CDP = 9334;
+const VITE = 1430;
+const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- start the isolated instance ----
+// Config overrides go in a file: a JSON argument doesn't survive the Windows shell's quoting.
+const overrides = join(state, "tauri.e2e.json");
+writeFileSync(overrides, JSON.stringify({ build: { devUrl: `http://localhost:${VITE}`, beforeDevCommand: `pnpm exec vite --port ${VITE} --strictPort` } }));
+const app = spawn(`pnpm tauri dev -c "${overrides}"`, {
+  cwd: new URL(".", import.meta.url),
+  shell: true,
+  stdio: "ignore",
+  env: {
+    ...process.env,
+    KAPTN_STATE_DIR: state,
+    CARGO_TARGET_DIR: new URL("../target/test", import.meta.url).pathname.replace(/^\/(\w:)/, "$1"),
+    WEBVIEW2_USER_DATA_FOLDER: join(state, "webview"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}`,
+  },
+});
+
+function shutdown() {
+  if (process.env.E2E_KEEP) return console.log(`instance kept: state ${state}`);
+  try {
+    execFileSync("taskkill", ["/T", "/F", "/PID", String(app.pid)], { stdio: "ignore" });
+  } catch {}
+  try {
+    const { pid } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
+    process.kill(pid);
+  } catch {}
+}
+
+async function page() {
+  for (let i = 0; i < 600; i++) {
+    try {
+      const pages = await (await fetch(`http://127.0.0.1:${CDP}/json`)).json();
+      const p = pages.find((x) => x.type === "page" && x.url.includes(`:${VITE}`));
+      if (p) return p;
+    } catch {}
+    await sleep(1000);
+  }
+  throw new Error("the app never came up");
+}
+
+// ---- a small CDP client ----
+async function connect(url) {
+  const ws = new WebSocket(url);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0;
+  const waiting = new Map();
+  const errors = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && waiting.has(m.id)) return waiting.get(m.id)(m), waiting.delete(m.id);
+    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  };
+  const cmd = (method, params = {}) => new Promise((r) => (waiting.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
+  await cmd("Runtime.enable");
+  await cmd("Emulation.setDeviceMetricsOverride", { width: 1300, height: 820, deviceScaleFactor: 1, mobile: false });
+  const js = async (expr) => (await cmd("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.result?.value;
+  const VK = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
+  /** key("Ctrl+Shift+D"), key("Enter"), key("1") */
+  const key = async (chord) => {
+    const parts = chord.split("+");
+    const k = parts.pop();
+    const modifiers = (parts.includes("Ctrl") ? 2 : 0) | (parts.includes("Shift") ? 8 : 0);
+    const code = VK[k] ? (k === "," ? "Comma" : k) : /^\d$/.test(k) ? "Digit" + k : "Key" + k.toUpperCase();
+    const text = k === "Enter" ? "\r" : !(modifiers & 2) && k.length === 1 ? k : undefined;
+    const base = { modifiers, key: k, code, windowsVirtualKeyCode: VK[k] ?? k.toUpperCase().charCodeAt(0) };
+    await cmd("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...base });
+    await cmd("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+    await sleep(150);
+  };
+  const center = (sel, fx = 0.5, fy = 0.5) =>
+    js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`);
+  const mouse = (type, [x, y], button = "left") =>
+    cmd("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0, clickCount: 1 });
+  const click = async (sel, button = "left") => {
+    const at = await center(sel);
+    assert.ok(at, `nothing matches ${sel}`);
+    for (const t of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(t, at, button);
+    await sleep(250);
+  };
+  /** Press on `from`, move in steps to (fx, fy) of `to`, release. */
+  const drag = async (from, to, fx = 0.5, fy = 0.5) => {
+    const a = await center(from, 0.3, 0.5);
+    const b = await center(to, fx, fy);
+    await mouse("mousePressed", a);
+    for (let s = 1; s <= 10; s++) await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: a[0] + ((b[0] - a[0]) * s) / 10, y: a[1] + ((b[1] - a[1]) * s) / 10, button: "left", buttons: 1 });
+    await mouse("mouseReleased", b);
+    await sleep(400);
+  };
+  const until = async (expr, what, ms = 15000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) if (await js(expr)) return;
+    throw new Error(`timed out waiting for ${what}`);
+  };
+  return { js, key, click, drag, until, errors, close: () => ws.close() };
+}
+
+// ---- the checks ----
+const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +e.dataset.pane)`;
+const steps = [];
+const step = (name, fn) => steps.push([name, fn]);
+
+step("starts on an empty tab with the new-pane hint", async (t) => {
+  await t.until(`!!document.querySelector(".empty")`, "the empty tab");
+});
+step("Enter opens the picker; picking Shell opens a pane", async (t) => {
+  await t.key("Enter");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  assert.equal(await t.js(`document.querySelector(".palette li .label").textContent`), "Shell");
+  await t.click(".palette li");
+  await t.until(`${panes}.length === 1`, "one pane");
+});
+step("split right and down make three panes", async (t) => {
+  for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
+    await t.key(chord);
+    await t.until(`!!document.querySelector(".palette")`, "the picker");
+    await t.key("1");
+  }
+  await t.until(`${panes}.length === 3`, "three panes");
+});
+step("dragging a pane onto another's middle swaps them", async (t) => {
+  const [a, b] = await t.js(panes);
+  await t.drag(`[data-pane="${b}"] .leaf-head`, `[data-pane="${a}"]`);
+  const after = await t.js(panes);
+  assert.equal(after[0], b, `expected ${b} first, got ${after}`);
+});
+step("closing the focused pane collapses the split", async (t) => {
+  await t.key("Ctrl+Shift+W");
+  await t.until(`${panes}.length === 2`, "two panes");
+});
+step("a new tab opens, and tabs reorder by dragging", async (t) => {
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.key("1");
+  await t.until(`document.querySelectorAll(".tab").length === 2`, "two tabs");
+  const labels = () => t.js(`[...document.querySelectorAll(".tab-label")].map((e) => e.textContent)`);
+  const before = await labels();
+  await t.drag(".tab:nth-child(1)", ".tab:nth-child(2)", 0.9);
+  assert.deepEqual(await labels(), [before[1], before[0]]);
+});
+step("right-click anywhere on an empty tab offers New pane", async (t) => {
+  // An empty tab: a new tab whose only pane is then closed.
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.key("1");
+  await t.until(`document.querySelectorAll(".tab").length === 3`, "a third tab");
+  await t.until(`${panes}.length === 1`, "its pane");
+  await t.key("Ctrl+Shift+W");
+  await t.until(`!!document.querySelector(".empty")`, "the empty tab");
+  await t.click(".stage", "right"); // the middle of the stage, not the hint text
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["New pane"]);
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".menu")`, "the menu to close");
+});
+step("settings opens on kaptn, switches tabs, keeps its size, closes with Escape", async (t) => {
+  await t.key("Ctrl+Shift+,");
+  await t.until(`!!document.querySelector(".settings")`, "settings");
+  assert.equal(await t.js(`document.querySelector(".settings-tabs .active").textContent`), "kaptn");
+  const size = () => t.js(`(({ width, height }) => width + "x" + height)(document.querySelector(".settings").getBoundingClientRect())`);
+  const first = await size();
+  for (let i = 1; i < 5; i++) {
+    await t.click(`.settings-tabs button:nth-child(${i + 1})`);
+    assert.equal(await size(), first, "settings changed size between tabs");
+  }
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings to close");
+});
+step("theme switch recolors the window", async (t) => {
+  const bg = () => t.js(`getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()`);
+  const before = await bg();
+  await t.key("Ctrl+Shift+L");
+  assert.notEqual(await bg(), before);
+  await t.key("Ctrl+Shift+L"); // leave it as it was for the next run's eyes
+});
+step("usage opens and closes with Escape while a terminal has focus", async (t) => {
+  await t.click(".tab:nth-child(1)");
+  await t.until(`${panes}.length > 0`, "a tab with panes");
+  await t.click(".stage [data-pane] .leaf-body");
+  await t.key("Ctrl+Shift+U");
+  await t.until(`!!document.querySelector(".usage")`, "usage");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".usage")`, "usage to close");
+});
+step("a second workspace appears and workspaces reorder by dragging", async (t) => {
+  await t.key("Ctrl+Shift+N");
+  await t.until(`!!document.querySelector(".palette")`, "the new-workspace picker");
+  await t.click(".palette li");
+  await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
+  const ids = () => t.js(`[...document.querySelectorAll(".workspace")].map((e) => e.querySelector(".workspace-name").textContent + e.className.includes("active"))`);
+  const before = await ids();
+  await t.drag(".workspace:nth-of-type(3)", ".workspace:nth-of-type(4)", 0.5, 0.9);
+  assert.deepEqual(await ids(), [before[1], before[0]]);
+});
+
+// ---- run ----
+let failed = 0;
+try {
+  const t = await connect((await page()).webSocketDebuggerUrl);
+  await t.until(`!!document.querySelector(".app")`, "the app to connect to its daemon", 60000);
+  for (const [name, fn] of steps) {
+    try {
+      await fn(t);
+      console.log(`ok   ${name}`);
+    } catch (e) {
+      failed++;
+      console.log(`FAIL ${name}\n     ${e.message}`);
+    }
+  }
+  if (t.errors.length) {
+    failed++;
+    console.log(`FAIL page errors:\n     ${t.errors.join("\n     ")}`);
+  }
+  t.close();
+} finally {
+  shutdown();
+}
+console.log(failed ? `${failed} failed` : "e2e ok");
+process.exit(failed ? 1 : 0);
