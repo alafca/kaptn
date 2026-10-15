@@ -261,10 +261,10 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
 function KaptnSettings() {
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
   useEffect(() => {
-    client.request({ t: "settings" }).then((m) => m.t === "settings" && setValues(m.settings));
+    client.request({ t: "settings" }).then((m) => setValues(m.settings));
   }, []);
   const set = (key: string, value: unknown) =>
-    client.request({ t: "setsetting", key, value }).then((m) => m.t === "settings" && setValues(m.settings));
+    client.request({ t: "setsetting", key, value }).then((m) => setValues(m.settings));
   if (!values) return <div className="settings-help">// loading…</div>;
   return (
     <>

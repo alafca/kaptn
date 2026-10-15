@@ -403,19 +403,31 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
         let rid = v.get("rid").cloned();
         let reply = match serde_json::from_value::<Req>(v) {
             Err(e) => Some(err(e)),
-            Ok(req) => handle(req, me, rid.clone(), &st, &out, &mut attached),
+            // Scanning transcripts takes a while: answer from a task, without holding up this window.
+            Ok(Req::Usage) => {
+                let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
+                tokio::spawn(async move {
+                    let r = tokio::task::spawn_blocking(move || usage_msg(&st)).await.unwrap_or_else(err);
+                    reply_to(&out, r, rid).await;
+                });
+                continue;
+            }
+            Ok(req) => handle(req, me, &st, &out, &mut attached),
         };
-        if let Some(r) = reply {
-            reply_to(&out, r, rid).await;
+        // Every request that carries a `rid` gets exactly one reply, so the client never waits forever.
+        match (reply, &rid) {
+            (Some(r), _) => reply_to(&out, r, rid).await,
+            (None, Some(_)) => reply_to(&out, serde_json::json!({"t": "ok"}), rid).await,
+            (None, None) => {}
         }
     }
     tasks.into_iter().chain(attached.into_values()).for_each(|t| t.abort());
 }
 
+/// Answers one request. None = nothing to report (the client gets {"t":"ok"} if it asked with a `rid`).
 fn handle(
     req: Req,
     me: u64,
-    rid: Option<serde_json::Value>,
     st: &Arc<St>,
     out: &Out,
     attached: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
@@ -453,15 +465,7 @@ fn handle(
             Ok(()) => None,
             Err(e) => Some(err(e)),
         },
-        // Scanning transcripts takes a while: reply later, without holding up this window's typing.
-        Req::Usage => {
-            let (st, out) = (st.clone(), out.clone());
-            tokio::spawn(async move {
-                let r = tokio::task::spawn_blocking(move || usage_msg(&st)).await.unwrap_or_else(err);
-                reply_to(&out, r, rid).await;
-            });
-            None
-        }
+        Req::Usage => unreachable!("answered in conn"),
         Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
             Ok(acct) => {
                 st.emit(me, accounts_msg(st));

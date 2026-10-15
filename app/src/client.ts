@@ -78,10 +78,11 @@ export class Client {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
+  /** Sends a request and resolves with its reply; rejects with the daemon's message when it fails. */
   request(m: Msg): Promise<Msg> {
     const rid = ++this.rid;
-    return new Promise((resolve) => {
-      this.pending.set(rid, resolve);
+    return new Promise((resolve, reject) => {
+      this.pending.set(rid, (reply) => (reply.t === "error" ? reject(new Error(reply.error)) : resolve(reply)));
       this.send({ ...m, rid });
     });
   }

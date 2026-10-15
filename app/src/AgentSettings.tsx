@@ -20,14 +20,17 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
   useEffect(() => {
     if (!sel) return;
     setFiles(null);
-    client.request({ t: "config", account: sel }).then((m) => (m.t === "config" ? setFiles(m.files) : setError(m.error)));
+    client.request({ t: "config", account: sel }).then((m) => setFiles(m.files), (e) => setError(e.message));
   }, [sel]);
 
   const save = async (field: Field, value: unknown) => {
     setError(null);
-    const m = await client.request({ t: "setconfig", account: sel, file: field.file, key: field.key, value: value ?? null });
-    if (m.t === "config") setFiles(m.files);
-    else setError(m.error);
+    try {
+      const m = await client.request({ t: "setconfig", account: sel, file: field.file, key: field.key, value: value ?? null });
+      setFiles(m.files);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   if (!accounts.length) return <div className="settings-help">// add an account in "coding agent accounts" first.</div>;
@@ -47,7 +50,7 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
               {files?.map((file) => (
                 <div key={file.id} className="vs-file">
                   <span title={file.path}>{file.path}</span>
-                  <button className="link" onClick={() => client.request({ t: "openconfig", account: sel, file: file.id }).then((m) => m.t === "error" && setError(m.error))}>
+                  <button className="link" onClick={() => client.request({ t: "openconfig", account: sel, file: file.id }).catch((e) => setError(e.message))}>
                     open file
                   </button>
                   {!file.editable && <span className="vs-warn">has comments: read-only here</span>}

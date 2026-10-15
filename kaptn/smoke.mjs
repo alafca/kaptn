@@ -58,6 +58,11 @@ await b.until(() => b.text().includes(`${marker}-ok`));
 // `kaptn` is on the pane's PATH and reports state for the pane it runs in.
 b.send({ t: "input", id, data: "kaptn notify needs\r" });
 await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state === "needs"));
+// Every request with a `rid` gets exactly one reply: "ok" when there's nothing to report, else an error.
+b.send({ t: "seen", id, rid: 21 });
+assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");
+b.send({ t: "config", account: "nope", rid: 22 });
+assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 22))).t, "error");
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
 b.send({ t: "setlayout", layout: saved });

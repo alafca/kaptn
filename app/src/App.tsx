@@ -94,6 +94,8 @@ export default function App() {
     setModalKey((k) => k + 1);
     setModalState(m);
   };
+  /** Shows a failed request in the status toast; resolves to null so callers can bail out. */
+  const report = (e: Error) => (setStatus(e.message), null);
   /** Applies `f` to the layout; `send` = persist in the daemon and share with other windows. */
   const update = (f: (l: Layout) => Layout, send = true) => {
     if (!ref.current) return;
@@ -189,21 +191,15 @@ export default function App() {
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
   const addAccountReq = async (agent: string, name: string, existing: boolean): Promise<Account | null> => {
-    const m = await client.request({ t: "addaccount", agent, name, existing });
-    if (m.t === "error") {
-      setStatus(m.error);
-      return null;
-    }
+    const m = await client.request({ t: "addaccount", agent, name, existing }).catch(report);
+    if (!m) return null;
     const cur = agentsRef.current;
     setAgents({ ...cur, accounts: [...cur.accounts.filter((x) => x.id !== m.account.id), m.account] });
     return m.account;
   };
   const startLogin = async (account: Account) => {
-    const m = await client.request({ t: "spawn", agent: account.agent, account: account.id, login: true, cols: 90, rows: 18 });
-    if (m.t === "error") {
-      setStatus(m.error);
-      return null;
-    }
+    const m = await client.request({ t: "spawn", agent: account.agent, account: account.id, login: true, cols: 90, rows: 18 }).catch(report);
+    if (!m) return null;
     return m.id as number;
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
@@ -225,8 +221,8 @@ export default function App() {
     // New panes start where the focused pane is now, so they follow `cd`.
     const w = ref.current && activeWs(ref.current);
     const cwd = w ? panesRef.current[activeTab(w).focus ?? -1]?.cwd || w.path : "";
-    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 });
-    if (m.t === "error") return setStatus(m.error);
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 }).catch(report);
+    if (!m) return;
     setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle" } }));
     then(m.id);
   };
@@ -613,7 +609,7 @@ export default function App() {
           commands={commands.filter((c) => c.label !== "Settings…")}
           section={modal.section}
           addAccount={addAccountReq}
-          removeAccount={(id) => client.request({ t: "removeaccount", id }).then((m) => m.t === "agents" && setAgents({ agents: m.agents, accounts: m.accounts }))}
+          removeAccount={(id) => client.request({ t: "removeaccount", id }).then((m) => setAgents({ agents: m.agents, accounts: m.accounts }), report)}
           startLogin={startLogin}
           onPaneExit={(id, cb) => exitWaiters.current.set(id, cb)}
           onClose={() => setModal(null)}

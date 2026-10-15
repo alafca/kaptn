@@ -65,7 +65,6 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
 
   useEffect(() => {
     client.request({ t: "usage" }).then((m) => {
-      if (m.t !== "usage") return;
       setData({ days: m.days, accounts: m.accounts });
       setSel((s) => s ?? m.accounts[0]?.id);
     });
