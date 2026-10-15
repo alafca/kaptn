@@ -56,7 +56,7 @@ fn ensure() -> anyhow::Result<()> {
     }
     std::fs::create_dir_all(state_dir())?;
     let log = std::fs::File::create(state_dir().join("daemon.log"))?;
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(daemon_copy()?);
     cmd.arg("daemon").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log);
     detach(&mut cmd)?;
     for _ in 0..50 {
@@ -67,6 +67,23 @@ fn ensure() -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("daemon did not start; see {}", state_dir().join("daemon.log").display())
+}
+
+/// The daemon runs from its own copy of this binary (`<state>/bin/<stamp>/kaptn`), so rebuilding or
+/// updating kaptn never hits "file in use" on Windows. Copies from earlier daemons are removed when no
+/// longer running (a running one is locked, so its delete just fails).
+fn daemon_copy() -> anyhow::Result<PathBuf> {
+    let bin = state_dir().join("bin");
+    if let Ok(old) = std::fs::read_dir(&bin) {
+        old.flatten().for_each(|d| drop(std::fs::remove_dir_all(d.path())));
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+    let dir = bin.join(stamp.to_string());
+    std::fs::create_dir_all(&dir)?;
+    let exe = std::env::current_exe()?;
+    let copy = dir.join(exe.file_name().unwrap()); // keeps the name `kaptn`, so panes can run `kaptn …`
+    std::fs::copy(&exe, &copy)?;
+    Ok(copy)
 }
 
 /// Starts `cmd` so it outlives the caller (the app window, a terminal, a job object).
