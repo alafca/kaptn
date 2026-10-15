@@ -80,13 +80,10 @@ fn ensure() -> anyhow::Result<()> {
 }
 
 /// The daemon runs from its own copy of this binary (`<state>/bin/<stamp>/kaptn`), so rebuilding or
-/// updating kaptn never hits "file in use" on Windows. Copies from earlier daemons are removed when no
-/// longer running (a running one is locked, so its delete just fails).
+/// updating kaptn never hits "file in use" on Windows. The running daemon removes the other copies
+/// (see `remove_old_copies`).
 fn daemon_copy() -> anyhow::Result<PathBuf> {
     let bin = state_dir().join("bin");
-    if let Ok(old) = std::fs::read_dir(&bin) {
-        old.flatten().for_each(|d| drop(std::fs::remove_dir_all(d.path())));
-    }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
     let dir = bin.join(stamp.to_string());
     std::fs::create_dir_all(&dir)?;
@@ -94,6 +91,18 @@ fn daemon_copy() -> anyhow::Result<PathBuf> {
     let copy = dir.join(exe.file_name().unwrap()); // keeps the name `kaptn`, so panes can run `kaptn …`
     std::fs::copy(&exe, &copy)?;
     Ok(copy)
+}
+
+/// Deletes the binary copies of earlier daemons (and of ones that lost a start race), never our own.
+/// Only the daemon holding the lock does this: Windows lets a running exe be deleted, and the hooks
+/// and panes of a running daemon call its copy.
+fn remove_old_copies() {
+    let mine = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    for d in std::fs::read_dir(state_dir().join("bin")).into_iter().flatten().flatten() {
+        if Some(d.path()) != mine {
+            let _ = std::fs::remove_dir_all(d.path());
+        }
+    }
 }
 
 /// Starts `cmd` so it outlives the caller (the app window, a terminal, a job object).
@@ -190,9 +199,14 @@ fn layout_path() -> PathBuf {
 
 #[tokio::main]
 async fn daemon() -> anyhow::Result<()> {
-    if running().is_some() {
+    // One daemon per state dir, even when two `kaptn ensure` race to start one: the second can't
+    // take the lock and leaves. Held (open) for the daemon's lifetime; the OS drops it on exit.
+    std::fs::create_dir_all(state_dir())?;
+    let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;
+    if lock.try_lock().is_err() {
         anyhow::bail!("a daemon is already running");
     }
+    remove_old_copies();
     let mut raw = [0u8; 32];
     getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("{e}"))?;
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
@@ -225,6 +239,7 @@ async fn daemon() -> anyhow::Result<()> {
         .route("/notify", axum::routing::post(notified))
         .with_state(st);
     axum::serve(listener, app).await?;
+    drop(lock);
     Ok(())
 }
 
