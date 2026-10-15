@@ -419,7 +419,13 @@ fn forward(p: Arc<Pane>, out: Out) -> tokio::task::JoinHandle<()> {
 
 fn accounts_msg(st: &St) -> serde_json::Value {
     let agents: Vec<_> = agents::agents().into_iter().map(|a| serde_json::json!({"id": a.id, "name": a.name})).collect();
-    serde_json::json!({"t": "agents", "agents": agents, "accounts": st.accounts.list()})
+    let accounts: Vec<_> = st
+        .accounts
+        .list()
+        .into_iter()
+        .map(|a| serde_json::json!({"id": a.id, "agent": a.agent, "name": a.name, "dir": st.accounts.account_dir(&a.id)}))
+        .collect();
+    serde_json::json!({"t": "agents", "agents": agents, "accounts": accounts})
 }
 
 fn default_shell() -> Vec<String> {

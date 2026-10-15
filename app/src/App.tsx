@@ -4,9 +4,8 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client, type ThemeName } from "./client";
 import { basename, leaves, prune, setRatio, split, uid, type Layout, type Node, type Tab, type Workspace } from "./layout";
 import { Ask, ContextMenu, Dot, Keys, Palette, Rename, type Item, type MenuItem } from "./Palette";
+import { Settings, type Account, type Agent } from "./Settings";
 
-type Agent = { id: string; name: string };
-type Account = { id: string; agent: string; name: string };
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
 type Choice = { label: string; hint: string; agent?: string; account?: string };
 
@@ -20,6 +19,7 @@ const K = {
   prevTab: "Ctrl+PageUp",
   nextTab: "Ctrl+PageDown",
   theme: "Ctrl+Shift+L",
+  settings: "Ctrl+Shift+,",
 };
 
 // Per-window conveniences only; the layout itself lives in the daemon.
@@ -82,7 +82,11 @@ function restore(raw: unknown, alive: number[]): Layout {
   return l;
 }
 
-type Modal = { title: string; items: Item[]; start?: number; filter?: boolean } | { ask: string; onAnswer: (v: string) => void } | null;
+type Modal =
+  | { title: string; items: Item[]; start?: number; filter?: boolean }
+  | { ask: string; onAnswer: (v: string) => void }
+  | { settings: true }
+  | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
 
@@ -98,7 +102,13 @@ export default function App() {
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setThemeState] = useState<ThemeName>(stored("theme", "dark") as ThemeName);
+  // Ref for the once-registered key handler, state so the settings pop-up re-renders.
   const agentsRef = useRef<{ agents: Agent[]; accounts: Account[] }>({ agents: [], accounts: [] });
+  const [agentInfo, setAgentInfo] = useState(agentsRef.current);
+  const setAgents = (v: { agents: Agent[]; accounts: Account[] }) => {
+    agentsRef.current = v;
+    setAgentInfo(v);
+  };
 
   const setModal = (m: Modal) => {
     modalRef.current = m;
@@ -151,26 +161,25 @@ export default function App() {
       title: "add account for",
       items: agentsRef.current.agents.map((a) => ({
         label: a.name,
-        run: () =>
-          setModal({
-            ask: `name for the new ${a.name} account (e.g. work, personal)`,
-            onAnswer: async (name) => {
-              const m = await client.request({ t: "addaccount", agent: a.id, name });
-              if (m.t === "error") return setStatus(m.error);
-              agentsRef.current = { ...agentsRef.current, accounts: [...agentsRef.current.accounts.filter((x) => x.id !== m.account.id), m.account] };
-              runAgent({ label: `${a.name} · ${name}`, hint: "", agent: a.id, account: m.account.id }, then);
-            },
-          }),
+        run: () => setModal({ ask: `name for the new ${a.name} account (e.g. work, personal)`, onAnswer: (name) => createAccount(a.id, name, then) }),
       })),
     });
-  const removeAccount = () =>
-    setModal({
-      title: "remove account (its login stays on disk)",
-      items: agentsRef.current.accounts.map((x) => ({
-        label: `${agentsRef.current.agents.find((a) => a.id === x.agent)?.name ?? x.agent} · ${x.name}`,
-        run: () => client.send({ t: "removeaccount", id: x.id }),
-      })),
-    });
+  /** Creates the account and opens a pane with it, where the user logs in. */
+  const createAccount = async (agent: string, name: string, then: (id: number) => void) => {
+    const m = await client.request({ t: "addaccount", agent, name });
+    if (m.t === "error") return setStatus(m.error);
+    const cur = agentsRef.current;
+    setAgents({ ...cur, accounts: [...cur.accounts.filter((x) => x.id !== m.account.id), m.account] });
+    openAgent(agent, m.account.id, then);
+  };
+  const openAgent = (agent: string, account?: string, then = placePane) => {
+    const a = agentsRef.current.agents.find((x) => x.id === agent);
+    const acct = agentsRef.current.accounts.find((x) => x.id === account);
+    runAgent({ label: acct ? `${a?.name} · ${acct.name}` : (a?.name ?? agent), hint: "", agent, account }, then);
+  };
+  /** Puts a new pane next to the focused one (or fills an empty tab). */
+  const placePane = (id: number) =>
+    update((l) => mapTab(l, (t) => ({ ...t, root: t.root ? split(t.root, t.focus, "row", id) : { pane: id }, focus: id })));
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent(`new pane · enter repeats last`, (id) =>
       update((l) => {
@@ -339,8 +348,7 @@ export default function App() {
     { label: "New workspace…", keys: K.workspace, run: startWorkspace },
     { label: "Rename workspace", run: () => layout && setRenaming({ kind: "ws", id: activeWs(layout).id }) },
     { label: "Close workspace", run: () => layout && closeWorkspace(activeWs(layout).id) },
-    { label: "Add account…", run: () => addAccount((id) => update((l) => mapTab(l, (t) => ({ ...t, root: split(t.root, t.focus, "row", id), focus: id })))) },
-    { label: "Remove account…", run: removeAccount },
+    { label: "Settings…", keys: K.settings, run: () => setModal({ settings: true }) },
     { label: "Next tab", keys: K.nextTab, run: () => cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => cycleTab(-1) },
     { label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, keys: K.theme, run: toggleTheme },
@@ -352,7 +360,7 @@ export default function App() {
     client.onStatus = setStatus;
     client.onOpen = async () => {
       const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
-      agentsRef.current = { agents: am.agents, accounts: am.accounts };
+      setAgents({ agents: am.agents, accounts: am.accounts });
       const list: ({ id: number } & PaneInfo)[] = pm.panes;
       setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state }])));
       ref.current = restore(lm.layout, list.map((p) => p.id));
@@ -371,7 +379,7 @@ export default function App() {
         setPanes((p) => ({ ...p, [m.id]: { ...BLANK, ...p[m.id], state: m.state } }));
         notifyIfAway(m.id, m.state);
       } else if (m.t === "agents") {
-        agentsRef.current = { agents: m.agents, accounts: m.accounts };
+        setAgents({ agents: m.agents, accounts: m.accounts });
       } else if (m.t === "error") setStatus(m.error);
     };
     client.connect();
@@ -384,6 +392,7 @@ export default function App() {
       KeyW: () => closePane(ref.current ? activeTab(activeWs(ref.current)).focus : undefined),
       KeyN: startWorkspace,
       KeyL: toggleTheme,
+      Comma: () => setModal({ settings: true }),
       ArrowLeft: () => moveFocus(-1, 0),
       ArrowRight: () => moveFocus(1, 0),
       ArrowUp: () => moveFocus(0, -1),
@@ -472,11 +481,8 @@ export default function App() {
           + new workspace <Keys k={K.workspace} />
         </button>
         <div className="grow" />
-        <button className="action" onClick={() => setModal({ title: "commands", filter: true, items: [] })}>
-          commands <Keys k={K.palette} />
-        </button>
-        <button className="action" onClick={toggleTheme}>
-          {theme === "dark" ? "light" : "dark"} theme <Keys k={K.theme} />
+        <button className="action" onClick={() => setModal({ settings: true })}>
+          settings <Keys k={K.settings} />
         </button>
       </aside>
 
@@ -540,8 +546,21 @@ export default function App() {
         )}
       </main>
 
+      {modal && "settings" in modal && (
+        <Settings
+          theme={theme}
+          setTheme={(t) => t !== theme && toggleTheme()}
+          agents={agentInfo.agents}
+          accounts={agentInfo.accounts}
+          commands={commands.filter((c) => c.label !== "Settings…")}
+          onAddAccount={(agent, name) => createAccount(agent, name, placePane)}
+          onRemoveAccount={(id) => client.request({ t: "removeaccount", id }).then((m) => m.t === "agents" && setAgents({ agents: m.agents, accounts: m.accounts }))}
+          onOpen={(agent, account) => openAgent(agent, account)}
+          onClose={() => setModal(null)}
+        />
+      )}
       {modal && "ask" in modal && <Ask title={modal.ask} onAnswer={modal.onAnswer} onClose={() => setModal(null)} />}
-      {modal && !("ask" in modal) && (
+      {modal && "items" in modal && (
         <Palette
           key={modal.title} // a new modal is a fresh list: no leftover filter text or selection
           title={modal.title}

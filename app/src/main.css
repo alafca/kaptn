@@ -202,3 +202,41 @@ body.dragging .leaf-body { pointer-events: none; }
 .dot.done { background: var(--green); }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }
+
+/* settings pop-up (herdr-style: section tabs, body, esc close) */
+.settings {
+  width: min(680px, 92vw);
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--focus);
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+}
+.settings-title { font: 600 22px/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; padding: 14px 16px 10px; }
+.settings-tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+.settings-tabs button { padding: 6px 10px; color: var(--muted); text-transform: uppercase; font-size: 11px; border-radius: 4px 4px 0 0; }
+.settings-tabs button.active { color: #fff; background: var(--focus); font-weight: 700; }
+.settings-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.settings-help { color: var(--muted); margin-bottom: 8px; }
+.settings .choice { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; text-align: left; }
+.settings .choice:hover { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+.settings .choice.on { color: var(--text); font-weight: 700; }
+.settings .radio { color: var(--focus); }
+.agent-block { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
+.agent-name { font: 600 16px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+.account-row { display: flex; align-items: center; gap: 12px; padding: 3px 0; }
+.account-name { min-width: 90px; }
+.account-dir { flex: 1; min-width: 0; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.link { color: var(--focus); text-transform: lowercase; }
+.link:hover { text-decoration: underline; }
+.link.danger { color: var(--red); }
+.link.add { margin-top: 4px; }
+.account-input { width: 100%; margin-top: 4px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 4px; padding: 5px 8px; outline: none; }
+.settings-commands { list-style: none; margin: 0; padding: 0; }
+.settings-commands li { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.settings-commands li:hover { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+.settings-foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); }
+.settings-foot button { display: flex; gap: 6px; align-items: center; }
+:root[data-theme="light"] .settings-tabs button.active { color: #fff; }
