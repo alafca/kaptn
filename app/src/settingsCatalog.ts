@@ -33,8 +33,9 @@ export const AGENT_SETTINGS: Record<string, { groups: [string, Field[]][] }> = {
       ["permissions", [
         f("settings", "permissions.defaultMode", "enum", "Permission mode new sessions start in.", ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"]),
       ]],
+      // No `theme`: Claude Code 2.1.301 ignores it in settings.json at startup (checked: a signed-in session
+      // with "theme": "light" draws in dark colors), though its docs list it. Users set it with /theme.
       ["interface", [
-        f("settings", "theme", "enum", "Claude Code's own color theme.", ["auto", "dark", "light", "dark-daltonized", "light-daltonized", "dark-ansi", "light-ansi"]),
         f("settings", "outputStyle", "string", "Output style name, e.g. Explanatory."),
         f("settings", "viewMode", "enum", "How much tool detail is shown inline.", ["default", "verbose", "focus"]),
         f("settings", "editorMode", "enum", "Prompt key bindings.", ["normal", "vim"]),
