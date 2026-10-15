@@ -1,0 +1,79 @@
+// Every command kaptn has, in one table: the palette lists it, the keyboard runs it, and the UI shows
+// its keycap from the same entry. A new command is one row here.
+
+/** Shortcuts, written as they're shown: "Ctrl+Shift+D". Matched on the physical key (e.code), so
+ *  they work on every keyboard layout. */
+export const K = {
+  palette: "Ctrl+Shift+P",
+  right: "Ctrl+Shift+D",
+  down: "Ctrl+Shift+E",
+  tab: "Ctrl+Shift+T",
+  close: "Ctrl+Shift+W",
+  workspace: "Ctrl+Shift+N",
+  prevTab: "Ctrl+PageUp",
+  nextTab: "Ctrl+PageDown",
+  theme: "Ctrl+Shift+L",
+  settings: "Ctrl+Shift+,",
+  usage: "Ctrl+Shift+U",
+} as const;
+
+/** `hidden`: runs from the keyboard but isn't listed (e.g. the palette itself, workspace 1–9). */
+export type Command = { label: string; keys?: string; run: () => void; hidden?: boolean };
+
+const CODE: Record<string, string> = { ",": "Comma" };
+
+/** The `KeyboardEvent.code` of a shortcut's last part: "D" → KeyD, "1" → Digit1, "ArrowLeft" as is. */
+function codeOf(key: string) {
+  if (CODE[key]) return CODE[key];
+  if (/^\d$/.test(key)) return "Digit" + key;
+  return key.length === 1 ? "Key" + key.toUpperCase() : key;
+}
+
+export function chordMatches(keys: string, e: KeyboardEvent) {
+  const parts = keys.split("+");
+  const key = parts.pop()!;
+  const mods = e.ctrlKey === parts.includes("Ctrl") && e.shiftKey === parts.includes("Shift") && e.altKey === parts.includes("Alt");
+  return mods && e.code === codeOf(key);
+}
+
+/** What the keyboard can do, given the actions; the order is the palette's. */
+export type CommandActions = {
+  palette: () => void;
+  split: (where: "right" | "down" | "tab") => void;
+  closePane: () => void;
+  closeTab: () => void;
+  newWorkspace: () => void;
+  renameWorkspace: () => void;
+  closeWorkspace: () => void;
+  gotoWorkspace: (i: number) => void;
+  settings: (section?: "coding agent accounts") => void;
+  usage: () => void;
+  cycleTab: (d: number) => void;
+  nextTheme: () => void;
+  moveFocus: (dx: number, dy: number) => void;
+};
+
+export function commands(a: CommandActions): Command[] {
+  return [
+    { label: "Split right", keys: K.right, run: () => a.split("right") },
+    { label: "Split down", keys: K.down, run: () => a.split("down") },
+    { label: "New tab", keys: K.tab, run: () => a.split("tab") },
+    { label: "Close pane", keys: K.close, run: a.closePane },
+    { label: "Close tab", run: a.closeTab },
+    { label: "New workspace…", keys: K.workspace, run: a.newWorkspace },
+    { label: "Rename workspace", run: a.renameWorkspace },
+    { label: "Close workspace", run: a.closeWorkspace },
+    { label: "Settings…", keys: K.settings, run: () => a.settings() },
+    { label: "Usage…", keys: K.usage, run: a.usage },
+    { label: "Coding agent accounts…", run: () => a.settings("coding agent accounts") },
+    { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
+    { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },
+    { label: "Next theme", keys: K.theme, run: a.nextTheme },
+    { label: "Focus pane left", keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
+    { label: "Focus pane right", keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },
+    { label: "Focus pane up", keys: "Ctrl+Shift+ArrowUp", run: () => a.moveFocus(0, -1) },
+    { label: "Focus pane down", keys: "Ctrl+Shift+ArrowDown", run: () => a.moveFocus(0, 1) },
+    { label: "Command palette", keys: K.palette, run: a.palette, hidden: true },
+    ...Array.from({ length: 9 }, (_, i) => ({ label: `Workspace ${i + 1}`, keys: `Ctrl+Shift+${i + 1}`, run: () => a.gotoWorkspace(i), hidden: true })),
+  ];
+}

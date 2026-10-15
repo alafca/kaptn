@@ -1,0 +1,55 @@
+// The active workspace's tabs, plus the shortcut hints.
+import { K } from "./commands";
+import { useReorder } from "./drag";
+import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
+import { tabName, type Panes } from "./names";
+import { Dot, Keys, Rename } from "./Palette";
+
+type Props = {
+  layout: Layout;
+  ws: Workspace;
+  active: Tab;
+  panes: Panes;
+  /** Id of the tab being renamed. */
+  renaming?: string;
+  onRename: (v: string | null) => void;
+  onReorder: (from: number, to: number) => void;
+  onSelect: (id: string) => void;
+  onMenu: (e: React.MouseEvent, t: Tab) => void;
+  onClose: (id: string) => void;
+  onNew: () => void;
+};
+
+export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
+  const drag = useReorder("x", onReorder);
+  return (
+    <div className="tabs">
+      {ws.tabs.map((t, i) => (
+        <div
+          key={t.id}
+          data-reorder
+          style={drag.style(i)}
+          onPointerDown={(e) => drag.start(e, i)}
+          className={"tab reorder" + (t.id === active.id ? " active" : "")}
+          onClick={() => onSelect(t.id)}
+          onContextMenu={(e) => onMenu(e, t)}
+        >
+          <span className="grip" title="drag to reorder">⠿</span>
+          <span className="num">#{i + 1}</span>
+          <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
+          {renaming === t.id ? <Rename value={t.name ?? ""} onDone={onRename} /> : <span className="tab-label">{tabName(layout, panes, t)}</span>}
+          <span className="x" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
+            ×
+          </span>
+        </div>
+      ))}
+      <button className="tab-new" onClick={onNew}>
+        + <Keys k={K.tab} />
+      </button>
+      <div className="grow" />
+      <span className="hints">
+        split <Keys k={K.right} /> <Keys k={K.down} /> close <Keys k={K.close} /> move <kbd>CTRL⇧←↑→↓</kbd>
+      </span>
+    </div>
+  );
+}

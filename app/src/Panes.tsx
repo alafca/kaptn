@@ -1,0 +1,173 @@
+// The split tree on screen: terminals, the dividers between them, and dragging panes around.
+import { useEffect, useRef, useState } from "react";
+import { client } from "./client";
+import { swallowNextClick } from "./drag";
+import type { Node, Side } from "./layout";
+import { Dot, Rename } from "./Palette";
+
+/** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
+export type Zone = Side | "center";
+export type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
+
+const paneEls = () => [...document.querySelectorAll<HTMLElement>(".stage [data-pane]")];
+const paneOf = (el: HTMLElement) => +el.dataset.pane!;
+
+/** Which zone of the pane under (x, y) the pointer is in: the middle swaps, the edges place beside. */
+function zoneAt(el: HTMLElement, x: number, y: number): Zone {
+  const r = el.getBoundingClientRect();
+  const fx = (x - r.left) / r.width;
+  const fy = (y - r.top) / r.height;
+  if (fx > 0.3 && fx < 0.7 && fy > 0.3 && fy < 0.7) return "center";
+  const edges: [Zone, number][] = [["left", fx], ["right", 1 - fx], ["top", fy], ["bottom", 1 - fy]];
+  return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
+}
+
+/** How far `r` lies beyond `from` in direction (dx, dy); negative = not in that direction. */
+function gapTo(from: DOMRect, r: DOMRect, dx: number, dy: number) {
+  if (dx) return dx > 0 ? r.left - from.right : from.left - r.right;
+  return dy > 0 ? r.top - from.bottom : from.top - r.bottom;
+}
+
+/** The pane on screen nearest to `cur` in direction (dx, dy): close, and lined up with it. */
+export function nearestPane(cur: number | undefined, dx: number, dy: number): number | undefined {
+  const els = paneEls();
+  const from = els.find((e) => paneOf(e) === cur)?.getBoundingClientRect();
+  if (!from) return;
+  const center = (r: DOMRect) => (dx ? r.top + r.height / 2 : r.left + r.width / 2);
+  const scored = els
+    .filter((e) => paneOf(e) !== cur)
+    .map((e) => {
+      const r = e.getBoundingClientRect();
+      const gap = gapTo(from, r, dx, dy);
+      return { id: paneOf(e), gap, score: gap + Math.abs(center(r) - center(from)) / 4 };
+    })
+    .filter((c) => c.gap >= -2);
+  return scored.sort((a, b) => a.score - b.score)[0]?.id;
+}
+
+/** Dragging a pane by its header onto another pane: `onDrop` swaps them or places it beside. */
+export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) => void) {
+  const [drag, setDrag] = useState<PaneDrag>(null);
+  const start = (e: React.PointerEvent, src: number) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let cur: PaneDrag = null;
+    const moveTo = (ev: PointerEvent) => {
+      if (!cur && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      document.body.classList.add("dragging-pane"); // terminals stop taking the pointer
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".stage [data-pane]");
+      const target = el ? paneOf(el) : undefined;
+      const zone = el && target !== src ? zoneAt(el, ev.clientX, ev.clientY) : undefined;
+      cur = { src, x: ev.clientX, y: ev.clientY, target: zone ? target : undefined, zone };
+      setDrag(cur);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", moveTo);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("dragging-pane");
+      setDrag(null);
+      if (!cur) return;
+      swallowNextClick();
+      if (cur.target !== undefined && cur.zone) onDrop(src, cur.target, cur.zone);
+    };
+    window.addEventListener("pointermove", moveTo);
+    window.addEventListener("pointerup", up);
+  };
+  return { drag, start };
+}
+
+type SplitProps = {
+  node: Node;
+  path: string;
+  focus?: number;
+  name: (id: number) => string;
+  state: (id: number) => string | undefined;
+  resumeAt: (id: number) => number | undefined;
+  renaming?: number;
+  onRename: (v: string | null) => void;
+  onFocus: (id: number) => void;
+  onClose: (id: number) => void;
+  onMenu: (e: React.MouseEvent, id: number) => void;
+  drag: PaneDrag;
+  onDragStart: (e: React.PointerEvent, id: number) => void;
+  onRatio: (path: string, ratio: number, done: boolean) => void;
+};
+
+export function SplitView(props: SplitProps) {
+  const { node, path } = props;
+  if ("pane" in node) return <Leaf id={node.pane} {...props} />;
+  const drag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+    let r = node.ratio;
+    const move = (ev: MouseEvent) => {
+      r = node.dir === "row" ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
+      props.onRatio(path, r, false); // live, local only
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("dragging", "row", "col");
+      props.onRatio(path, r, true); // persist once
+    };
+    document.body.classList.add("dragging", node.dir);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  return (
+    <div className={"split " + node.dir}>
+      <div className="cell" style={{ flex: `${node.ratio} 1 0` }}>
+        <SplitView {...props} node={node.a} path={path + "a"} />
+      </div>
+      <div className="divider" onMouseDown={drag} />
+      <div className="cell" style={{ flex: `${1 - node.ratio} 1 0` }}>
+        <SplitView {...props} node={node.b} path={path + "b"} />
+      </div>
+    </div>
+  );
+}
+
+function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const e = client.entry(id);
+    body.current!.appendChild(e.el);
+    client.show(id);
+    const ro = new ResizeObserver(() => client.show(id));
+    ro.observe(body.current!);
+    return () => {
+      ro.disconnect();
+      e.el.remove();
+      client.hide(id);
+    };
+  }, [id]);
+  return (
+    <div
+      className={"leaf" + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
+      data-pane={id}
+      onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
+      onContextMenu={(e) => onMenu(e, id)}
+    >
+      {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
+      <div className="leaf-head" onPointerDown={(e) => onDragStart(e, id)} title="drag to move">
+        <span className="num">#{id}</span>
+        <Dot state={state(id)} />
+        {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+        <ResumeBadge at={resumeAt(id)} />
+        <span className="x" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
+          ×
+        </span>
+      </div>
+      <div className="leaf-body" ref={body} />
+    </div>
+  );
+}
+
+function ResumeBadge({ at }: { at?: number }) {
+  if (!at) return null;
+  return (
+    <span className="resume-badge" title="usage limit: kaptn types &quot;continue&quot; then. typing here cancels it.">
+      ⏳ continues {new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+    </span>
+  );
+}

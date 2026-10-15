@@ -1,0 +1,56 @@
+// The connection to the daemon: what's running (panes, agents, accounts) and the events that change it.
+import { useEffect, useRef, useState } from "react";
+import { client, type Msg } from "./client";
+import { allPanes, prune, restore, type Layout } from "./layout";
+import { BLANK, type PaneInfo, type Panes } from "./names";
+import type { Account, Agent } from "./Settings";
+
+export type AgentInfo = { agents: Agent[]; accounts: Account[] };
+
+type LayoutApi = { update: (f: (l: Layout) => Layout, send?: boolean) => void; replace: (l: Layout) => void };
+
+/** Its arguments must be stable (they're registered once). `onState`: a pane's state changed (working, needs, done…). */
+export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, state: string) => void) {
+  const [panes, setPanes] = useState<Panes>({});
+  const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
+  const [status, setStatus] = useState<string | null>(null);
+  /** Waiters for pane exits (sign-in panes in settings). */
+  const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
+
+  useEffect(() => {
+    const patch = (id: number, p: Partial<PaneInfo>) => setPanes((ps) => ({ ...ps, [id]: { ...BLANK, ...ps[id], ...p } }));
+    const on: Record<string, (m: Msg) => void> = {
+      layout: (m) => m.layout && replace(m.layout),
+      exit: (m) => {
+        const waiter = exitWaiters.current.get(m.id);
+        exitWaiters.current.delete(m.id);
+        waiter?.(m.ok);
+        client.drop(m.id);
+        update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
+      },
+      cwd: (m) => patch(m.id, { cwd: m.cwd }),
+      state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
+      resume: (m) => patch(m.id, { resume_at: m.at }),
+      agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
+      error: (m) => setStatus(m.error),
+    };
+    client.onStatus = setStatus;
+    client.onEvent = (m) => on[m.t]?.(m);
+    client.onOpen = async () => {
+      try {
+        const [lm, pm, am] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" })]);
+        setAgentInfo({ agents: am.agents, accounts: am.accounts });
+        // Sign-in panes belong to the settings pop-up, not the layout.
+        const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
+        setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
+        replace(restore(lm.layout, list.map((p) => p.id)));
+        update((l) => l); // save what restore fixed up
+      } catch (e) {
+        setStatus((e as Error).message);
+      }
+    };
+    client.connect();
+  }, [update, replace, onState]);
+
+  return { panes, setPanes, agentInfo, setAgentInfo, status, setStatus, exitWaiters };
+}
