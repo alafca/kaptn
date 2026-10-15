@@ -1,0 +1,71 @@
+# kaptn architecture
+
+Where things live and the rules that keep them tidy. The *why* and the roadmap are in [PLAN.md](PLAN.md).
+
+## Shape
+
+```
+app (Tauri window, React + xterm.js)  ──WebSocket──  kaptn daemon (Rust)  ──PTY──  shells and agents
+```
+
+The **daemon** owns everything that must outlive a window: the panes (PTY children and their screens),
+the layout, accounts and settings. Windows are views of it. Closing the app keeps the panes running, and
+two windows show the same thing. Control messages are JSON text. Terminal bytes are binary frames:
+a u32 LE pane id, then the bytes.
+
+## Where things live
+
+| Path | What |
+|------|------|
+| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files. Built into the daemon. |
+| `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
+| `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+| `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+| `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+| `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
+| `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
+| `app/src/client.ts` | The daemon connection and the terminals (one xterm per pane, reused across re-renders) |
+| `app/src/useDaemon.ts` | What's running (panes, agents, accounts) and the events that change it |
+| `app/src/useLayout.ts`, `layout.ts` | The layout (workspaces → tabs → split tree) and pure functions over it |
+| `app/src/commands.ts` | Every command and shortcut, in one table: the palette, the keyboard and the keycaps all read it |
+| `app/src/App.tsx` | Wires the above to `Sidebar`, `TabBar` and `Panes` (split view, pane drag) |
+| `app/src/drag.ts` | `startDrag`, the one drag gesture (threshold, pointer capture, `body.dragging`, click swallowing), and reordering |
+| `app/src/Palette.tsx` | Small shared widgets: palette, keycaps, context menu, rename field, state dot, `useEscape` |
+| `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx` | The pop-ups |
+
+The daemon's state dir is `%LOCALAPPDATA%\kaptn` (Windows) or the platform equivalent, or `KAPTN_STATE_DIR`.
+It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `accounts.json`, `accounts/<id>/`
+(each account's config dir), `limits/`, `daemon.log`, and `bin/` (the copy of the daemon that is running).
+
+## Rules
+
+- **A new agent is a TOML file.** If one needs code, add a field the code dispatches on. Never add
+  `if agent == "..."`.
+- **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
+  `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
+  (usage scans, spawning) goes through `answer_in_background`, never the connection loop.
+- **Credentials are never read.** Accounts are config dirs that the agents' own sign-in fills.
+  kaptn never opens `auth.json`, `.credentials.json` or opencode's auth tables. From opencode's database
+  it reads the `session` table only, read-only.
+- **The layout is the daemon's.** The window edits it through `update()`, which saves it and shares it
+  with other windows. `localStorage` is only for per-window conveniences (theme, last agent picked).
+- **Handlers registered once read state with `useLatest`**, not with refs that mirror state.
+  `useLayout` keeps one ref because several updates can run before React re-renders.
+- **Commands go in `commands.ts`.** A row there gives a palette entry, a shortcut (matched on
+  `e.code`, so it works on any keyboard layout) and its keycap.
+- **Complexity limits are errors:** ESLint `complexity` 12, clippy `cognitive_complexity` 20. Split a
+  function into named pieces rather than raising the limit.
+
+## Checking
+
+```
+node check.mjs          # rust lint + tests, types, ui lint, layout check, build, daemon smoke test
+node check.mjs --e2e    # + the UI end to end: a real window driven over WebView2's DevTools port
+```
+
+Run it before every commit. Both the smoke test and the e2e run an isolated daemon (a temporary
+`KAPTN_STATE_DIR`, build output in `target/test`, CDP port 9334, Vite on 1430). They never touch a
+kaptn you are using. `E2E_KEEP=1` leaves the test window open to poke at.
+
+Don't drive the UI with synthesized OS keystrokes (SendKeys and the like): they go to whatever window
+has focus. Use the DevTools port, as `app/e2e.mjs` does.
