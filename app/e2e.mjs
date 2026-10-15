@@ -226,7 +226,8 @@ try {
       console.log(`ok   ${name}`);
     } catch (e) {
       failed++;
-      console.log(`FAIL ${name}\n     ${e.message}`);
+      const seen = await t.js(`JSON.stringify({ panes: ${panes}, status: document.querySelector(".status")?.textContent, popup: document.querySelector(".palette-title, .settings-title, .menu")?.textContent, focus: document.activeElement?.className })`);
+      console.log(`FAIL ${name}\n     ${e.message}\n     on screen: ${seen}`);
     }
   }
   if (t.errors.length) {

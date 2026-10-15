@@ -372,6 +372,16 @@ async fn reply_to(out: &Out, mut r: serde_json::Value, rid: Option<serde_json::V
     let _ = out.send(Message::Text(r.to_string().into())).await;
 }
 
+/// Answers from the blocking pool, so slow work (scanning transcripts, starting a process) doesn't
+/// hold up this window's other requests and terminal input.
+fn answer_in_background(out: &Out, rid: Option<serde_json::Value>, f: impl FnOnce() -> serde_json::Value + Send + 'static) {
+    let out = out.clone();
+    tokio::spawn(async move {
+        let r = tokio::task::spawn_blocking(f).await.unwrap_or_else(err);
+        reply_to(&out, r, rid).await;
+    });
+}
+
 /// One client. Control is JSON text; terminal bytes are binary frames: u32 LE pane id + bytes.
 async fn conn(socket: WebSocket, st: Arc<St>) {
     let me = st.next_conn.fetch_add(1, Ordering::Relaxed);
@@ -403,13 +413,14 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
         let rid = v.get("rid").cloned();
         let reply = match serde_json::from_value::<Req>(v) {
             Err(e) => Some(err(e)),
-            // Scanning transcripts takes a while: answer from a task, without holding up this window.
             Ok(Req::Usage) => {
-                let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
-                tokio::spawn(async move {
-                    let r = tokio::task::spawn_blocking(move || usage_msg(&st)).await.unwrap_or_else(err);
-                    reply_to(&out, r, rid).await;
-                });
+                let st = st.clone();
+                answer_in_background(&out, rid, move || usage_msg(&st));
+                continue;
+            }
+            Ok(Req::Spawn { cmd, agent, account, login, cwd, cols, rows }) => {
+                let st = st.clone();
+                answer_in_background(&out, rid, move || spawn_pane(&st, cmd, agent, account, login, cwd, cols, rows));
                 continue;
             }
             Ok(req) => handle(req, me, &st, &out, &mut attached),
@@ -439,7 +450,6 @@ fn handle(
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
-        Req::Spawn { cmd, agent, account, login, cwd, cols, rows } => Some(spawn_pane(st, cmd, agent, account, login, cwd, cols, rows)),
         Req::Attach { id, cols, rows } => {
             let Some(p) = pane(id) else { return Some(err(format!("no pane {id}"))) };
             p.resize(cols, rows);
@@ -465,7 +475,7 @@ fn handle(
             Ok(()) => None,
             Err(e) => Some(err(e)),
         },
-        Req::Usage => unreachable!("answered in conn"),
+        Req::Usage | Req::Spawn { .. } => unreachable!("answered in conn"),
         Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
             Ok(acct) => {
                 st.emit(me, accounts_msg(st));
