@@ -1,0 +1,151 @@
+diff --git a/agents/claude.toml b/agents/claude.toml
+index 393b7e8..c6fa4b1 100644
+--- a/agents/claude.toml
++++ b/agents/claude.toml
+@@ -21,3 +21,7 @@ continues_itself = "autoContinueAtUsageLimit"
+ id = "settings"
+ paths = ["settings.json"]
+ format = "json"
++
++# What the window's Ctrl+Z / Ctrl+Y (undo / redo) send instead. Claude undoes with Ctrl+_ and has no redo.
++[keys]
++undo = "\u001f"
+diff --git a/agents/opencode.toml b/agents/opencode.toml
+index 4ebba6f..175032e 100644
+--- a/agents/opencode.toml
++++ b/agents/opencode.toml
+@@ -20,3 +20,9 @@ format = "json"
+ id = "tui"
+ paths = ["~/.config/opencode/tui.jsonc", "~/.config/opencode/tui.json"]
+ format = "json"
++
++# What the window's Ctrl+Z / Ctrl+Y (undo / redo) send instead: Ctrl+- and Ctrl+. in the kitty
++# keyboard protocol, opencode's undo and redo on every OS.
++[keys]
++undo = "\u001b[45;5u"
++redo = "\u001b[46;5u"
+diff --git a/app/src/client.ts b/app/src/client.ts
+index 483670b..a1888c2 100644
+--- a/app/src/client.ts
++++ b/app/src/client.ts
+@@ -14,9 +14,15 @@ type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolea
+ 
+ /** Windows-terminal clipboard keys. Ctrl+C copies when text is selected (else it's ^C as usual).
+  *  Ctrl+V is left to the browser, whose paste event xterm turns into a (bracketed) paste. With no
+- *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself. */
++ *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself.
++ *  The platform's other undo / redo keys send ^Z / ^Y too (see `undoRedo`). */
+ function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) => void) {
+   term.attachCustomKeyEventHandler((e) => {
++    const undo = undoRedo(e);
++    if (undo) {
++      if (e.type === "keydown") sendRaw(undo);
++      return false;
++    }
+     const plain = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+     if (plain && e.code === "KeyV") return false;
+     if (plain && e.code === "KeyC" && term.hasSelection()) {
+@@ -31,6 +37,16 @@ function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string)
+   el.addEventListener("paste", (e) => !e.clipboardData?.getData("text/plain") && sendRaw("\x16"), true);
+ }
+ 
++const mac = navigator.platform.startsWith("Mac");
++
++/** Cmd+Z / Cmd+Shift+Z (macOS) and Ctrl+Shift+Z (elsewhere) as the bytes of Ctrl+Z / Ctrl+Y, which
++ *  the daemon turns into the pane's agent's own undo / redo (agents/*.toml `[keys]`). */
++function undoRedo(e: KeyboardEvent): string | undefined {
++  if (e.code !== "KeyZ" || e.altKey) return;
++  if (mac && e.metaKey && !e.ctrlKey) return e.shiftKey ? "\x19" : "\x1a";
++  if (!mac && e.ctrlKey && e.shiftKey && !e.metaKey) return "\x19";
++}
++
+ /** The daemon answers terminal queries; xterm must not answer them a second time. */
+ function swallowQueries(term: Terminal) {
+   const csi: { prefix?: string; intermediates?: string; final: string }[] = [
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 7b4a820..ceed375 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -17,7 +17,7 @@ a u32 LE pane id, then the bytes.
+ 
+ | Path | What |
+ |------|------|
+-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files. Built into the daemon. |
++| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, undo / redo keys. Built into the daemon. |
+ | `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
+ | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+diff --git a/kaptn/src/agents.rs b/kaptn/src/agents.rs
+index 668b66a..687d547 100644
+--- a/kaptn/src/agents.rs
++++ b/kaptn/src/agents.rs
+@@ -54,6 +54,27 @@ pub struct Agent {
+     pub resume: Vec<String>,
+     #[serde(default)]
+     pub settings: Vec<SettingsFile>,
++    /// What the window's Ctrl+Z / Ctrl+Y become in this agent's panes.
++    #[serde(default)]
++    pub keys: Keys,
++}
++
++/// The agent's own undo and redo keys (None: the window's key goes through as typed).
++#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
++pub struct Keys {
++    pub undo: Option<String>,
++    pub redo: Option<String>,
++}
++
++impl Keys {
++    /// The agent's key for the window's Ctrl+Z (undo) or Ctrl+Y (redo); None for anything else.
++    pub fn map(&self, typed: &str) -> Option<&str> {
++        match typed {
++            "\x1a" => self.undo.as_deref(),
++            "\x19" => self.redo.as_deref(),
++            _ => None,
++        }
++    }
+ }
+ 
+ // ponytail: built-in only; read user overrides from <state dir>/agents/*.toml when someone needs a new agent.
+@@ -222,6 +243,12 @@ mod tests {
+         let claude = agent("claude").unwrap();
+         assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
+         assert!(expand(&claude.default_dir).ends_with(".claude"));
++        assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"), "top-level keys stay out of [keys]");
++        assert_eq!((claude.keys.map("\x1a"), claude.keys.map("\x19")), (Some("\x1f"), None));
++        let opencode = agent("opencode").unwrap().keys;
++        assert_eq!((opencode.map("\x1a"), opencode.map("\x19")), (Some("\x1b[45;5u"), Some("\x1b[46;5u")));
++        assert_eq!(opencode.map("z"), None);
++        assert_eq!(agent("codex").unwrap().keys, Keys::default());
+ 
+         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
+         let accts = Accounts::new(&dir);
+diff --git a/kaptn/src/main.rs b/kaptn/src/main.rs
+index e874333..e566b4a 100644
+--- a/kaptn/src/main.rs
++++ b/kaptn/src/main.rs
+@@ -446,6 +446,15 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
+     tasks.into_iter().chain(attached.into_values()).for_each(|t| t.abort());
+ }
+ 
++/// The window's Ctrl+Z / Ctrl+Y as the pane's agent's own undo / redo (agents/*.toml `[keys]`).
++/// None: send what was typed (shells, agents without the key, every other keystroke).
++fn agent_key(p: &Pane, data: &str) -> Option<String> {
++    if data != "\x1a" && data != "\x19" {
++        return None; // every keystroke comes through here: don't parse agent TOML for it
++    }
++    agents::agent(&p.agent.as_ref()?.0)?.keys.map(data).map(String::from)
++}
++
+ /// Answers one request. None = nothing to report (the client gets {"t":"ok"} if it asked with a `rid`).
+ fn handle(
+     req: Req,
+@@ -469,7 +478,7 @@ fn handle(
+             }
+             None
+         }
+-        Req::Input { id, data } => pane(id).map(|p| p.input(data.as_bytes())).and(None),
++        Req::Input { id, data } => pane(id).map(|p| p.input(agent_key(&p, &data).as_deref().unwrap_or(&data).as_bytes())).and(None),
+         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
+         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
+         Req::Agents => Some(accounts_msg(st)),

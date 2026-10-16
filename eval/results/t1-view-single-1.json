@@ -1,0 +1,46 @@
+{
+  "task": "t1-view",
+  "mode": "single",
+  "rep": 1,
+  "at": "2026-10-16T17:43:24.397Z",
+  "minutes": 1.54,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node app/src/layout.check.ts",
+      "pass": true,
+      "tail": "layout ok\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 20,
+    "output": 4816,
+    "cache_read": 659564,
+    "cache_write": 43751
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 4: claude"
+    },
+    {
+      "at": 92,
+      "what": "pane 4: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "4",
+      "answer": "# Each window keeps its own view of the shared layout\n\n## Changes\n\n- `app/src/layout.ts`: new exported pure function `keepView(next, mine)`, plus a helper `keepWsView` that handles one workspace (it keeps the function under the complexity limit).\n  - If `mine` is null, it returns `next` itself, the same object.\n  - Otherwise the shape comes from `next`: panes, splits, tabs and names. It keeps this window's:\n    - active workspace, if that workspace still exists in `next`;\n    - active tab in each workspace, if that tab still exists in the workspace;\n    - focused pane in each tab, if that pane is still a leaf of the tab's tree.\n  - If something is gone, or this window had no focus set for a tab, `next`'s choice wins.\n- `app/src/useLayout.ts`: `replace` now stores `keepView(next, ref.current)` instead of the incoming layout as is. Every layout from the daemon goes through `replace`:\n  - the `layout` event;\n  - the first layout on connect (`useDaemon.ts`);\n  - the newer layout returned when an edit lost a revision race (`update`).\n  \n  So one change covers them all. The header comment and the doc comment on `replace` now say this.\n- `app/src/layout.check.ts`: new checks covering:\n  - `mine` null returns the same object;\n  - this window's workspace, tab and focus are kept;\n  - a tab where this window had no focus takes the incoming focus;\n  - the shape (the tree) is the incoming one;\n  - a workspace, tab or pane that is gone falls back to the incoming choice;\n  - `keepView(next, next)` gives back the same layout.\n- `docs/ARCHITECTURE.md`: one sentence added to the layout rule about each window keeping its own view.\n\n## Checks run\n\n- `node app/src/layout.check.ts` printed `layout ok`.\n- `npx tsc --noEmit -p .` and `npx eslint .` in `app` both passed.\n- The full `node check.mjs` (Rust, build, smoke test) was not run.\n\n## Note\n\nWhen this window sends an edit, the layout it sends carries this window's view. So the daemon's stored workspace, tab and focus follow whichever window edited last. Other windows ignore those fields wherever their own view still applies, so they are no longer switched."
+    }
+  ]
+}

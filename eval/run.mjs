@@ -204,7 +204,10 @@ writeFileSync(join(repo, "eval", "results", `${name}.json`), JSON.stringify(out,
 writeFileSync(join(repo, "eval", "results", `${name}.diff`), diff);
 console.log(JSON.stringify({ task: task.id, mode, rep: +rep, minutes, pass: out.pass, limited, tests: tests.map((t) => [t.cmd, t.pass]), ...counts, claude, codex }));
 
-for (const p of panes) kaptn(work, "pane", "close", p);
+// Every pane in the folder: a node run again (a second review round) gets a new pane, and the
+// run's record keeps only the last.
+const open = JSON.parse(kaptn(work, "pane", "list", "--json").stdout).panes ?? [];
+for (const p of open.filter((p) => p.cwd.toLowerCase() === work.toLowerCase())) kaptn(work, "pane", "close", String(p.id));
 await sleep(1500);
 ws.close();
 if (!keep) {
