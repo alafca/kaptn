@@ -239,27 +239,21 @@ impl Pane {
     }
 
     fn set_cwd(&self, dir: String) {
-        // Released before the event: listeners read the pane (saving it reads `cwd`).
-        let changed = {
-            let mut cwd = self.cwd.lock().unwrap();
-            let changed = *cwd != dir;
-            *cwd = dir.clone();
-            changed
-        };
+        let changed = std::mem::replace(&mut *self.cwd.lock().unwrap(), dir.clone()) != dir;
         if changed {
             (self.emit)(serde_json::json!({"t": "cwd", "id": self.id, "cwd": dir}));
         }
     }
 
     pub fn set_state(&self, s: &'static str) {
-        let mut cur = self.state.lock().unwrap();
         if s == "done" {
             // Redraws after a finished turn aren't new work; only the next input starts some.
             self.armed.store(false, Ordering::Relaxed);
             *self.last_done.lock().unwrap() = Some(Instant::now());
         }
-        if *cur != s {
-            *cur = s;
+        // Released before the event (see ARCHITECTURE.md, locks).
+        let changed = std::mem::replace(&mut *self.state.lock().unwrap(), s) != s;
+        if changed {
             (self.emit)(serde_json::json!({"t": "state", "id": self.id, "state": s}));
         }
     }
@@ -274,9 +268,8 @@ impl Pane {
 
     /// Schedules (or with None cancels) an automatic "continue".
     pub fn set_resume(&self, at: Option<i64>) {
-        let mut cur = self.resume_at.lock().unwrap();
-        if *cur != at {
-            *cur = at;
+        let changed = std::mem::replace(&mut *self.resume_at.lock().unwrap(), at) != at;
+        if changed {
             (self.emit)(serde_json::json!({"t": "resume", "id": self.id, "at": at}));
         }
     }

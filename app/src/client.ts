@@ -98,6 +98,8 @@ export class Client {
         return;
       }
       const m: Msg = JSON.parse(e.data);
+      // This window fell behind the daemon's events and missed some: fetch everything again.
+      if (m.t === "resync") return this.onOpen();
       const done = m.rid !== undefined && this.pending.get(m.rid);
       if (done) {
         this.pending.delete(m.rid!);
@@ -106,6 +108,9 @@ export class Client {
     };
     ws.onclose = () => {
       this.ws = undefined;
+      // Their replies died with the connection.
+      this.pending.forEach((done) => done({ t: "error", error: "daemon disconnected" }));
+      this.pending.clear();
       this.onStatus("daemon disconnected, reconnecting…");
       setTimeout(() => this.connect(), 1000);
     };
@@ -117,6 +122,7 @@ export class Client {
 
   /** Sends a request and resolves with its reply; rejects with the daemon's message when it fails. */
   request(m: Msg): Promise<Msg> {
+    if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("daemon not connected"));
     const rid = ++this.rid;
     return new Promise((resolve, reject) => {
       this.pending.set(rid, (reply) => (reply.t === "error" ? reject(new Error(reply.error)) : resolve(reply)));

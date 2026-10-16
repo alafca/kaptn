@@ -177,6 +177,7 @@ fn running() -> Option<DaemonInfo> {
 
 struct St {
     token: String,
+    /// A leaf lock: nothing else is locked while it's held (`pane`, `all_panes` copy out of it).
     panes: Mutex<HashMap<u32, Arc<Pane>>>,
     next_id: AtomicU32,
     /// JSON events for every connected client, tagged with the sending connection (0 = daemon).
@@ -186,19 +187,34 @@ struct St {
     layout: Mutex<serde_json::Value>,
     accounts: agents::Accounts,
     settings: Mutex<Settings>,
+    /// Asks the saver thread to write `panes.json` (see `save_panes`).
+    save: std::sync::mpsc::SyncSender<()>,
     /// One writer at a time for `panes.json`.
-    saving: Mutex<()>,
+    writing: Mutex<()>,
 }
 
 fn panes_path() -> PathBuf {
     state_dir().join("panes.json")
 }
 
-/// Writes the open panes (saved.rs): after a pane starts or ends, a shell moves, or an agent's
-/// conversation is learned.
+/// Has the open panes written (saved.rs): after a pane starts or ends, a shell moves, or an agent's
+/// conversation is learned. Returns at once: the saver thread writes, so callers (pane events, async
+/// handlers) never wait on the disk. Requests made while one is pending fold into it.
 fn save_panes(st: &St) {
-    let _one = st.saving.lock().unwrap();
-    let mut panes: Vec<_> = st.panes.lock().unwrap().values().filter(|p| !p.login).map(|p| p.saved()).collect();
+    let _ = st.save.try_send(());
+}
+
+/// The saver thread: writes the panes as they are when it gets to it.
+fn saver(st: Arc<St>, asks: std::sync::mpsc::Receiver<()>) {
+    while asks.recv().is_ok() {
+        write_panes(&st);
+    }
+}
+
+/// Writes `panes.json` now. Blocks: only from threads of our own (the saver, a pane's exit).
+fn write_panes(st: &St) {
+    let _one = st.writing.lock().unwrap();
+    let mut panes: Vec<_> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.saved()).collect();
     panes.sort_by_key(|p| p.id);
     saved::store(&panes_path(), &panes);
 }
@@ -225,7 +241,7 @@ fn restore_panes(st: &Arc<St>) {
 // ponytail: two opencode panes of one account in one folder can swap conversations; a per-pane
 // session marker if that ever matters.
 fn learn_session(st: &St, id: u32) {
-    let Some(p) = st.panes.lock().unwrap().get(&id).cloned() else { return };
+    let Some(p) = st.pane(id) else { return };
     let Some((agent, config)) = &p.agent else { return };
     let Some(a) = agents::agent(agent).filter(|a| a.state == agents::StateSource::Activity) else { return };
     let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
@@ -267,6 +283,15 @@ impl St {
     fn emit(&self, from: u64, v: serde_json::Value) {
         let _ = self.events.send((from, v.to_string()));
     }
+
+    fn pane(&self, id: u32) -> Option<Arc<Pane>> {
+        self.panes.lock().unwrap().get(&id).cloned()
+    }
+
+    /// The panes, copied out of the lock: callers lock each pane's fields freely.
+    fn all_panes(&self) -> Vec<Arc<Pane>> {
+        self.panes.lock().unwrap().values().cloned().collect()
+    }
 }
 
 fn layout_path() -> PathBuf {
@@ -291,17 +316,21 @@ async fn daemon() -> anyhow::Result<()> {
     let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };
 
     let layout = read_json(&layout_path()).unwrap_or(serde_json::Value::Null);
+    let (save, asks) = std::sync::mpsc::sync_channel(1);
     let st = Arc::new(St {
         token,
         panes: Default::default(),
         next_id: AtomicU32::new(1),
-        events: broadcast::channel(64).0,
+        events: broadcast::channel(1024).0,
         next_conn: AtomicU64::new(1),
         layout: Mutex::new(layout),
         accounts: agents::Accounts::new(&state_dir()),
         settings: Mutex::new(read_json(&settings_path()).unwrap_or_default()),
-        saving: Mutex::new(()),
+        save,
+        writing: Mutex::new(()),
     });
+    let s = st.clone();
+    std::thread::spawn(move || saver(s, asks));
     // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
     restore_panes(&st);
     write_private(&info_path(), &serde_json::to_vec(&info)?)?;
@@ -325,7 +354,7 @@ async fn daemon() -> anyhow::Result<()> {
 
 /// Every second: activity timeouts, and automatic "continue"s that are due.
 fn tick(st: &St) {
-    let panes: Vec<_> = st.panes.lock().unwrap().values().cloned().collect();
+    let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
     for p in panes.into_iter().filter(|p| p.resume_at.lock().unwrap().is_some_and(|at| at <= resume::now())) {
         p.set_resume(None);
@@ -399,12 +428,12 @@ async fn answer(st: Arc<St>, req: Req) -> serde_json::Value {
 /// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
 /// exits; with `text`, until that text is on screen (for shells, which have no states).
 async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> serde_json::Value {
-    if !st.panes.lock().unwrap().contains_key(&id) {
+    if st.pane(id).is_none() {
         return err(format!("no pane {id}"));
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
     loop {
-        let Some(p) = st.panes.lock().unwrap().get(&id).cloned() else { return serde_json::json!({"t": "waited", "state": "exited"}) };
+        let Some(p) = st.pane(id) else { return serde_json::json!({"t": "waited", "state": "exited"}) };
         if let Some(state) = waited(&p, text.as_deref()) {
             return serde_json::json!({"t": "waited", "state": state});
         }
@@ -436,7 +465,7 @@ async fn notified(Query(q): Query<HashMap<String, String>>, State(st): State<Arc
         Some("idle") => "idle",
         _ => return StatusCode::BAD_REQUEST,
     };
-    let pane = q.get("pane").and_then(|p| p.parse().ok()).and_then(|id: u32| st.panes.lock().unwrap().get(&id).cloned());
+    let pane = q.get("pane").and_then(|p| p.parse().ok()).and_then(|id| st.pane(id));
     match pane {
         Some(p) => {
             if q.get("session").is_some_and(|s| !s.is_empty() && p.set_session(s)) {
@@ -579,8 +608,15 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
     let mut events = st.events.subscribe();
     let o = out.clone();
     tasks.push(tokio::spawn(async move {
-        while let Ok((from, e)) = events.recv().await {
-            if from != me && o.send(Message::Text(e.into())).await.is_err() {
+        loop {
+            let e = match events.recv().await {
+                Ok((from, _)) if from == me => continue,
+                Ok((_, e)) => e,
+                // Fell behind and missed events: the window fetches everything again.
+                Err(broadcast::error::RecvError::Lagged(_)) => serde_json::json!({"t": "resync"}).to_string(),
+                Err(broadcast::error::RecvError::Closed) => break,
+            };
+            if o.send(Message::Text(e.into())).await.is_err() {
                 break;
             }
         }
@@ -628,10 +664,10 @@ fn handle(
     out: &Out,
     attached: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
 ) -> Option<serde_json::Value> {
-    let pane = |id| st.panes.lock().unwrap().get(&id).cloned();
+    let pane = |id| st.pane(id);
     match req {
         Req::List => {
-            let mut panes: Vec<_> = st.panes.lock().unwrap().values().map(|p| p.info()).collect();
+            let mut panes: Vec<_> = st.all_panes().iter().map(|p| p.info()).collect();
             panes.sort_by_key(|p| p["id"].as_u64());
             Some(serde_json::json!({"t": "panes", "panes": panes}))
         }
@@ -849,13 +885,15 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
         st2.panes.lock().unwrap().remove(&id);
-        save_panes(&st2);
+        // Written before anyone hears of the exit: a pane closed stays closed.
+        write_panes(&st2);
         st2.emit(0, serde_json::json!({"t": "exit", "id": id, "ok": ok}));
     };
     let st3 = st.clone();
     let emit = move |v: serde_json::Value| {
         if v["t"] == "state" && v["state"] == "done" {
-            learn_session(&st3, id);
+            let st = st3.clone();
+            std::thread::spawn(move || learn_session(&st, id));
             if st3.auto_continue() {
                 schedule_resume_if_limited(st3.clone(), id);
             }
@@ -922,7 +960,7 @@ fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std
         return;
     }
     let same = |p: &Pane| p.agent.as_ref().is_some_and(|(id, dir)| id == agent && dir == config);
-    let busy = st.panes.lock().unwrap().values().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd));
+    let busy = st.all_panes().iter().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd));
     if busy {
         return;
     }
@@ -936,7 +974,7 @@ fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
     let finished = std::time::Instant::now();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500)); // let the agent record its limits
-        let Some(p) = st.panes.lock().unwrap().get(&id).cloned() else { return };
+        let Some(p) = st.pane(id) else { return };
         // The user may have typed a new prompt during the delay: then it's theirs, not ours.
         let untouched = *p.state.lock().unwrap() == "done" && p.last_input() < finished;
         if let Some(at) = resume::limited_until(&p, &state_dir()).filter(|_| untouched) {
@@ -960,11 +998,12 @@ fn set_setting(st: &St, key: &str, value: serde_json::Value) -> serde_json::Valu
     if let Err(e) = write_private(&settings_path(), &serde_json::to_vec_pretty(&new).unwrap()) {
         return err(e);
     }
+    *s = new.clone();
+    drop(s);
     if !new.auto_continue {
-        st.panes.lock().unwrap().values().for_each(|p| p.set_resume(None));
+        st.all_panes().iter().for_each(|p| p.set_resume(None));
     }
-    *s = new;
-    let msg = serde_json::json!({"t": "settings", "settings": *s});
+    let msg = serde_json::json!({"t": "settings", "settings": new});
     // To every window, this one included: the app acts on settings, not only the settings pop-up.
     st.emit(0, msg.clone());
     msg

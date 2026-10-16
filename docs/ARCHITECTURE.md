@@ -50,6 +50,11 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
 - **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
   `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
   (usage scans, spawning) goes through `answer_in_background`, never the connection loop.
+- **Locks are short and never nested across owners.** `St.panes` is a leaf: copy the panes out
+  (`st.pane(id)`, `st.all_panes()`) before touching one. A pane releases its own locks before it
+  emits an event, because the listeners read the pane and the daemon. Disk and database work
+  (saving `panes.json`, opencode's DB) runs on its own thread, never under a lock or on the async
+  runtime.
 - **Credentials are never read.** Accounts are config dirs that the agents' own sign-in fills.
   kaptn never opens `auth.json`, `.credentials.json` or opencode's auth tables. From opencode's database
   it reads the `session` table only, read-only.
