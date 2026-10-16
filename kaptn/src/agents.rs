@@ -116,15 +116,26 @@ pub struct Account {
 /// An agent shows up in the picker only once it has an account.
 pub struct Accounts {
     dir: PathBuf,
+    /// One change at a time: adding and removing read, change and write the whole file.
+    changing: std::sync::Mutex<()>,
 }
 
 impl Accounts {
     pub fn new(state_dir: &Path) -> Self {
-        Accounts { dir: state_dir.to_path_buf() }
+        Accounts { dir: state_dir.to_path_buf(), changing: Default::default() }
     }
 
+    /// The accounts; none when `accounts.json` can't be read (logged).
     pub fn list(&self) -> Vec<Account> {
-        crate::read_json(&self.dir.join("accounts.json")).unwrap_or_default()
+        self.load().unwrap_or_else(|e| {
+            eprintln!("{e}");
+            vec![]
+        })
+    }
+
+    /// Err when the file is there but can't be read: then it must not be written over.
+    fn load(&self) -> anyhow::Result<Vec<Account>> {
+        Ok(crate::files::read_state(&self.dir.join("accounts.json"))?.unwrap_or_default())
     }
 
     pub fn get(&self, id: &str) -> Option<Account> {
@@ -132,7 +143,7 @@ impl Accounts {
     }
 
     fn save(&self, all: &[Account]) -> anyhow::Result<()> {
-        std::fs::write(self.dir.join("accounts.json"), serde_json::to_vec_pretty(all)?)?;
+        crate::files::write_atomic(&self.dir.join("accounts.json"), &serde_json::to_vec_pretty(all)?)?;
         Ok(())
     }
 
@@ -141,7 +152,8 @@ impl Accounts {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "account name is empty");
         anyhow::ensure!(self::agent(agent).is_some(), "unknown agent {agent}");
-        let mut all = self.list();
+        let _one = self.changing.lock().unwrap();
+        let mut all = self.load()?;
         anyhow::ensure!(!all.iter().any(|a| a.agent == agent && a.name.eq_ignore_ascii_case(name)), "{agent} already has an account named {name}");
         anyhow::ensure!(!existing || !all.iter().any(|a| a.agent == agent && a.existing), "{agent}'s existing login is already registered");
         let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
@@ -160,7 +172,8 @@ impl Accounts {
 
     /// Forgets the account. Its config dir (and login) stays on disk, so re-adding it is harmless.
     pub fn remove(&self, id: &str) -> anyhow::Result<()> {
-        self.save(&self.list().into_iter().filter(|a| a.id != id).collect::<Vec<_>>())
+        let _one = self.changing.lock().unwrap();
+        self.save(&self.load()?.into_iter().filter(|a| a.id != id).collect::<Vec<_>>())
     }
 
     pub fn account_dir(&self, id: &str) -> PathBuf {
@@ -187,18 +200,33 @@ pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, 
 /// The kaptn skill: how an agent drives other panes (`kaptn pane …`).
 const SKILL: &str = include_str!("../../skill/SKILL.md");
 
-/// Puts the kaptn skill in the agent's skills folder (`<skills_dir>/kaptn/SKILL.md`), or brings an
-/// older copy up to date. `config`: the config dir the agent runs with.
+/// Puts the kaptn skill in the agent's skills folder (`<skills_dir>/kaptn/SKILL.md`), or brings the
+/// copy kaptn installed up to date. One the user edited stays as it is: `.installed` beside it holds
+/// a hash of what kaptn wrote, and an edited file no longer matches it. `config`: the agent's config dir.
 pub fn install_skill(agent: &str, config: &Path) {
     let Some(dir) = agent_skills_dir(agent, config) else { return };
-    let file = dir.join("kaptn").join("SKILL.md");
-    if std::fs::read_to_string(&file).is_ok_and(|s| s == SKILL) {
+    let (file, record) = (dir.join("kaptn").join("SKILL.md"), dir.join("kaptn").join(".installed"));
+    let current = std::fs::read(&file).ok();
+    if current.as_deref() == Some(SKILL.as_bytes()) {
         return;
     }
-    let written = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, SKILL));
+    // No record yet: a copy from before records were kept, kaptn's own.
+    let ours = match (&current, std::fs::read_to_string(&record)) {
+        (None, _) | (Some(_), Err(_)) => true,
+        (Some(c), Ok(h)) => h.trim() == fnv(c),
+    };
+    if !ours {
+        return eprintln!("not updating {}: it was edited", file.display());
+    }
+    let written = crate::files::write_atomic(&file, SKILL.as_bytes()).and_then(|_| crate::files::write_atomic(&record, fnv(SKILL.as_bytes()).as_bytes()));
     if let Err(e) = written {
         eprintln!("installing the kaptn skill in {}: {e}", file.display());
     }
+}
+
+/// FNV-1a: a hash that stays the same across Rust versions (std's doesn't promise to).
+fn fnv(bytes: &[u8]) -> String {
+    format!("{:016x}", bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)))
 }
 
 fn agent_skills_dir(agent: &str, config: &Path) -> Option<PathBuf> {
@@ -250,7 +278,13 @@ fn claude_hooks_file(state_dir: &Path) -> PathBuf {
         "statusLine": { "type": "command", "command": format!("{} statusline", crate::statusline::shell_safe_exe()) },
     });
     let path = state_dir.join("claude-hooks.json");
-    let _ = std::fs::write(&path, serde_json::to_vec_pretty(&settings).unwrap());
+    // Rewritten only when it changes (Claudes already running read it), and whole.
+    let bytes = serde_json::to_vec_pretty(&settings).unwrap();
+    if std::fs::read(&path).ok().as_deref() != Some(&bytes[..])
+        && let Err(e) = crate::files::write_atomic(&path, &bytes)
+    {
+        eprintln!("writing {}: {e}", path.display());
+    }
     path
 }
 
@@ -273,8 +307,16 @@ mod tests {
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
         assert_eq!(agent("codex").unwrap().keys, Keys::default());
         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
+        let skill = cfg.join("skills/kaptn/SKILL.md");
         install_skill("claude", &cfg);
-        assert_eq!(std::fs::read_to_string(cfg.join("skills/kaptn/SKILL.md")).unwrap(), SKILL, "skill in the account's skills dir");
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL, "skill in the account's skills dir");
+        std::fs::write(&skill, "an older kaptn's").unwrap();
+        std::fs::write(cfg.join("skills/kaptn/.installed"), fnv(b"an older kaptn's")).unwrap();
+        install_skill("claude", &cfg);
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL, "kaptn's own copy is brought up to date");
+        std::fs::write(&skill, "my edits").unwrap();
+        install_skill("claude", &cfg);
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "my edits", "the user's edits stay");
         std::fs::remove_dir_all(&cfg).unwrap();
     }
 

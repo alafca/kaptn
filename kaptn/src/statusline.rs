@@ -25,10 +25,10 @@ pub fn run(state_dir: &Path) -> anyhow::Result<()> {
     {
         let file = limits_file(state_dir, &config);
         std::fs::create_dir_all(file.parent().unwrap())?;
-        std::fs::write(file, serde_json::json!({"at": crate::resume::now(), "rate_limits": v["rate_limits"]}).to_string())?;
+        crate::files::write_atomic(&file, serde_json::json!({"at": crate::resume::now(), "rate_limits": v["rate_limits"]}).to_string().as_bytes())?;
     }
     // The user's own status line, from the account's settings (ours only comes in via --settings).
-    let settings = crate::read_json::<serde_json::Value>(&config.join("settings.json"));
+    let settings = crate::files::read_json::<serde_json::Value>(&config.join("settings.json"));
     let theirs = settings.and_then(|v| v.pointer("/statusLine/command").and_then(|c| c.as_str()).map(String::from));
     let Some(cmd) = theirs else { return Ok(()) };
     let mut child = shell(&cmd).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::null()).spawn()?;

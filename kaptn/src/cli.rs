@@ -1,7 +1,8 @@
 //! `kaptn pane …`: drives the panes of the running kaptn from a terminal, or from an agent inside a
 //! pane (the kaptn skill, skill/SKILL.md). Each command is one request to the daemon's `/cli` (the
 //! same requests a window sends), and prints plain text an agent can read.
-use crate::{info_path, read_json, DaemonInfo};
+use crate::files::read_json;
+use crate::{info_path, DaemonInfo};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};

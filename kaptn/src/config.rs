@@ -59,7 +59,12 @@ pub fn read(f: &File) -> anyhow::Result<(Value, bool)> {
 pub fn write(f: &File, key: &str, value: &Value) -> anyhow::Result<()> {
     let parts: Vec<&str> = key.split('.').collect();
     anyhow::ensure!(!parts.iter().any(|p| p.is_empty()), "bad key {key}");
-    let old = std::fs::read_to_string(&f.path).unwrap_or_default();
+    // Only a missing file starts empty: one that can't be read now must not be overwritten.
+    let old = match std::fs::read_to_string(&f.path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => anyhow::bail!("reading {}: {e}", f.path.display()),
+    };
     let new = match f.format {
         Format::Json => {
             anyhow::ensure!(!has_comments(&old), "{} has comments; edit it in your editor", f.path.display());
@@ -67,13 +72,7 @@ pub fn write(f: &File, key: &str, value: &Value) -> anyhow::Result<()> {
         }
         Format::Toml => edit_toml(&old, &parts, value)?,
     };
-    if let Some(dir) = f.path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // Write beside, then rename: a crash mid-write never leaves a half-written settings file.
-    let tmp = f.path.with_extension("kaptn-tmp");
-    std::fs::write(&tmp, new)?;
-    std::fs::rename(tmp, &f.path)?;
+    crate::files::write_atomic(&f.path, new.as_bytes())?;
     Ok(())
 }
 

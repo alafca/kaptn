@@ -23,6 +23,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+| `kaptn/src/files.rs` | Writing files whole or not at all (`write_atomic`), and reading kaptn's own (`read_state`: one that doesn't parse is kept as `.bad`, never overwritten) |
 | `kaptn/src/saved.rs` | The open panes (`panes.json`): what comes back after the daemon stops — agents resuming their own conversation, shells in their folder, same ids |
 | `kaptn/src/sessions.rs` | Each agent's newest conversation for a folder (new panes continue it) |
 | `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
@@ -55,6 +56,9 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
   emits an event, because the listeners read the pane and the daemon. Disk and database work
   (saving `panes.json`, opencode's DB) runs on its own thread, never under a lock or on the async
   runtime.
+- **Files are written whole.** Every file kaptn writes goes through `files::write_atomic` (a temporary
+  file, then a rename). Its own state files are read with `read_state`: only a missing file counts
+  as empty. A file that can't be read is never written over.
 - **Credentials are never read.** Accounts are config dirs that the agents' own sign-in fills.
   kaptn never opens `auth.json`, `.credentials.json` or opencode's auth tables. From opencode's database
   it reads the `session` table only, read-only.

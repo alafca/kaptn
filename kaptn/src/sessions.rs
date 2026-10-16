@@ -86,7 +86,8 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// Copies a file or folder tree, keeping whatever already exists at `to`.
+/// Copies a file or folder tree, keeping whatever already exists at `to`. Each file is copied whole
+/// or not at all (an interrupted copy would otherwise be kept as is from then on).
 fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
@@ -98,7 +99,7 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     if !to.exists() {
         std::fs::create_dir_all(to.parent().unwrap_or(to))?;
-        std::fs::copy(from, to)?;
+        crate::files::copy_atomic(from, to)?;
     }
     Ok(())
 }

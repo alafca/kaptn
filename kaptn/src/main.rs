@@ -1,6 +1,7 @@
 mod agents;
 mod cli;
 mod config;
+mod files;
 mod pane;
 mod resume;
 mod saved;
@@ -13,6 +14,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
+use files::{read_json, read_state, write_atomic};
 use pane::{Pane, Spawn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -37,11 +39,6 @@ fn state_dir() -> PathBuf {
     std::env::var_os("KAPTN_STATE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join("kaptn"))
-}
-
-/// A JSON file, parsed; None if it's missing or doesn't parse.
-pub fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 fn info_path() -> PathBuf {
@@ -315,7 +312,7 @@ async fn daemon() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };
 
-    let layout = read_json(&layout_path()).unwrap_or(serde_json::Value::Null);
+    let layout = startup_state(&layout_path()).unwrap_or(serde_json::Value::Null);
     let (save, asks) = std::sync::mpsc::sync_channel(1);
     let st = Arc::new(St {
         token,
@@ -325,7 +322,7 @@ async fn daemon() -> anyhow::Result<()> {
         next_conn: AtomicU64::new(1),
         layout: Mutex::new(layout),
         accounts: agents::Accounts::new(&state_dir()),
-        settings: Mutex::new(read_json(&settings_path()).unwrap_or_default()),
+        settings: Mutex::new(startup_state(&settings_path()).unwrap_or_default()),
         save,
         writing: Mutex::new(()),
     });
@@ -333,7 +330,7 @@ async fn daemon() -> anyhow::Result<()> {
     std::thread::spawn(move || saver(s, asks));
     // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
     restore_panes(&st);
-    write_private(&info_path(), &serde_json::to_vec(&info)?)?;
+    write_atomic(&info_path(), &serde_json::to_vec(&info)?)?;
     eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
     let ticking = st.clone();
     tokio::spawn(async move {
@@ -371,14 +368,12 @@ fn tick(st: &St) {
     }
 }
 
-/// Writes a file only the current user can read. On Windows the per-user app-data dir already is.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    std::io::Write::write_all(&mut opts.open(path)?, bytes)
+/// A state file read at startup; trouble reading it is logged (see `read_state`) and it starts empty.
+fn startup_state<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
+    read_state(path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        None
+    })
 }
 
 async fn upgrade(
@@ -738,11 +733,14 @@ fn handle(
         }
         Req::Layout => Some(serde_json::json!({"t": "layout", "layout": st.layout.lock().unwrap().clone()})),
         Req::SetLayout { layout } => {
-            if let Err(e) = std::fs::write(layout_path(), layout.to_string()) {
+            // Written under its lock: the file ends as the last layout set, not the last one written.
+            // ponytail: a small write on the connection's task; the daemon-owned layout moves it off.
+            let mut cur = st.layout.lock().unwrap();
+            if let Err(e) = write_atomic(&layout_path(), layout.to_string().as_bytes()) {
                 eprintln!("saving layout: {e}");
             }
             st.emit(me, serde_json::json!({"t": "layout", "layout": layout}));
-            *st.layout.lock().unwrap() = layout;
+            *cur = layout;
             None
         }
     }
@@ -995,7 +993,7 @@ fn set_setting(st: &St, key: &str, value: serde_json::Value) -> serde_json::Valu
         Ok(n) => n,
         Err(e) => return err(e),
     };
-    if let Err(e) = write_private(&settings_path(), &serde_json::to_vec_pretty(&new).unwrap()) {
+    if let Err(e) = write_atomic(&settings_path(), &serde_json::to_vec_pretty(&new).unwrap()) {
         return err(e);
     }
     *s = new.clone();

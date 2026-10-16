@@ -140,7 +140,7 @@ fn claude(config: &Path, limits_file: &Path) -> Usage {
 
 /// What `kaptn statusline` recorded: when, and Claude's windows.
 fn claude_limits(file: &Path) -> (Option<i64>, Vec<Limit>) {
-    let Some(v) = crate::read_json::<serde_json::Value>(file) else { return (None, vec![]) };
+    let Some(v) = crate::files::read_json::<serde_json::Value>(file) else { return (None, vec![]) };
     let limits = [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)")]
         .into_iter()
         .filter_map(|(key, label)| {

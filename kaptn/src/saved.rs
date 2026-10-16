@@ -20,14 +20,15 @@ pub struct Saved {
 }
 
 pub fn load(path: &Path) -> Vec<Saved> {
-    crate::read_json(path).unwrap_or_default()
+    crate::files::read_state(path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        None
+    }).unwrap_or_default()
 }
 
-/// Written whole, through a temporary file, so a daemon killed mid-write leaves the old list.
+/// Written whole (`write_atomic`), so a daemon killed mid-write leaves the old list.
 pub fn store(path: &Path, panes: &[Saved]) {
-    let tmp = path.with_extension("json.tmp");
-    let written = std::fs::write(&tmp, serde_json::to_vec_pretty(panes).unwrap()).and_then(|_| std::fs::rename(&tmp, path));
-    if let Err(e) = written {
+    if let Err(e) = crate::files::write_atomic(path, &serde_json::to_vec_pretty(panes).unwrap()) {
         eprintln!("saving the open panes: {e}");
     }
 }
