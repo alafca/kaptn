@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, followCd, leaves, move, place, prune, remove, setRatio, split, swap, type Layout } from "./layout.ts";
+import { basename, followCd, leaves, placeNew, move, place, prune, remove, setRatio, split, swap, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -18,6 +18,12 @@ assert.deepEqual(leaves(pruned.workspaces[0].tabs[0].root), [1, 3]);
 assert.equal(pruned.workspaces[0].tabs[0].focus, 1);
 assert.equal(followCd(l, 2, "C:\work").workspaces[0].path, "C:\work", "a cd in the focused pane moves the workspace");
 assert.equal(followCd(l, 1, "C:\work"), l, "other panes don't");
+// t = row(1, col(2, 3)): a pane started from pane 3 goes beside it; from nowhere, into a new tab.
+assert.deepEqual(leaves(placeNew(l, 9, 3).workspaces[0].tabs[0].root), [1, 2, 3, 9]);
+assert.equal(placeNew(l, 9, 3).workspaces[0].tabs[0].focus, 2, "focus stays");
+assert.equal(placeNew(l, 9).workspaces[0].tabs.length, 2);
+const once = placeNew(l, 9, 3);
+assert.equal(placeNew(once, 9, 3), once, "placing twice is a no-op");
 assert.equal(basename("C:\\Users\\me\\kaptn"), "kaptn");
 assert.equal(basename("/home/me/src/"), "src");
 // t = row(1, col(2, 3))

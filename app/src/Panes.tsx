@@ -111,6 +111,8 @@ type SplitProps = {
   resumeAt: (id: number) => number | undefined;
   renaming?: number;
   onRename: (v: string | null) => void;
+  /** Double-click on a pane's title: edit it in place. */
+  onStartRename: (id: number) => void;
   onFocus: (id: number) => void;
   onClose: (id: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, id: number) => void;
@@ -148,7 +150,7 @@ export function SplitView(props: SplitProps) {
   );
 }
 
-function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
+function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onStartRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
@@ -170,10 +172,22 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, o
       onContextMenu={(e) => onMenu(e, id)}
     >
       {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
-      <div className="leaf-head" onPointerDown={(e) => onDragStart(e, id)} title="Drag to move">
+      <div
+        className="leaf-head"
+        onPointerDown={(e) => onDragStart(e, id)}
+        // On the header, not the title: the drag gesture captures the pointer on the header.
+        onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
+        title="Double-click to rename · Drag to move"
+      >
         <span className="num">#{id}</span>
         <Dot state={state(id)} />
-        {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+        {renaming === id ? (
+          <Rename value={name(id)} onDone={onRename} />
+        ) : (
+          <span className="leaf-title">
+            {name(id)}
+          </span>
+        )}
         <ResumeBadge at={resumeAt(id)} />
         <button className="x" tabIndex={-1} aria-label="Close pane" title="Close pane" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
           <X size={13} aria-hidden />

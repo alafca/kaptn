@@ -209,13 +209,14 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   );
 }
 
-/** In-place text field: Enter or blur saves, Escape cancels (onDone(null)). */
+/** In-place text field: Enter or blur saves, Escape cancels (onDone(null)). Saving the name as it
+ *  was shown is a cancel too, so an automatic name doesn't turn into a fixed one. */
 export function Rename(props: { value: string; onDone: (v: string | null) => void }) {
   const done = useRef(false);
   const finish = (v: string | null) => {
     if (done.current) return;
     done.current = true;
-    props.onDone(v);
+    props.onDone(v === props.value ? null : v);
   };
   return (
     <input

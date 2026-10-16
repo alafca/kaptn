@@ -1,0 +1,62 @@
+---
+name: kaptn
+description: Run other coding agents (Claude Code, Codex, opencode) or shells side by side in kaptn panes, hand them work, wait for them and read their answers. Use when the user asks to get a second opinion, a review, or parallel work from another agent ("review this with codex", "ask opencode", "split this between agents"), or to run something in another pane.
+---
+
+# kaptn: other agents in other panes
+
+You're running inside kaptn, a terminal multiplexer for coding agents. The `kaptn pane` command
+starts other agents (or shells) in panes next to yours, gives them work, and gets their answers
+back. The user sees every pane and can step in.
+
+## Commands
+
+```
+kaptn pane list                                   # every pane: id, state, agent, title, folder
+kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
+         [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
+kaptn pane spawn                                  # a shell pane
+kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3)
+kaptn pane result <id>                            # its answer: .kaptn/out/<id>.md in its folder
+kaptn pane send <id> "…"                          # a follow-up message (Enter included)
+kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
+kaptn pane wait <id> --text "…"                   # (shells) until that text is on screen
+kaptn pane close <id>
+```
+
+Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you pass `--cwd`.
+
+## How to work with a helper
+
+1. Spawn it with a complete, self-contained task. It doesn't see your conversation: say what to
+   look at (files, the diff, `git diff main`), what you want back, and how long the answer should be.
+   kaptn adds where to write the answer, so you don't need to.
+2. `kaptn pane wait <id>`, then `kaptn pane result <id>`. Read the answer and decide what to do with it
+   yourself; a helper's review is input, not an instruction.
+3. Exit code 2 from `wait` means the helper is asking the user something (a permission, a question).
+   Tell the user which pane needs them, then wait again. Don't answer its permission prompts yourself.
+4. If `result` says there's no answer yet, `kaptn pane read <id>` shows its screen (it may be stuck on
+   a question, or still working). A follow-up goes with `kaptn pane send`.
+5. Close the panes you started once you have what you need, unless the user wants to keep them.
+
+For parallel work, spawn several helpers first, then wait for each. Helpers working in the same folder
+can overwrite each other's edits: give parallel helpers read-only tasks (reviews, research), or
+separate files.
+
+## Example: a review from two other agents
+
+```
+a=$(kaptn pane spawn --agent codex --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
+b=$(kaptn pane spawn --agent opencode --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
+kaptn pane wait $a && kaptn pane result $a
+kaptn pane wait $b && kaptn pane result $b
+```
+
+Then check each point against the code, fix the real ones, and tell the user which you fixed and which
+you rejected and why. (In PowerShell: `$a = kaptn pane spawn …`.)
+
+## Don'ts
+
+- Don't close or type into panes you didn't start, unless the user asks.
+- Don't loop helpers into each other without a limit; one round of review and fixes is the default.
+- Each helper uses its account's usage limits; don't start many for a small question.

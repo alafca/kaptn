@@ -19,6 +19,7 @@ a u32 LE pane id, then the bytes.
 |------|------|
 | `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation, and what undo / redo type (`[keys]`). Built into the daemon. |
 | `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
+| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close): how agents drive other panes, one HTTP request per command to the daemon's `/cli`; and the skill that teaches agents to use it (installed into each agent's skills folder) |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
@@ -42,6 +43,9 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `accoun
 
 - **A new agent is a TOML file.** If one needs code, add a field the code dispatches on. Never add
   `if agent == "..."`.
+- **Windows and `kaptn pane` speak one protocol.** The CLI sends the same requests a window does
+  (`Req` in `main.rs`), over HTTP instead of a WebSocket. A new pane action is one `Req` variant,
+  usable from both.
 - **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
   `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
   (usage scans, spawning) goes through `answer_in_background`, never the connection loop.

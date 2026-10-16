@@ -1,4 +1,5 @@
 mod agents;
+mod cli;
 mod config;
 mod pane;
 mod resume;
@@ -52,8 +53,9 @@ fn main() -> anyhow::Result<()> {
         Some("ensure") => ensure(),
         Some("notify") => notify(std::env::args().nth(2).unwrap_or_default()),
         Some("statusline") => statusline::run(&state_dir()),
+        Some("pane") => std::process::exit(cli::run(&std::env::args().skip(2).collect::<Vec<_>>())),
         _ => {
-            eprintln!("usage: kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn pane … (kaptn pane help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }
@@ -182,11 +184,13 @@ struct Settings {
     notifications: bool,
     /// A new agent pane picks up that agent's newest conversation in its folder.
     resume_last: bool,
+    /// Agents get the kaptn skill (skill/SKILL.md) in their skills folder, so they can drive panes.
+    kaptn_skill: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_continue: false, notifications: true, resume_last: true }
+        Settings { auto_continue: false, notifications: true, resume_last: true, kaptn_skill: true }
     }
 }
 
@@ -248,6 +252,7 @@ async fn daemon() -> anyhow::Result<()> {
     let app = axum::Router::new()
         .route("/ws", axum::routing::get(upgrade))
         .route("/notify", axum::routing::post(notified))
+        .route("/cli", axum::routing::post(cli_request))
         .with_state(st);
     axum::serve(listener, app).await?;
     drop(lock);
@@ -302,6 +307,60 @@ async fn upgrade(
 }
 
 /// `kaptn notify` lands here: POST /notify?token=…&pane=…&state=…
+/// `kaptn pane …` (cli.rs): one request per HTTP call, the same requests a window sends, one reply.
+async fn cli_request(Query(q): Query<HashMap<String, String>>, State(st): State<Arc<St>>, body: String) -> Response {
+    if !q.get("token").is_some_and(|t| ct_eq(t.as_bytes(), st.token.as_bytes())) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let reply = match serde_json::from_str::<Req>(&body) {
+        Err(e) => err(e),
+        Ok(req) => answer(st, req).await,
+    };
+    reply.to_string().into_response()
+}
+
+/// The request answered whole (no window connection: nothing to attach or stream).
+async fn answer(st: Arc<St>, req: Req) -> serde_json::Value {
+    match req {
+        Req::Spawn(s) => tokio::task::spawn_blocking(move || spawn_pane(&st, s, 0)).await.unwrap_or_else(err),
+        Req::Wait { id, text, timeout } => wait_pane(&st, id, text, timeout).await,
+        Req::Usage => tokio::task::spawn_blocking(move || usage_msg(&st)).await.unwrap_or_else(err),
+        req => {
+            let (out, _rx) = mpsc::channel(1);
+            handle(req, 0, &st, &out, &mut HashMap::new()).unwrap_or_else(|| serde_json::json!({"t": "ok"}))
+        }
+    }
+}
+
+/// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
+/// exits; with `text`, until that text is on screen (for shells, which have no states).
+async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> serde_json::Value {
+    if !st.panes.lock().unwrap().contains_key(&id) {
+        return err(format!("no pane {id}"));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
+    loop {
+        let Some(p) = st.panes.lock().unwrap().get(&id).cloned() else { return serde_json::json!({"t": "waited", "state": "exited"}) };
+        if let Some(state) = waited(&p, text.as_deref()) {
+            return serde_json::json!({"t": "waited", "state": state});
+        }
+        if std::time::Instant::now() >= deadline {
+            return err(format!("timed out waiting for pane {id}"));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+fn waited(p: &Pane, text: Option<&str>) -> Option<&'static str> {
+    if let Some(t) = text {
+        return p.text(500).contains(t).then_some("text");
+    }
+    if p.finished() {
+        return Some("done");
+    }
+    (*p.state.lock().unwrap() == "needs").then_some("needs")
+}
+
 async fn notified(Query(q): Query<HashMap<String, String>>, State(st): State<Arc<St>>) -> StatusCode {
     if !q.get("token").is_some_and(|t| ct_eq(t.as_bytes(), st.token.as_bytes())) {
         return StatusCode::FORBIDDEN;
@@ -332,18 +391,21 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 // `rid`, when a request carries one, is echoed in its reply.
 enum Req {
     List,
-    /// `agent` (+ optional `account`) launches an agent; otherwise `cmd`, or the default shell.
-    /// `login`: run the agent's sign-in command for `account` instead of the agent itself.
-    Spawn {
-        cmd: Option<Vec<String>>,
-        agent: Option<String>,
-        account: Option<String>,
-        #[serde(default)]
-        login: bool,
-        cwd: Option<String>,
-        cols: u16,
-        rows: u16,
+    Spawn(SpawnReq),
+    /// Types `text` into a pane as a paste, then Enter (unless `enter` is false).
+    Send {
+        id: u32,
+        text: String,
+        #[serde(default = "yes")]
+        enter: bool,
     },
+    /// The pane's screen as plain text, scrollback included: its last `lines` lines (default 200).
+    Read { id: u32, lines: Option<usize> },
+    /// Answers once the pane's agent finished what it was last given (or needs you, or exited); with
+    /// `text`, once that text is on screen. `timeout` in seconds (default 20 minutes).
+    Wait { id: u32, text: Option<String>, timeout: Option<u64> },
+    /// What a helper agent wrote to `.kaptn/out/<id>.md` in its folder (asked for when it got its prompt).
+    Result { id: u32 },
     Attach { id: u32, cols: u16, rows: u16 },
     Input { id: u32, data: String },
     Resize { id: u32, cols: u16, rows: u16 },
@@ -371,6 +433,41 @@ enum Req {
     /// kaptn's own settings.
     Settings,
     SetSetting { key: String, value: serde_json::Value },
+}
+
+/// A new pane: `agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
+#[derive(Deserialize)]
+struct SpawnReq {
+    cmd: Option<Vec<String>>,
+    agent: Option<String>,
+    /// Account id or name. None: the agent's only account, or else its default config.
+    account: Option<String>,
+    /// Run the agent's sign-in command for `account` instead of the agent itself.
+    #[serde(default)]
+    login: bool,
+    cwd: Option<String>,
+    #[serde(default = "default_cols")]
+    cols: u16,
+    #[serde(default = "default_rows")]
+    rows: u16,
+    /// The agent's first instructions. kaptn types them in once the agent is ready (see `deliver`),
+    /// and asks for the answer in `.kaptn/out/<pane>.md`. Implies a fresh conversation.
+    prompt: Option<String>,
+    /// The pane that asked (`kaptn pane spawn` inside a pane): windows put the new pane beside it.
+    near: Option<u32>,
+    /// A new conversation even where `resume_last` would continue one.
+    #[serde(default)]
+    fresh: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn default_cols() -> u16 {
+    120
+}
+fn default_rows() -> u16 {
+    32
 }
 
 type Out = mpsc::Sender<Message>;
@@ -429,9 +526,14 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 answer_in_background(&out, rid, move || usage_msg(&st));
                 continue;
             }
-            Ok(Req::Spawn { cmd, agent, account, login, cwd, cols, rows }) => {
+            Ok(Req::Spawn(s)) => {
                 let st = st.clone();
-                answer_in_background(&out, rid, move || spawn_pane(&st, cmd, agent, account, login, cwd, cols, rows));
+                answer_in_background(&out, rid, move || spawn_pane(&st, s, me));
+                continue;
+            }
+            Ok(Req::Wait { id, text, timeout }) => {
+                let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
+                tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await });
                 continue;
             }
             Ok(req) => handle(req, me, &st, &out, &mut attached),
@@ -486,7 +588,25 @@ fn handle(
             Ok(()) => None,
             Err(e) => Some(err(e)),
         },
-        Req::Usage | Req::Spawn { .. } => unreachable!("answered in conn"),
+        Req::Usage | Req::Spawn(_) | Req::Wait { .. } => unreachable!("answered in conn and in `answer`"),
+        Req::Send { id, text, enter } => match pane(id) {
+            Some(p) => (p.send_text(&text, enter), None).1,
+            None => Some(err(format!("no pane {id}"))),
+        },
+        Req::Read { id, lines } => Some(match pane(id) {
+            Some(p) => serde_json::json!({"t": "text", "text": p.text(lines.unwrap_or(200))}),
+            None => err(format!("no pane {id}")),
+        }),
+        Req::Result { id } => Some(match pane(id) {
+            Some(p) => {
+                let file = result_file(&p);
+                match std::fs::read_to_string(&file) {
+                    Ok(text) => serde_json::json!({"t": "result", "text": text, "path": file}),
+                    Err(_) => err(format!("no answer yet: {} doesn't exist", file.display())),
+                }
+            }
+            None => err(format!("no pane {id}")),
+        }),
         Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
             Ok(acct) => {
                 st.emit(me, accounts_msg(st));
@@ -548,13 +668,14 @@ struct LaunchSpec {
     login: bool,
 }
 
-fn launch_spec(st: &St, cmd: Option<Vec<String>>, agent: Option<String>, account: Option<String>, login: bool) -> anyhow::Result<LaunchSpec> {
-    let Some(agent) = agent else {
-        let cmd = cmd.filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
+fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
+    let Some(agent) = &s.agent else {
+        let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
         return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false });
     };
-    let a = agents::agent(&agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
-    let acct = account.and_then(|id| st.accounts.get(&id)).filter(|x| x.agent == a.id);
+    let login = s.login;
+    let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
+    let acct = pick_account(st, &a.id, s.account.as_deref())?;
     // "Claude Code · work": the agent and the name the user gave the account.
     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
@@ -567,9 +688,46 @@ fn launch_spec(st: &St, cmd: Option<Vec<String>>, agent: Option<String>, account
     Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id, config)), login: false })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, account: Option<String>, login: bool, cwd: Option<String>, cols: u16, rows: u16) -> serde_json::Value {
-    let mut spec = match launch_spec(st, cmd, agent, account, login) {
+/// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
+/// account, or none at all (the agent's default config).
+fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Result<Option<agents::Account>> {
+    let mine: Vec<_> = st.accounts.list().into_iter().filter(|x| x.agent == agent).collect();
+    match wanted {
+        Some(w) => mine.iter().find(|x| x.id == w || x.name.eq_ignore_ascii_case(w)).cloned().map(Some).ok_or_else(|| {
+            let names: Vec<_> = mine.iter().map(|x| x.name.as_str()).collect();
+            anyhow::anyhow!("no {agent} account \"{w}\" (there are: {})", if names.is_empty() { "none".into() } else { names.join(", ") })
+        }),
+        None if mine.len() == 1 => Ok(mine.into_iter().next()),
+        None => Ok(None),
+    }
+}
+
+/// `.kaptn/out/<id>.md` in the pane's folder: where a helper agent writes its answer.
+fn result_file(p: &Pane) -> PathBuf {
+    PathBuf::from(&*p.cwd.lock().unwrap()).join(".kaptn").join("out").join(format!("{}.md", p.id))
+}
+
+/// Types the first instructions into a new agent pane once the agent can take them: it turned on
+/// bracketed paste (its input box is up). Typed rather than passed on the command line, which mangles
+/// quotes, newlines and `&` through Windows' `.cmd` shims.
+// ponytail: an agent that asks something first (trust this folder?) gets the prompt in that dialog;
+// the caller sees it with `kaptn pane read`. Watch for each agent's dialogs if that bites.
+fn deliver(p: Arc<Pane>, prompt: String) {
+    let text = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{}.md in this folder (create the folder if needed).", p.id);
+    std::thread::spawn(move || {
+        for _ in 0..300 {
+            if p.accepts_paste() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_millis(500)); // the input box settles after turning paste on
+        p.send_text(&text, true);
+    });
+}
+
+fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+    let mut spec = match launch_spec(st, &s) {
         Ok(s) => s,
         Err(e) => return err(e),
     };
@@ -588,17 +746,30 @@ fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, acc
         }
         st3.emit(0, v)
     };
-    let start_dir = cwd.map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
     if let Some((agent, config)) = &spec.agent {
-        resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+        if !s.fresh && s.prompt.is_none() {
+            resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+        }
+        if st.settings.lock().unwrap().kaptn_skill {
+            agents::install_skill(agent, config);
+        }
     }
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols, rows, activity: spec.activity, agent: spec.agent, login: spec.login };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login };
     match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => {
             let mut reply = p.info();
+            st.panes.lock().unwrap().insert(id, p.clone());
+            // Other windows (and every window, for `kaptn pane spawn`) put it in their layout.
+            reply["t"] = "pane".into();
+            reply["near"] = s.near.into();
+            reply["place"] = (from == 0).into(); // a window's own panes reach the layout through that window
+            st.emit(from, reply.clone());
+            if let Some(prompt) = s.prompt.filter(|_| p.agent.is_some()) {
+                deliver(p, prompt);
+            }
             reply["t"] = "spawned".into();
-            st.panes.lock().unwrap().insert(id, p);
             reply
         }
         Err(e) => err(format!("Couldn't start {}: {e}", spec.cmd[0])),

@@ -14,6 +14,8 @@ type Props = {
   /** Id of the tab being renamed. */
   renaming?: string;
   onRename: (v: string | null) => void;
+  /** Double-click on a name: edit it in place. */
+  onStartRename: (id: string) => void;
   onReorder: (from: number, to: number) => void;
   onSelect: (id: string) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, t: Tab) => void;
@@ -21,7 +23,7 @@ type Props = {
   onNew: () => void;
 };
 
-export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
+export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
   const drag = useReorder("x", onReorder);
   return (
     <div className="tabs">
@@ -34,17 +36,22 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
           className={"tab reorder" + (t.id === active.id ? " active" : "")}
           onClick={() => onSelect(t.id)}
           onContextMenu={(e) => onMenu(e, t)}
+          // On the tab, not the name: the drag gesture captures the pointer on the tab.
+          onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(t.id)}
         >
           <span className="grip" aria-hidden>
             <GripVertical size={14} />
           </span>
-          <span className="num">#{i + 1}</span>
           <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
           {renaming === t.id ? (
-            <Rename value={t.name ?? ""} onDone={onRename} />
+            <Rename value={tabName(layout, panes, t)} onDone={onRename} />
           ) : (
             // The name is the tab's keyboard stop (the close button can't sit inside a button).
-            <span className="tab-label" title={tabName(layout, panes, t)} {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}>
+            <span
+              className="tab-label"
+              title={`${tabName(layout, panes, t)} · Double-click to rename`}
+              {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
+            >
               {tabName(layout, panes, t)}
             </span>
           )}

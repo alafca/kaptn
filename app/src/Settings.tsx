@@ -309,6 +309,18 @@ function KaptnSettings() {
         </span>
       </label>
       <label className="check">
+        <input type="checkbox" checked={!!values.kaptn_skill} onChange={(e) => set("kaptn_skill", e.target.checked)} />
+        <span>
+          <b>Agents can work with other agents</b>
+          <span className="vs-help">
+            Agents get the kaptn skill: they can start other agents in panes beside theirs, hand them work and read
+            their answers. Ask yours, for example, “review this with Codex and opencode”. kaptn puts the skill in each
+            account's skills folder when an agent pane opens (for opencode, its config folder, which its accounts
+            share).
+          </span>
+        </span>
+      </label>
+      <label className="check">
         <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
         <span>
           <b>Desktop notifications</b>

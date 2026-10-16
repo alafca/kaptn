@@ -8,6 +8,8 @@ default_dir = "~/.local/share"
 usage = "opencode-db"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--session", "{id}"]
+# Where it reads skills: its config dir, shared by every opencode account (accounts only split its data).
+skills_dir = "~/.config/opencode/skills"
 
 # What Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) type here: opencode's own undo (Ctrl+-) and
 # redo (Ctrl+.), as kitty-protocol keys (it reads those; on Unix a plain Ctrl+Z would suspend it).

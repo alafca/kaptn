@@ -70,6 +70,8 @@ pub struct Pane {
     armed: AtomicBool,
     last_input: Mutex<Instant>,
     last_output: Mutex<Instant>,
+    /// When the agent last finished a turn ("done"); `finished()` compares it with the last input.
+    last_done: Mutex<Option<Instant>>,
     /// Sends a JSON event (cwd, state) to every client.
     emit: Box<dyn Fn(serde_json::Value) + Send + Sync>,
     pub agent: Option<(String, PathBuf)>,
@@ -187,6 +189,7 @@ impl Pane {
             armed: AtomicBool::new(false),
             last_input: Mutex::new(Instant::now()),
             last_output: Mutex::new(Instant::now()),
+            last_done: Mutex::new(None),
             emit: Box::new(emit),
             agent,
             resume_at: Mutex::new(None),
@@ -237,6 +240,7 @@ impl Pane {
         if s == "done" {
             // Redraws after a finished turn aren't new work; only the next input starts some.
             self.armed.store(false, Ordering::Relaxed);
+            *self.last_done.lock().unwrap() = Some(Instant::now());
         }
         if *cur != s {
             *cur = s;
@@ -264,6 +268,51 @@ impl Pane {
     /// When the user last typed into the pane.
     pub fn last_input(&self) -> Instant {
         *self.last_input.lock().unwrap()
+    }
+
+    /// The agent finished what it was last given (a later "done" than the last input). Stays true
+    /// after the user looks at it (done → idle), so `kaptn pane wait` can't miss it.
+    pub fn finished(&self) -> bool {
+        self.last_done.lock().unwrap().is_some_and(|d| d > self.last_input())
+    }
+
+    /// Types `text` as the user would paste it (bracketed when the program asked for that, so a
+    /// multi-line message stays one message), then Enter on its own: TUIs ignore an Enter that
+    /// arrives inside a paste.
+    pub fn send_text(self: &Arc<Self>, text: &str, enter: bool) {
+        let bracketed = self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE);
+        let pasted = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text.to_string() };
+        self.input(pasted.as_bytes());
+        if enter {
+            let p = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                p.input(b"\r");
+            });
+        }
+    }
+
+    /// The program turned on bracketed paste: its input is up and ready for typed text.
+    pub fn accepts_paste(&self) -> bool {
+        self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    /// The screen as plain text, scrollback included: the last `lines` non-empty-trailing lines.
+    pub fn text(&self, lines: usize) -> String {
+        let term = self.term.lock().unwrap();
+        let grid = term.grid();
+        let top = -(grid.history_size() as i32);
+        let mut out: Vec<String> = (top..grid.screen_lines() as i32)
+            .map(|l| {
+                let row = &grid[Line(l)];
+                let s: String = (0..grid.columns()).filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| row[Column(c)].c).collect();
+                s.trim_end().to_string()
+            })
+            .collect();
+        while out.last().is_some_and(String::is_empty) {
+            out.pop();
+        }
+        out.split_off(out.len().saturating_sub(lines)).join("\n")
     }
 
     pub fn input(&self, bytes: &[u8]) {

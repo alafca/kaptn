@@ -361,7 +361,8 @@ export default function App() {
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
   useFocusedPane(tab, panes, !!(modal || menu || renaming));
-  useFileDrop(useLatest(focusPane)); // the pane a file lands on takes the keyboard
+  // The pane a file lands on takes the keyboard (the terminal too: it may already be the focused pane).
+  useFileDrop(useLatest((id: number) => (focusPane(id), client.focus(id))));
 
   if (!layout || !ws || !tab) return <div className="boot">{status ?? "connecting to kaptn daemon…"}</div>;
 
@@ -404,6 +405,7 @@ export default function App() {
           resumeAt={(id) => panes[id]?.resume_at ?? undefined}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
           onRename={onRename}
+          onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}
           onFocus={focusPane}
           onClose={closePane}
           onMenu={paneMenu}
@@ -429,6 +431,7 @@ export default function App() {
         panes={panes}
         renaming={renamingId("ws")}
         onRename={onRename}
+        onStartRename={(id) => setRenaming({ kind: "ws", id })}
         onReorder={(from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))}
         onGoto={gotoWorkspace}
         onMenu={wsMenu}
@@ -445,6 +448,7 @@ export default function App() {
           panes={panes}
           renaming={renamingId("tab")}
           onRename={onRename}
+          onStartRename={(id) => setRenaming({ kind: "tab", id })}
           onReorder={(from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))}
           onSelect={(id) => update((l) => mapWs(l, (w) => ({ ...w, tab: id })))}
           onMenu={tabMenu}

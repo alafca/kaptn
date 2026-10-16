@@ -4,7 +4,7 @@
 //
 // usage (from app/): node e2e.mjs            -- WebView2 (Windows) exposes the DevTools port
 //        E2E_KEEP=1 node e2e.mjs             -- leave the instance running afterwards
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,10 @@ const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- start the isolated instance ----
+const TARGET = new URL("../target/test", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
+// The window starts the daemon from its own build folder: build it now, so the test runs this code
+// (`tauri dev` builds only the window, and the override below skips `pnpm dev`, which builds kaptn).
+execFileSync("cargo", ["build", "-q", "--bin", "kaptn"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: TARGET } });
 // Config overrides go in a file: a JSON argument doesn't survive the Windows shell's quoting.
 const overrides = join(state, "tauri.e2e.json");
 writeFileSync(overrides, JSON.stringify({ build: { devUrl: `http://localhost:${VITE}`, beforeDevCommand: `pnpm exec vite --port ${VITE} --strictPort` } }));
@@ -31,7 +35,7 @@ const app = spawn(`pnpm tauri dev -c "${overrides}"`, {
   env: {
     ...process.env,
     KAPTN_STATE_DIR: state,
-    CARGO_TARGET_DIR: new URL("../target/test", import.meta.url).pathname.replace(/^\/(\w:)/, "$1"),
+    CARGO_TARGET_DIR: TARGET,
     WEBVIEW2_USER_DATA_FOLDER: join(state, "webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}`,
   },
@@ -92,8 +96,16 @@ async function connect(url) {
   };
   const center = (sel, fx = 0.5, fy = 0.5) =>
     js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`);
-  const mouse = (type, [x, y], button = "left") =>
-    cmd("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0, clickCount: 1 });
+  const mouse = (type, [x, y], button = "left", clickCount = 1) =>
+    cmd("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0, clickCount });
+  /** Two clicks in a row on the same spot: the browser fires dblclick on the second. */
+  const dblclick = async (sel) => {
+    const at = await center(sel);
+    assert.ok(at, `nothing matches ${sel}`);
+    await mouse("mouseMoved", at);
+    for (const n of [1, 2]) for (const t of ["mousePressed", "mouseReleased"]) await mouse(t, at, "left", n);
+    await sleep(250);
+  };
   const click = async (sel, button = "left") => {
     const at = await center(sel);
     assert.ok(at, `nothing matches ${sel}`);
@@ -114,7 +126,7 @@ async function connect(url) {
     throw new Error(`timed out waiting for ${what}`);
   };
   const viewport = (width, height) => cmd("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-  return { js, key, click, drag, until, viewport, errors, close: () => ws.close() };
+  return { js, key, click, dblclick, drag, until, viewport, errors, close: () => ws.close() };
 }
 
 // axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
@@ -175,6 +187,33 @@ async function pasteAndCopy(t) {
   await t.key("Ctrl+C");
   assert.equal(clipboard(), selected);
 }
+step("double-click a tab's name to rename it; an empty name goes back to the automatic one", async (t) => {
+  const label = () => t.js(`document.querySelector(".tab-label").textContent`);
+  const automatic = await label();
+  assert.ok(!(await t.js(`document.querySelector(".tab").textContent.includes("#")`)), "tabs have no #N");
+  const rename = async (value) => {
+    await t.dblclick(".tab-label");
+    await t.until(`!!document.querySelector(".tabs .rename")`, "the name field");
+    await t.js(`document.querySelector(".tabs .rename").value = ${JSON.stringify(value)}`);
+    await t.key("Enter");
+    await t.until(`!document.querySelector(".tabs .rename")`, "the name field to close");
+  };
+  await rename("Build");
+  assert.equal(await label(), "Build");
+  await rename("");
+  assert.equal(await label(), automatic);
+});
+step("a pane started by `kaptn pane spawn` from a pane appears beside it", async (t) => {
+  const [caller] = await t.js(panes);
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const cli = (...args) => spawnSync(exe, ["pane", ...args], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: String(caller) } });
+  const started = cli("spawn");
+  assert.equal(started.status, 0, started.stderr);
+  const id = +started.stdout.trim();
+  await t.until(`JSON.stringify(${panes}) === ${JSON.stringify(JSON.stringify([caller, id]))}`, "the new pane beside its caller");
+  assert.equal(cli("close", String(id)).status, 0);
+  await t.until(`${panes}.length === 1`, "the pane to go once closed");
+});
 step("files dropped on a pane are typed in as paths (quoted when they have spaces)", async (t) => {
   // The same events Tauri sends for a drop from the desktop, at the pane's center (physical pixels).
   const center = `(() => { const r = document.querySelector(".stage [data-pane]").getBoundingClientRect(); return { x: (r.x + r.width / 2) * devicePixelRatio, y: (r.y + r.height / 2) * devicePixelRatio }; })()`;

@@ -1,6 +1,6 @@
 // Daemon smoke test: spawn a shell, type, disconnect, reconnect, check the snapshot.
 // usage: cargo build && node kaptn/smoke.mjs   (or `node check.mjs`, which runs it isolated)
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -78,6 +78,29 @@ await b.until(() => b.msgs.find((m) => m.rid === 24));
 assert.equal((await b.until(() => b.msgs.find((m) => m.t === "settings" && !m.rid))).settings.notifications, false);
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
+
+// `kaptn pane …`, the command agents use (the kaptn skill), on a shell pane.
+const cli = (...args) => spawnSync(exe, ["pane", ...args], { encoding: "utf8" });
+const started = cli("spawn");
+assert.equal(started.status, 0, started.stderr);
+const sid = +started.stdout.trim();
+const placed = await b.until(() => b.msgs.find((m) => m.t === "pane" && m.id === sid));
+assert.equal(placed.place, true, "windows place panes the CLI starts");
+const win = process.platform === "win32";
+assert.equal(cli("wait", String(sid), "--text", win ? ">" : "$", "--timeout", "30s").status, 0, "the shell's prompt");
+// 40+2 is in the command, 42 only in its output.
+assert.equal(cli("send", String(sid), win ? "echo (40+2)" : "echo $((40+2))").status, 0);
+const waited = cli("wait", String(sid), "--text", "42", "--timeout", "30s");
+assert.equal(waited.status, 0, waited.stderr);
+assert.match(cli("read", String(sid)).stdout, /^42$/m);
+assert.match(cli("list").stdout, new RegExp(`^${sid}\\tidle\\tshell\\t`, "m"));
+const noAnswer = cli("result", String(sid));
+assert.equal(noAnswer.status, 1);
+assert.match(noAnswer.stderr, /no answer yet: .*[\\/]\.kaptn[\\/]out[\\/]\d+\.md doesn't exist/);
+assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell never finishes: timeout");
+assert.equal(cli("read", "99999").status, 1, "no such pane");
+assert.equal(cli("close", String(sid)).status, 0);
+await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
 b.send({ t: "setlayout", layout: saved });
 await new Promise((r) => setTimeout(r, 200));
 b.ws.close();

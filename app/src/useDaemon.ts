@@ -1,13 +1,13 @@
 // The connection to the daemon: what's running (panes, agents, accounts) and the events that change it.
 import { useEffect, useRef, useState } from "react";
 import { client, type Msg } from "./client";
-import { allPanes, followCd, prune, restore, type Layout } from "./layout";
+import { allPanes, followCd, placeNew, prune, restore, type Layout } from "./layout";
 import { BLANK, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent } from "./Settings";
 
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 /** kaptn's own settings (the daemon's `Settings`). */
-export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean };
+export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean; kaptn_skill: boolean };
 
 type LayoutApi = { update: (f: (l: Layout) => Layout, send?: boolean) => void; replace: (l: Layout) => void };
 
@@ -32,6 +32,12 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
         update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
       },
       cwd: (m) => (patch(m.id, { cwd: m.cwd }), update((l) => followCd(l, m.id, m.cwd))),
+      // A pane started elsewhere: another window (it places it), or `kaptn pane spawn` (we do).
+      pane: (m) => {
+        if (m.login) return;
+        patch(m.id, { title: m.title, cwd: m.cwd, state: m.state, agent: m.agent });
+        if (m.place) update((l) => placeNew(l, m.id, m.near));
+      },
       state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),

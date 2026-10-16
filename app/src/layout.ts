@@ -96,6 +96,19 @@ export const newWorkspace = (path: string): Workspace => {
   return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
 };
 
+/** A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is, else
+ *  in a new tab of the current workspace. Focus stays where it is.
+ *  ponytail: with several windows open each one places it; first layout wins, the rest are no-ops. */
+export function placeNew(l: Layout, id: number, near?: number | null): Layout {
+  if (allPanes(l).includes(id)) return l;
+  const holds = (t: Tab) => near != null && leaves(t.root).includes(near);
+  if (l.workspaces.some((w) => w.tabs.some(holds))) {
+    return { ...l, workspaces: l.workspaces.map((w) => ({ ...w, tabs: w.tabs.map((t) => (holds(t) ? { ...t, root: split(t.root, near!, "row", id) } : t)) })) };
+  }
+  const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
+  return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab] }));
+}
+
 /** A workspace's folder (`path`) is where its new panes start. A `cd` in its focused pane moves it. */
 export const followCd = (l: Layout, pane: number, cwd: string): Layout =>
   l.workspaces.some((w) => activeTab(w).focus === pane && w.path !== cwd)

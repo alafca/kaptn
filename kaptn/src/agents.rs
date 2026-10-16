@@ -57,10 +57,16 @@ pub struct Agent {
     /// What the window's undo / redo keys type into this agent (`[keys]`; none = sent as typed).
     #[serde(default)]
     pub keys: Keys,
+    /// Where the agent reads skills: relative to the account's config dir, or `~/…`.
+    #[serde(default)]
+    pub skills_dir: Option<String>,
 }
 
 /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
+/// `deny_unknown_fields`: a top-level key written below `[keys]` in a TOML lands in this table;
+/// failing to parse beats silently losing it.
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Keys {
     pub undo: Option<String>,
     pub redo: Option<String>,
@@ -174,6 +180,28 @@ pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, 
 }
 
 /// What to run for `agent` with `account` (None = the agent's default config): command line and extra env.
+/// The kaptn skill: how an agent drives other panes (`kaptn pane …`).
+const SKILL: &str = include_str!("../../skill/SKILL.md");
+
+/// Puts the kaptn skill in the agent's skills folder (`<skills_dir>/kaptn/SKILL.md`), or brings an
+/// older copy up to date. `config`: the config dir the agent runs with.
+pub fn install_skill(agent: &str, config: &Path) {
+    let Some(dir) = agent_skills_dir(agent, config) else { return };
+    let file = dir.join("kaptn").join("SKILL.md");
+    if std::fs::read_to_string(&file).is_ok_and(|s| s == SKILL) {
+        return;
+    }
+    let written = std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| std::fs::write(&file, SKILL));
+    if let Err(e) = written {
+        eprintln!("installing the kaptn skill in {}: {e}", file.display());
+    }
+}
+
+fn agent_skills_dir(agent: &str, config: &Path) -> Option<PathBuf> {
+    let d = self::agent(agent)?.skills_dir?;
+    Some(if d.starts_with("~/") { expand(&d) } else { config.join(d) })
+}
+
 pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> (Vec<String>, Vec<(String, String)>) {
     let mut cmd = agent.cmd.clone();
     let env = account_env(agent, account_dir);
@@ -233,8 +261,15 @@ mod tests {
         assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
         assert!(expand(&claude.default_dir).ends_with(".claude"));
         assert_eq!(claude.keys, Keys { undo: Some("\u{1f}".into()), redo: None }, "Ctrl+_ undoes; no redo");
+        // Top-level keys must come before any [table] in the TOML, or they land inside it.
+        assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
+        assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
         assert_eq!(agent("codex").unwrap().keys, Keys::default());
+        let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
+        install_skill("claude", &cfg);
+        assert_eq!(std::fs::read_to_string(cfg.join("skills/kaptn/SKILL.md")).unwrap(), SKILL, "skill in the account's skills dir");
+        std::fs::remove_dir_all(&cfg).unwrap();
 
         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
         let accts = Accounts::new(&dir);

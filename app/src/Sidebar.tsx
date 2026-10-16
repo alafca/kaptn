@@ -12,6 +12,8 @@ type Props = {
   /** Id of the workspace being renamed. */
   renaming?: string;
   onRename: (v: string | null) => void;
+  /** Double-click on a name: edit it in place. */
+  onStartRename: (id: string) => void;
   onReorder: (from: number, to: number) => void;
   onGoto: (i: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
@@ -20,7 +22,7 @@ type Props = {
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, onMenu, onNew, onUsage, onSettings }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, onUsage, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
   return (
     <aside className="sidebar">
@@ -33,9 +35,11 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           style={drag.style(i)}
           onPointerDown={(e) => drag.start(e, i)}
           className={"workspace reorder" + (w.id === activeWs(layout).id ? " active" : "")}
-          title={(i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Drag to reorder · Right-click for options"}
+          title={(i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
           onClick={() => onGoto(i)}
           onContextMenu={(e) => onMenu(e, w)}
+          // On the row, not the name: the drag gesture captures the pointer on the row.
+          onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && onStartRename(w.id)}
           {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
         >
           <span className="grip" aria-hidden>
@@ -45,7 +49,13 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
             <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
           </span>
           <div className="workspace-text">
-            {renaming === w.id ? <Rename value={w.name ?? wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}
+            {renaming === w.id ? (
+              <Rename value={wsName(w)} onDone={onRename} />
+            ) : (
+              <div className="workspace-name">
+                {wsName(w)}
+              </div>
+            )}
             <div className="workspace-path" title={w.path}>
               {w.path || "~"}
             </div>
