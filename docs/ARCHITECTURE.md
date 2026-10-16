@@ -82,7 +82,7 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
   `update()`, which sends the whole layout stamped with the revision it was made on. An edit made on
   an older revision comes back with the latest layout and is redone on that. The daemon itself places
   panes that `kaptn pane` starts, drops panes that end, and follows a `cd`, so no window has to, and
-  several windows never race to do it. `localStorage` is only for per-window conveniences (theme,
+  several windows never race to do it. What a window looks at (active workspace, tabs, focus) stays its own when another window's change arrives (`keepView`). `localStorage` is only for per-window conveniences (theme,
   last agent picked).
 - **Handlers registered once read state with `useLatest`**, not with refs that mirror state.
   `useLayout` keeps one ref because several updates can run before React re-renders.

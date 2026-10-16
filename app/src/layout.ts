@@ -88,6 +88,25 @@ export const newWorkspace = (path: string): Workspace => {
   return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
 };
 
+/** `next` (the daemon's, after a change made elsewhere) as this window was looking at it: its own
+ *  active workspace, each workspace's active tab and each tab's focused pane, where those still
+ *  exist. What one window looks at is its own; the shape is everyone's. */
+export function keepView(next: Layout, mine: Layout | null): Layout {
+  if (!mine) return next;
+  const old = new Map(mine.workspaces.map((w) => [w.id, w]));
+  const workspaces = next.workspaces.map((w) => {
+    const was = old.get(w.id);
+    if (!was) return w;
+    const focus = new Map(was.tabs.map((t) => [t.id, t.focus]));
+    const tabs = w.tabs.map((t) => {
+      const f = focus.get(t.id);
+      return f !== undefined && leaves(t.root).includes(f) ? { ...t, focus: f } : t;
+    });
+    return { ...w, tabs, tab: w.tabs.some((t) => t.id === was.tab) ? was.tab : w.tab };
+  });
+  return { ...next, workspaces, workspace: workspaces.some((w) => w.id === mine.workspace) ? mine.workspace : next.workspace };
+}
+
 export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
 export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
 /** The focused pane of the active tab. */

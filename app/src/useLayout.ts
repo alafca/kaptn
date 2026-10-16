@@ -3,7 +3,7 @@
 // pane `kaptn pane` started, dropping one that ended, following a cd).
 import { useCallback, useRef, useState } from "react";
 import { client } from "./client";
-import type { Layout } from "./layout";
+import { keepView, type Layout } from "./layout";
 
 type Edit = (l: Layout) => Layout;
 
@@ -15,8 +15,9 @@ export function useLayout() {
   /** The revision our next edit is made on. Our own edits arrive in order, so each one counts on the last. */
   const rev = useRef(0);
 
-  /** Takes a layout as is: the daemon's. */
-  const replace = useCallback((l: Layout, r: number) => {
+  /** Takes the daemon's layout, keeping what this window looks at (`keepView`). */
+  const replace = useCallback((next: Layout, r: number) => {
+    const l = keepView(next, ref.current);
     ref.current = l;
     rev.current = r;
     setLayout(l);

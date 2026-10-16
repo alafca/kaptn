@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, leaves, move, place, remove, setRatio, shellQuote, split, swap } from "./layout.ts";
+import { basename, keepView, leaves, move, place, remove, setRatio, shellQuote, split, swap, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -25,4 +25,13 @@ assert.equal(shellQuote("C:\\Users\\me\\a.png", true), "C:\\Users\\me\\a.png");
 assert.equal(shellQuote("C:\\x\\$(calc) it's.png", true), "'C:\\x\\$(calc) it''s.png'", "nothing expands in PowerShell");
 assert.equal(shellQuote("C:\\x\\a’b.png", true), "'C:\\x\\a’’b.png'");
 assert.equal(shellQuote("/tmp/it's here.png", false), "'/tmp/it'\\''s here.png'");
+// Another window switched tab and focus and added a pane: this one keeps looking where it was.
+const mine: Layout = { workspace: "w", workspaces: [{ id: "w", path: "", tab: "t1", tabs: [{ id: "t1", root: t, focus: 2 }, { id: "t2", root: { pane: 4 }, focus: 4 }] }] };
+const theirs: Layout = { workspace: "w", workspaces: [{ id: "w", path: "", tab: "t2", tabs: [{ id: "t1", root: split(t, 3, "row", 5), focus: 1 }, { id: "t2", root: { pane: 4 }, focus: 4 }] }] };
+const seen = keepView(theirs, mine);
+assert.deepEqual([seen.workspaces[0].tab, seen.workspaces[0].tabs[0].focus], ["t1", 2]);
+assert.deepEqual(leaves(seen.workspaces[0].tabs[0].root), [1, 2, 3, 5], "the new pane shows");
+const gone = keepView({ ...theirs, workspaces: [{ ...theirs.workspaces[0], tabs: [{ id: "t2", root: { pane: 4 }, focus: 4 }] }] }, mine);
+assert.equal(gone.workspaces[0].tab, "t2", "a tab that's gone gives way");
+assert.equal(keepView(theirs, null), theirs, "the first layout is taken as is");
 console.log("layout ok");
