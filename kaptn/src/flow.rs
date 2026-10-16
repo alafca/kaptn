@@ -15,6 +15,10 @@ pub struct Flow {
     /// The whole run's limit.
     #[serde(default = "run_minutes")]
     pub minutes: u64,
+    /// Values its tasks and checks use as `{name}`, with their defaults; a run can set them
+    /// (`kaptn flow run … --set name=value`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
     #[serde(rename = "node")]
     pub nodes: Vec<Node>,
 }
@@ -393,7 +397,9 @@ mod tests {
     fn the_review_template_is_fine() {
         let f = parse(REVIEW);
         assert_eq!(check(&f, AGENTS), Vec::<String>::new());
-        assert_eq!(f.body("fix"), ["fix", "review-claude", "review-codex"].map(String::from).into());
+        assert_eq!(f.body("fix"), ["fix", "review-claude", "review-codex", "tests"].map(String::from).into());
+        let one = parse(include_str!("../../flows/review-one.toml"));
+        assert_eq!(check(&one, AGENTS), Vec::<String>::new());
     }
 
     #[test]
@@ -504,7 +510,7 @@ mod tests {
                     minutes: 30,
                 })
                 .collect();
-            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, nodes };
+            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, vars: BTreeMap::new(), nodes };
             if back < end && f.ancestors(&ids[end]).contains(&ids[back]) {
                 f.nodes[end].again = vec![ids[back].clone()];
             }

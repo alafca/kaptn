@@ -28,8 +28,11 @@ kaptn pane accounts                               # which accounts each agent ha
 kaptn pane usage                                  # each account's limits, before you start a big job
 ```
 
-For a bigger job, a flow runs a whole team for you: `kaptn flow run review "<task>"` implements,
-has Codex and Claude review in parallel, fixes what they found and reviews again. Then
+For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a
+team for you: `kaptn flow run review "<task>" --set check="<the repo's test command>"` implements,
+runs the tests while Codex and Claude review, fixes what they found and checks again
+(`review-one`: one Codex review, cheaper). For a small task, do it yourself: a flow costs several
+times the time and usage. Then
 `kaptn flow wait <run>` and `kaptn flow show <run>`. You can write your own flow as TOML (see
 docs/FLOWS.md in kaptn's repo; `kaptn flow check <file>` says whether it's fine). Checkpoints are the
 user's to answer, not yours.

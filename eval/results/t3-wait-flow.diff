@@ -1,0 +1,445 @@
+diff --git a/kaptn/smoke.mjs b/kaptn/smoke.mjs
+index 28b43f1..1b066b7 100644
+--- a/kaptn/smoke.mjs
++++ b/kaptn/smoke.mjs
+@@ -1,6 +1,6 @@
+ // Daemon smoke test: spawn a shell, type, disconnect, reconnect, check the snapshot.
+ // usage: cargo build && node kaptn/smoke.mjs   (or `node check.mjs`, which runs it isolated)
+-import { execFileSync, spawnSync } from "node:child_process";
++import { execFile, execFileSync, spawnSync } from "node:child_process";
+ import assert from "node:assert";
+ import { fileURLToPath } from "node:url";
+ import { resolve } from "node:path";
+@@ -93,14 +93,33 @@ assert.equal(cli("send", String(sid), win ? "echo (40+2)" : "echo $((40+2))").st
+ const waited = cli("wait", String(sid), "--text", "42", "--timeout", "30s");
+ assert.equal(waited.status, 0, waited.stderr);
+ assert.match(cli("read", String(sid)).stdout, /^42$/m);
++// --text only counts what shows after the last send, and not the line echoing it.
++assert.equal(cli("wait", String(sid), "--text", "40+2", "--timeout", "2s").status, 3, "only in the echo");
++assert.equal(cli("send", String(sid), "echo hi").status, 0);
++const before = cli("wait", String(sid), "--text", "42", "--timeout", "2s");
++assert.equal(before.status, 3, "only before the last send");
++assert.equal(before.stdout.trim(), "timeout");
+ assert.match(cli("list").stdout, new RegExp(`^${sid}\\tidle\\tshell\\t`, "m"));
+ const noAnswer = cli("result", String(sid));
+ assert.equal(noAnswer.status, 1);
+ assert.match(noAnswer.stderr, /no answer yet: .*[\\/]\.kaptn[\\/]out[\\/]\d+\.md doesn't exist/);
+ assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell never finishes: timeout");
++// Focus and mouse reports (clicking between panes) aren't input: what finished stays finished.
++cli("send", String(sid), "kaptn notify done");
++await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === sid && m.state === "done"));
++b.send({ t: "input", id: sid, data: "\x1b[O" });
++b.send({ t: "input", id: sid, data: "\x1b[<0;5;5M\x1b[<0;5;5m\x1b[I" });
++await new Promise((r) => setTimeout(r, 300));
++assert.equal(cli("wait", String(sid), "--timeout", "5s").status, 0, "still done after focus and clicks");
+ assert.equal(cli("read", "99999").status, 1, "no such pane");
++// A wait on a pane that closes ends with 4.
++const closing = new Promise((r) => execFile(exe, ["pane", "wait", String(sid), "--text", "never-shows", "--timeout", "30s"], (e, out) => r({ code: e?.code ?? 0, out })));
++await new Promise((r) => setTimeout(r, 500));
+ assert.equal(cli("close", String(sid)).status, 0);
+ await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
++const closed = await closing;
++assert.equal(closed.code, 4, "the pane closed");
++assert.equal(closed.out.trim(), "exited");
+ b.send({ t: "setlayout", layout: saved });
+ await new Promise((r) => setTimeout(r, 200));
+ 
+diff --git a/kaptn/src/cli.rs b/kaptn/src/cli.rs
+index 68ee046..0fa143d 100644
+--- a/kaptn/src/cli.rs
++++ b/kaptn/src/cli.rs
+@@ -18,13 +18,17 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+   kaptn pane send <id> <text> [--no-enter] types text into the pane, then Enter
+   kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
+   kaptn pane wait <id> [--timeout <20m>] [--text <text>]
+-                                           until its agent finished (exit 0), needs you (2), exited,
+-                                           or the time's up (3); --text: until that text shows
++                                           until its agent finished (exit 0), needs you (2), the
++                                           time's up (3) or the pane closed (4); prints which.
++                                           --text: until that text shows (0) after your last
++                                           send, not counting the line echoing what you sent
++                                           (before any send: anywhere on screen)
+   kaptn pane result <id>                   the answer it wrote to .kaptn/out/<id>.md
+   kaptn pane close <id>                    ends the pane's program
+ ";
+ 
+-/// Runs one `kaptn pane` command; the process exit code. 1: error, 2: the pane needs you, 3: timeout.
++/// Runs one `kaptn pane` command; the process exit code. 1: error, 2: the pane needs you, 3: timeout,
++/// 4: the pane closed.
+ pub fn run(args: &[String]) -> i32 {
+     match command(args) {
+         Ok(code) => code,
+@@ -104,17 +108,15 @@ fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
+         Some(t) => Some(seconds(t).ok_or_else(|| anyhow::anyhow!("--timeout: like 90s, 20m or 1h"))?),
+         None => None,
+     };
+-    match ask(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout})) {
+-        Ok(reply) => {
+-            let state = reply["state"].as_str().unwrap_or_default();
+-            println!("{state}");
+-            Ok(if state == "needs" { 2 } else { 0 })
+-        }
+-        Err(e) if e.to_string().starts_with("timed out") => {
+-            eprintln!("kaptn pane: {e}");
+-            Ok(3)
+-        }
+-        Err(e) => Err(e),
++    let reply = ask(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}))?;
++    let state = reply["state"].as_str().unwrap_or_default();
++    println!("{state}");
++    match state {
++        "done" | "text" => Ok(0),
++        "needs" => Ok(2),
++        "timeout" => Ok(3),
++        "exited" => Ok(4),
++        other => anyhow::bail!("wait: unexpected reply `{other}`"),
+     }
+ }
+ 
+diff --git a/kaptn/src/main.rs b/kaptn/src/main.rs
+index fd1b3aa..a9e8950 100644
+--- a/kaptn/src/main.rs
++++ b/kaptn/src/main.rs
+@@ -469,27 +469,29 @@ async fn answer(st: Arc<St>, req: Req) -> serde_json::Value {
+ }
+ 
+ /// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
+-/// exits; with `text`, until that text is on screen (for shells, which have no states).
++/// exits; with `text`, until that text shows after the last send (`Pane::shows`; for shells, which
++/// have no states). `{"t":"waited","state": done | text | needs | exited | timeout}`.
+ async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> serde_json::Value {
+     if st.pane(id).is_none() {
+         return err(format!("no pane {id}"));
+     }
+     let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
+-    loop {
+-        let Some(p) = st.pane(id) else { return serde_json::json!({"t": "waited", "state": "exited"}) };
++    let state = loop {
++        let Some(p) = st.pane(id) else { break "exited" };
+         if let Some(state) = waited(&p, text.as_deref()) {
+-            return serde_json::json!({"t": "waited", "state": state});
++            break state;
+         }
+         if std::time::Instant::now() >= deadline {
+-            return err(format!("timed out waiting for pane {id}"));
++            break "timeout";
+         }
+         tokio::time::sleep(Duration::from_millis(250)).await;
+-    }
++    };
++    serde_json::json!({"t": "waited", "state": state})
+ }
+ 
+ fn waited(p: &Pane, text: Option<&str>) -> Option<&'static str> {
+     if let Some(t) = text {
+-        return p.text(500).contains(t).then_some("text");
++        return p.shows(t).then_some("text");
+     }
+     if p.finished() {
+         return Some("done");
+@@ -540,8 +542,9 @@ enum Req {
+     },
+     /// The pane's screen as plain text, scrollback included: its last `lines` lines (default 200).
+     Read { id: u32, lines: Option<usize> },
+-    /// Answers once the pane's agent finished what it was last given (or needs you, or exited); with
+-    /// `text`, once that text is on screen. `timeout` in seconds (default 20 minutes).
++    /// Answers `waited` once the pane's agent finished what it was last given (or needs you, or the
++    /// pane closed, or the time's up); with `text`, once that text shows after the last `send`.
++    /// `timeout` in seconds (default 20 minutes).
+     Wait { id: u32, text: Option<String>, timeout: Option<u64> },
+     /// What a helper agent wrote to `.kaptn/out/<id>.md` in its folder (asked for when it got its prompt).
+     Result { id: u32 },
+@@ -683,8 +686,10 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
+                 continue;
+             }
+             Ok(Req::Wait { id, text, timeout }) => {
++                // Ends with the connection (with `tasks`): nobody is left to answer.
+                 let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
+-                tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await });
++                tasks.retain(|t| !t.is_finished());
++                tasks.push(tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await }));
+                 continue;
+             }
+             Ok(req) => handle(req, me, &st, &out, &mut attached),
+diff --git a/kaptn/src/pane.rs b/kaptn/src/pane.rs
+index d03cc05..fdbe459 100644
+--- a/kaptn/src/pane.rs
++++ b/kaptn/src/pane.rs
+@@ -1,7 +1,7 @@
+ //! A pane: one PTY child, mirrored into a VT grid so a client that attaches late
+ //! gets the exact screen, then the live byte stream.
+ use alacritty_terminal::event::{Event, EventListener, WindowSize};
+-use alacritty_terminal::grid::Dimensions;
++use alacritty_terminal::grid::{Dimensions, Row};
+ use alacritty_terminal::index::{Column, Line};
+ use alacritty_terminal::term::cell::{Cell, Flags};
+ use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
+@@ -72,6 +72,8 @@ pub struct Pane {
+     last_output: Mutex<Instant>,
+     /// When the agent last finished a turn ("done"); `finished()` compares it with the last input.
+     last_done: Mutex<Option<Instant>>,
++    /// What it printed since the last `send_text` (None: nothing sent yet): what `shows` looks at.
++    since_send: Mutex<Option<SinceSend>>,
+     /// Sends a JSON event (cwd, state) to every client.
+     emit: Box<dyn Fn(serde_json::Value) + Send + Sync>,
+     pub agent: Option<(String, PathBuf)>,
+@@ -151,6 +153,9 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
+         }
+         let found = osc7_cwd(&buf[..n]).or_else(|| scrape_prompt.then(|| prompt_cwd(&cursor_line(&term))).flatten());
+         drop(term);
++        if let Some(s) = &mut *p.since_send.lock().unwrap() {
++            s.parser.advance(&mut s.printed, &buf[..n]);
++        }
+         if let Some(dir) = found {
+             p.set_cwd(dir);
+         }
+@@ -200,6 +205,7 @@ impl Pane {
+             last_input: Mutex::new(Instant::now()),
+             last_output: Mutex::new(Instant::now()),
+             last_done: Mutex::new(None),
++            since_send: Mutex::new(None),
+             emit: Box::new(emit),
+             agent,
+             resume_at: Mutex::new(None),
+@@ -319,6 +325,8 @@ impl Pane {
+     /// arrives inside a paste.
+     pub fn send_text(self: &Arc<Self>, text: &str, enter: bool) {
+         let bracketed = self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE);
++        // Before the text goes in, so its echo is the first thing `since_send` gets.
++        *self.since_send.lock().unwrap() = Some(SinceSend::new(text));
+         let pasted = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text.to_string() };
+         self.input(pasted.as_bytes());
+         if enter {
+@@ -340,27 +348,31 @@ impl Pane {
+         let term = self.term.lock().unwrap();
+         let grid = term.grid();
+         let top = -(grid.history_size() as i32);
+-        let mut out: Vec<String> = (top..grid.screen_lines() as i32)
+-            .map(|l| {
+-                let row = &grid[Line(l)];
+-                let s: String = (0..grid.columns()).filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| row[Column(c)].c).collect();
+-                s.trim_end().to_string()
+-            })
+-            .collect();
++        let mut out: Vec<String> = (top..grid.screen_lines() as i32).map(|l| row_text(&grid[Line(l)]).trim_end().to_string()).collect();
+         while out.last().is_some_and(String::is_empty) {
+             out.pop();
+         }
+         out.split_off(out.len().saturating_sub(lines)).join("\n")
+     }
+ 
++    /// `text` showed after the last `send_text`, not counting the lines that echo what was sent;
++    /// before any, anywhere on the screen or in the scrollback.
++    pub fn shows(&self, text: &str) -> bool {
++        if let Some(s) = &*self.since_send.lock().unwrap() {
++            return s.shows(text);
++        }
++        self.text(usize::MAX).contains(text)
++    }
++
+     pub fn input(&self, bytes: &[u8]) {
+         // The user took over: whatever they type replaces a pending automatic "continue".
+         // Focus and mouse reports the terminal sends on its own (clicking between panes) don't count.
++        // Nor are they input: an agent that finished stays finished (`finished`, `armed`).
+         if !is_terminal_report(bytes) {
+             self.set_resume(None);
++            *self.last_input.lock().unwrap() = Instant::now();
++            self.armed.store(true, Ordering::Relaxed);
+         }
+-        *self.last_input.lock().unwrap() = Instant::now();
+-        self.armed.store(true, Ordering::Relaxed);
+         let mut w = self.writer.lock().unwrap();
+         let _ = w.write_all(bytes);
+         let _ = w.flush();
+@@ -504,9 +516,133 @@ fn color(s: &mut String, c: Color, base: u8) {
+     };
+ }
+ 
+-/// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
+-fn is_terminal_report(b: &[u8]) -> bool {
+-    b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
++/// Nothing but focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ < b ; x ; y M|m`),
++/// one or several: sent by the terminal, not typed.
++fn is_terminal_report(mut b: &[u8]) -> bool {
++    if b.is_empty() {
++        return false;
++    }
++    while !b.is_empty() {
++        b = if let Some(rest) = b.strip_prefix(b"\x1b[I").or_else(|| b.strip_prefix(b"\x1b[O")) {
++            rest
++        } else if let Some(rest) = b.strip_prefix(b"\x1b[<") {
++            match rest.iter().position(|c| !(c.is_ascii_digit() || *c == b';')) {
++                Some(end) if matches!(rest[end], b'M' | b'm') => &rest[end + 1..],
++                _ => return false,
++            }
++        } else {
++            return false;
++        };
++    }
++    true
++}
++
++/// What a pane printed since text was last sent to it, as lines of plain text, and what was sent.
++/// Kept from the output itself, not the grid, so scrolling past the scrollback's end or a resize
++/// doesn't move where it starts.
++// ponytail: a program that repaints (ConPTY after a resize, a TUI's redraw) prints older text again,
++// and it counts as new; echoes are told apart by how they end (`is_echo`), not by position, so an
++// output line ending in a line that was sent (`y`, a heredoc's own lines) is taken for an echo.
++struct SinceSend {
++    parser: alacritty_terminal::vte::Parser,
++    printed: Printed,
++    /// The non-blank lines that were sent, trimmed.
++    sent: Vec<String>,
++}
++
++impl SinceSend {
++    fn new(text: &str) -> Self {
++        let sent = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
++        SinceSend { parser: Default::default(), printed: Printed::default(), sent }
++    }
++
++    fn shows(&self, text: &str) -> bool {
++        let cur: String = self.printed.cur.iter().collect();
++        let lines = self.printed.lines.iter().map(String::as_str).chain(std::iter::once(cur.as_str()));
++        lines.filter(|l| !self.is_echo(l)).collect::<Vec<_>>().join("\n").contains(text)
++    }
++
++    /// A line echoing one of the lines sent: the prompt (or a continuation prompt, `>>`), then it.
++    fn is_echo(&self, line: &str) -> bool {
++        self.sent.iter().any(|s| line.trim_end().ends_with(s.as_str()))
++    }
++}
++
++/// Lines of printed text: a minimal terminal that keeps characters and where lines break, and
++/// overwrites within the current line (carriage return, cursor left / right, erase to its end).
++#[derive(Default)]
++struct Printed {
++    lines: std::collections::VecDeque<String>,
++    cur: Vec<char>,
++    col: usize,
++}
++
++impl Printed {
++    // ponytail: the last 5,000 lines; a wait that falls further behind misses what scrolled out.
++    const KEEP: usize = 5000;
++
++    fn newline(&mut self) {
++        let line: String = std::mem::take(&mut self.cur).into_iter().collect();
++        self.col = 0;
++        if !line.trim().is_empty() {
++            self.lines.push_back(line);
++        }
++        if self.lines.len() > Self::KEEP {
++            self.lines.pop_front();
++        }
++    }
++}
++
++impl alacritty_terminal::vte::Perform for Printed {
++    fn print(&mut self, c: char) {
++        if self.col < self.cur.len() {
++            self.cur[self.col] = c;
++        } else {
++            self.cur.resize(self.col, ' ');
++            self.cur.push(c);
++        }
++        self.col += 1;
++    }
++
++    fn execute(&mut self, b: u8) {
++        match b {
++            b'\n' | 0x0b | 0x0c => self.newline(),
++            b'\r' => self.col = 0,
++            0x08 => self.col = self.col.saturating_sub(1),
++            b'\t' => self.col = (self.col / 8 + 1) * 8,
++            _ => {}
++        }
++    }
++
++    fn csi_dispatch(&mut self, params: &alacritty_terminal::vte::Params, _: &[u8], _: bool, action: char) {
++        let mut ps = params.iter().map(|p| p[0] as usize);
++        let n = ps.next().unwrap_or(0);
++        match action {
++            // Up, down, or to a place (which row isn't tracked): another line.
++            'A' | 'B' | 'E' | 'F' | 'd' => self.newline(),
++            'H' | 'f' => {
++                self.newline();
++                self.col = ps.next().unwrap_or(1).saturating_sub(1);
++            }
++            'C' => self.col += n.max(1),
++            'D' => self.col = self.col.saturating_sub(n.max(1)),
++            'G' => self.col = n.saturating_sub(1),
++            'K' if n == 0 => self.cur.truncate(self.col),
++            'K' if n == 2 => self.cur.clear(),
++            _ => {}
++        }
++    }
++
++    fn esc_dispatch(&mut self, _: &[u8], _: bool, b: u8) {
++        if matches!(b, b'D' | b'E' | b'M') {
++            self.newline();
++        }
++    }
++}
++
++/// A row's characters (wide ones once), trailing blanks included.
++fn row_text(row: &Row<Cell>) -> String {
++    (0..row.len()).filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| row[Column(c)].c).collect()
+ }
+ 
+ fn cursor_line<T>(term: &Term<T>) -> String {
+@@ -577,10 +713,27 @@ mod tests {
+         assert_eq!(percent_decode("bad%2"), None);
+     }
+ 
++    #[test]
++    fn what_shows_after_a_send() {
++        let shown = |sent: &str, out: &[u8]| {
++            let mut s = SinceSend::new(sent);
++            s.parser.advance(&mut s.printed, out);
++            move |t: &str| s.shows(t)
++        };
++        // PowerShell under ConPTY, as captured: the prompt and the echo, colored, then the output.
++        let ps = shown("echo (40+2)", b"(base) PS C:\\x> \x1b[?25l\x1b[93mecho \x1b[37m(\x1b[97m40\x1b[90m+\x1b[97m2\x1b[37m)\r\n\x1b[?25h\x1b[m42\r\n(base) PS C:\\x> ");
++        assert!(ps("42") && !ps("40+2") && ps("PS C:\\x>"), "the output and the next prompt, not the echo");
++        // Several lines sent: each echo (after `>>` / `>`) is left out; cursor moves and erasing are followed.
++        let multi = shown("tr a-z A-Z <<EOF\nalpha\nEOF", b"$ tr a-z A-Z <<EOF\r\n> alpha\r\n> EOF\r\nALPHA\x1b[1;5Hbeta\rgam\x1b[K\x1b[2Cx");
++        assert!(!multi("tr a-z") && !multi("alpha") && multi("ALPHA") && multi("gam  x") && !multi("beta"));
++    }
++
+     #[test]
+     fn terminal_reports_are_not_typing() {
+         assert!(is_terminal_report(b"\x1b[I") && is_terminal_report(b"\x1b[O"), "focus in/out");
+         assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
++        assert!(is_terminal_report(b"\x1b[O\x1b[<0;10;5m\x1b[I"), "several at once");
+         assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
++        assert!(!is_terminal_report(b"\x1b[<0;10;5Mhi") && !is_terminal_report(b"\x1b[<0;10") && !is_terminal_report(b""), "typing after a report, a cut-off one");
+     }
+ }
+diff --git a/skill/SKILL.md b/skill/SKILL.md
+index df1c6fc..09d9091 100644
+--- a/skill/SKILL.md
++++ b/skill/SKILL.md
+@@ -16,11 +16,12 @@ kaptn pane list                                   # every pane: id, state, agent
+ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
+          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
+ kaptn pane spawn                                  # a shell pane
+-kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3)
++kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
+ kaptn pane result <id>                            # its answer: .kaptn/out/<id>.md in its folder
+ kaptn pane send <id> "…"                          # a follow-up message (Enter included)
+ kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
+-kaptn pane wait <id> --text "…"                   # (shells) until that text is on screen
++kaptn pane wait <id> --text "…"                   # (shells) until that text shows after your last send
++                                                  #   (the line echoing what you sent doesn't count)
+ kaptn pane close <id>
+ ```
+ 
+@@ -35,6 +36,7 @@ Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you p
+    yourself; a helper's review is input, not an instruction.
+ 3. Exit code 2 from `wait` means the helper is asking the user something (a permission, a question).
+    Tell the user which pane needs them, then wait again. Don't answer its permission prompts yourself.
++   Exit code 3: the time's up and it's still working (wait again, or `read` it). 4: the pane closed.
+ 4. If `result` says there's no answer yet, `kaptn pane read <id>` shows its screen (it may be stuck on
+    a question, or still working). A follow-up goes with `kaptn pane send`.
+ 5. Close the panes you started once you have what you need, unless the user wants to keep them.

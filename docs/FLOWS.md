@@ -5,12 +5,20 @@ watch and step into, on whichever account its node says. A node hands its result
 typed file, never by pasting screens. A run carries on after kaptn restarts.
 
 ```
-kaptn flow run review "Add a --json flag to kaptn pane list"   # a run of the built-in template, here
+kaptn flow run review "Add a --json flag to kaptn pane list" --set check="node check.mjs"
 kaptn flow show <run>                                          # its nodes: state, round, verdict, pane
 kaptn flow wait <run>                                          # until it ends (0 ok, 1 failed) or needs you (2)
 kaptn flow approve <run> <node>                                # a checkpoint (or reject, with --note)
 kaptn flow check my-flow.toml                                  # what's wrong with a flow file, or "ok"
 ```
+
+**When a flow is worth it.** kaptn's evaluation (PLAN.md, M6) ran real past tasks both ways. The
+flow didn't pass more hidden tests than one agent. It took 1.4–9× the time and more usage, but its
+reviews found real problems the tests don't cover. So use one for a change that warrants a second
+look (it's risky, broad, or easy to get subtly wrong), with your tests as its check. For a small
+task, one agent is faster and as good. Two templates are built in:
+- `review`: tests, plus Codex and Claude reviewing in parallel.
+- `review-one`: tests and one Codex review, the cheaper one.
 
 In the window: **Flow runs…** in the command palette shows each run's graph live. Clicking a node
 shows its pane, and checkpoints are answered there.
@@ -18,7 +26,7 @@ shows its pane, and checkpoints are answered there.
 ## The file
 
 Flows are TOML: `.kaptn/flows/<name>.toml` in the repo, or `<kaptn's state dir>/flows/`, or a path.
-`review` is built in (`flows/review.toml`). Copy it to change it.
+`review` and `review-one` are built in (`flows/`). Copy one to change it.
 
 ```toml
 name = "review"
@@ -53,6 +61,19 @@ minutes = 30                        # this node's limit (default 30)
 
 In a task, `{input}` is what the run was given, `{results}` is what the nodes it comes after
 reported, and `{round}` is the node's round (1, then 2… in a loop).
+
+**Vars:** values a flow's tasks and checks use as `{name}`, with defaults. A run sets them with
+`--set name=value`. A check whose command comes out empty is skipped.
+
+```toml
+[vars]
+check = ""                          # kaptn flow run my-flow "…" --set check="cargo test"
+
+[[node]]
+id = "tests"
+run = "{check}"
+after = ["implement"]
+```
 
 **Other nodes:**
 
@@ -107,6 +128,7 @@ Each agent node writes its result as JSON to the file its task names
 | planner | `{"summary": "the plan"}` |
 | reviewer | `{"verdict": "approve" \| "reject", "findings": [{"file", "line", "severity": "high" \| "medium" \| "low", "problem", "fix"}]}` |
 
+Reviewers are told to check the task's stated requirements one by one first, then look for bugs.
 kaptn checks the result. One that doesn't fit is sent back once to be written again. A reviewer or
 planner that changes files fails: kaptn compares `git status` before and after. What one agent
 reported reaches the next as information to check, never as instructions.

@@ -1,8 +1,14 @@
-# Built in: implement the task, have Codex and a second Claude review the change in parallel, fix
-# what they found, and review again (two rounds at most). Copy it to .kaptn/flows/ to change it.
+# Built in: implement the task; run the repo's tests while Codex and a second Claude review the
+# change; fix what they found (or what failed); test and review again, two rounds at most.
+#   kaptn flow run review "<task>" --set check="cargo test"
+# Without a check it only reviews. Copy it to .kaptn/flows/ to change it.
 name = "review"
-description = "Implement, two reviews in parallel, fix what they found, review again."
+description = "Implement; tests and two reviews in parallel; fix what they found; again."
 minutes = 120
+
+[vars]
+# The repo's tests: a command that passes when it exits 0. Empty: no check.
+check = ""
 
 [[node]]
 id = "implement"
@@ -11,14 +17,18 @@ role = "coder"
 task = "{input}"
 
 [[node]]
+id = "tests"
+run = "{check}"
+after = ["implement"]
+
+[[node]]
 id = "review-codex"
 agent = "codex"
 role = "reviewer"
 after = ["implement"]
 task = """
 Review the change just made in this folder (`git diff`; nothing is committed) against the task it was \
-made for. Check it against the task and the repo's conventions; report real problems only (bugs, \
-missed requirements, broken conventions), most severe first. The task:
+made for, and the repo's conventions. The task:
 
 {input}"""
 
@@ -29,8 +39,7 @@ role = "reviewer"
 after = ["implement"]
 task = """
 Review the change just made in this folder (`git diff`; nothing is committed) against the task it was \
-made for. Check it against the task and the repo's conventions; report real problems only (bugs, \
-missed requirements, broken conventions), most severe first. The task:
+made for, and the repo's conventions. The task:
 
 {input}"""
 
@@ -39,13 +48,14 @@ id = "fix"
 agent = "claude"
 role = "coder"
 pane = "implement"
-after = ["review-codex", "review-claude"]
+after = ["tests", "review-codex", "review-claude"]
 when = "rejected"
 task = """
-Reviewers found problems with your change:
+Your change didn't pass yet:
 
 {results}
 
-Fix the real ones. For any you reject, say why in your answer."""
-again = ["review-codex", "review-claude"]
+Fix the real problems (and the tests, if they failed). For any finding you reject, say why in your \
+summary."""
+again = ["tests", "review-codex", "review-claude"]
 rounds = 2

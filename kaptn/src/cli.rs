@@ -230,6 +230,9 @@ enum FlowCmd {
         /// What it's for: the task its nodes get as {input}.
         #[arg(required = true, num_args = 1..)]
         input: Vec<String>,
+        /// A value for one of the flow's vars, like --set check="cargo test" (repeat for more).
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        set: Vec<String>,
     },
     /// The runs going now.
     List,
@@ -289,8 +292,12 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
             crate::runner::parse(&std::fs::read_to_string(&file)?)?;
             println!("ok");
         }
-        FlowCmd::Run { flow, input } => {
-            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "cwd": here()}))?;
+        FlowCmd::Run { flow, input, set } => {
+            let set: serde_json::Map<String, Value> = set
+                .iter()
+                .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), Value::from(v))).ok_or_else(|| anyhow::anyhow!("--set {kv}: like name=value")))
+                .collect::<anyhow::Result<_>>()?;
+            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "cwd": here(), "set": set}))?;
             println!("{}", if as_json { reply.to_string() } else { reply["id"].as_str().unwrap_or_default().to_string() });
         }
         FlowCmd::List => {

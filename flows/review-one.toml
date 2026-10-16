@@ -1,0 +1,49 @@
+# Built in, the cheaper one: implement the task; run the repo's tests while Codex reviews the change;
+# fix what it found (or what failed); test and review again, two rounds at most.
+#   kaptn flow run review-one "<task>" --set check="cargo test"
+name = "review-one"
+description = "Implement; tests and a Codex review in parallel; fix; again."
+minutes = 90
+
+[vars]
+# The repo's tests: a command that passes when it exits 0. Empty: no check.
+check = ""
+
+[[node]]
+id = "implement"
+agent = "claude"
+role = "coder"
+task = "{input}"
+
+[[node]]
+id = "tests"
+run = "{check}"
+after = ["implement"]
+
+[[node]]
+id = "review"
+agent = "codex"
+role = "reviewer"
+after = ["implement"]
+task = """
+Review the change just made in this folder (`git diff`; nothing is committed) against the task it was \
+made for, and the repo's conventions. The task:
+
+{input}"""
+
+[[node]]
+id = "fix"
+agent = "claude"
+role = "coder"
+pane = "implement"
+after = ["tests", "review"]
+when = "rejected"
+task = """
+Your change didn't pass yet:
+
+{results}
+
+Fix the real problems (and the tests, if they failed). For any finding you reject, say why in your \
+summary."""
+again = ["tests", "review"]
+rounds = 2

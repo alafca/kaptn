@@ -204,7 +204,7 @@ fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
 /// The flow requests (runner.rs).
 fn flows(st: &Arc<St>, req: Req) -> Msg {
     match req {
-        Req::FlowRun { flow, input, cwd } => match crate::runner::find(&flow, Path::new(&cwd)).and_then(|(f, src)| crate::runner::start(st, f, &src, input, cwd.into())) {
+        Req::FlowRun { flow, input, cwd, set } => match crate::runner::find(&flow, Path::new(&cwd)).and_then(|f| crate::runner::start(st, f, input, set, cwd.into())) {
             Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, Msg::Run),
             Err(e) => Msg::error(e),
         },

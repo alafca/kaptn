@@ -153,6 +153,40 @@ const r3 = flow("run", crash, "go").stdout.trim();
 assert.match(wait(r3, 1, "a crash fails the run"), /a\tfailed.*pane closed/);
 assert.deepEqual([node(r3, "b").state, node(r3, "b").why], ["failed", "a node it comes after failed"], "what comes after it doesn't run");
 
+// 5. Vars: `--set` fills a check's command. A failing check counts as a rejection (the fix runs);
+// one left empty is skipped.
+const checked = file(
+  "checked",
+  `name = "fake-checked"
+[vars]
+check = ""
+[[node]]
+id = "implement"
+agent = "fake"
+task = """{input}
+fake: answer {"summary": "did it"}"""
+[[node]]
+id = "tests"
+run = "{check}"
+after = ["implement"]
+[[node]]
+id = "fix"
+agent = "fake"
+pane = "implement"
+after = ["tests"]
+when = "rejected"
+task = """fix: {results}
+fake: answer {"summary": "fixed"}"""
+`,
+);
+const r5 = flow("run", checked, "go", "--set", "check=node -e process.exit(1)").stdout.trim();
+wait(r5, 0, "a failing check, then the fix");
+assert.deepEqual([node(r5, "tests").verdict, node(r5, "fix").state], ["reject", "done"]);
+const r6 = flow("run", checked, "go").stdout.trim();
+wait(r6, 0, "no check given");
+assert.deepEqual([node(r6, "tests").state, node(r6, "fix").state], ["skipped", "skipped"]);
+assert.equal(flow("run", checked, "go", "--set", "nope=1").status, 1, "a var the flow doesn't have");
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

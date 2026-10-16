@@ -112,7 +112,9 @@ if (mode === "single") {
 }
 const minutes = Math.round((Date.now() - t0) / 600) / 100;
 
-// ---- scoring: the real commit's test, unseen by the agents
+// ---- scoring: the real commit's test, unseen by the agents. kaptn's hand-off files go first: they
+// aren't the agents' work, and a project's own tests can trip on them (t3's smoke test did).
+rmSync(join(work, ".kaptn"), { recursive: true, force: true });
 // New files too: staged as "intent to add" so the diff shows them.
 git(work, "add", "-A", "-N");
 const diff = git(work, "diff");

@@ -55,7 +55,14 @@ pub enum Req {
     /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
     /// and when it needs the user, what for.
     /// Starts a run of a flow (a name or a path, see runner::find) in `cwd`, on `input`.
-    FlowRun { flow: String, input: String, cwd: String },
+    FlowRun {
+        flow: String,
+        input: String,
+        cwd: String,
+        /// Values for the flow's vars.
+        #[serde(default)]
+        set: std::collections::BTreeMap<String, String>,
+    },
     /// The runs going now.
     FlowRuns,
     /// One run, going or ended (it's read from its folder).
