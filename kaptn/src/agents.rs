@@ -60,6 +60,10 @@ pub struct Agent {
     /// Where the agent reads skills: relative to the account's config dir, or `~/…`.
     #[serde(default)]
     pub skills_dir: Option<String>,
+    /// Screen text meaning the agent asks something before its input box (e.g. trust this folder?):
+    /// kaptn never types a prompt into that; the pane needs you until it's answered.
+    #[serde(default)]
+    pub asks: Vec<String>,
 }
 
 /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
@@ -254,7 +258,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_agents_parse_and_accounts_roundtrip() {
+    fn builtin_agents_say_what_they_mean() {
         let ids: Vec<_> = agents().into_iter().map(|a| a.id).collect();
         assert_eq!(ids, ["claude", "codex", "opencode"]);
         let claude = agent("claude").unwrap();
@@ -264,13 +268,18 @@ mod tests {
         // Top-level keys must come before any [table] in the TOML, or they land inside it.
         assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
+        assert!(!claude.asks.is_empty(), "Claude's trust question");
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
         assert_eq!(agent("codex").unwrap().keys, Keys::default());
         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
         install_skill("claude", &cfg);
         assert_eq!(std::fs::read_to_string(cfg.join("skills/kaptn/SKILL.md")).unwrap(), SKILL, "skill in the account's skills dir");
         std::fs::remove_dir_all(&cfg).unwrap();
+    }
 
+    #[test]
+    fn accounts_roundtrip() {
+        let claude = agent("claude").unwrap();
         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
         let accts = Accounts::new(&dir);
         let a = accts.add("claude", "Work Stuff", false).unwrap();

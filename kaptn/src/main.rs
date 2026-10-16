@@ -707,23 +707,62 @@ fn result_file(p: &Pane) -> PathBuf {
     PathBuf::from(&*p.cwd.lock().unwrap()).join(".kaptn").join("out").join(format!("{}.md", p.id))
 }
 
-/// Types the first instructions into a new agent pane once the agent can take them: it turned on
-/// bracketed paste (its input box is up). Typed rather than passed on the command line, which mangles
-/// quotes, newlines and `&` through Windows' `.cmd` shims.
-// ponytail: an agent that asks something first (trust this folder?) gets the prompt in that dialog;
-// the caller sees it with `kaptn pane read`. Watch for each agent's dialogs if that bites.
-fn deliver(p: Arc<Pane>, prompt: String) {
+/// Types the first instructions into a new agent pane. Typed rather than passed on the command line,
+/// which mangles quotes, newlines and `&` through Windows' `.cmd` shims.
+fn deliver(p: Arc<Pane>, prompt: String, asks: Vec<String>) {
     let text = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{}.md in this folder (create the folder if needed).", p.id);
     std::thread::spawn(move || {
-        for _ in 0..300 {
-            if p.accepts_paste() {
-                break;
+        for attempt in 1..=5 {
+            if !wait_until_ready(&p, &asks) {
+                return eprintln!("pane {}: gave up waiting for the agent's input", p.id);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            eprintln!("pane {}: typing its prompt (try {attempt})", p.id);
+            p.send_text(&text, false);
+            if in_input_box(&p, &prompt) {
+                std::thread::sleep(Duration::from_millis(150));
+                return p.input(b"\r");
+            }
         }
-        std::thread::sleep(Duration::from_millis(500)); // the input box settles after turning paste on
-        p.send_text(&text, true);
+        eprintln!("pane {}: the agent didn't take its prompt after 5 tries", p.id);
     });
+}
+
+/// Until the agent can take a prompt: bracketed paste is on (its input is up), none of its own
+/// questions is on screen (`asks` in its TOML; while one is, the pane needs you), and the screen has
+/// been still for a second. False if the pane is gone or 30 minutes pass.
+fn wait_until_ready(p: &Pane, asks: &[String]) -> bool {
+    let (mut last, mut steady, mut asked) = (String::new(), 0, false);
+    for i in 0..(30 * 60 * 4) {
+        if i % 40 == 0 {
+            eprintln!("pane {}: waiting for its input (paste {}, still {steady}, asking {asked})", p.id, p.accepts_paste());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        let screen = p.text(60);
+        let asking = asks.iter().any(|a| screen.contains(a.as_str()));
+        if asking != asked {
+            asked = asking;
+            p.set_state(if asking { "needs" } else { "idle" });
+        }
+        steady = if screen == last { steady + 1 } else { 0 };
+        last = screen;
+        if !asking && steady >= 4 && p.accepts_paste() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the prompt just typed (without Enter) shows in the agent's input box within 3 seconds.
+/// An agent still starting up can drop what's typed even with its input box drawn; then the caller
+/// types it again. Checked on the box rather than on states: startup animations look like work.
+fn in_input_box(p: &Pane, prompt: &str) -> bool {
+    // Long pastes show as a "[Pasted …]" marker in all three agents' input boxes, short ones as text.
+    let head: String = prompt.lines().next().unwrap_or_default().chars().take(30).collect();
+    (0..12).any(|_| {
+        std::thread::sleep(Duration::from_millis(250));
+        let screen = p.text(60);
+        screen.contains("[Pasted") || screen.contains(head.trim())
+    })
 }
 
 fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
@@ -766,8 +805,9 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
             reply["near"] = s.near.into();
             reply["place"] = (from == 0).into(); // a window's own panes reach the layout through that window
             st.emit(from, reply.clone());
-            if let Some(prompt) = s.prompt.filter(|_| p.agent.is_some()) {
-                deliver(p, prompt);
+            if let (Some(prompt), Some((agent, _))) = (s.prompt, &p.agent) {
+                let asks = agents::agent(agent).map(|a| a.asks).unwrap_or_default();
+                deliver(p.clone(), prompt, asks);
             }
             reply["t"] = "spawned".into();
             reply
