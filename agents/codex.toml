@@ -7,6 +7,8 @@ account_env = "CODEX_HOME"
 state = "codex-notify"
 default_dir = "~/.codex"
 usage = "codex-rollouts"
+# Opens a past conversation (kaptn picks the folder's newest one for new panes).
+resume = ["resume", "{id}"]
 
 [[settings]]
 id = "config"

@@ -11,6 +11,8 @@ state = "claude-hooks"
 default_dir = "~/.claude"
 # Where kaptn reads token use and limits.
 usage = "claude-transcripts"
+# Opens a past conversation (kaptn picks the folder's newest one for new panes).
+resume = ["--resume", "{id}"]
 # Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
 continues_itself = "autoContinueAtUsageLimit"
 

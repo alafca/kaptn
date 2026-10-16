@@ -282,6 +282,17 @@ function KaptnSettings() {
         </span>
       </label>
       <label className="check">
+        <input type="checkbox" checked={!!values.resume_last} onChange={(e) => set("resume_last", e.target.checked)} />
+        <span>
+          <b>new agent panes continue the folder's last conversation</b>
+          <span className="vs-help">
+            opening claude code, codex or opencode in a folder picks up that agent's newest conversation there, for the
+            same account. a fresh one starts when there is none, or when that agent already has a pane open in the folder.
+            to start over inside a pane: /clear in claude code, /new in codex and opencode.
+          </span>
+        </span>
+      </label>
+      <label className="check">
         <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
         <span>
           <b>desktop notifications</b>

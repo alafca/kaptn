@@ -2,6 +2,7 @@ mod agents;
 mod config;
 mod pane;
 mod resume;
+mod sessions;
 mod statusline;
 mod usage;
 
@@ -179,11 +180,13 @@ struct Settings {
     auto_continue: bool,
     /// Desktop notification when an agent needs you or finishes while you're not looking at it.
     notifications: bool,
+    /// A new agent pane picks up that agent's newest conversation in its folder.
+    resume_last: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_continue: false, notifications: true }
+        Settings { auto_continue: false, notifications: true, resume_last: true }
     }
 }
 
@@ -572,7 +575,12 @@ fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, acc
         }
         st3.emit(0, v)
     };
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: cwd.as_deref(), cols, rows, activity: spec.activity, agent: spec.agent, login: spec.login };
+    let start_dir = cwd.map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    if let Some((agent, config)) = &spec.agent {
+        resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+    }
+    let start = start_dir.to_string_lossy();
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols, rows, activity: spec.activity, agent: spec.agent, login: spec.login };
     match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => {
             let mut reply = p.info();
@@ -581,6 +589,23 @@ fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, acc
             reply
         }
         Err(e) => err(format!("{}: {e}", spec.cmd[0])),
+    }
+}
+
+/// Picks up the folder's newest conversation (kaptn setting `resume_last`), unless a pane of the same
+/// agent and account already runs in that folder: two panes on one conversation would both write it.
+fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) {
+    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return };
+    if !st.settings.lock().unwrap().resume_last {
+        return;
+    }
+    let same = |p: &Pane| p.agent.as_ref().is_some_and(|(id, dir)| id == agent && dir == config);
+    let busy = st.panes.lock().unwrap().values().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd));
+    if busy {
+        return;
+    }
+    if let Some(id) = sessions::last(a.usage, config, cwd) {
+        cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
     }
 }
 

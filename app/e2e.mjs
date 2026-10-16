@@ -77,15 +77,16 @@ async function connect(url) {
   await cmd("Emulation.setDeviceMetricsOverride", { width: 1300, height: 820, deviceScaleFactor: 1, mobile: false });
   const js = async (expr) => (await cmd("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.result?.value;
   const VK = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
-  /** key("Ctrl+Shift+D"), key("Enter"), key("1") */
-  const key = async (chord) => {
+  /** key("Ctrl+Shift+D"), key("Enter"), key("1"). `commands`: editing commands the browser runs for
+   *  the key if the page doesn't prevent it, as a real one would (e.g. ["paste"] for Ctrl+V). */
+  const key = async (chord, commands) => {
     const parts = chord.split("+");
     const k = parts.pop();
     const modifiers = (parts.includes("Ctrl") ? 2 : 0) | (parts.includes("Shift") ? 8 : 0);
     const code = VK[k] ? (k === "," ? "Comma" : k) : /^\d$/.test(k) ? "Digit" + k : "Key" + k.toUpperCase();
     const text = k === "Enter" ? "\r" : !(modifiers & 2) && k.length === 1 ? k : undefined;
     const base = { modifiers, key: k, code, windowsVirtualKeyCode: VK[k] ?? k.toUpperCase().charCodeAt(0) };
-    await cmd("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...base });
+    await cmd("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, commands, ...base });
     await cmd("Input.dispatchKeyEvent", { type: "keyUp", ...base });
     await sleep(150);
   };
@@ -130,6 +131,36 @@ step("Enter opens the picker; picking Shell opens a pane", async (t) => {
   await t.click(".palette li");
   await t.until(`${panes}.length === 1`, "one pane");
 });
+// The system clipboard (this step uses it; whatever text was there is put back afterwards).
+const clipboard = (set) =>
+  execFileSync("powershell", ["-NoProfile", "-Command", set === undefined ? "Get-Clipboard -Raw" : "$input | Set-Clipboard"], { input: set ?? "" })
+    .toString()
+    .replace(/\r?\n$/, "");
+step("Ctrl+V pastes into a terminal; Ctrl+C copies its selection", async (t) => {
+  const saved = clipboard();
+  try {
+    await pasteAndCopy(t);
+  } finally {
+    clipboard(saved);
+  }
+});
+async function pasteAndCopy(t) {
+  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const marker = `pasted-${Date.now()}`;
+  await t.js(`navigator.clipboard.writeText(${JSON.stringify("echo " + marker)})`);
+  await t.js(`(async () => (${term}).focus())()`);
+  // The terminal must leave Ctrl+V to the browser (or it sends ^V and the browser never pastes).
+  const ctrlV = `new KeyboardEvent("keydown", { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true, bubbles: true, cancelable: true })`;
+  assert.equal(await t.js(`(() => { const e = ${ctrlV}; document.activeElement.dispatchEvent(e); return e.defaultPrevented; })()`), false, "the terminal took Ctrl+V");
+  await t.key("Ctrl+V", ["paste"]);
+  await t.key("Enter");
+  const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
+  await t.until(`${screen}.then((s) => s.split(${JSON.stringify(marker)}).length > 2)`, "the pasted command and its output");
+  await t.js(`(async () => (${term}).select(0, 0, 10))()`);
+  const selected = await t.js(`(async () => (${term}).getSelection())()`);
+  await t.key("Ctrl+C");
+  assert.equal(clipboard(), selected);
+}
 step("split right and down make three panes", async (t) => {
   for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
     await t.key(chord);

@@ -22,6 +22,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+| `kaptn/src/sessions.rs` | Each agent's newest conversation for a folder (new panes continue it) |
 | `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
 | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
 | `app/src/client.ts` | The daemon connection and the terminals (one xterm per pane, reused across re-renders) |

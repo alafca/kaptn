@@ -7,7 +7,7 @@ import type { Account, Agent } from "./Settings";
 
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 /** kaptn's own settings (the daemon's `Settings`). */
-export type KaptnSettings = { auto_continue: boolean; notifications: boolean };
+export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean };
 
 type LayoutApi = { update: (f: (l: Layout) => Layout, send?: boolean) => void; replace: (l: Layout) => void };
 

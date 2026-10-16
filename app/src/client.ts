@@ -12,6 +12,25 @@ export type Msg = { t: string; rid?: number; [k: string]: any };
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
 type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
 
+/** Windows-terminal clipboard keys. Ctrl+C copies when text is selected (else it's ^C as usual).
+ *  Ctrl+V is left to the browser, whose paste event xterm turns into a (bracketed) paste. With no
+ *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself. */
+function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) => void) {
+  term.attachCustomKeyEventHandler((e) => {
+    const plain = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+    if (plain && e.code === "KeyV") return false;
+    if (plain && e.code === "KeyC" && term.hasSelection()) {
+      if (e.type === "keydown") {
+        void navigator.clipboard.writeText(term.getSelection());
+        term.clearSelection();
+      }
+      return false;
+    }
+    return true;
+  });
+  el.addEventListener("paste", (e) => !e.clipboardData?.getData("text/plain") && sendRaw("\x16"), true);
+}
+
 /** The daemon answers terminal queries; xterm must not answer them a second time. */
 function swallowQueries(term: Terminal) {
   const csi: { prefix?: string; intermediates?: string; final: string }[] = [
@@ -101,6 +120,8 @@ export class Client {
     const fit = new FitAddon();
     term.loadAddon(fit);
     swallowQueries(term);
+    const el = document.createElement("div");
+    clipboardKeys(term, el, (data) => this.send({ t: "input", id, data }));
     term.onData((data) => this.send({ t: "input", id, data }));
     // The view refits live; the daemon (and the program in the pane) hears about it once the size
     // settles: every resize makes it reflow its scrollback and a TUI repaint its whole screen.
@@ -108,7 +129,6 @@ export class Client {
       clearTimeout(e!.resizeTimer);
       e!.resizeTimer = window.setTimeout(() => this.send({ t: "resize", id, cols, rows }), 120);
     });
-    const el = document.createElement("div");
     el.className = "term";
     e = { term, fit, el, opened: false };
     this.terms.set(id, e);

@@ -49,6 +49,9 @@ pub struct Agent {
     /// The agent's own setting for continuing after a usage limit resets (on unless set to false).
     #[serde(default)]
     pub continues_itself: Option<String>,
+    /// Arguments that open a past conversation; `{id}` is its session id (see sessions.rs).
+    #[serde(default)]
+    pub resume: Vec<String>,
     #[serde(default)]
     pub settings: Vec<SettingsFile>,
 }
