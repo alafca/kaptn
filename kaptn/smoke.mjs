@@ -7,9 +7,9 @@ import { resolve } from "node:path";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
-const { port, token } = JSON.parse(execFileSync(exe, ["ensure"]).toString());
+const info = JSON.parse(execFileSync(exe, ["ensure"]).toString());
 
-function connect() {
+function connect({ port, token } = info) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
   ws.binaryType = "arraybuffer";
   const msgs = [];
@@ -103,5 +103,38 @@ assert.equal(cli("close", String(sid)).status, 0);
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
 b.send({ t: "setlayout", layout: saved });
 await new Promise((r) => setTimeout(r, 200));
-b.ws.close();
+
+// Panes come back when the daemon stops and starts again (a restart, a reboot): same id, a shell in
+// its last folder; a pane closed before stays closed. Only on an isolated daemon: this kills it.
+if (process.env.KAPTN_STATE_DIR) {
+  const keep = +cli("spawn").stdout.trim();
+  const gone = +cli("spawn").stdout.trim();
+  assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+  if (win) {
+    const dir = process.env.SystemRoot;
+    cli("send", String(keep), `cd ${dir}`);
+    await b.until(() => b.msgs.find((m) => m.t === "cwd" && m.id === keep && m.cwd.toLowerCase() === dir.toLowerCase()));
+  }
+  assert.equal(cli("close", String(gone)).status, 0);
+  await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
+  b.ws.close();
+  process.kill(info.pid); // as abrupt as a reboot: nothing gets to save on the way out
+  await new Promise((r) => setTimeout(r, 1000));
+  const again = JSON.parse(execFileSync(exe, ["ensure"]).toString());
+  assert.notEqual(again.pid, info.pid, "a new daemon");
+  const c = await connect(again);
+  c.send({ t: "list", rid: 31 });
+  const back = (await c.until(() => c.msgs.find((m) => m.rid === 31))).panes;
+  const k = back.find((p) => p.id === keep);
+  assert(k, `pane ${keep} came back: ${JSON.stringify(back)}`);
+  if (win) assert.equal(k.cwd.toLowerCase(), process.env.SystemRoot.toLowerCase(), "in the folder it had moved to");
+  assert(!back.some((p) => p.id === gone), "a closed pane stays closed");
+  // The restored shell works: kaptn pane drives it like any other.
+  assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+  assert.equal(cli("close", String(keep)).status, 0);
+  await c.until(() => c.msgs.find((m) => m.t === "exit" && m.id === keep));
+  c.ws.close();
+} else {
+  b.ws.close();
+}
 console.log("smoke ok");

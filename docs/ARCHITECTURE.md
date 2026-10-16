@@ -23,6 +23,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+| `kaptn/src/saved.rs` | The open panes (`panes.json`): what comes back after the daemon stops — agents resuming their own conversation, shells in their folder, same ids |
 | `kaptn/src/sessions.rs` | Each agent's newest conversation for a folder (new panes continue it) |
 | `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
 | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
@@ -36,7 +37,7 @@ a u32 LE pane id, then the bytes.
 | `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx` | The pop-ups |
 
 The daemon's state dir is `%LOCALAPPDATA%\kaptn` (Windows) or the platform equivalent, or `KAPTN_STATE_DIR`.
-It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `accounts.json`, `accounts/<id>/`
+It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.json`, `accounts.json`, `accounts/<id>/`
 (each account's config dir), `limits/`, `daemon.log`, and `bin/` (the copy of the daemon that is running).
 
 ## Rules

@@ -38,6 +38,37 @@ pub fn last(source: UsageSource, dir: &Path, own: &Path, cwd: &Path) -> Option<S
     Some(s.id)
 }
 
+/// Whether conversation `id` is still there to resume (`dir`: the account's config dir).
+pub fn exists(source: UsageSource, dir: &Path, cwd: &Path, id: &str) -> bool {
+    match source {
+        UsageSource::ClaudeTranscripts => dir.join("projects").join(claude_slug(cwd)).join(format!("{id}.jsonl")).is_file(),
+        UsageSource::CodexRollouts => {
+            let mut files = vec![];
+            jsonl_files(&dir.join("sessions"), &mut files);
+            files.iter().any(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id)))
+        }
+        UsageSource::OpencodeDb => opencode_has(&dir.join("opencode").join("opencode.db"), id),
+    }
+}
+
+/// The newest conversation in `cwd` updated since `since_ms` (unix ms): how kaptn learns which one
+/// an opencode pane is in (Claude and Codex say so themselves, in their hooks and notifications).
+pub fn newest_since(source: UsageSource, dir: &Path, cwd: &Path, since_ms: i64) -> Option<String> {
+    let UsageSource::OpencodeDb = source else { return None };
+    let db = dir.join("opencode").join("opencode.db");
+    let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let mut q = conn
+        .prepare("SELECT id, directory FROM session WHERE parent_id IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC")
+        .ok()?;
+    let rows = q.query_map([since_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?;
+    rows.flatten().find(|(_, d)| same_dir(Path::new(d), cwd)).map(|(id, _)| id)
+}
+
+fn opencode_has(db: &Path, id: &str) -> bool {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
+    conn.query_row("SELECT 1 FROM session WHERE id = ?1", [id], |_| Ok(())).is_ok()
+}
+
 fn find(source: UsageSource, dir: &Path, cwd: &Path) -> Option<Session> {
     match source {
         UsageSource::ClaudeTranscripts => claude(dir, cwd),
@@ -176,6 +207,7 @@ mod tests {
         std::fs::write(copied.join("s2.jsonl"), "{}\n").unwrap();
         assert_eq!(last(src, &acct, &own, cwd).as_deref(), Some("s2"));
         assert_eq!(last(src, &acct, &own, Path::new("/elsewhere")), None);
+        assert!(exists(src, &acct, cwd, "s2") && !exists(src, &acct, cwd, "gone"));
         for d in [own, acct] {
             std::fs::remove_dir_all(d).unwrap();
         }

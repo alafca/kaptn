@@ -229,7 +229,8 @@ pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> 
 fn claude_hooks_file(state_dir: &Path) -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_else(|_| "kaptn".into());
     // Exec form (command + args, no shell): nothing to quote, and Windows needs a real .exe here anyway.
-    let run = |state: &str| serde_json::json!([{ "type": "command", "command": exe, "args": ["notify", state] }]);
+    // `--hook`: `kaptn notify` reads the hook's input (stdin) for the session id.
+    let run = |state: &str| serde_json::json!([{ "type": "command", "command": exe, "args": ["notify", state, "--hook"] }]);
     let on = |state: &str| serde_json::json!([{ "hooks": run(state) }]);
     let settings = serde_json::json!({
         "hooks": {

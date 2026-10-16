@@ -78,6 +78,13 @@ pub struct Pane {
     /// When kaptn will type "continue" (unix seconds): the agent stopped on a usage limit.
     pub resume_at: Mutex<Option<i64>>,
     pub login: bool,
+    /// The account it runs as (an agent's), for bringing it back after a restart.
+    pub account: Option<String>,
+    /// The agent's conversation, as it reports it (Claude's hooks, Codex's notification) or as kaptn
+    /// finds it (opencode): what it resumes after a restart.
+    session: Mutex<Option<String>>,
+    /// When it started (unix ms): opencode's conversation is the newest one in its folder since then.
+    pub started_ms: i64,
 }
 
 /// How a pane is started.
@@ -94,6 +101,7 @@ pub struct Spawn<'a> {
     pub agent: Option<(String, PathBuf)>,
     /// A sign-in pane (settings → accounts), not part of any layout.
     pub login: bool,
+    pub account: Option<String>,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
@@ -159,7 +167,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, cmd, &start_dir, env)?;
@@ -194,6 +202,9 @@ impl Pane {
             agent,
             resume_at: Mutex::new(None),
             login,
+            account,
+            session: Mutex::new(None),
+            started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -228,10 +239,15 @@ impl Pane {
     }
 
     fn set_cwd(&self, dir: String) {
-        let mut cwd = self.cwd.lock().unwrap();
-        if *cwd != dir {
+        // Released before the event: listeners read the pane (saving it reads `cwd`).
+        let changed = {
+            let mut cwd = self.cwd.lock().unwrap();
+            let changed = *cwd != dir;
+            *cwd = dir.clone();
+            changed
+        };
+        if changed {
             (self.emit)(serde_json::json!({"t": "cwd", "id": self.id, "cwd": dir}));
-            *cwd = dir;
         }
     }
 
@@ -262,6 +278,28 @@ impl Pane {
         if *cur != at {
             *cur = at;
             (self.emit)(serde_json::json!({"t": "resume", "id": self.id, "at": at}));
+        }
+    }
+
+    /// Records the agent's conversation; true when it changed (then the saved panes need writing).
+    pub fn set_session(&self, id: &str) -> bool {
+        let mut cur = self.session.lock().unwrap();
+        let changed = cur.as_deref() != Some(id);
+        *cur = Some(id.to_string());
+        changed
+    }
+
+    /// What `saved.rs` keeps of the pane to bring it back after a restart.
+    pub fn saved(&self) -> crate::saved::Saved {
+        let (cols, rows) = *self.size.lock().unwrap();
+        crate::saved::Saved {
+            id: self.id,
+            agent: self.agent.as_ref().map(|(a, _)| a.clone()),
+            account: self.account.clone(),
+            cwd: self.cwd.lock().unwrap().clone(),
+            session: self.session.lock().unwrap().clone(),
+            cols,
+            rows,
         }
     }
 

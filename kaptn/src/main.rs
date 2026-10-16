@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod pane;
 mod resume;
+mod saved;
 mod sessions;
 mod statusline;
 mod usage;
@@ -51,7 +52,7 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("daemon") => daemon(),
         Some("ensure") => ensure(),
-        Some("notify") => notify(std::env::args().nth(2).unwrap_or_default()),
+        Some("notify") => notify(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("statusline") => statusline::run(&state_dir()),
         Some("pane") => std::process::exit(cli::run(&std::env::args().skip(2).collect::<Vec<_>>())),
         _ => {
@@ -143,12 +144,25 @@ fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
 
 /// Reports this pane's state (agent hooks call it). The pane comes from KAPTN_PANE_ID.
 /// Never fails loudly: a hook that errors would show up inside the agent's UI.
-fn notify(state: String) -> anyhow::Result<()> {
+/// `kaptn notify <state> [--hook | <codex's JSON>]`: an agent's hook or notification reports the
+/// pane's state, and the conversation it's in: Claude's hooks give `session_id` on stdin (`--hook`),
+/// Codex appends a JSON argument with `thread-id`.
+fn notify(args: &[String]) -> anyhow::Result<()> {
     use std::io::{Read, Write};
+    let state = args.first().cloned().unwrap_or_default();
+    let input = if args.iter().any(|a| a == "--hook") {
+        let mut s = String::new();
+        let _ = std::io::stdin().read_to_string(&mut s);
+        s
+    } else {
+        args.get(1).cloned().unwrap_or_default()
+    };
+    let v: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+    let session: String = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str()).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     // One connection, no liveness probe first: hooks run on every tool call and block Claude meanwhile.
     let (Ok(pane), Some(info)) = (std::env::var("KAPTN_PANE_ID"), read_json::<DaemonInfo>(&info_path())) else { return Ok(()) };
     if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", info.port)) {
-        let _ = write!(s, "POST /notify?token={}&pane={pane}&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", info.token);
+        let _ = write!(s, "POST /notify?token={}&pane={pane}&state={state}&session={session} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", info.token);
         let _ = s.read_to_end(&mut Vec::new());
     }
     Ok(())
@@ -172,6 +186,53 @@ struct St {
     layout: Mutex<serde_json::Value>,
     accounts: agents::Accounts,
     settings: Mutex<Settings>,
+    /// One writer at a time for `panes.json`.
+    saving: Mutex<()>,
+}
+
+fn panes_path() -> PathBuf {
+    state_dir().join("panes.json")
+}
+
+/// Writes the open panes (saved.rs): after a pane starts or ends, a shell moves, or an agent's
+/// conversation is learned.
+fn save_panes(st: &St) {
+    let _one = st.saving.lock().unwrap();
+    let mut panes: Vec<_> = st.panes.lock().unwrap().values().filter(|p| !p.login).map(|p| p.saved()).collect();
+    panes.sort_by_key(|p| p.id);
+    saved::store(&panes_path(), &panes);
+}
+
+/// Brings back the panes that were open when the last daemon stopped, with their old ids (the layout
+/// refers to them). One that can't come back (its account is gone) is logged and dropped.
+fn restore_panes(st: &Arc<St>) {
+    let panes = saved::load(&panes_path());
+    if let Some(max) = panes.iter().map(|p| p.id).max() {
+        st.next_id.store(max + 1, Ordering::Relaxed);
+    }
+    for p in panes {
+        let req = SpawnReq { cmd: None, agent: p.agent, account: p.account, login: false, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, prompt: None, near: None, fresh: false, id: Some(p.id), session: p.session };
+        let r = spawn_pane(st, req, 0);
+        if r["t"] == "error" {
+            eprintln!("bringing back pane {}: {}", p.id, r["error"]);
+        }
+    }
+    save_panes(st);
+}
+
+/// opencode doesn't say which conversation it's in: after each of its turns, the newest one in its
+/// folder since the pane started is the one (Claude's hooks and Codex's notification report theirs).
+// ponytail: two opencode panes of one account in one folder can swap conversations; a per-pane
+// session marker if that ever matters.
+fn learn_session(st: &St, id: u32) {
+    let Some(p) = st.panes.lock().unwrap().get(&id).cloned() else { return };
+    let Some((agent, config)) = &p.agent else { return };
+    let Some(a) = agents::agent(agent).filter(|a| a.state == agents::StateSource::Activity) else { return };
+    let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
+    if let Some(s) = sessions::newest_since(a.usage, config, &cwd, p.started_ms).filter(|s| p.set_session(s)) {
+        eprintln!("pane {id}: in conversation {s}");
+        save_panes(st);
+    }
 }
 
 /// kaptn's own settings (`<state>/settings.json`).
@@ -228,8 +289,6 @@ async fn daemon() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };
-    write_private(&info_path(), &serde_json::to_vec(&info)?)?;
-    eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
 
     let layout = read_json(&layout_path()).unwrap_or(serde_json::Value::Null);
     let st = Arc::new(St {
@@ -241,7 +300,12 @@ async fn daemon() -> anyhow::Result<()> {
         layout: Mutex::new(layout),
         accounts: agents::Accounts::new(&state_dir()),
         settings: Mutex::new(read_json(&settings_path()).unwrap_or_default()),
+        saving: Mutex::new(()),
     });
+    // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
+    restore_panes(&st);
+    write_private(&info_path(), &serde_json::to_vec(&info)?)?;
+    eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
     let ticking = st.clone();
     tokio::spawn(async move {
         loop {
@@ -375,6 +439,9 @@ async fn notified(Query(q): Query<HashMap<String, String>>, State(st): State<Arc
     let pane = q.get("pane").and_then(|p| p.parse().ok()).and_then(|id: u32| st.panes.lock().unwrap().get(&id).cloned());
     match pane {
         Some(p) => {
+            if q.get("session").is_some_and(|s| !s.is_empty() && p.set_session(s)) {
+                save_panes(&st);
+            }
             p.set_state(state);
             StatusCode::NO_CONTENT
         }
@@ -458,6 +525,11 @@ struct SpawnReq {
     /// A new conversation even where `resume_last` would continue one.
     #[serde(default)]
     fresh: bool,
+    /// Bringing back a pane after a restart (`restore_panes`): its old id, and its conversation.
+    #[serde(skip)]
+    id: Option<u32>,
+    #[serde(skip)]
+    session: Option<String>,
 }
 
 fn yes() -> bool {
@@ -666,12 +738,13 @@ struct LaunchSpec {
     activity: bool,
     agent: Option<(String, PathBuf)>,
     login: bool,
+    account: Option<String>,
 }
 
 fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     let Some(agent) = &s.agent else {
         let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
-        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false });
+        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None });
     };
     let login = s.login;
     let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
@@ -680,12 +753,12 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
     if login {
-        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(&a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true });
+        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(&a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None });
     }
     let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
     let (cmd, env) = agents::launch(&a, dir, &state_dir());
     let activity = a.state != agents::StateSource::ClaudeHooks;
-    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id, config)), login: false })
+    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id, config)), login: false, account: acct.map(|x| x.id) })
 }
 
 /// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
@@ -772,22 +845,31 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
     };
     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
     spec.env.push(("KAPTN_STATE_DIR".into(), state_dir().to_string_lossy().into()));
-    let id = st.next_id.fetch_add(1, Ordering::Relaxed);
+    let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
         st2.panes.lock().unwrap().remove(&id);
+        save_panes(&st2);
         st2.emit(0, serde_json::json!({"t": "exit", "id": id, "ok": ok}));
     };
     let st3 = st.clone();
     let emit = move |v: serde_json::Value| {
-        if v["t"] == "state" && v["state"] == "done" && st3.auto_continue() {
-            schedule_resume_if_limited(st3.clone(), id);
+        if v["t"] == "state" && v["state"] == "done" {
+            learn_session(&st3, id);
+            if st3.auto_continue() {
+                schedule_resume_if_limited(st3.clone(), id);
+            }
+        }
+        if v["t"] == "cwd" {
+            save_panes(&st3);
         }
         st3.emit(0, v)
     };
     let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let mut resumed = None;
     if let Some((agent, config)) = &spec.agent {
-        if !s.fresh && s.prompt.is_none() {
+        resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
+        if resumed.is_none() && !s.fresh && s.prompt.is_none() {
             resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
         }
         if st.settings.lock().unwrap().kaptn_skill {
@@ -795,11 +877,15 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
         }
     }
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account };
     match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => {
+            if let Some(sess) = &resumed {
+                p.set_session(sess);
+            }
             let mut reply = p.info();
             st.panes.lock().unwrap().insert(id, p.clone());
+            save_panes(st);
             // Other windows (and every window, for `kaptn pane spawn`) put it in their layout.
             reply["t"] = "pane".into();
             reply["near"] = s.near.into();
@@ -814,6 +900,17 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
         }
         Err(e) => err(format!("Couldn't start {}: {e}", spec.cmd[0])),
     }
+}
+
+/// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
+/// otherwise, and the pane starts as a new one would.
+fn resume_session(agent: &str, config: &std::path::Path, cwd: &std::path::Path, id: &str, cmd: &mut Vec<String>) -> bool {
+    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return false };
+    if !sessions::exists(a.usage, config, cwd, id) {
+        return false;
+    }
+    cmd.extend(a.resume.iter().map(|s| s.replace("{id}", id)));
+    true
 }
 
 /// Picks up the folder's newest conversation (kaptn setting `resume_last`; from before kaptn too, see
