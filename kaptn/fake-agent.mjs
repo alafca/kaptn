@@ -5,13 +5,16 @@
 //
 // The task says what to do, one directive per line: `fake:` for the task itself, `fake[N]:` for the
 // Nth message it gets (1 = the task, 2 = the first follow-up…). A follow-up's own `fake:` lines apply
-// to it. Later lines win:
+// to it. Later lines win. It answers to `.kaptn/out/<id>.md`, or where its task says ("write your
+// result to <path>", as a flow's node is told), and reads a task kaptn points it to ("Your next task
+// is in the file <path>").
 //   fake: answer <text>        what it answers (default: "done: " and the message's first line)
 //   fake: sleep <ms>           takes this long
 //   fake: ask <question>       asks the user first ("Fake asks: …") and waits for Enter
 //   fake: write <path> <text>  writes a file in its folder
 //   fake: crash                exits with an error
 //   fake: stall                never finishes
+//   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -23,6 +26,8 @@ const id = pointer.match(/\.kaptn\/in\/(\d+)\.md/)?.[1];
 let round = 0;
 /** The task's directives for later messages: [round, what, arg]. */
 let planned = [];
+/** Where its result goes, once a task said ("write your result to …"); a follow-up keeps it. */
+let resultTo;
 
 /** Lines entered after the agent asked: resolved by the next Enter. */
 let onLine = null;
@@ -40,11 +45,16 @@ process.stdin.on("data", (chunk) => {
 
 async function handle(message) {
   round++;
+  const pointed = message.match(/(?:task is in the file|it's in) (\S+?\.md)/);
+  if (pointed && round > 1) message = readFileSync(pointed[1], "utf8");
+  resultTo = message.match(/write your result to (\S+) in this folder/)?.[1] ?? resultTo;
+  // What the message says, its directives aside: what `if` looks at.
+  const said = message.split(/\r?\n/).filter((l) => !/^\s*fake/.test(l)).join("\n");
   const lines = message
     .split(/\r?\n/)
-    .map((l) => l.trim().match(/^fake(?:\[(\d+)\])?:\s*(\w+)\s*(.*)$/))
-    .filter(Boolean)
-    .map((m) => [m[1] ? +m[1] : round, m[2], m[3]]);
+    .map((l) => l.trim().match(/^fake(?:\[(\d+)\])?:\s*(?:if (\S+) then )?(\w+)\s*(.*)$/))
+    .filter((m) => m && (!m[2] || said.includes(m[2])))
+    .map((m) => [m[1] ? +m[1] : round, m[3], m[4]]);
   if (round === 1) planned = lines;
   const mine = round === 1 ? lines : [...planned.filter(([r]) => r === round), ...lines];
   const directives = mine.filter(([r]) => r === round).map(([, what, arg]) => [what, arg]);
@@ -72,9 +82,10 @@ async function handle(message) {
       writeFileSync(path, text.join(" ") + "\n");
     }
   }
-  if (id) {
-    mkdirSync(".kaptn/out", { recursive: true });
-    writeFileSync(`.kaptn/out/${id}.md`, answer + "\n");
+  const to = resultTo ?? (id && `.kaptn/out/${id}.md`);
+  if (to) {
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, answer + "\n");
   }
   console.log(`fake agent: done with round ${round}`);
   notify("done");

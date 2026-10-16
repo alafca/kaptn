@@ -23,3 +23,6 @@ which = "8.0.6"
 [lints.clippy]
 # Branchy functions get split into named pieces (threshold in /clippy.toml).
 cognitive_complexity = "warn"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

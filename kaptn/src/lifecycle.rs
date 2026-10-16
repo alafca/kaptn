@@ -224,6 +224,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         save,
         writing: Mutex::new(()),
         held: Default::default(),
+        runs: Default::default(),
         news: Default::default(),
         seen: Default::default(),
     });
@@ -231,6 +232,8 @@ pub async fn daemon() -> anyhow::Result<()> {
     std::thread::spawn(move || saved::saver(s, asks));
     // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
     saved::restore(&st);
+    crate::runner::resume(&st);
+    crate::runner::spawn_thread(st.clone());
     {
         // Back in shape over the panes that came back (a pane the layout lacked gets a tab).
         let alive: Vec<u32> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.id).collect();

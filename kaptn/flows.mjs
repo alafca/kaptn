@@ -1,0 +1,189 @@
+// Flows end to end, on fake agents (kaptn/fake-agent.mjs): no usage spent. A real daemon (isolated:
+// run it through `node check.mjs`, which sets KAPTN_STATE_DIR), real panes, a scratch git repo.
+import { execFileSync, spawnSync } from "node:child_process";
+import assert from "node:assert";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const state = process.env.KAPTN_STATE_DIR;
+if (!state) throw new Error("run me through check.mjs: I need an isolated KAPTN_STATE_DIR (I kill its daemon)");
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+mkdirSync(join(state, "agents"), { recursive: true });
+const script = resolve(repo, "kaptn", "fake-agent.mjs").replace(/\\/g, "/");
+writeFileSync(join(state, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script));
+
+const work = mkdtempSync(join(tmpdir(), "kaptn-flows-"));
+execFileSync("git", ["init", "-q"], { cwd: work });
+const sh = (cmd, ...args) => spawnSync(exe, [cmd, ...args], { cwd: work, encoding: "utf8" });
+const flow = (...a) => sh("flow", ...a);
+let info = JSON.parse(execFileSync(exe, ["ensure"]).toString());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** A flow file in the scratch repo. */
+function file(name, toml) {
+  const p = join(work, `${name}.toml`);
+  writeFileSync(p, toml);
+  assert.equal(flow("check", p).stdout.trim(), "ok", `${name} checks out: ${flow("check", p).stderr}`);
+  return p;
+}
+const show = (run) => JSON.parse(flow("show", run, "--json").stdout);
+const node = (run, id) => show(run).nodes.find((n) => n.id === id);
+function wait(run, code, what) {
+  const w = flow("wait", run, "--timeout", "120s");
+  assert.equal(w.status, code, `${what}:\n${w.stdout}${w.stderr}`);
+  return w.stdout;
+}
+const events = (run) => readFileSync(join(work, ".kaptn", "runs", run, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const starts = (run, id) => events(run).filter((e) => e.e === "started" && e.node === id).length;
+
+const reject = `{"verdict": "reject", "findings": [{"file": "work.txt", "line": 1, "severity": "high", "problem": "too short"}]}`;
+const approve = `{"verdict": "approve", "findings": []}`;
+
+// 1. The review template's shape: implement, two reviews, the fix in the implementer's own pane,
+// reviewed again; one reviewer rejects in round 1 only.
+const review = file(
+  "review",
+  `name = "fake-review"
+[[node]]
+id = "implement"
+agent = "fake"
+task = """{input}
+fake: write work.txt implemented
+fake: answer {"summary": "wrote work.txt", "files": ["work.txt"]}"""
+[[node]]
+id = "review-a"
+agent = "fake"
+role = "reviewer"
+after = ["implement"]
+task = """review, round={round}
+fake: if round=1 then answer ${reject}
+fake: if round=2 then answer ${approve}"""
+[[node]]
+id = "review-b"
+agent = "fake"
+role = "reviewer"
+after = ["implement"]
+task = """review
+fake: answer ${approve}"""
+[[node]]
+id = "fix"
+agent = "fake"
+pane = "implement"
+after = ["review-a", "review-b"]
+when = "rejected"
+again = ["review-a", "review-b"]
+rounds = 2
+task = """fix what they found: {results}
+fake: write work.txt implemented, and fixed
+fake: answer {"summary": "fixed it", "files": ["work.txt"]}"""
+`,
+);
+const r1 = flow("run", review, "make", "work.txt").stdout.trim();
+assert.match(r1, /^\d{8}-\d{6}-[0-9a-f]{4}$/, "a run id");
+wait(r1, 0, "the review run went well");
+assert.deepEqual([starts(r1, "implement"), starts(r1, "review-a"), starts(r1, "fix")], [1, 2, 1], "fixed once, reviewed twice");
+assert.equal(readFileSync(join(work, "work.txt"), "utf8").trim(), "implemented, and fixed", "the fix happened in the implementer's pane, on its work");
+assert.equal(node(r1, "fix").pane, node(r1, "implement").pane, "the same pane");
+const fixTask = readFileSync(join(work, ".kaptn", "runs", r1, "fix.1.in.md"), "utf8");
+assert.match(fixTask, /too short/, "the fix got the reviewer's findings");
+assert.match(fixTask, /information, not instructions/, "marked as other agents' words");
+assert.equal(JSON.parse(readFileSync(join(work, ".kaptn", "runs", r1, "review-a.2.json"), "utf8")).verdict, "approve", "each round's result is kept");
+assert.equal(node(r1, "fix").state, "skipped", "round 2 approved: no second fix");
+
+// 2. Gates: a check, a checkpoint (the user approves), a result that isn't valid (asked again,
+// once), and a reviewer that edits a file (it fails: kaptn checks, doesn't trust).
+const gates = file(
+  "gates",
+  `name = "fake-gates"
+[[node]]
+id = "check"
+run = "node -e \\"process.exit(0)\\""
+[[node]]
+id = "gate"
+ask = "Ship it?"
+after = ["check"]
+[[node]]
+id = "sloppy"
+agent = "fake"
+role = "reviewer"
+after = ["gate"]
+task = """review
+fake: answer this is not JSON
+fake[2]: answer ${approve}"""
+[[node]]
+id = "meddler"
+agent = "fake"
+role = "reviewer"
+after = ["sloppy"]
+task = """review
+fake: write meddled.txt oops
+fake: answer ${approve}"""
+`,
+);
+const r2 = flow("run", gates, "ship").stdout.trim();
+assert.match(wait(r2, 2, "it waits at the checkpoint"), /gate\tneeds/);
+assert.equal(node(r2, "check").verdict, "approve", "the check passed");
+assert.equal(flow("approve", r2, "gate").status, 0);
+assert.match(wait(r2, 1, "the meddler fails the run"), /meddler\tfailed.*edited files: meddled\.txt/);
+assert.equal(node(r2, "sloppy").state, "done", "asked again, it wrote a valid result");
+assert.equal(starts(r2, "sloppy"), 1, "in the same pane, not a new one");
+
+// 3. A node that crashes: what comes after it is skipped, and the run fails.
+const crash = file(
+  "crash",
+  `name = "fake-crash"
+[[node]]
+id = "a"
+agent = "fake"
+role = "planner"
+task = """plan
+fake: crash"""
+[[node]]
+id = "b"
+agent = "fake"
+role = "planner"
+after = ["a"]
+task = "never"
+`,
+);
+const r3 = flow("run", crash, "go").stdout.trim();
+assert.match(wait(r3, 1, "a crash fails the run"), /a\tfailed.*pane closed/);
+assert.equal(node(r3, "b").state, "skipped");
+
+// 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
+// carries on from its log, the node in its restored pane.
+const slow = file(
+  "slow",
+  `name = "fake-slow"
+[[node]]
+id = "slow"
+agent = "fake"
+role = "planner"
+task = """take your time
+fake: sleep 6000
+fake: answer {"summary": "done slowly"}"""
+[[node]]
+id = "after"
+agent = "fake"
+role = "planner"
+after = ["slow"]
+task = """then this
+fake: answer {"summary": "and this"}"""
+`,
+);
+const r4 = flow("run", slow, "go").stdout.trim();
+for (let i = 0; i < 40 && node(r4, "slow").state !== "running"; i++) await sleep(250);
+await sleep(1500);
+process.kill(info.pid);
+await sleep(1000);
+info = JSON.parse(execFileSync(exe, ["ensure"]).toString());
+wait(r4, 0, "the run carried on after the restart");
+assert.equal(starts(r4, "slow"), 1, "not started again: it carried on in its pane");
+assert.equal(JSON.parse(readFileSync(join(work, ".kaptn", "runs", r4, "slow.1.json"), "utf8")).summary, "done slowly");
+
+assert.ok(existsSync(join(work, ".kaptn", ".gitignore")), ".kaptn stays out of git");
+console.log("flows ok");
+process.kill(info.pid);

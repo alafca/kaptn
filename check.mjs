@@ -10,6 +10,7 @@ import { join } from "node:path";
 const root = new URL(".", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
 const env = { ...process.env, CARGO_TARGET_DIR: join(root, "target", "test") };
 const smokeState = mkdtempSync(join(tmpdir(), "kaptn-smoke-"));
+const flowsState = mkdtempSync(join(tmpdir(), "kaptn-flows-state-"));
 const steps = [
   ["rust lint", "cargo clippy -q --workspace --all-targets -- -D warnings", root],
   ["rust tests", "cargo test -q -p kaptn", root],
@@ -20,6 +21,7 @@ const steps = [
   ["style tokens", "node src/styles.check.ts", join(root, "app")],
   ["build", "cargo build -q --workspace --bin kaptn", root],
   ["daemon smoke", "node kaptn/smoke.mjs", root, { KAPTN_STATE_DIR: smokeState }],
+  ["flows (fake agents)", "node kaptn/flows.mjs", root, { KAPTN_STATE_DIR: flowsState }],
 ];
 if (process.argv.includes("--e2e")) steps.push(["ui e2e", "node e2e.mjs", join(root, "app")]);
 
@@ -34,9 +36,11 @@ for (const [name, cmd, cwd, extra] of steps) {
     console.log(`FAIL ${name}\n${(e.stdout?.toString() ?? "") + (e.stderr?.toString() ?? "")}`.trimEnd());
   }
 }
-// The smoke test started a daemon in its own state dir; stop it.
-try {
-  process.kill(JSON.parse(readFileSync(join(smokeState, "daemon.json"), "utf8")).pid);
-} catch {}
+// The smoke and flows tests started daemons in their own state dirs; stop them.
+for (const dir of [smokeState, flowsState]) {
+  try {
+    process.kill(JSON.parse(readFileSync(join(dir, "daemon.json"), "utf8")).pid);
+  } catch {}
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
 process.exit(failed ? 1 : 0);

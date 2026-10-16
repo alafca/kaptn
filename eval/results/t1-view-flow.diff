@@ -1,0 +1,154 @@
+diff --git a/app/src/layout.check.ts b/app/src/layout.check.ts
+index c927be1..1db5b3a 100644
+--- a/app/src/layout.check.ts
++++ b/app/src/layout.check.ts
+@@ -1,6 +1,6 @@
+ // usage: node app/src/layout.check.ts
+ import assert from "node:assert";
+-import { basename, leaves, move, place, remove, setRatio, shellQuote, split, swap } from "./layout.ts";
++import { basename, keepView, type Layout, leaves, move, place, remove, setRatio, shellQuote, split, swap } from "./layout.ts";
+ 
+ let t = split(null, undefined, "row", 1);
+ t = split(t, 1, "row", 2);
+@@ -25,4 +25,23 @@ assert.equal(shellQuote("C:\\Users\\me\\a.png", true), "C:\\Users\\me\\a.png");
+ assert.equal(shellQuote("C:\\x\\$(calc) it's.png", true), "'C:\\x\\$(calc) it''s.png'", "nothing expands in PowerShell");
+ assert.equal(shellQuote("C:\\x\\a’b.png", true), "'C:\\x\\a’’b.png'");
+ assert.equal(shellQuote("/tmp/it's here.png", false), "'/tmp/it'\\''s here.png'");
++// keepView: the shape comes from the incoming layout, the view stays this window's where it still exists.
++const lay = (workspace: string, tabs: Record<string, string>, focus: Record<string, number>, extra: Partial<Layout> = {}): Layout => ({
++  workspace,
++  workspaces: [
++    { id: "w1", path: "/a", tab: tabs.w1, tabs: [{ id: "t1", root: { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { pane: 2 } }, focus: focus.t1 }, { id: "t2", root: { pane: 3 }, focus: focus.t2 }] },
++    { id: "w2", path: "/b", tab: tabs.w2, tabs: [{ id: "t3", root: { pane: 4 }, focus: focus.t3 }] },
++  ],
++  ...extra,
++});
++const mine = lay("w2", { w1: "t2", w2: "t3" }, { t1: 2, t2: 3, t3: 4 });
++const next = lay("w1", { w1: "t1", w2: "t3" }, { t1: 1, t2: 3, t3: 4 }, { names: { "1": "build" } });
++assert.equal(keepView(next, null), next, "nothing to keep: the incoming layout itself");
++assert.deepEqual(keepView(next, mine), { ...mine, names: { "1": "build" } }, "workspace, tab and focus stay; names come in");
++const gone = { ...next, workspaces: [{ ...next.workspaces[0], tabs: [{ ...next.workspaces[0].tabs[0], root: { pane: 1 } }] }] };
++const kept = keepView(gone, mine);
++assert.equal(kept.workspace, "w1", "my workspace is gone: the incoming one's");
++assert.equal(kept.workspaces[0].tab, "t1", "my tab is gone: the incoming one's");
++assert.equal(kept.workspaces[0].tabs[0].focus, 1, "my focused pane is gone: the incoming one's");
++assert.deepEqual(kept.workspaces[0].tabs[0].root, { pane: 1 }, "the shape is the incoming one's");
+ console.log("layout ok");
+diff --git a/app/src/layout.ts b/app/src/layout.ts
+index 0950f18..cdb55fb 100644
+--- a/app/src/layout.ts
++++ b/app/src/layout.ts
+@@ -103,6 +103,29 @@ export const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
+     return { ...w, tabs: w.tabs.map((t) => (t.id === target ? f(t) : t)) };
+   });
+ 
++/** `next` (its shape: panes, splits, tabs, names) seen as this window was seeing `mine`: its active
++ *  workspace, each workspace's active tab and each tab's focused pane, wherever they still exist in
++ *  `next`. Whatever is gone takes `next`'s choice. So switching in one window switches only that one. */
++export function keepView(next: Layout, mine: Layout | null): Layout {
++  if (!mine) return next;
++  const has = (list: { id: string }[], id?: string) => list.some((x) => x.id === id);
++  const wsOf = new Map(mine.workspaces.map((w) => [w.id, w]));
++  const tabOf = new Map(mine.workspaces.flatMap((w) => w.tabs.map((t) => [t.id, t] as const)));
++  const tab = (t: Tab): Tab => {
++    const focus = tabOf.get(t.id)?.focus;
++    return focus !== undefined && leaves(t.root).includes(focus) ? { ...t, focus } : t;
++  };
++  const ws = (w: Workspace): Workspace => {
++    const mineTab = wsOf.get(w.id)?.tab;
++    return { ...w, tab: mineTab && has(w.tabs, mineTab) ? mineTab : w.tab, tabs: w.tabs.map(tab) };
++  };
++  return {
++    ...next,
++    workspace: has(next.workspaces, mine.workspace) ? mine.workspace : next.workspace,
++    workspaces: next.workspaces.map(ws),
++  };
++}
++
+ /** The most urgent state among panes: needs you > working > done > idle. */
+ const RANK = ["idle", "done", "working", "needs"];
+ export const worst = (states: (string | undefined)[]) =>
+diff --git a/app/src/useLayout.ts b/app/src/useLayout.ts
+index 756caa1..3424079 100644
+--- a/app/src/useLayout.ts
++++ b/app/src/useLayout.ts
+@@ -1,9 +1,10 @@
+ // The layout (workspaces → tabs → splits). The daemon owns it (kaptn/src/layout.rs); this window
+ // edits it, and takes every change made elsewhere: another window's, or the daemon's own (placing a
+-// pane `kaptn pane` started, dropping one that ended, following a cd).
++// pane `kaptn pane` started, dropping one that ended, following a cd). What this window is looking at
++// (workspace, tabs, focus) stays its own: `keepView`.
+ import { useCallback, useRef, useState } from "react";
+ import { client } from "./client";
+-import type { Layout } from "./layout";
++import { keepView, type Layout } from "./layout";
+ 
+ type Edit = (l: Layout) => Layout;
+ 
+@@ -15,8 +16,9 @@ export function useLayout() {
+   /** The revision our next edit is made on. Our own edits arrive in order, so each one counts on the last. */
+   const rev = useRef(0);
+ 
+-  /** Takes a layout as is: the daemon's. */
+-  const replace = useCallback((l: Layout, r: number) => {
++  /** Takes the daemon's layout, keeping this window's view of it. */
++  const replace = useCallback((next: Layout, r: number) => {
++    const l = keepView(next, ref.current);
+     ref.current = l;
+     rev.current = r;
+     setLayout(l);
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index c28a9af..9ce0a15 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -82,7 +82,9 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
+   `update()`, which sends the whole layout stamped with the revision it was made on. An edit made on
+   an older revision comes back with the latest layout and is redone on that. The daemon itself places
+   panes that `kaptn pane` starts, drops panes that end, and follows a `cd`, so no window has to, and
+-  several windows never race to do it. `localStorage` is only for per-window conveniences (theme,
++  several windows never race to do it. A layout that comes in keeps the window's own view (active
++  workspace, tabs, focus) where it still exists (`keepView`), so switching in one window doesn't switch
++  the others. `localStorage` is only for per-window conveniences (theme,
+   last agent picked).
+ - **Handlers registered once read state with `useLatest`**, not with refs that mirror state.
+   `useLayout` keeps one ref because several updates can run before React re-renders.
+diff --git a/kaptn/src/layout.rs b/kaptn/src/layout.rs
+index 71f0920..7c7bbc3 100644
+--- a/kaptn/src/layout.rs
++++ b/kaptn/src/layout.rs
+@@ -1,7 +1,7 @@
+ //! The layout: workspaces → tabs → a binary split tree of panes (`app/src/layout.ts` has the same
+ //! shape and the edits a window makes). The daemon owns it: windows send whole layouts stamped with
+ //! the revision they edited (`set`), and the daemon itself places panes `kaptn pane` starts, drops
+-//! panes that end, and moves a workspace's folder after a `cd` in its focused pane.
++//! panes that end, and moves a workspace's folder after a `cd` in a pane focused in one of its tabs.
+ use crate::engine::St;
+ use crate::protocol::Msg;
+ use serde::{Deserialize, Serialize};
+@@ -148,12 +148,15 @@ impl Layout {
+         }
+     }
+ 
+-    /// A `cd` in a workspace's focused pane moves the workspace's folder (where new panes start).
++    /// A `cd` in a pane focused in one of a workspace's tabs moves the workspace's folder (where new
++    /// panes start). Any tab, not just the stored active one: each window has its own active tab, and
++    /// the stored one is only that of the last window to send.
++    // ponytail: two windows on one tab focused on different panes: only the last one sent counts.
++    // Exact needs each window's focus in the daemon.
+     fn follow_cd(&mut self, pane: u32, cwd: &str) -> bool {
+         let mut moved = false;
+         for w in &mut self.workspaces {
+-            let focus = w.tabs.iter().find(|t| t.id == w.tab).or(w.tabs.first()).and_then(|t| t.focus);
+-            if focus == Some(pane) && w.path != cwd {
++            if w.tabs.iter().any(|t| t.focus == Some(pane)) && w.path != cwd {
+                 w.path = cwd.into();
+                 moved = true;
+             }
+@@ -284,5 +287,7 @@ mod tests {
+         let mut l = l;
+         assert!(l.follow_cd(2, "C:\\y") && l.workspaces[0].path == "C:\\y", "a cd in the focused pane moves the folder");
+         assert!(!l.follow_cd(1, "C:\\z"), "not in another pane");
++        l.workspaces[0].tabs.push(Tab { id: "u".into(), name: None, root: Some(leaf(3)), focus: Some(3) });
++        assert!(l.follow_cd(3, "C:\\u") && l.workspaces[0].path == "C:\\u", "nor only in the stored active tab: each window has its own");
+     }
+ }

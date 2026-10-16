@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc aed9b2f6bf8192c817b70a447773ca0dfcebda62ff5231bec4c9a01d210ae3b4 # shrinks to f = Flow { name: "random", description: "", minutes: 60, nodes: [Node { id: "n0", agent: None, account: None, role: Planner, task: "t", run: Some("true"), ask: None, after: [], when: None, again: [], rounds: 1, pane: None, minutes: 30 }, Node { id: "n1", agent: None, account: None, role: Planner, task: "t", run: Some("true"), ask: None, after: ["n0"], when: Some(Rejected), again: [], rounds: 1, pane: None, minutes: 30 }, Node { id: "n2", agent: None, account: None, role: Planner, task: "t", run: Some("true"), ask: None, after: [], when: None, again: [], rounds: 1, pane: None, minutes: 30 }] }, seed = 1164949925496050976
+cc d3fdfe85016b410705d97fbe0d58e6a6e0dc70e8f919ea08968680c6dec8bdc7 # shrinks to f = Flow { name: "random", description: "", minutes: 60, nodes: [Node { id: "n0", agent: None, account: None, role: Planner, task: "t", run: Some("true"), ask: None, after: [], when: None, again: [], rounds: 1, pane: None, minutes: 30 }, Node { id: "n1", agent: None, account: None, role: Planner, task: "t", run: Some("true"), ask: None, after: ["n0"], when: None, again: ["n0"], rounds: 1, pane: None, minutes: 30 }] }, seed = 8002387121265147401

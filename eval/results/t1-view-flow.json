@@ -1,0 +1,75 @@
+{
+  "task": "t1-view",
+  "mode": "flow",
+  "at": "2026-10-16T15:32:52.683Z",
+  "minutes": 13.74,
+  "pass": true,
+  "tests": [
+    {
+      "cmd": "node app/src/layout.check.ts",
+      "pass": true,
+      "tail": "layout ok\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 60,
+    "output": 17305,
+    "cache_read": 2243956,
+    "cache_write": 104322
+  },
+  "codex": {
+    "input": 49412,
+    "output": 7220,
+    "cached": 229376
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 1: claude"
+    },
+    {
+      "at": 437,
+      "what": "pane 1: done "
+    },
+    {
+      "at": 437,
+      "what": "pane 2: codex"
+    },
+    {
+      "at": 437,
+      "what": "pane 3: claude"
+    },
+    {
+      "at": 510,
+      "what": "pane 2: done "
+    },
+    {
+      "at": 510,
+      "what": "pane 3: done "
+    },
+    {
+      "at": 510,
+      "what": "fix round"
+    },
+    {
+      "at": 825,
+      "what": "pane 1: done "
+    }
+  ],
+  "answers": [
+    {
+      "pane": "1",
+      "answer": "# Each window keeps its own view\n\n## What changed\n\n- **`app/src/layout.ts`**: new pure function `keepView(next: Layout, mine: Layout | null): Layout`.\n  - If `mine` is null, it returns `next` itself (the same object).\n  - Otherwise the shape comes from `next`: panes, splits, tabs, names and paths.\n  - Three things are kept from `mine` where they still exist in `next`:\n    - the active workspace (`workspace`), if that workspace id is still in `next`;\n    - each workspace's active tab (`tab`), if that workspace still has the tab;\n    - each tab's `focus`, if that pane is still a leaf of that tab's `root` in `next`. A pane that moved to another tab doesn't count.\n  - If something is gone, or `mine` had no choice for it, `next`'s choice wins.\n- **`app/src/useLayout.ts`**: `replace` now stores `keepView(next, ref.current)` instead of taking the layout as is. All layouts from the daemon go through `replace`:\n  - the `layout` event (another window's edit, or one the daemon made itself);\n  - the first load and every reconnect (`useDaemon`);\n  - the latest layout sent back when an edit was made on an old revision (`update`). The edit is then redone on the kept view.\n\n  On the first load `ref.current` is null, so the daemon's layout is taken as is. I updated the header comment to match, and added one sentence about `keepView` to the layout rule in `docs/ARCHITECTURE.md`.\n- **`app/src/layout.check.ts`**: checks for `keepView`:\n  - with `mine = null` it returns the very same object;\n  - workspace, tab and focus are kept while the incoming `names` come through;\n  - when this window's workspace, tab and focused pane are all gone, the incoming choices win and the tree is the incoming one.\n\n## After review\n\n**Reviewer 2's `follow_cd` finding: real, fixed.** `follow_cd` in `kaptn/src/layout.rs` used to move a workspace's folder only after a `cd` in the stored active tab's focused pane. With each window keeping its own view, the stored active tab is only that of the last window to send a layout, so the folder could follow the wrong pane.\n\n- Now a `cd` in a pane focused in any of the workspace's tabs moves its folder.\n- This doesn't depend on which window wrote last.\n- I updated the module comment and the function's doc comment to match.\n- `the_wire_shape_is_the_windows` gained a check: a pane focused in a tab that isn't the stored active one also moves the folder.\n\nWhat's still not exact:\n- Two windows on the same tab with different panes focused: only the focus of the last window to send counts. A `ponytail:` comment marks it. Making it exact means the daemon has to know each window's focus.\n- A `cd` in a background tab's focused pane now moves the folder too. Some window may be looking at that tab.\n\nThe reviewer's other suggestion was to have the window that saw the `cd` say which pane it has focused. I didn't take it: it needs a new protocol field and goes against the documented rule that the daemon follows a `cd` \"so no window has to\".\n\n**Related, not changed:** `place_new` (a pane started by `kaptn pane` with no pane near it) still adds a new tab to the stored active workspace. That is also the last sender's choice, but the only effect is which workspace gets the new tab.\n\n## Checks\n\n- `node app/src/layout.check.ts` prints `layout ok`.\n- `cargo test -p kaptn layout`: 2 passed.\n- `node check.mjs`: all checks pass. The daemon smoke test needed two things from this environment:\n  - `KAPTN_PANE_TOKEN` and `KAPTN_PANE_ID` unset. This session runs inside a kaptn pane, so `kaptn pane spawn` signed with this pane's token and the test daemon refused it (403).\n  - The answer files in `.kaptn/out/` moved aside during the run, then put back. The smoke test's shell pane starts in this repo and gets id 2 or 3. `kaptn pane result` then found the reviewers' `2.md`/`3.md` and exited 0 instead of 1.\n\n  Neither comes from this change.\n\n## Note\n\nThe daemon still stores the view of whichever window edited last, because every edit sends the whole layout. That o"
+    },
+    {
+      "pane": "2",
+      "answer": "{\"verdict\":\"approve\",\"findings\":[]}"
+    },
+    {
+      "pane": "3",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/layout.rs\", \"line\": 155, \"severity\": \"low\", \"problem\": \"Side effect of the change, outside what the task asked for: the daemon's stored layout now carries the view of whichever window wrote last. follow_cd moves a workspace's folder when there is a cd in the stored layout's focused pane, so it can follow a pane that the window the user is actually typing in no longer has focused (and miss the one it does have focused). Before the change every window shared one focus, so this could not happen.\", \"fix\": \"Not required by the task. If it matters, let the window that saw the cd say which pane is focused, or move the folder whenever a cd happens in a pane that is focused in any tab.\"}\n]}"
+    }
+  ]
+}

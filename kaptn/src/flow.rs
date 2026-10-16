@@ -1,0 +1,527 @@
+//! Flows (M6): a team of agents as a graph, run by kaptn. This module is the format, the checker
+//! that refuses graphs that might not end, and the rules for running one, as pure functions: a run
+//! is its event log (`replay`), and `next` says what happens now. runner.rs carries that out with
+//! panes; docs/FLOWS.md describes the format for people and agents writing flows.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A flow file (`.kaptn/flows/<name>.toml`).
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The whole run's limit.
+    #[serde(default = "run_minutes")]
+    pub minutes: u64,
+    #[serde(rename = "node")]
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    pub id: String,
+    /// An agent node: which agent, as which account (default: its only one), in which role.
+    pub agent: Option<String>,
+    pub account: Option<String>,
+    #[serde(default)]
+    pub role: Role,
+    /// What an agent node is asked to do. `{input}`: the run's input; `{results}`: what the nodes
+    /// it comes after reported; `{round}`: its round (1, then more in a loop).
+    #[serde(default)]
+    pub task: String,
+    /// A check node: a command kaptn runs in the flow's folder; it passes when it exits 0.
+    pub run: Option<String>,
+    /// A checkpoint: the run waits for the user to approve or reject, asking this.
+    pub ask: Option<String>,
+    /// The nodes it waits for, all of them. None: it starts with the run.
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// It runs only if the nodes it comes after rejected (any of them), or approved (none rejected).
+    /// Otherwise it's skipped.
+    pub when: Option<When>,
+    /// Once it's done, these nodes (and those between them and it) run again: a loop, `rounds` times
+    /// in all at most. It ends sooner when a node in it is skipped (its `when` doesn't hold).
+    #[serde(default)]
+    pub again: Vec<String>,
+    #[serde(default = "loop_rounds")]
+    pub rounds: u32,
+    /// An agent node that carries on in an earlier node's pane (its conversation), not a new one.
+    pub pane: Option<String>,
+    /// This node's limit.
+    #[serde(default = "node_minutes")]
+    pub minutes: u64,
+}
+
+fn run_minutes() -> u64 {
+    120
+}
+fn loop_rounds() -> u32 {
+    2
+}
+fn node_minutes() -> u64 {
+    30
+}
+const MAX_ROUNDS: u32 = 10;
+
+/// What an agent node is there for; each role's result has its own shape (runner.rs).
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Changes files.
+    #[default]
+    Coder,
+    /// Reads and judges: approve or reject, with findings.
+    Reviewer,
+    /// Reads and writes a plan.
+    Planner,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum When {
+    Rejected,
+    Approved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Agent,
+    Check,
+    Checkpoint,
+}
+
+impl Node {
+    pub fn kind(&self) -> Kind {
+        match (&self.run, &self.ask) {
+            (Some(_), _) => Kind::Check,
+            (_, Some(_)) => Kind::Checkpoint,
+            _ => Kind::Agent,
+        }
+    }
+
+    /// It changes files in the flow's folder.
+    pub fn edits(&self) -> bool {
+        self.kind() == Kind::Agent && self.role == Role::Coder
+    }
+}
+
+impl Flow {
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The nodes `id` comes after, directly or not.
+    pub fn ancestors(&self, id: &str) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<&str> = self.node(id).map(|n| n.after.iter().map(String::as_str).collect()).unwrap_or_default();
+        while let Some(a) = todo.pop() {
+            if seen.insert(a.to_string()) {
+                todo.extend(self.node(a).into_iter().flat_map(|n| n.after.iter().map(String::as_str)));
+            }
+        }
+        seen
+    }
+
+    /// The loop that ends at node `id`: its `again` nodes, `id`, and every node between them.
+    pub fn body(&self, id: &str) -> BTreeSet<String> {
+        let Some(end) = self.node(id) else { return BTreeSet::new() };
+        let up = self.ancestors(id);
+        let mut body: BTreeSet<String> = self.nodes.iter().filter(|n| up.contains(&n.id) && end.again.iter().any(|t| *t == n.id || self.ancestors(&n.id).contains(t))).map(|n| n.id.clone()).collect();
+        body.insert(id.to_string());
+        body
+    }
+}
+
+/// Everything wrong with a flow; empty when it's fine to run. `agents`: the agents kaptn knows.
+pub fn check(flow: &Flow, agents: &[&str]) -> Vec<String> {
+    let mut bad = vec![];
+    if flow.nodes.is_empty() {
+        bad.push("the flow has no nodes".to_string());
+    }
+    let mut ids = BTreeSet::new();
+    for n in &flow.nodes {
+        if n.id.is_empty() || !n.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            bad.push(format!("node id {:?}: letters, digits, - and _ only", n.id));
+        }
+        if !ids.insert(n.id.as_str()) {
+            bad.push(format!("two nodes are called {}", n.id));
+        }
+    }
+    for n in &flow.nodes {
+        check_node(flow, n, agents, &mut bad);
+    }
+    if bad.is_empty() {
+        check_graph(flow, &mut bad);
+    }
+    bad
+}
+
+fn check_node(flow: &Flow, n: &Node, agents: &[&str], bad: &mut Vec<String>) {
+    let id = &n.id;
+    let kinds = [n.agent.is_some(), n.run.is_some(), n.ask.is_some()].iter().filter(|k| **k).count();
+    if kinds != 1 {
+        bad.push(format!("{id}: give it exactly one of agent (an agent node), run (a check) or ask (a checkpoint)"));
+    }
+    if let Some(a) = n.agent.as_deref().filter(|a| !agents.contains(a)) {
+        bad.push(format!("{id}: no agent {a:?} (there are: {})", agents.join(", ")));
+    }
+    if n.kind() == Kind::Agent && n.task.trim().is_empty() && n.pane.is_none() {
+        bad.push(format!("{id}: an agent node needs a task"));
+    }
+    for (what, list) in [("after", &n.after), ("again", &n.again)] {
+        for other in list.iter().filter(|o| flow.node(o).is_none()) {
+            bad.push(format!("{id}: {what} names {other}, which isn't a node"));
+        }
+    }
+    if n.after.contains(id) {
+        bad.push(format!("{id}: it can't come after itself"));
+    }
+    if n.when.is_some() && n.after.is_empty() {
+        bad.push(format!("{id}: `when` needs `after` (it looks at what those nodes decided)"));
+    }
+    if !n.again.is_empty() && !(1..=MAX_ROUNDS).contains(&n.rounds) {
+        bad.push(format!("{id}: rounds must be 1 to {MAX_ROUNDS}"));
+    }
+    if let Some(p) = &n.pane {
+        match flow.node(p) {
+            None => bad.push(format!("{id}: pane names {p}, which isn't a node")),
+            Some(o) if o.kind() != Kind::Agent || o.agent != n.agent || o.account != n.account => {
+                bad.push(format!("{id}: it can carry on only in the pane of an agent node with its agent and account ({p} isn't)"))
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn check_graph(flow: &Flow, bad: &mut Vec<String>) {
+    // `after` must not go round in circles: loops are `again`, which have a round limit.
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    while done.len() < flow.nodes.len() {
+        let ready: Vec<&str> = flow.nodes.iter().filter(|n| !done.contains(n.id.as_str()) && n.after.iter().all(|a| done.contains(a.as_str()))).map(|n| n.id.as_str()).collect();
+        if ready.is_empty() {
+            let stuck: Vec<_> = flow.nodes.iter().map(|n| n.id.as_str()).filter(|id| !done.contains(id)).collect();
+            return bad.push(format!("these nodes wait for each other in a circle: {} (a loop is `again`, with a round limit)", stuck.join(", ")));
+        }
+        done.extend(ready);
+    }
+    let mut bodies: Vec<(String, BTreeSet<String>)> = vec![];
+    for n in flow.nodes.iter().filter(|n| !n.again.is_empty()) {
+        let up = flow.ancestors(&n.id);
+        for t in n.again.iter().filter(|t| !up.contains(*t)) {
+            bad.push(format!("{}: again names {t}, which it doesn't come after (a loop goes back to an earlier node)", n.id));
+        }
+        let body = flow.body(&n.id);
+        if let Some((other, _)) = bodies.iter().find(|(_, b)| !b.is_disjoint(&body)) {
+            bad.push(format!("the loops ending at {other} and {} overlap; loops can't share nodes", n.id));
+        }
+        bodies.push((n.id.clone(), body));
+    }
+    for n in &flow.nodes {
+        if let Some(p) = n.pane.as_ref().filter(|p| !flow.ancestors(&n.id).contains(*p)) {
+            bad.push(format!("{}: it can carry on in {p}'s pane only after {p} (put {p} in its `after`, directly or not)", n.id));
+        }
+    }
+    // ponytail: two nodes that edit at the same time need a worktree each, merged after: not yet.
+    for (i, a) in flow.nodes.iter().enumerate().filter(|(_, n)| n.edits()) {
+        for b in flow.nodes[i + 1..].iter().filter(|n| n.edits()) {
+            if !flow.ancestors(&a.id).contains(&b.id) && !flow.ancestors(&b.id).contains(&a.id) {
+                bad.push(format!("{} and {} could edit files at the same time; make one come after the other", a.id, b.id));
+            }
+        }
+    }
+}
+
+// ---- running one
+
+/// What a finished node decided: a reviewer's or a checkpoint's verdict, a check passing (approve)
+/// or not (reject). Coders and planners decide nothing (None).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Approve,
+    Reject,
+}
+
+/// A run's log, one event per line in `.kaptn/runs/<run>/events.jsonl`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "e", rename_all = "snake_case")]
+pub enum Event {
+    /// A node started (an agent node in `pane`).
+    Started { node: String, round: u32, pane: Option<u32> },
+    Done { node: String, round: u32, verdict: Option<Verdict> },
+    Skipped { node: String, round: u32 },
+    Failed { node: String, round: u32, why: String },
+    /// The loop ending at `node` goes round again: its nodes wait to run once more, as round `round`.
+    Again { node: String, round: u32 },
+    /// The run is over: every node done or skipped (`ok`), or something failed or ran out of time.
+    Ended { ok: bool, why: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Waiting,
+    Running { pane: Option<u32> },
+    Done(Option<Verdict>),
+    Skipped,
+    Failed(String),
+}
+
+impl Status {
+    fn finished(&self) -> bool {
+        matches!(self, Status::Done(_) | Status::Skipped | Status::Failed(_))
+    }
+}
+
+/// A run's state, rebuilt from its log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub status: BTreeMap<String, Status>,
+    /// Each node's round: 1, then one more each time its loop goes round.
+    pub round: BTreeMap<String, u32>,
+    pub ended: Option<(bool, String)>,
+}
+
+/// The state the events leave a run of `flow` in. The same function serves a live run (each new
+/// event) and one brought back after a restart (its whole log), so both end in the same place.
+pub fn replay(flow: &Flow, events: &[Event]) -> Run {
+    let mut run = Run { status: flow.nodes.iter().map(|n| (n.id.clone(), Status::Waiting)).collect(), round: flow.nodes.iter().map(|n| (n.id.clone(), 1)).collect(), ended: None };
+    for e in events {
+        apply(flow, &mut run, e);
+    }
+    run
+}
+
+pub fn apply(flow: &Flow, run: &mut Run, e: &Event) {
+    let mut set = |node: &str, s: Status| drop(run.status.insert(node.to_string(), s));
+    match e {
+        Event::Started { node, pane, .. } => set(node, Status::Running { pane: *pane }),
+        Event::Done { node, verdict, .. } => set(node, Status::Done(*verdict)),
+        Event::Skipped { node, .. } => set(node, Status::Skipped),
+        Event::Failed { node, why, .. } => set(node, Status::Failed(why.clone())),
+        Event::Again { node, round } => {
+            for n in flow.body(node) {
+                run.status.insert(n.clone(), Status::Waiting);
+                run.round.insert(n, *round);
+            }
+        }
+        Event::Ended { ok, why } => run.ended = Some((*ok, why.clone())),
+    }
+}
+
+/// What happens next: one event to record (a node skipped, a loop going round, the run ending), or
+/// the nodes to start now, or nothing (nodes are running: wait for them).
+#[derive(Debug, PartialEq)]
+pub enum Next {
+    Record(Event),
+    Start(Vec<String>),
+    Wait,
+}
+
+pub fn next(flow: &Flow, run: &Run) -> Next {
+    if run.ended.is_some() {
+        return Next::Wait;
+    }
+    let round = |id: &str| run.round[id];
+    // A loop goes round before anything after it may start.
+    for n in flow.nodes.iter().filter(|n| !n.again.is_empty()) {
+        if matches!(run.status[&n.id], Status::Done(_)) && round(&n.id) < n.rounds && flow.body(&n.id).iter().all(|b| run.status[b].finished()) {
+            return Next::Record(Event::Again { node: n.id.clone(), round: round(&n.id) + 1 });
+        }
+    }
+    let mut start = vec![];
+    for n in flow.nodes.iter().filter(|n| run.status[&n.id] == Status::Waiting) {
+        let before: Vec<&Status> = n.after.iter().map(|a| &run.status[a]).collect();
+        if !before.iter().all(|s| s.finished()) {
+            continue;
+        }
+        let rejected = before.iter().any(|s| **s == Status::Done(Some(Verdict::Reject)));
+        let failed = before.iter().any(|s| matches!(s, Status::Failed(_)));
+        let wanted = match n.when {
+            None => true,
+            Some(When::Rejected) => rejected,
+            Some(When::Approved) => !rejected,
+        };
+        if failed || !wanted {
+            return Next::Record(Event::Skipped { node: n.id.clone(), round: round(&n.id) });
+        }
+        start.push(n.id.clone());
+    }
+    if !start.is_empty() {
+        return Next::Start(start);
+    }
+    if run.status.values().any(|s| !s.finished()) {
+        return Next::Wait;
+    }
+    let failed: Vec<_> = run.status.iter().filter_map(|(id, s)| matches!(s, Status::Failed(_)).then_some(id.as_str())).collect();
+    let why = if failed.is_empty() { "every node done or skipped".to_string() } else { format!("failed: {}", failed.join(", ")) };
+    Next::Record(Event::Ended { ok: failed.is_empty(), why })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const AGENTS: &[&str] = &["claude", "codex", "fake"];
+
+    fn parse(src: &str) -> Flow {
+        toml::from_str(src).unwrap()
+    }
+
+    /// The built-in template: implement, two reviews in parallel, fix what they found, review again.
+    pub const REVIEW: &str = include_str!("../../flows/review.toml");
+
+    #[test]
+    fn the_review_template_is_fine() {
+        let f = parse(REVIEW);
+        assert_eq!(check(&f, AGENTS), Vec::<String>::new());
+        assert_eq!(f.body("fix"), ["fix", "review-claude", "review-codex"].map(String::from).into());
+    }
+
+    #[test]
+    fn graphs_that_might_not_end_are_refused() {
+        let circle = parse("name='x'\n[[node]]\nid='a'\nagent='claude'\ntask='t'\nafter=['b']\n[[node]]\nid='b'\nrun='true'\nafter=['a']");
+        assert!(check(&circle, AGENTS)[0].contains("in a circle"));
+        let forward = parse("name='x'\n[[node]]\nid='a'\nagent='claude'\ntask='t'\nagain=['b']\n[[node]]\nid='b'\nrun='true'\nafter=['a']");
+        assert!(check(&forward, AGENTS).iter().any(|p| p.contains("doesn't come after")));
+        let endless = parse("name='x'\n[[node]]\nid='a'\nrun='true'\n[[node]]\nid='b'\nrun='true'\nafter=['a']\nagain=['a']\nrounds=0");
+        assert!(check(&endless, AGENTS).iter().any(|p| p.contains("rounds must be")));
+        let both = parse("name='x'\n[[node]]\nid='a'\nagent='claude'\ntask='t'\n[[node]]\nid='b'\nagent='codex'\ntask='t'");
+        assert!(check(&both, AGENTS).iter().any(|p| p.contains("at the same time")), "two coders at once");
+        let nobody = parse("name='x'\n[[node]]\nid='a'\nagent='gpt'\ntask='t'");
+        assert!(check(&nobody, AGENTS).iter().any(|p| p.contains("no agent")));
+    }
+
+    type Outcome<'a> = &'a dyn Fn(&Node, u32) -> Option<Option<Verdict>>;
+
+    fn finish(id: &str, round: u32, n: &Node, outcome: Outcome) -> Event {
+        match outcome(n, round) {
+            Some(verdict) => Event::Done { node: id.into(), round, verdict },
+            None => Event::Failed { node: id.into(), round, why: "it crashed".into() },
+        }
+    }
+
+    /// Runs `flow` to its end from `log` (empty: from the start), nodes finishing as `outcome` says:
+    /// (node, round) → its verdict, or None for failing. A node still running in `log` finishes
+    /// first, as a pane that outlived a restart would. Returns the whole log.
+    fn simulate_from(flow: &Flow, mut log: Vec<Event>, outcome: Outcome) -> Vec<Event> {
+        let mut run = replay(flow, &log);
+        let running: Vec<String> = run.status.iter().filter(|(_, s)| matches!(s, Status::Running { .. })).map(|(id, _)| id.clone()).collect();
+        for id in running {
+            let e = finish(&id, run.round[&id], flow.node(&id).unwrap(), outcome);
+            apply(flow, &mut run, &e);
+            log.push(e);
+        }
+        for _ in 0..10_000 {
+            let events = match next(flow, &run) {
+                Next::Record(e) => vec![e],
+                Next::Start(ids) => ids.iter().flat_map(|id| [Event::Started { node: id.clone(), round: run.round[id], pane: None }, finish(id, run.round[id], flow.node(id).unwrap(), outcome)]).collect(),
+                Next::Wait => break,
+            };
+            for e in events {
+                apply(flow, &mut run, &e);
+                log.push(e);
+            }
+        }
+        log
+    }
+
+    fn simulate(flow: &Flow, outcome: Outcome) -> Vec<Event> {
+        simulate_from(flow, vec![], outcome)
+    }
+
+    /// How many times each node started.
+    fn starts(log: &[Event]) -> BTreeMap<String, usize> {
+        let mut n = BTreeMap::new();
+        for e in log {
+            if let Event::Started { node, .. } = e {
+                *n.entry(node.clone()).or_default() += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn the_review_loop_goes_round_while_rejected_and_stops_at_its_limit() {
+        let f = parse(REVIEW);
+        let verdict = |rejects: u32| move |n: &Node, r: u32| Some((n.role == Role::Reviewer).then_some(if r <= rejects { Verdict::Reject } else { Verdict::Approve }));
+        let fixes = |log: &[Event]| log.iter().filter(|e| matches!(e, Event::Started { node, .. } if node == "fix")).count();
+        let approved = simulate(&f, &verdict(0));
+        assert_eq!((fixes(&approved), approved.last()), (0, Some(&Event::Ended { ok: true, why: "every node done or skipped".into() })), "approved at once: no fix");
+        assert_eq!(fixes(&simulate(&f, &verdict(1))), 1, "rejected once: one fix, then approved");
+        assert_eq!(fixes(&simulate(&f, &verdict(9))), f.node("fix").unwrap().rounds as usize, "always rejected: as many fixes as rounds, no more");
+        let crash = simulate(&f, &|n: &Node, _| (n.id != "implement").then_some(None));
+        assert!(matches!(crash.last(), Some(Event::Ended { ok: false, .. })), "a failure ends the run, its dependents skipped");
+    }
+
+    /// Random flows: a few nodes, each after some earlier ones, maybe a `when`, and maybe one loop.
+    fn flows() -> impl Strategy<Value = Flow> {
+        (2..7usize).prop_flat_map(|n| {
+            let nodes = proptest::collection::vec((proptest::bits::u8::masked(0x3f), 0..3u8, 0..3u8), n);
+            (nodes, 0..n, 0..n, 1..4u32)
+        })
+        .prop_map(|(spec, end, back, rounds)| {
+            let ids: Vec<String> = (0..spec.len()).map(|i| format!("n{i}")).collect();
+            let nodes = spec
+                .iter()
+                .enumerate()
+                .map(|(i, (mask, when, kind))| Node {
+                    id: ids[i].clone(),
+                    agent: (*kind != 0).then(|| "fake".into()),
+                    account: None,
+                    role: if *kind == 1 { Role::Reviewer } else { Role::Planner },
+                    task: "t".into(),
+                    run: (*kind == 0).then(|| "true".into()),
+                    ask: None,
+                    after: (0..i).filter(|j| mask & (1 << j) != 0).map(|j| ids[j].clone()).collect(),
+                    when: [None, Some(When::Rejected), Some(When::Approved)][*when as usize].filter(|_| mask & ((1 << i) - 1) != 0),
+                    again: vec![],
+                    rounds,
+                    pane: None,
+                    minutes: 30,
+                })
+                .collect();
+            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, nodes };
+            if back < end && f.ancestors(&ids[end]).contains(&ids[back]) {
+                f.nodes[end].again = vec![ids[back].clone()];
+            }
+            f
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(300))]
+
+        /// Every flow the checker accepts ends, whatever the nodes decide, with each node run at most
+        /// its loop's rounds; and a run rebuilt from any part of its log carries on exactly as the
+        /// live one did (a restart changes nothing).
+        #[test]
+        fn every_checked_run_ends_and_replays_the_same(f in flows(), seed in any::<u64>()) {
+            prop_assume!(check(&f, AGENTS).is_empty());
+            let outcome = |n: &Node, r: u32| {
+                let h = seed.wrapping_mul(31).wrapping_add(n.id.len() as u64 * 7 + r as u64 + n.id.as_bytes()[1] as u64) % 7;
+                match h { 0 => None, 1 | 2 => Some(Some(Verdict::Reject)), _ => Some(Some(Verdict::Approve)) }
+            };
+            let log = simulate(&f, &outcome);
+            prop_assert!(matches!(log.last(), Some(Event::Ended { .. })), "it ended: {log:?}");
+            for n in &f.nodes {
+                let starts = log.iter().filter(|e| matches!(e, Event::Started { node, .. } if *node == n.id)).count() as u32;
+                let limit = f.nodes.iter().find(|l| !l.again.is_empty() && f.body(&l.id).contains(&n.id)).map_or(1, |l| l.rounds);
+                prop_assert!(starts <= limit, "{} ran {starts} times, at most {limit}", n.id);
+            }
+            let end = replay(&f, &log);
+            for cut in 0..log.len() {
+                // Stopped after `cut` events and brought back from its log: it ends the same way.
+                let resumed = simulate_from(&f, log[..cut].to_vec(), &outcome);
+                prop_assert_eq!(&replay(&f, &resumed).status, &end.status, "resumed after {} events", cut);
+                prop_assert_eq!(starts(&resumed), starts(&log), "no node ran more or less for the restart");
+                let mut stepwise = replay(&f, &[]);
+                log[..cut].iter().for_each(|e| apply(&f, &mut stepwise, e));
+                prop_assert_eq!(&replay(&f, &log[..cut]), &stepwise);
+            }
+        }
+    }
+}

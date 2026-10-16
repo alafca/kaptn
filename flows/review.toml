@@ -1,0 +1,51 @@
+# Built in: implement the task, have Codex and a second Claude review the change in parallel, fix
+# what they found, and review again (two rounds at most). Copy it to .kaptn/flows/ to change it.
+name = "review"
+description = "Implement, two reviews in parallel, fix what they found, review again."
+minutes = 120
+
+[[node]]
+id = "implement"
+agent = "claude"
+role = "coder"
+task = "{input}"
+
+[[node]]
+id = "review-codex"
+agent = "codex"
+role = "reviewer"
+after = ["implement"]
+task = """
+Review the change just made in this folder (`git diff`; nothing is committed) against the task it was \
+made for. Check it against the task and the repo's conventions; report real problems only (bugs, \
+missed requirements, broken conventions), most severe first. The task:
+
+{input}"""
+
+[[node]]
+id = "review-claude"
+agent = "claude"
+role = "reviewer"
+after = ["implement"]
+task = """
+Review the change just made in this folder (`git diff`; nothing is committed) against the task it was \
+made for. Check it against the task and the repo's conventions; report real problems only (bugs, \
+missed requirements, broken conventions), most severe first. The task:
+
+{input}"""
+
+[[node]]
+id = "fix"
+agent = "claude"
+role = "coder"
+pane = "implement"
+after = ["review-codex", "review-claude"]
+when = "rejected"
+task = """
+Reviewers found problems with your change:
+
+{results}
+
+Fix the real ones. For any you reject, say why in your answer."""
+again = ["review-codex", "review-claude"]
+rounds = 2

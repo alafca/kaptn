@@ -54,6 +54,22 @@ pub enum Req {
     SetSetting { key: String, value: serde_json::Value },
     /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
     /// and when it needs the user, what for.
+    /// Starts a run of a flow (a name or a path, see runner::find) in `cwd`, on `input`.
+    FlowRun { flow: String, input: String, cwd: String },
+    /// The runs going now.
+    FlowRuns,
+    /// One run, going or ended (it's read from its folder).
+    FlowShow { run: String, cwd: String },
+    /// The user's answer at a checkpoint.
+    FlowDecide {
+        run: String,
+        node: String,
+        approve: bool,
+        #[serde(default)]
+        note: String,
+    },
+    /// Ends a run now.
+    FlowStop { run: String },
     Notify {
         pane: u32,
         state: PaneState,
@@ -97,6 +113,10 @@ pub struct SpawnReq {
     pub id: Option<u32>,
     #[serde(skip)]
     pub session: Option<String>,
+    /// A flow's node: its task already says where its result goes (runner.rs), so the hand-off
+    /// doesn't ask for `.kaptn/out/<pane>.md`.
+    #[serde(skip)]
+    pub answer: Option<String>,
     #[serde(skip)]
     pub parent: Option<u32>,
 }
@@ -224,6 +244,9 @@ pub enum Msg {
     Laid { rev: u64 },
     /// The window fell behind the events and missed some: it fetches everything again.
     Resync,
+    /// A flow run, as it is now: the reply to `flowrun` and `flowshow`, and an event as it moves on.
+    Run(crate::runner::RunInfo),
+    Runs { runs: Vec<crate::runner::RunInfo> },
 }
 
 impl Msg {

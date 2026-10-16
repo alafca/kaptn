@@ -3,10 +3,12 @@ mod cli;
 mod config;
 mod engine;
 mod files;
+mod flow;
 mod layout;
 mod lifecycle;
 mod pane;
 mod prompt;
+mod runner;
 mod protocol;
 mod resume;
 mod saved;
@@ -43,8 +45,9 @@ fn main() -> anyhow::Result<()> {
         Some("notify") => cli::notify(&rest()),
         Some("statusline") => statusline::run(&state_dir()),
         Some("pane") => std::process::exit(cli::run(&rest())),
+        Some("flow") => std::process::exit(cli::flow(&rest())),
         _ => {
-            eprintln!("usage: kaptn pane … (kaptn pane help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }

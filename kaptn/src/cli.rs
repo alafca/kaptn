@@ -209,6 +209,134 @@ fn wait(ids: &[u32], timeout: Option<u64>, text: Option<&str>, any: bool, as_jso
     Ok([2, 3, 4].into_iter().find(|c| codes.contains(c)).unwrap_or(0))
 }
 
+/// Flows: teams of agents run by kaptn (docs/FLOWS.md).
+#[derive(Parser)]
+#[command(name = "kaptn flow", disable_version_flag = true)]
+struct FlowCli {
+    /// Print the daemon's reply as JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: FlowCmd,
+}
+
+#[derive(Subcommand)]
+enum FlowCmd {
+    /// Checks a flow file: what's wrong with it, or "ok".
+    Check { file: String },
+    /// Starts a run of a flow (a file, a name in .kaptn/flows/, or built in: review) here; prints its id.
+    Run {
+        flow: String,
+        /// What it's for: the task its nodes get as {input}.
+        #[arg(required = true, num_args = 1..)]
+        input: Vec<String>,
+    },
+    /// The runs going now.
+    List,
+    /// A run's nodes: state, round, verdict, pane.
+    Show { run: String },
+    /// Until the run ends (exit 0 if it went well, 1 if not), or a node needs you (2).
+    Wait {
+        run: String,
+        #[arg(long, value_parser = seconds)]
+        timeout: Option<u64>,
+    },
+    /// Approves a checkpoint the run is waiting at.
+    Approve {
+        run: String,
+        node: String,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Rejects a checkpoint the run is waiting at.
+    Reject {
+        run: String,
+        node: String,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Ends a run now.
+    Stop { run: String },
+}
+
+/// Runs one `kaptn flow` command; the exit code.
+pub fn flow(args: &[String]) -> i32 {
+    let f = match FlowCli::try_parse_from(std::iter::once("kaptn flow".to_string()).chain(args.iter().cloned())) {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = e.print();
+            return if e.use_stderr() { 1 } else { 0 };
+        }
+    };
+    match flow_command(f.cmd, f.json) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("kaptn flow: {e}");
+            1
+        }
+    }
+}
+
+fn here() -> String {
+    std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
+    let out = |reply: &Value| println!("{}", if as_json { reply.to_string() } else { run_text(reply) });
+    match cmd {
+        FlowCmd::Check { file } => {
+            // Checked here, with the same rules the daemon runs it by.
+            crate::runner::parse(&std::fs::read_to_string(&file)?)?;
+            println!("ok");
+        }
+        FlowCmd::Run { flow, input } => {
+            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "cwd": here()}))?;
+            println!("{}", if as_json { reply.to_string() } else { reply["id"].as_str().unwrap_or_default().to_string() });
+        }
+        FlowCmd::List => {
+            let reply = ask(json!({"t": "flowruns"}))?;
+            let rows: Vec<String> = reply["runs"].as_array().into_iter().flatten().map(|r| format!("{}\t{}\t{}", r["id"].as_str().unwrap_or_default(), r["flow"].as_str().unwrap_or_default(), r["cwd"].as_str().unwrap_or_default())).collect();
+            println!("{}", if as_json { reply.to_string() } else { rows.join("\n") });
+        }
+        FlowCmd::Show { run } => out(&ask(json!({"t": "flowshow", "run": run, "cwd": here()}))?),
+        FlowCmd::Wait { run, timeout } => {
+            let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(2 * 3600));
+            loop {
+                let reply = ask(json!({"t": "flowshow", "run": run, "cwd": here()}))?;
+                let needs = reply["nodes"].as_array().into_iter().flatten().any(|n| n["state"] == "needs");
+                if !reply["ended"].is_null() || needs || std::time::Instant::now() >= deadline {
+                    out(&reply);
+                    return Ok(match (reply["ended"][0].as_bool(), needs) {
+                        (Some(true), _) => 0,
+                        (Some(false), _) => 1,
+                        (None, true) => 2,
+                        (None, false) => 3,
+                    });
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+        FlowCmd::Approve { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": true, "note": note}))?, as_json),
+        FlowCmd::Reject { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": false, "note": note}))?, as_json),
+        FlowCmd::Stop { run } => quiet(ask(json!({"t": "flowstop", "run": run}))?, as_json),
+    }
+    Ok(0)
+}
+
+/// A run as text: how it ended (or "going"), then a line per node.
+fn run_text(r: &Value) -> String {
+    let head = match r["ended"].as_array() {
+        Some(e) => format!("{} {}: {}", r["id"].as_str().unwrap_or_default(), if e[0] == true { "done" } else { "failed" }, e[1].as_str().unwrap_or_default()),
+        None => format!("{} going", r["id"].as_str().unwrap_or_default()),
+    };
+    let s = |v: &Value| v.as_str().unwrap_or("-").to_string();
+    let rows = r["nodes"].as_array().into_iter().flatten().map(|n| {
+        let pane = n["pane"].as_u64().map_or("-".into(), |p| format!("pane {p}"));
+        format!("{}\t{}\tround {}\t{}\t{}\t{}", s(&n["id"]), s(&n["state"]), n["round"], s(&n["verdict"]), pane, s(&n["why"]))
+    });
+    std::iter::once(head).chain(rows).collect::<Vec<_>>().join("\n")
+}
+
 /// `kaptn notify <state> [--hook | <codex's JSON>]`: an agent's hook or notification reports its
 /// pane's state (the pane: KAPTN_PANE_ID), the conversation it's in, and when it needs the user, what
 /// for. Claude's hooks give `session_id` (and a `message`, or the `tool_name` asked about) on stdin

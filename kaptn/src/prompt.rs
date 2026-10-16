@@ -33,13 +33,14 @@ pub fn read_result(p: &Pane) -> Msg {
 /// answer, and a short pointer to it for the agent's command line (its TOML `prompt`). The task
 /// itself never goes on the command line: Windows' `.cmd` shims mangle quotes, newlines and `&`.
 /// An answer left by an earlier pane with this id (before a restart) is removed first.
-pub fn hand_off(cwd: &Path, id: u32, prompt: &str) -> std::io::Result<String> {
+/// `own_answer`: the prompt says where its result goes itself (a flow's node).
+pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool) -> std::io::Result<String> {
     let dir = cwd.join(".kaptn");
     let _ = std::fs::remove_file(dir.join("out").join(format!("{id}.md")));
     if !dir.join(".gitignore").exists() {
         crate::files::write_atomic(&dir.join(".gitignore"), b"# kaptn's hand-offs between agents\n*\n")?;
     }
-    let task = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n");
+    let task = if own_answer { format!("{prompt}\n") } else { format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n") };
     crate::files::write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
     Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
 }
@@ -87,7 +88,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kaptn-prompt-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".kaptn/out")).unwrap();
         std::fs::write(dir.join(".kaptn/out/7.md"), "an old answer").unwrap();
-        let arg = super::hand_off(&dir, 7, "Review \"this\" & that\nline two").unwrap();
+        let arg = super::hand_off(&dir, 7, "Review \"this\" & that\nline two", false).unwrap();
         assert!(!arg.contains(['"', '&', '\n', '%', '^', '<', '>', '|', '(']), "safe through cmd.exe: {arg}");
         let task = std::fs::read_to_string(dir.join(".kaptn/in/7.md")).unwrap();
         assert!(task.starts_with("Review \"this\" & that\nline two") && task.contains(".kaptn/out/7.md"));
