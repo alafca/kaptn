@@ -4,7 +4,7 @@
 # Without a check it only reviews. Copy it to .kaptn/flows/ to change it.
 name = "review"
 description = "Implement; tests and two reviews in parallel; fix what they found; again."
-minutes = 120
+minutes = 180
 
 [vars]
 # The repo's tests: a command that passes when it exits 0. Empty: no check.
@@ -14,6 +14,7 @@ check = ""
 id = "implement"
 agent = "claude"
 role = "coder"
+minutes = 60
 task = "{input}"
 
 [[node]]
@@ -48,6 +49,7 @@ id = "fix"
 agent = "claude"
 role = "coder"
 pane = "implement"
+minutes = 60
 after = ["tests", "review-codex", "review-claude"]
 when = "rejected"
 task = """

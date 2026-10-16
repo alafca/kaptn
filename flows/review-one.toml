@@ -3,7 +3,7 @@
 #   kaptn flow run review-one "<task>" --set check="cargo test"
 name = "review-one"
 description = "Implement; tests and a Codex review in parallel; fix; again."
-minutes = 90
+minutes = 180
 
 [vars]
 # The repo's tests: a command that passes when it exits 0. Empty: no check.
@@ -13,6 +13,7 @@ check = ""
 id = "implement"
 agent = "claude"
 role = "coder"
+minutes = 60
 task = "{input}"
 
 [[node]]
@@ -36,6 +37,7 @@ id = "fix"
 agent = "claude"
 role = "coder"
 pane = "implement"
+minutes = 60
 after = ["tests", "review"]
 when = "rejected"
 task = """
