@@ -2,11 +2,18 @@
 // usage: cargo build && node kaptn/smoke.mjs   (or `node check.mjs`, which runs it isolated)
 import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+// An isolated daemon gets the fake agent (kaptn/fake-agent.mjs) among its agents.
+if (process.env.KAPTN_STATE_DIR) {
+  const script = resolve(repo, "kaptn", "fake-agent.mjs").replace(/\\/g, "/");
+  mkdirSync(join(process.env.KAPTN_STATE_DIR, "agents"), { recursive: true });
+  writeFileSync(join(process.env.KAPTN_STATE_DIR, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script));
+}
 const info = JSON.parse(execFileSync(exe, ["ensure"]).toString());
 
 function connect({ port, token } = info) {
@@ -122,6 +129,25 @@ await b.until(() => b.msgs.findLast((m) => m.t === "layout")?.layout && !JSON.st
 // Panes come back when the daemon stops and starts again (a restart, a reboot): same id, a shell in
 // its last folder; a pane closed before stays closed. Only on an isolated daemon: this kills it.
 if (process.env.KAPTN_STATE_DIR) {
+  // The fake agent does what its task says: answers, takes a follow-up, asks before it starts (the
+  // pane needs you meanwhile), and carries on once answered.
+  const fake = cli("spawn", "--agent", "fake", "--prompt", "say hi\nfake: answer hi there\nfake[2]: answer second");
+  assert.equal(fake.status, 0, fake.stderr);
+  const f = fake.stdout.trim();
+  assert.equal(cli("wait", f, "--timeout", "60s").status, 0, "the fake finished");
+  assert.equal(cli("result", f).stdout.trim(), "hi there");
+  cli("send", f, "and again");
+  assert.equal(cli("wait", f, "--timeout", "60s").status, 0, "it took the follow-up");
+  assert.equal(cli("result", f).stdout.trim(), "second");
+  const shy = cli("spawn", "--agent", "fake", "--prompt", "fake: ask may I?\nfake: answer asked first").stdout.trim();
+  const asked = cli("wait", shy, "--timeout", "60s");
+  assert.equal(asked.status, 2, `it asks: ${asked.stdout}`);
+  assert.match(asked.stdout, /needs\tit asks: Fake asks:/);
+  b.send({ t: "input", id: +shy, data: "\r" });
+  await new Promise((r) => setTimeout(r, 1500)); // kaptn looks at a question's screen every half second
+  assert.equal(cli("wait", shy, "--timeout", "60s").status, 0, "it carried on once answered");
+  assert.equal(cli("result", shy).stdout.trim(), "asked first");
+  for (const id of [f, shy]) assert.equal(cli("close", id).status, 0);
   const keep = +cli("spawn").stdout.trim();
   const gone = +cli("spawn").stdout.trim();
   const ended = +cli("spawn").stdout.trim(); // its program ends on its own, as a reboot ends them

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "t1-view",
+    "base": "32b853f",
+    "answer": "6945d31",
+    "spec": "In the kaptn app (app/src), every window shares one layout through the daemon. When another window (or the daemon) changes the layout, this window takes the new one as is, so switching tab or focus in one window switches every window. Make each window keep its own view: when a layout arrives from elsewhere, keep this window's active workspace, each workspace's active tab, and each tab's focused pane, wherever those still exist in the incoming layout; everything else (the shape: panes, splits, tabs, names) comes from the incoming layout. If something this window was looking at is gone, the incoming layout's choice wins. Put the logic in a pure function `keepView(next: Layout, mine: Layout | null): Layout`, exported from app/src/layout.ts, that returns `next` itself (the same object) when `mine` is null. Use it wherever the app takes in a layout from the daemon (app/src/useLayout.ts). Add checks for it to app/src/layout.check.ts (run with `node app/src/layout.check.ts`). Keep to the repo's conventions (docs/ARCHITECTURE.md).",
+    "hidden": [{ "from": "app/src/layout.check.ts", "to": "app/src/layout.check.ts" }],
+    "test": ["node app/src/layout.check.ts"]
+  },
+  {
+    "id": "t2-files",
+    "base": "de45a22",
+    "answer": "b60fa32",
+    "spec": "kaptn (the Rust daemon in kaptn/src) writes its files in ways that can lose data: a crash or a reboot mid-write leaves half a file (layout.json, accounts.json, settings.json, daemon.json, panes.json, the agents' settings files, the kaptn skill it installs); a state file that doesn't parse is treated as empty and then overwritten; config.rs starts an agent settings edit from an empty file when reading it fails for any reason; accounts.json is read, changed and written without a lock; claude-hooks.json is rewritten on every launch; and copying a conversation file can leave a partial copy that is then kept for good. Fix all of that. Add a module kaptn/src/files.rs with `pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()>` (the whole file or nothing: written to a temporary file beside it, then renamed over it; creates missing parent folders; leaves no temporary file behind) and `pub fn read_state<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>>` (Ok(None) when the file is missing; a file that doesn't parse is renamed to `<its name>.bad`, e.g. x.json becomes x.json.bad, logged, and Ok(None); a file that can't be read is an Err, and the caller must then not write over it). Use them for every file kaptn writes and for its own state files. The kaptn skill must stop overwriting a SKILL.md the user edited. Keep to the repo's conventions (docs/ARCHITECTURE.md); `cargo test -p kaptn` and `cargo clippy --workspace --all-targets -- -D warnings` must pass.",
+    "hidden": [{ "from": "kaptn/src/files.rs", "to": "kaptn/src/files.rs", "tests_only": true }],
+    "test": ["cargo test -q -p kaptn", "cargo clippy -q --workspace --all-targets -- -D warnings"]
+  },
+  {
+    "id": "t3-wait",
+    "base": "2fc5aa3",
+    "answer": "0a97338",
+    "spec": "`kaptn pane wait` (kaptn/src/cli.rs, and the daemon's wait in kaptn/src/main.rs and kaptn/src/pane.rs) doesn't mean what it says. (1) Focus and mouse reports that the terminal sends by itself (clicking between panes: ESC [ I, ESC [ O, SGR mouse reports) count as the user's input, so an agent that finished looks unfinished and wait hangs; they must not count as input. (2) `--text` matches text that was already on screen, and the line echoing the command just sent; it must match only what shows after the last `kaptn pane send` to that pane, not counting the line that echoes what was sent (when nothing was sent yet, anything on screen counts). (3) Outcomes must be distinct: the daemon replies {\"t\":\"waited\",\"state\":...} with done, text, needs, exited (the pane closed) or timeout, never a timeout error string; the CLI exits 0 for done or text, 2 when the pane needs the user, 3 on timeout, 4 when the pane closed. (4) A window's waits end when its connection closes. Update `kaptn pane help` and skill/SKILL.md. Keep to the repo's conventions (docs/ARCHITECTURE.md); `node check.mjs` must pass (it builds, tests, and runs the daemon smoke test kaptn/smoke.mjs in an isolated state dir).",
+    "hidden": [{ "from": "kaptn/smoke.mjs", "to": "kaptn/smoke.mjs" }],
+    "test": ["node check.mjs"]
+  }
+]

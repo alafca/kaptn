@@ -1,4 +1,5 @@
-//! Agent definitions (agents/*.toml, built in) and accounts (one config dir each).
+//! Agent definitions (agents/*.toml, built in, plus the user's own in `<state>/agents/*.toml`) and
+//! accounts (one config dir each).
 //! Everything that differs between agents lives in their TOML; the code dispatches on its fields.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ pub enum StateSource {
     CodexNotify,
     /// Output activity only.
     Activity,
+    /// The agent calls `kaptn notify` itself (kaptn's fake agent for tests, or any agent built to).
+    SelfReported,
 }
 
 /// Where an agent keeps its conversations, token use and limits (read by sessions.rs and usage.rs).
@@ -103,15 +106,28 @@ pub struct Keys {
     pub redo: Option<String>,
 }
 
-// ponytail: built-in only; read user overrides from <state dir>/agents/*.toml when someone needs a new agent.
 const BUILTIN: &[(&str, &str)] = &[
     ("claude", include_str!("../../agents/claude.toml")),
     ("codex", include_str!("../../agents/codex.toml")),
     ("opencode", include_str!("../../agents/opencode.toml")),
 ];
 
+/// The built-in agents, then the user's own (`<state>/agents/<id>.toml`; one with a built-in's id
+/// replaces it). One that doesn't parse is logged and left out.
 static AGENTS: std::sync::LazyLock<Vec<Agent>> = std::sync::LazyLock::new(|| {
-    BUILTIN.iter().map(|(id, src)| Agent { id: id.to_string(), ..toml::from_str(src).expect("built-in agent toml") }).collect()
+    let mut all: Vec<Agent> = BUILTIN.iter().map(|(id, src)| Agent { id: id.to_string(), ..toml::from_str(src).expect("built-in agent toml") }).collect();
+    let dir = crate::state_dir().join("agents");
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")) {
+        let id = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        match std::fs::read_to_string(&f).map_err(anyhow::Error::from).and_then(|s| Ok(toml::from_str::<Agent>(&s)?)) {
+            Ok(a) => {
+                all.retain(|x| x.id != id);
+                all.push(Agent { id, ..a });
+            }
+            Err(e) => eprintln!("agent {}: {e}", f.display()),
+        }
+    }
+    all
 });
 
 pub fn agents() -> &'static [Agent] {
@@ -275,7 +291,7 @@ pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> 
             cmd.push("-c".into());
             cmd.push(format!("notify=[\"{}\",\"notify\",\"done\"]", crate::statusline::shell_safe_exe()));
         }
-        StateSource::Activity => {}
+        StateSource::Activity | StateSource::SelfReported => {}
     }
     (cmd, env)
 }

@@ -1,0 +1,12 @@
+# kaptn's fake agent (fake-agent.mjs), for tests: copied into a test's <state>/agents/fake.toml, with
+# the script's path filled in.
+name = "Fake"
+cmd = ["node", "{script}"]
+login = ["node", "-e", "0"]
+account_env = "KAPTN_FAKE_HOME"
+state = "self-reported"
+default_dir = "~/.kaptn-fake"
+store = "claude-transcripts"
+prompt = ["{prompt}"]
+asks = ["Fake asks:"]
+limits_help = "A fake agent has no limits."

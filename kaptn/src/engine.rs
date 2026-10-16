@@ -302,7 +302,8 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     }
     let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
     let (cmd, env) = agents::launch(a, dir, &crate::state_dir());
-    let activity = a.state != agents::StateSource::ClaudeHooks;
+    // Agents that don't report work starting are watched for it in their output.
+    let activity = matches!(a.state, agents::StateSource::CodexNotify | agents::StateSource::Activity);
     Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id.clone(), config)), login: false, account: acct.map(|x| x.id) })
 }
 
