@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
-import { Keys, type Item } from "./Palette";
+import { Keys, Modal, type Item } from "./Palette";
 
 export type Agent = { id: string; name: string };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
@@ -45,7 +45,11 @@ export function Settings(props: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLTextAreaElement && e.key !== "Escape")) return;
+      // Escape closes from anywhere but a field that uses it itself (data-own-escape); arrows stay
+      // with text fields and dropdowns. The sign-in terminal's textarea gets no arrows either.
+      const t = e.target as HTMLElement;
+      const editing = t.matches?.("textarea, select, input:not([type=checkbox], [type=radio])");
+      if (e.key === "Escape" ? t.closest?.("[data-own-escape]") : editing) return;
       if (e.key === "Escape") {
         if (loginRef.current) endLogin();
         else close();
@@ -84,11 +88,11 @@ export function Settings(props: {
   };
 
   return (
-    <div className="overlay" onMouseDown={close}>
+    <Modal onClose={close}>
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title">
           settings
-          <button className="close-x" title="close (esc)" onClick={() => (login ? endLogin() : close())}>
+          <button className="close-x" title="close (esc)" aria-label="Close settings" onClick={() => (login ? endLogin() : close())}>
             ×
           </button>
         </div>
@@ -171,6 +175,7 @@ export function Settings(props: {
                           {adding === a.id ? (
                             <input
                               className="account-input"
+                              data-own-escape
                               autoFocus
                               placeholder="name for the new account, e.g. work · enter to sign in, esc to cancel"
                               onKeyDown={async (e) => {
@@ -219,7 +224,7 @@ export function Settings(props: {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

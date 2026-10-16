@@ -2,8 +2,9 @@
 // from what's running.
 import { basename, leaves, type Layout, type Tab, type Workspace } from "./layout";
 
-/** `resume_at`: when kaptn will type "continue" (unix seconds), after a usage limit resets. */
-export type PaneInfo = { title: string; cwd: string; state: string; resume_at?: number | null };
+/** `resume_at`: when kaptn will type "continue" (unix seconds), after a usage limit resets.
+ *  `agent`: the agent running there (none: a shell). */
+export type PaneInfo = { title: string; cwd: string; state: string; resume_at?: number | null; agent?: string | null };
 export type Panes = Record<number, PaneInfo>;
 export const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 

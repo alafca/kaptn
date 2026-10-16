@@ -6,7 +6,7 @@ import { client } from "./client";
 import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace, place, setRatio, split, swap, uid, type Layout, type Tab, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
-import { ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
+import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
 import { nearestPane, SplitView, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Account, type Agent, type Section } from "./Settings";
 import { Sidebar } from "./Sidebar";
@@ -24,6 +24,7 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { settings: true; section?: Section }
   | { usage: true }
+  | { confirm: { title: string; body: string; action: string; run: () => void } }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
@@ -43,11 +44,14 @@ async function notifyIfAway(l: Layout | null, panes: Panes, id: number, state: s
   sendNotification({ title: state === "needs" ? `${name} needs you` : `${name} is done`, body: "kaptn" });
 }
 
-/** Coordinates for a context menu, keeping the browser's own menu away. */
-const at = (e: React.MouseEvent) => {
+/** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
+ *  Keeps the browser's own menu away. */
+const at = (e: React.MouseEvent | React.KeyboardEvent) => {
   e.preventDefault();
   e.stopPropagation();
-  return { x: e.clientX, y: e.clientY };
+  if ("clientX" in e) return { x: e.clientX, y: e.clientY };
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
 };
 
 /** The focused pane gets the keyboard (unless a pop-up has it), and looking at it while it's done
@@ -125,7 +129,7 @@ export default function App() {
     const cwd = ref.current ? activeWs(ref.current).path : "";
     const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
-    setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle" } }));
+    setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle", agent: m.agent } }));
     then(m.id);
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
@@ -143,7 +147,15 @@ export default function App() {
       }),
     );
   const focusPane = (id: number) => update((l) => mapTab(l, (t) => ({ ...t, focus: id })));
-  const closePane = (id?: number) => id !== undefined && client.send({ t: "kill", id });
+  const killPane = (id: number) => client.send({ t: "kill", id });
+  /** Closing stops what runs there and can't be undone: ask first when that's an agent or something busy. */
+  const askClose = (ids: number[], title: string, action: string, run: () => void) => {
+    const risky = ids.filter((id) => panes[id]?.agent || panes[id]?.state === "working" || panes[id]?.state === "needs");
+    if (!risky.length) return run();
+    const names = risky.map((id) => paneName(ref.current, panes, id)).join(", ");
+    setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation; a new pane in this folder continues it.`, action, run } });
+  };
+  const closePane = (id?: number) => id !== undefined && askClose([id], "Close this pane?", "Close pane", () => killPane(id));
   const moveFocus = (dx: number, dy: number) => {
     const id = nearestPane(ref.current ? focused(ref.current) : undefined, dx, dy);
     if (id !== undefined) focusPane(id);
@@ -176,7 +188,11 @@ export default function App() {
 
   const closeTab = (tabId: string, wsId = activeWs(ref.current!).id) => {
     const w = ref.current!.workspaces.find((w) => w.id === wsId)!;
-    leaves(w.tabs.find((t) => t.id === tabId)?.root ?? null).forEach((id) => closePane(id));
+    const ids = leaves(w.tabs.find((t) => t.id === tabId)?.root ?? null);
+    askClose(ids, "Close this tab?", "Close tab", () => removeTab(tabId, wsId, ids));
+  };
+  const removeTab = (tabId: string, wsId: string, ids: number[]) => {
+    ids.forEach(killPane);
     update((l) =>
       mapWs(
         l,
@@ -190,7 +206,11 @@ export default function App() {
     );
   };
   const closeWorkspace = (id: string) => {
-    ref.current!.workspaces.find((w) => w.id === id)?.tabs.forEach((t) => leaves(t.root).forEach((p) => closePane(p)));
+    const ids = ref.current!.workspaces.find((w) => w.id === id)?.tabs.flatMap((t) => leaves(t.root)) ?? [];
+    askClose(ids, "Close this workspace?", "Close workspace", () => removeWorkspace(id, ids));
+  };
+  const removeWorkspace = (id: string, ids: number[]) => {
+    ids.forEach(killPane);
     update((l) => {
       const workspaces = l.workspaces.filter((w) => w.id !== id);
       if (!workspaces.length) workspaces.push(newWorkspace(""));
@@ -256,7 +276,7 @@ export default function App() {
 
   // ---- right-click menus ----
 
-  const paneMenu = (e: React.MouseEvent, id: number) => {
+  const paneMenu = (e: React.MouseEvent | React.KeyboardEvent, id: number) => {
     focusPane(id); // splits act on the focused pane
     const custom = !!ref.current?.names?.[id];
     setMenu({
@@ -270,7 +290,7 @@ export default function App() {
       ],
     });
   };
-  const tabMenu = (e: React.MouseEvent, t: Tab) =>
+  const tabMenu = (e: React.MouseEvent | React.KeyboardEvent, t: Tab) =>
     setMenu({
       ...at(e),
       items: [
@@ -279,7 +299,7 @@ export default function App() {
         { label: "Close", danger: true, run: () => closeTab(t.id) },
       ],
     });
-  const wsMenu = (e: React.MouseEvent, w: Workspace) =>
+  const wsMenu = (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) =>
     setMenu({
       ...at(e),
       items: [
@@ -298,6 +318,12 @@ export default function App() {
     closeTab: () => closeTab(activeTab(activeWs(ref.current!)).id),
     newWorkspace: startWorkspace,
     renameWorkspace: () => setRenaming({ kind: "ws", id: activeWs(ref.current!).id }),
+    renameTab: () => setRenaming({ kind: "tab", id: activeTab(activeWs(ref.current!)).id }),
+    renamePane: () => {
+      const id = focused(ref.current!);
+      if (id !== undefined) setRenaming({ kind: "pane", id: String(id) });
+    },
+    changeFolder: () => changeFolder(activeWs(ref.current!)),
     closeWorkspace: () => closeWorkspace(activeWs(ref.current!).id),
     gotoWorkspace,
     settings: (section) => setModal({ settings: true, section }),
@@ -357,6 +383,10 @@ export default function App() {
         />
       );
     if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} />;
+    if ("confirm" in modal) {
+      const c = modal.confirm;
+      return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
+    }
     return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.filter ? listed : modal.items} onClose={closeModal} />;
   };
 
@@ -426,8 +456,11 @@ export default function App() {
           </div>
         )}
         {status && (
-          <div className="status" onClick={() => setStatus(null)}>
+          <div className="status" role="status" onClick={() => setStatus(null)}>
             {status}
+            <button className="x" aria-label="Dismiss">
+              ×
+            </button>
           </div>
         )}
       </main>

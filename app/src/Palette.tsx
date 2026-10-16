@@ -2,12 +2,34 @@ import { useEffect, useRef, useState } from "react";
 
 export type Item = { label: string; hint?: string; keys?: string; run: () => void };
 
+/** A modal pop-up on the native <dialog>: it takes the keyboard (focus moves in, everything behind
+ *  is inert, so keys never reach a terminal underneath) and gives focus back when it closes.
+ *  Escape stays with the content (lists and sign-in panes decide what it means). */
+export function Modal(props: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog ref={ref} className="overlay" onCancel={(e) => e.preventDefault()} onMouseDown={props.onClose}>
+      {props.children}
+    </dialog>
+  );
+}
+
 /** Keyboard list used by both the command palette and the new-pane picker. */
 export function Palette(props: { title: string; items: Item[]; start?: number; filter?: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(props.start ?? 0);
   const items = props.items.filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
   useEffect(() => setSel(q ? 0 : (props.start ?? 0)), [q]);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // Braces: scrollIntoView returns a promise in newer Chromium, and an effect may only return a cleanup.
+    void list.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
 
   const pick = (i: Item | undefined) => {
     if (!i) return;
@@ -25,7 +47,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
   };
 
   return (
-    <div className="overlay" onMouseDown={props.onClose}>
+    <Modal onClose={props.onClose}>
       {/* preventDefault: clicks must not steal focus from the input that handles the keys */}
       <div className="palette" onMouseDown={(e) => (e.stopPropagation(), e.target !== e.currentTarget.querySelector("input") && e.preventDefault())}>
         <div className="palette-title">// {props.title}</div>
@@ -37,7 +59,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
         />
-        <ul>
+        <ul ref={list}>
           {items.map((i, n) => (
             <li key={i.label} className={n === sel ? "sel" : ""} onMouseEnter={() => setSel(n)} onClick={() => pick(i)}>
               <span className="num">#{n + 1}</span>
@@ -48,14 +70,52 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           ))}
         </ul>
       </div>
-    </div>
+    </Modal>
   );
+}
+
+/** Asks before something that can't be undone. `confirm` names the action ("Close pane"). */
+export function Confirm(props: { title: string; body: string; confirm: string; onConfirm: () => void; onClose: () => void }) {
+  useEscape(props.onClose);
+  return (
+    <Modal onClose={props.onClose}>
+      <div className="palette confirm" role="alertdialog" aria-label={props.title} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="confirm-title">{props.title}</div>
+        <p className="confirm-body">{props.body}</p>
+        <div className="confirm-actions">
+          <button className="btn" autoFocus onClick={props.onClose}>
+            Cancel
+          </button>
+          <button className="btn danger" onClick={() => (props.onClose(), props.onConfirm())}>
+            {props.confirm}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Keyboard for a row that acts as a button but holds other controls (so it can't be a <button>):
+ *  Tab reaches it, Enter or Space activates it, the menu key or Shift+F10 opens its context menu. */
+export function rowKeys(activate: () => void, menu: (e: React.KeyboardEvent) => void) {
+  return {
+    role: "button",
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activate();
+      } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) menu(e);
+    },
+  };
 }
 
 /** A keycap, e.g. <Keys k="Ctrl+Shift+D" /> renders as CTRL⇧D. */
 export function Keys({ k }: { k: string }) {
   const caps = k.replace("Ctrl+", "CTRL").replace("Shift+", "⇧").replace("Alt+", "ALT");
-  return <kbd>{caps.replace("PageUp", " PGUP").replace("PageDown", " PGDN")}</kbd>;
+  const named: Record<string, string> = { PageUp: " PGUP", PageDown: " PGDN", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
+  return <kbd>{caps.replace(/PageUp|PageDown|Arrow(Left|Right|Up|Down)/, (m) => named[m])}</kbd>;
 }
 
 /** Calls `onClose` on Escape while the component is mounted. Capture phase: a focused terminal
@@ -106,12 +166,27 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   useEscape(props.onClose);
   const x = Math.min(props.x, window.innerWidth - 200);
   const y = Math.min(props.y, window.innerHeight - 36 * props.items.length - 16);
+  const ul = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    ul.current?.querySelector("button")?.focus();
+  }, []);
+  // Arrow keys move between the items; Enter picks (they're buttons).
+  const onKey = (e: React.KeyboardEvent) => {
+    const all = [...ul.current!.querySelectorAll("button")];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    all[(to + all.length) % all.length]?.focus();
+  };
   return (
     <div className="menu-backdrop" onMouseDown={props.onClose} onContextMenu={(e) => (e.preventDefault(), props.onClose())}>
-      <ul className="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()}>
+      <ul ref={ul} className="menu" role="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         {props.items.map((i) => (
-          <li key={i.label} className={i.danger ? "danger" : ""} onClick={() => (props.onClose(), i.run())}>
-            {i.label}
+          <li key={i.label} role="none">
+            <button role="menuitem" className={i.danger ? "danger" : ""} onClick={() => (props.onClose(), i.run())}>
+              {i.label}
+            </button>
           </li>
         ))}
       </ul>
@@ -147,8 +222,9 @@ export function Rename(props: { value: string; onDone: (v: string | null) => voi
 
 const STATE_LABEL: Record<string, string> = { working: "working", needs: "needs you", done: "done" };
 
-/** Status dot; nothing for idle. */
+/** Status mark; nothing for idle. Each state has its own shape (ring, diamond, dot), not only its
+ *  own color, and says its name to screen readers. */
 export function Dot({ state }: { state?: string }) {
   if (!state || !STATE_LABEL[state]) return null;
-  return <span className={"dot " + state} title={STATE_LABEL[state]} />;
+  return <span className={"dot " + state} role="img" aria-label={STATE_LABEL[state]} title={STATE_LABEL[state]} />;
 }

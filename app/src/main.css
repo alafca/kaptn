@@ -8,11 +8,11 @@
   --text: #c7bbb2;
   --line: #363331;
   --muted: #736860;
-  --blue: #0847c4;
   --focus: #3d7bff;
-  --red: #fb2c36;
-  --yellow: #ffcd42;
-  --green: #2e7d5b;
+  /* status roles; every theme sets its own (themes.ts), these are the dark theme's */
+  --danger: #fb2c36;
+  --warning: #ffcd42;
+  --success: #3d8f6a;
   --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
   --display: "Barlow Condensed", "Arial Narrow", sans-serif;
 }
@@ -101,7 +101,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .tab-new { display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); }
 .hints { display: flex; align-items: center; gap: 6px; color: var(--muted); text-transform: uppercase; font-size: 10px; }
 .x { color: var(--muted); padding: 0 2px; cursor: pointer; }
-.x:hover { color: var(--red); }
+.x:hover { color: var(--danger); }
 
 .stage { flex: 1; min-height: 0; padding: 6px; display: flex; }
 .split { display: flex; flex: 1; min-width: 0; min-height: 0; }
@@ -137,20 +137,37 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   bottom: 10px;
   right: 10px;
   padding: 6px 10px;
-  border: 1px solid var(--red);
+  border: 1px solid var(--danger);
   background: var(--panel);
   border-radius: 4px;
   cursor: pointer;
 }
 
-/* palette / picker */
-.overlay { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / 0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
-.palette { width: min(520px, 90vw); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.4); }
+/* palette / picker. .overlay is a modal <dialog> (Modal in Palette.tsx) covering the window */
+.overlay {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 14vh 0 16px;
+  color: inherit;
+  font: inherit;
+  background: rgb(0 0 0 / 0.35);
+  justify-content: center;
+  align-items: flex-start;
+}
+.overlay[open] { display: flex; }
+.overlay::backdrop { background: transparent; }
+.palette { display: flex; flex-direction: column; max-height: 100%; width: min(520px, 90vw); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.4); }
 .palette-title { color: var(--muted); padding: 2px 6px 8px; }
 .palette input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; outline: none; margin-bottom: 6px; }
 .palette input:focus { border-color: var(--focus); }
 .palette .hidden-input { position: absolute; opacity: 0; pointer-events: none; height: 0; padding: 0; border: 0; }
-.palette ul { list-style: none; margin: 0; padding: 0; }
+.palette ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
 .palette li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
 .palette li.sel { background: color-mix(in srgb, var(--focus) 22%, transparent); }
 .palette .label { flex: 1; }
@@ -169,9 +186,19 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   border-radius: 6px;
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
 }
-.menu li { padding: 6px 10px; border-radius: 4px; cursor: pointer; }
-.menu li:hover { background: color-mix(in srgb, var(--focus) 22%, transparent); }
-.menu li.danger:hover { background: color-mix(in srgb, var(--red) 22%, transparent); }
+.menu button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 4px; }
+.menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--focus) 22%, transparent); outline: none; }
+.menu button.danger { color: var(--danger); }
+.menu button.danger:hover, .menu button.danger:focus-visible { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+
+/* confirmation before something that can't be undone */
+.confirm { width: min(440px, 90vw); padding: 16px; gap: 10px; }
+.confirm-title { font-weight: 700; }
+.confirm-body { margin: 0; color: var(--muted); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 4px; }
+.btn:hover { border-color: var(--focus); }
+.btn.danger { color: var(--bg); background: var(--danger); border-color: var(--danger); font-weight: 700; }
 
 /* in-place rename */
 .rename {
@@ -187,11 +214,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .workspace-name .rename, .workspace-text .rename { font: 600 16px/1.1 var(--display); text-transform: uppercase; }
 
-/* pane state dots: yellow working, red needs you, green done */
+/* pane state marks, told apart by shape as well as color: working = ring, needs you = diamond, done = dot */
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.dot.working { background: var(--yellow); animation: pulse 1.2s ease-in-out infinite; }
-.dot.needs { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 30%, transparent); }
-.dot.done { background: var(--green); }
+.dot.working { border: 2px solid var(--warning); animation: pulse 1.2s ease-in-out infinite; }
+.dot.needs { background: var(--danger); border-radius: 1px; transform: rotate(45deg) scale(0.9); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 30%, transparent); }
+.dot.done { background: var(--success); }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }
 
@@ -225,7 +252,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .account-dir { flex: 1; min-width: 0; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .link { color: var(--focus); text-transform: lowercase; }
 .link:hover { text-decoration: underline; }
-.link.danger { color: var(--red); }
+.link.danger { color: var(--danger); }
 .link.add { margin-top: 4px; }
 .account-input { width: 100%; margin-top: 4px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 4px; padding: 5px 8px; outline: none; }
 .settings-commands { list-style: none; margin: 0; padding: 0; }
@@ -236,7 +263,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .account-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
 .settings-tabs button:disabled { opacity: 0.4; cursor: default; }
 .login-term { height: 300px; border: 1px solid var(--line); border-radius: 4px; padding: 4px 0 0 6px; background: var(--bg); }
-.login-failed { color: var(--red); padding: 8px 0; }
+.login-failed { color: var(--danger); padding: 8px 0; }
 .settings .choice .label { flex: 1; }
 .swatch { display: inline-flex; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .swatch i { width: 12px; height: 12px; }
@@ -283,7 +310,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .reorder { cursor: grab; }
 .settings-title { display: flex; justify-content: space-between; align-items: center; }
 .close-x { font: 400 22px/1 var(--mono); color: var(--muted); padding: 0 4px; }
-.close-x:hover { color: var(--red); }
+.close-x:hover { color: var(--danger); }
 
 /* VS Code-style two-column panes (coding agent settings, usage) */
 .settings-body:has(.vs) { flex: 1; padding: 0; overflow: hidden; }
@@ -300,7 +327,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .vs-filter:focus { border-color: var(--focus); }
 .vs-file { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 11px; }
 .vs-file span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
-.vs-warn { color: var(--red); font-size: 11px; }
+.vs-warn { color: var(--danger); font-size: 11px; }
 .vs-group { margin-top: 12px; }
 .vs-group-name { font: 600 14px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--line); padding: 10px 0 4px; margin-bottom: 4px; }
 .vs-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 8px 6px; border-left: 2px solid transparent; }
@@ -324,7 +351,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .meter-head span:first-child { text-transform: uppercase; }
 .meter-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--line) 60%, transparent); overflow: hidden; }
 .meter-fill { height: 100%; border-radius: 4px; background: var(--focus); }
-.meter-fill.high { background: var(--red); }
+.meter-fill.high { background: var(--danger); }
 .bars svg { width: 100%; height: auto; display: block; }
 .bars .axis { stroke: var(--line); stroke-width: 1; }
 .bars .hit { fill: transparent; }
@@ -356,7 +383,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .limit-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .limit-head b { font-size: 13px; }
 .limit-reset { color: var(--muted); font-size: 11px; margin-top: 4px; }
-.resume-badge { color: var(--yellow); font-size: 10px; text-transform: none; white-space: nowrap; }
+.resume-badge { color: var(--warning); font-size: 10px; text-transform: none; white-space: nowrap; }
 
 /* xterm stacks its own layers with z-index; keep them inside the terminal so overlays sit above */
 .leaf-body, .login-term { isolation: isolate; }

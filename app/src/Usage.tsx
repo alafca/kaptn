@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import type { Agent } from "./Settings";
-import { AccountNav, useEscape } from "./Palette";
+import { AccountNav, Modal, useEscape } from "./Palette";
 
 type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
 type Limit = { label: string; used_percent: number; resets_at?: number };
@@ -73,11 +73,11 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
 
   const acct = data?.accounts.find((a) => a.id === sel);
   return (
-    <div className="overlay" onMouseDown={onClose}>
+    <Modal onClose={onClose}>
       <div className="settings usage" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title">
           usage
-          <button className="close-x" title="close (esc)" onClick={onClose}>
+          <button className="close-x" title="close (esc)" aria-label="Close usage" onClick={onClose}>
             ×
           </button>
         </div>
@@ -106,7 +106,7 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

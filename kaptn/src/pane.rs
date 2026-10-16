@@ -97,7 +97,7 @@ pub struct Spawn<'a> {
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
 /// started in `cwd` with a clean environment plus `env`.
 fn command(id: u32, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> anyhow::Result<(CommandBuilder, PathBuf)> {
-    let program = which::which(&cmd[0])?;
+    let program = which::which(&cmd[0]).map_err(|_| anyhow::anyhow!("it isn't installed, or isn't on PATH. Install it, then open the pane again."))?;
     let mut cb = CommandBuilder::new(&program);
     cb.args(&cmd[1..]);
     cb.cwd(cwd);
@@ -219,6 +219,8 @@ impl Pane {
             "state": *self.state.lock().unwrap(),
             "resume_at": *self.resume_at.lock().unwrap(),
             "login": self.login,
+            // Which agent runs here (none: a shell); closing an agent pane asks first.
+            "agent": self.agent.as_ref().map(|(id, _)| id),
         })
     }
 

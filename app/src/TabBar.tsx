@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
-import { Dot, Keys, Rename } from "./Palette";
+import { Dot, Keys, Rename, rowKeys } from "./Palette";
 
 type Props = {
   layout: Layout;
@@ -15,7 +15,7 @@ type Props = {
   onRename: (v: string | null) => void;
   onReorder: (from: number, to: number) => void;
   onSelect: (id: string) => void;
-  onMenu: (e: React.MouseEvent, t: Tab) => void;
+  onMenu: (e: React.MouseEvent | React.KeyboardEvent, t: Tab) => void;
   onClose: (id: string) => void;
   onNew: () => void;
 };
@@ -33,14 +33,22 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
           className={"tab reorder" + (t.id === active.id ? " active" : "")}
           onClick={() => onSelect(t.id)}
           onContextMenu={(e) => onMenu(e, t)}
+          {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
         >
           <span className="grip" title="drag to reorder">⠿</span>
           <span className="num">#{i + 1}</span>
           <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
-          {renaming === t.id ? <Rename value={t.name ?? ""} onDone={onRename} /> : <span className="tab-label">{tabName(layout, panes, t)}</span>}
-          <span className="x" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
+          {renaming === t.id ? (
+            <Rename value={t.name ?? ""} onDone={onRename} />
+          ) : (
+            <span className="tab-label" title={tabName(layout, panes, t)}>
+              {tabName(layout, panes, t)}
+            </span>
+          )}
+          {/* Out of the tab order: the tab's menu (menu key) and Ctrl+Shift+W close it from the keyboard. */}
+          <button className="x" tabIndex={-1} aria-label="Close tab" title="close tab" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
             ×
-          </span>
+          </button>
         </div>
       ))}
       <button className="tab-new" onClick={onNew}>

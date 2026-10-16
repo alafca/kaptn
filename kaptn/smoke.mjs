@@ -64,6 +64,12 @@ assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");
 b.send({ t: "config", account: "nope", rid: 22 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 22))).t, "error");
 
+// A program that isn't there fails with what to do about it, not an OS error.
+b.send({ t: "spawn", cmd: ["kaptn-no-such-program"], cols: 80, rows: 24, rid: 25 });
+const missing = await b.until(() => b.msgs.find((m) => m.rid === 25));
+assert.equal(missing.t, "error");
+assert.match(missing.error, /Couldn't start kaptn-no-such-program: it isn't installed, or isn't on PATH\. Install it/);
+
 // Settings: notifications are on by default; a change reaches the window that made it too (as an event).
 b.send({ t: "settings", rid: 23 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 23))).settings.notifications, true);

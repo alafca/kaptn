@@ -47,7 +47,7 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
         setSettings(sm.settings);
         // Sign-in panes belong to the settings pop-up, not the layout.
         const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
-        setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
+        setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at, agent: p.agent }])));
         const restored = restore(lm.layout, list.map((p) => p.id));
         replace(list.reduce((l, p) => followCd(l, p.id, p.cwd), restored));
         update((l) => l); // save what restore fixed up

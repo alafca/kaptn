@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { Dot, Keys, Rename } from "./Palette";
+import { Dot, Keys, Rename, rowKeys } from "./Palette";
 
 type Props = {
   layout: Layout;
@@ -13,7 +13,7 @@ type Props = {
   onRename: (v: string | null) => void;
   onReorder: (from: number, to: number) => void;
   onGoto: (i: number) => void;
-  onMenu: (e: React.MouseEvent, w: Workspace) => void;
+  onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
   onUsage: () => void;
   onSettings: () => void;
@@ -35,6 +35,7 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           title="drag to reorder · right-click for options"
           onClick={() => onGoto(i)}
           onContextMenu={(e) => onMenu(e, w)}
+          {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
         >
           <span className="grip" title="drag to reorder">⠿</span>
           <span className="dot-slot">
@@ -42,7 +43,9 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           </span>
           <div className="workspace-text">
             {renaming === w.id ? <Rename value={w.name ?? wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}
-            <div className="workspace-path">{w.path || "~"}</div>
+            <div className="workspace-path" title={w.path}>
+              {w.path || "~"}
+            </div>
           </div>
           {i < 9 && <Keys k={`Ctrl+Shift+${i + 1}`} />}
         </div>

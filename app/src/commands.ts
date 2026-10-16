@@ -44,6 +44,9 @@ export type CommandActions = {
   closeTab: () => void;
   newWorkspace: () => void;
   renameWorkspace: () => void;
+  renameTab: () => void;
+  renamePane: () => void;
+  changeFolder: () => void;
   closeWorkspace: () => void;
   gotoWorkspace: (i: number) => void;
   settings: (section?: "coding agent accounts") => void;
@@ -62,6 +65,9 @@ export function commands(a: CommandActions): Command[] {
     { label: "Close tab", run: a.closeTab },
     { label: "New workspace…", keys: K.workspace, run: a.newWorkspace },
     { label: "Rename workspace", run: a.renameWorkspace },
+    { label: "Change workspace folder…", run: a.changeFolder },
+    { label: "Rename tab", run: a.renameTab },
+    { label: "Rename pane", run: a.renamePane },
     { label: "Close workspace", run: a.closeWorkspace },
     { label: "Settings…", keys: K.settings, run: () => a.settings() },
     { label: "Usage…", keys: K.usage, run: a.usage },

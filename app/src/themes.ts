@@ -1,6 +1,6 @@
 // Every theme: window colors (CSS variables) and the terminal's colors.
 import type { ITheme } from "@xterm/xterm";
-import { GBC } from "./gbc";
+import { GBC } from "./gbc.ts";
 
 export type Theme = {
   id: string;
@@ -8,7 +8,9 @@ export type Theme = {
   /** Button combo for Game Boy Color palettes, shown as a keycap. */
   combo?: string;
   swatch: string[];
-  ui: { bg: string; panel: string; text: string; line: string; muted: string; focus: string };
+  /** Window colors by role. Text-like ones (muted, focus, danger, warning, success) are kept readable
+   *  on both bg and panel: see `readable` and themes.check.ts. */
+  ui: { bg: string; panel: string; text: string; line: string; muted: string; focus: string; danger: string; warning: string; success: string };
   term: ITheme;
 };
 
@@ -33,7 +35,41 @@ const lum = (c: string) => {
 };
 const isLight = (c: string) => lum(c) > 140;
 
-export const THEMES: Theme[] = [
+/** WCAG contrast ratio of two #rrggbb colors. */
+export function contrast(a: string, b: string) {
+  const ch = (c: string, i: number) => {
+    const v = parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const L = (c: string) => 0.2126 * ch(c, 0) + 0.7152 * ch(c, 1) + 0.0722 * ch(c, 2);
+  const [hi, lo] = [L(a), L(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Text and small marks: WCAG AA for normal-size text. */
+export const MIN_CONTRAST = 4.5;
+
+/** `fg`, moved toward the theme's text color just enough to read on every one of `on`. */
+function readable(fg: string, on: string[], text: string) {
+  for (let t = 0; t <= 1; t += 0.05) {
+    const c = mix(fg, text, t);
+    if (on.every((b) => contrast(c, b) >= MIN_CONTRAST)) return c;
+  }
+  return text;
+}
+
+/** Status colors every theme starts from, before `readable` fits them to its background. */
+const STATUS = { danger: "#fb2c36", warning: "#ffcd42", success: "#2e7d5b" };
+
+type Base = Omit<Theme, "ui"> & { ui: Pick<Theme["ui"], "bg" | "panel" | "text" | "line" | "muted" | "focus"> };
+
+function finish(t: Base): Theme {
+  const { bg, panel, text } = t.ui;
+  const fit = (c: string) => readable(c, [bg, panel], text);
+  return { ...t, ui: { ...t.ui, muted: fit(t.ui.muted), focus: fit(t.ui.focus), danger: fit(STATUS.danger), warning: fit(STATUS.warning), success: fit(STATUS.success) } };
+}
+
+const BASE: Base[] = [
   {
     id: "dark",
     label: "dark · navy",
@@ -48,7 +84,7 @@ export const THEMES: Theme[] = [
     ui: { bg: "#fdfdfd", panel: "#f3f3f1", text: "#1a1a1a", line: "#d6d4d1", muted: "#7a7570", focus: "#0847c4" },
     term: { ...LIGHT_ANSI, background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea" },
   },
-  ...GBC.map((p): Theme => {
+  ...GBC.map((p): Base => {
     const [c0, c1, c2, c3] = p.bg;
     // Accent: the first sprite palette's strong color when it differs from the background's, so
     // palettes like "red" (green/blue sprites) keep their character.
@@ -69,7 +105,7 @@ export const THEMES: Theme[] = [
     };
   }),
   // Dark twins: the same four shades, darkest (tinted by the next one) as background, lightest as text.
-  ...GBC.map((p): Theme => {
+  ...GBC.map((p): Base => {
     const [dark, deep, mid, light] = [...p.bg].sort((a, b) => lum(a) - lum(b));
     const bg = mix(dark, deep, 0.14);
     const accent = lum(p.obj0[1]) > 60 && p.obj0[1] !== light ? p.obj0[1] : mid;
@@ -83,6 +119,8 @@ export const THEMES: Theme[] = [
     };
   }),
 ];
+
+export const THEMES: Theme[] = BASE.map(finish);
 
 export const themeById = (id: string) => THEMES.find((t) => t.id === id) ?? THEMES[0];
 

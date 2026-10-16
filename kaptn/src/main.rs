@@ -588,7 +588,7 @@ fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, acc
             st.panes.lock().unwrap().insert(id, p);
             reply
         }
-        Err(e) => err(format!("{}: {e}", spec.cmd[0])),
+        Err(e) => err(format!("Couldn't start {}: {e}", spec.cmd[0])),
     }
 }
 

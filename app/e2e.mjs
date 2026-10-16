@@ -76,7 +76,7 @@ async function connect(url) {
   await cmd("Runtime.enable");
   await cmd("Emulation.setDeviceMetricsOverride", { width: 1300, height: 820, deviceScaleFactor: 1, mobile: false });
   const js = async (expr) => (await cmd("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.result?.value;
-  const VK = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
+  const VK = { Tab: 9, F10: 121, End: 35, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
   /** key("Ctrl+Shift+D"), key("Enter"), key("1"). `commands`: editing commands the browser runs for
    *  the key if the page doesn't prevent it, as a real one would (e.g. ["paste"] for Ctrl+V). */
   const key = async (chord, commands) => {
@@ -113,7 +113,8 @@ async function connect(url) {
     for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) if (await js(expr)) return;
     throw new Error(`timed out waiting for ${what}`);
   };
-  return { js, key, click, drag, until, errors, close: () => ws.close() };
+  const viewport = (width, height) => cmd("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  return { js, key, click, drag, until, viewport, errors, close: () => ws.close() };
 }
 
 // ---- the checks ----
@@ -213,6 +214,44 @@ step("right-click anywhere on an empty tab offers New pane", async (t) => {
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
   await t.click(".stage", "right"); // the middle of the stage, not the hint text
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["New pane"]);
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".menu")`, "the menu to close");
+});
+// Pop-ups own the keyboard: keys typed there must never reach a terminal behind them.
+const focusIn = (sel) => `!!document.activeElement?.closest(${JSON.stringify(sel)})`;
+step("pop-ups keep keyboard focus (Tab stays inside, nothing reaches the terminal)", async (t) => {
+  await t.key("Ctrl+Shift+,");
+  await t.until(focusIn(".settings"), "focus inside settings");
+  for (let i = 0; i < 6; i++) await t.key("Tab");
+  assert.ok(await t.js(focusIn(".settings")), "Tab left the settings pop-up");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings to close");
+  await t.key("Ctrl+Shift+T");
+  await t.until(focusIn(".palette"), "focus inside the new-pane picker");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".palette")`, "the picker to close");
+});
+step("the palette fits a small window and scrolls to the selection", async (t) => {
+  await t.viewport(800, 500);
+  try {
+    await t.key("Ctrl+Shift+P");
+    await t.until(`!!document.querySelector(".palette")`, "the palette");
+    assert.ok(await t.js(`document.querySelector(".palette").getBoundingClientRect().bottom <= innerHeight`), "the palette runs past the window");
+    for (let i = 0; i < 30; i++) await t.key("ArrowDown");
+    assert.ok(await t.js(`(() => { const r = document.querySelector(".palette li.sel").getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`), "the selection scrolled out of view");
+    assert.ok(!(await t.js(`document.querySelector(".palette").textContent.includes("Arrow")`)), "arrow shortcuts show as ←↑→↓");
+    await t.key("Escape");
+  } finally {
+    await t.viewport(1300, 820);
+  }
+});
+step("a tab's menu opens from the keyboard and its items are reachable with arrows", async (t) => {
+  await t.js(`document.querySelector(".tab").focus()`);
+  await t.key("Shift+F10");
+  await t.until(`!!document.querySelector(".menu")`, "the tab menu");
+  assert.equal(await t.js(`document.activeElement.textContent`), "New tab");
+  await t.key("ArrowDown");
+  assert.equal(await t.js(`document.activeElement.textContent`), "Rename");
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });

@@ -77,7 +77,7 @@ type SplitProps = {
   onRename: (v: string | null) => void;
   onFocus: (id: number) => void;
   onClose: (id: number) => void;
-  onMenu: (e: React.MouseEvent, id: number) => void;
+  onMenu: (e: React.MouseEvent | React.KeyboardEvent, id: number) => void;
   drag: PaneDrag;
   onDragStart: (e: React.PointerEvent, id: number) => void;
   onRatio: (path: string, ratio: number, done: boolean) => void;
@@ -139,9 +139,9 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, o
         <Dot state={state(id)} />
         {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
         <ResumeBadge at={resumeAt(id)} />
-        <span className="x" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
+        <button className="x" tabIndex={-1} aria-label="Close pane" title="close pane" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
           ×
-        </span>
+        </button>
       </div>
       <div className="leaf-body" ref={body} />
     </div>

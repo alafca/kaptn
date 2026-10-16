@@ -16,6 +16,7 @@ const steps = [
   ["types", "npx tsc --noEmit -p .", join(root, "app")],
   ["ui lint", "npx eslint .", join(root, "app")],
   ["layout check", "node src/layout.check.ts", join(root, "app")],
+  ["theme contrast", "node src/themes.check.ts", join(root, "app")],
   ["build", "cargo build -q --workspace --bin kaptn", root],
   ["daemon smoke", "node kaptn/smoke.mjs", root, { KAPTN_STATE_DIR: smokeState }],
 ];
