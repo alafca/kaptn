@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, keepView, leaves, move, place, remove, setRatio, shellQuote, split, swap, type Layout } from "./layout.ts";
+import { basename, keepView, leaves, move, place, remove, reveal, setRatio, shellQuote, split, swap, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -34,4 +34,7 @@ assert.deepEqual(leaves(seen.workspaces[0].tabs[0].root), [1, 2, 3, 5], "the new
 const gone = keepView({ ...theirs, workspaces: [{ ...theirs.workspaces[0], tabs: [{ id: "t2", root: { pane: 4 }, focus: 4 }] }] }, mine);
 assert.equal(gone.workspaces[0].tab, "t2", "a tab that's gone gives way");
 assert.equal(keepView(theirs, null), theirs, "the first layout is taken as is");
+const shown = reveal(mine, 4);
+assert.deepEqual([shown.workspace, shown.workspaces[0].tab, shown.workspaces[0].tabs[1].focus], ["w", "t2", 4], "a pane in another tab comes into view");
+assert.equal(reveal(mine, 99), mine, "a pane that isn't there changes nothing");
 console.log("layout ok");

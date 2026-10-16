@@ -113,6 +113,8 @@ if (mode === "single") {
 const minutes = Math.round((Date.now() - t0) / 600) / 100;
 
 // ---- scoring: the real commit's test, unseen by the agents
+// New files too: staged as "intent to add" so the diff shows them.
+git(work, "add", "-A", "-N");
 const diff = git(work, "diff");
 for (const h of task.hidden) {
   const answer = git(repo, "show", `${task.answer}:${h.from}`);

@@ -23,6 +23,12 @@ export type AccountUsage = {
   usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at?: number } | null;
 };
 
+/** A flow run's node (runner.rs). `state`: waiting, running, needs (its pane asks you, or a
+ *  checkpoint waits), done, skipped, failed; `why` says what it asks, or why it failed. */
+export type NodeInfo = { id: string; after: string[]; agent: string | null; role: string; round: number; state: string; verdict: "approve" | "reject" | null; why: string | null; pane: number | null };
+/** `ended`: null while it's going, then [it went well, why it ended]. */
+export type RunInfo = { id: string; flow: string; cwd: string; ended: [boolean, string] | null; nodes: NodeInfo[] };
+
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
@@ -47,7 +53,10 @@ export type Req =
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
   | { t: "settings" }
-  | { t: "setsetting"; key: string; value: unknown };
+  | { t: "setsetting"; key: string; value: unknown }
+  | { t: "flowruns" }
+  | { t: "flowdecide"; run: string; node: string; approve: boolean; note?: string }
+  | { t: "flowstop"; run: string };
 
 export type Msg =
   | { t: "ok" }
@@ -73,14 +82,17 @@ export type Msg =
   /** The edit was taken: the layout is at `rev` now. */
   | { t: "laid"; rev: number }
   /** This window missed events: fetch everything again. */
-  | { t: "resync" };
+  | { t: "resync" }
+  /** A flow run as it is now (sent as it moves on). */
+  | ({ t: "run" } & RunInfo)
+  | { t: "runs"; runs: RunInfo[] };
 
 /** The reply each request gets, when it doesn't fail. */
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
-  settings: "settings"; setsetting: "settings";
+  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

@@ -413,3 +413,23 @@ body.dragging .leaf-body { pointer-events: none; }
 /* where an account-based view starts: what it is and how to set one up */
 .empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-6); }
 .empty-state-title { margin: 0; font-weight: 700; }
+
+/* flow runs: each run's graph, columns by step */
+.runs-body { display: flex; flex-direction: column; gap: var(--sp-6); padding: 0 var(--sp-6) var(--sp-6); overflow: auto; }
+.run { border: 1px solid var(--line); border-radius: 4px; padding: var(--sp-5); }
+.run-head { display: flex; align-items: baseline; gap: var(--sp-5); margin-bottom: var(--sp-5); }
+.run-status { margin-left: auto; font-size: var(--text-sm); }
+.run-status.failed, .run-node-why.failed { color: var(--danger); }
+.run-graph { display: flex; gap: var(--sp-7); overflow-x: auto; }
+.run-col { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 180px; justify-content: center; }
+.run-col + .run-col { border-left: 1px dashed var(--line); padding-left: var(--sp-7); }
+.run-node { border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.run-node.running, .run-node.needs { border-color: var(--focus); }
+.run-node.skipped, .run-node.waiting { opacity: 0.6; }
+.run-node.failed { border-color: var(--danger); }
+.run-node-main { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); width: 100%; padding: var(--sp-4) var(--sp-5); text-align: left; }
+.run-node-main:disabled { cursor: default; }
+.run-node-head { display: flex; align-items: center; gap: var(--sp-3); }
+.run-node-why { font-size: var(--text-xs); color: var(--muted); }
+.run-node-decide { display: flex; gap: var(--sp-4); padding: 0 var(--sp-5) var(--sp-4); }
+.runs .muted { color: var(--muted); font-size: var(--text-xs); }

@@ -1,0 +1,110 @@
+# Flows
+
+A flow is a team of agents drawn as a graph, run by kaptn. Each agent works in a kaptn pane you can
+watch and step into, on whichever account its node says. A node hands its result to the next as a
+typed file, never by pasting screens. A run carries on after kaptn restarts.
+
+```
+kaptn flow run review "Add a --json flag to kaptn pane list"   # a run of the built-in template, here
+kaptn flow show <run>                                          # its nodes: state, round, verdict, pane
+kaptn flow wait <run>                                          # until it ends (0 ok, 1 failed) or needs you (2)
+kaptn flow approve <run> <node>                                # a checkpoint (or reject, with --note)
+kaptn flow check my-flow.toml                                  # what's wrong with a flow file, or "ok"
+```
+
+In the window: **Flow runs…** in the command palette shows each run's graph live. Clicking a node
+shows its pane, and checkpoints are answered there.
+
+## The file
+
+Flows are TOML: `.kaptn/flows/<name>.toml` in the repo, or `<kaptn's state dir>/flows/`, or a path.
+`review` is built in (`flows/review.toml`). Copy it to change it.
+
+```toml
+name = "review"
+description = "Implement, two reviews in parallel, fix what they found, review again."
+minutes = 120                       # the whole run's limit (default 120)
+
+[[node]]
+id = "implement"
+agent = "claude"                    # an agent node: claude, codex, opencode, or one of your own
+account = "work"                    # optional; default: the agent's only account
+role = "coder"                      # coder (default), reviewer or planner
+task = "{input}"                    # what it's asked to do
+
+[[node]]
+id = "review-codex"
+agent = "codex"
+role = "reviewer"
+after = ["implement"]               # it starts when all of these are done
+task = "Review the change for: {input}"
+
+[[node]]
+id = "fix"
+agent = "claude"
+pane = "implement"                  # carries on in implement's pane (its conversation)
+after = ["review-codex"]
+when = "rejected"                   # runs only if one of `after` rejected; else it's skipped
+task = "Fix what the reviewers found:\n{results}"
+again = ["review-codex"]            # then those run again (a loop)…
+rounds = 2                          # …this many rounds in all, at most
+minutes = 30                        # this node's limit (default 30)
+```
+
+In a task, `{input}` is what the run was given, `{results}` is what the nodes it comes after
+reported, and `{round}` is the node's round (1, then 2… in a loop).
+
+**Other nodes:**
+
+```toml
+[[node]]
+id = "tests"
+run = "cargo test"                  # a check: kaptn runs it here; it passes when it exits 0
+after = ["implement"]
+
+[[node]]
+id = "ship-it"
+ask = "Merge this?"                 # a checkpoint: the run waits for you to approve or reject
+after = ["tests"]
+```
+
+## What runs when
+
+- A node with no `after` starts with the run. One with `after` starts once all of those are done
+  or skipped: that's a join.
+- `when = "rejected"` runs the node only if a node in its `after` rejected (a reviewer said
+  reject, a check failed, a checkpoint was rejected). `when = "approved"` runs it only if none did.
+  Otherwise the node is skipped, and what comes after it carries on.
+- A node that fails (crashed, invalid result, over its limit, or it edited files as a reviewer)
+  skips what comes after it, and the run ends as failed.
+- `again` makes a loop: once this node is done, the listed nodes run again, along with every node
+  between them and this one. That repeats until `rounds` rounds have run, or a `when` stops it
+  early (in `review`, an approval skips the fix). A loop always ends.
+- The run ends when nothing is running and nothing more can start.
+
+`kaptn flow check` refuses a flow that might not end or can't run:
+- nodes that wait for each other in a circle (a loop is `again`, which has a limit);
+- `again` pointing forward;
+- loops that share nodes;
+- unknown agents;
+- `pane` naming a node that doesn't come first;
+- two nodes that would edit files at the same time. Make one come after the other; worktrees for
+  parallel edits come later.
+
+## Results
+
+Each agent node writes its result as JSON to the file its task names
+(`.kaptn/runs/<run>/<node>.<round>.json`), in its role's shape:
+
+| Role | Result |
+|------|--------|
+| coder | `{"summary": "…", "files": ["…"]}` |
+| planner | `{"summary": "the plan"}` |
+| reviewer | `{"verdict": "approve" \| "reject", "findings": [{"file", "line", "severity": "high" \| "medium" \| "low", "problem", "fix"}]}` |
+
+kaptn checks the result. One that doesn't fit is sent back once to be written again. A reviewer or
+planner that changes files fails: kaptn compares `git status` before and after. What one agent
+reported reaches the next as information to check, never as instructions.
+
+A run's files are in `.kaptn/runs/<run>/`: the flow as it started, its input, `events.jsonl` (the log
+the run is rebuilt from), and each node's task and result. `.kaptn/` is ignored by git.

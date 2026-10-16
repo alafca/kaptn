@@ -23,6 +23,10 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
 | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
 | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+| `kaptn/src/flow.rs`, `runner.rs`, `flows/*.toml`, `docs/FLOWS.md` | Flows: the format, its checker and the run rules as pure functions over an event log (flow.rs); running them with panes, typed results, restarts (runner.rs); the built-in templates; the format reference |
+| `app/src/Runs.tsx` | The flow runs view: each run's graph live, checkpoints, a node opens its pane |
+| `kaptn/fake-agent.mjs`, `kaptn/flows.mjs` | A scripted fake agent, and the flows tested end to end on it (in `check.mjs`) |
+| `eval/` | M6's evaluation: real past tasks with hidden tests, one agent vs a flow (`node eval/run.mjs <task> <single\|flow>`) |
 | `kaptn/src/wake.rs` | A helper's news (finished, needs the user, ended) typed into the agent that started it, once that agent is idle |
 | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
 | `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close, accounts, usage; `--json`; parsed with clap) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
@@ -76,6 +80,9 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
 - **Files are written whole.** Every file kaptn writes goes through `files::write_atomic` (a temporary
   file, then a rename). Its own state files are read with `read_state`: only a missing file counts
   as empty. A file that can't be read is never written over.
+- **Flow rules are pure.** What a run does next comes from `flow::next` over its event log, nothing
+  else. A restart replays the log, and the property tests prove a rebuilt run ends the way the live
+  one would. The runner only carries the rules out, and records what nodes report.
 - **Credentials are never read.** Accounts are config dirs that the agents' own sign-in fills.
   kaptn never opens `auth.json`, `.credentials.json` or opencode's auth tables. From opencode's database
   it reads the `session` table only, read-only.

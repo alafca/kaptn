@@ -107,6 +107,14 @@ export function keepView(next: Layout, mine: Layout | null): Layout {
   return { ...next, workspaces, workspace: workspaces.some((w) => w.id === mine.workspace) ? mine.workspace : next.workspace };
 }
 
+/** The layout with pane `id` in view: its workspace and tab active, the pane focused. */
+export function reveal(l: Layout, id: number): Layout {
+  const w = l.workspaces.find((w) => w.tabs.some((t) => leaves(t.root).includes(id)));
+  const t = w?.tabs.find((t) => leaves(t.root).includes(id));
+  if (!w || !t) return l;
+  return { ...l, workspace: w.id, workspaces: l.workspaces.map((x) => (x.id === w.id ? { ...x, tab: t.id, tabs: x.tabs.map((y) => (y.id === t.id ? { ...y, focus: id } : y)) } : x)) };
+}
+
 export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
 export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
 /** The focused pane of the active tab. */

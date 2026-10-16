@@ -28,6 +28,12 @@ kaptn pane accounts                               # which accounts each agent ha
 kaptn pane usage                                  # each account's limits, before you start a big job
 ```
 
+For a bigger job, a flow runs a whole team for you: `kaptn flow run review "<task>"` implements,
+has Codex and Claude review in parallel, fixes what they found and reviews again. Then
+`kaptn flow wait <run>` and `kaptn flow show <run>`. You can write your own flow as TOML (see
+docs/FLOWS.md in kaptn's repo; `kaptn flow check <file>` says whether it's fine). Checkpoints are the
+user's to answer, not yours.
+
 Add `--json` to any command for the daemon's reply as JSON. When `wait` says `needs`, it also says
 what for when the agent told kaptn ("permission to use Bash").
 

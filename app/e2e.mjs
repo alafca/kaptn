@@ -5,7 +5,7 @@
 // usage (from app/): node e2e.mjs            -- WebView2 (Windows) exposes the DevTools port
 //        E2E_KEEP=1 node e2e.mjs             -- leave the instance running afterwards
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -18,6 +18,10 @@ if (await fetch(`http://127.0.0.1:${CDP}/json`).then(() => true, () => false)) {
   process.exit(1);
 }
 const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
+// The fake agent (kaptn/fake-agent.mjs) among this instance's agents, for a flow run without usage.
+const fakeScript = new URL("../kaptn/fake-agent.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
+mkdirSync(join(state, "agents"));
+writeFileSync(join(state, "agents", "fake.toml"), readFileSync(new URL("../kaptn/fake-agent.toml", import.meta.url), "utf8").replaceAll("{script}", fakeScript));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- start the isolated instance ----
@@ -126,7 +130,9 @@ async function connect(url) {
     throw new Error(`timed out waiting for ${what}`);
   };
   const viewport = (width, height) => cmd("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-  return { js, key, click, dblclick, drag, until, viewport, errors, close: () => ws.close() };
+  /** Types text into what has focus, as an input method would. */
+  const type = (text) => cmd("Input.insertText", { text });
+  return { js, key, type, click, dblclick, drag, until, viewport, errors, close: () => ws.close() };
 }
 
 // axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
@@ -366,6 +372,27 @@ step("theme switch recolors the window", async (t) => {
   await t.key("Ctrl+Shift+L");
   assert.notEqual(await bg(), before);
   await t.key("Ctrl+Shift+L"); // leave it as it was for the next run's eyes
+});
+step("a flow run shows as its graph: its checkpoint answered there, a node opens its pane", async (t) => {
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const file = join(state, "e2e-flow.toml");
+  writeFileSync(file, 'name = "e2e"\n[[node]]\nid = "plan"\nagent = "fake"\nrole = "planner"\ntask = """plan it\nfake: answer {"summary": "the plan"}"""\n[[node]]\nid = "gate"\nask = "Go on?"\nafter = ["plan"]\n');
+  const flow = (...a) => spawnSync(exe, ["flow", ...a], { encoding: "utf8", cwd: state, env: { ...process.env, KAPTN_STATE_DIR: state } });
+  const run = flow("run", file, "e2e").stdout.trim();
+  assert.match(run, /^\d{8}-\d{6}-/, "a run started");
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  await t.type("Flow runs");
+  await t.key("Enter");
+  await t.until(`!!document.querySelector(".runs .run-node.needs .run-node-decide")`, "the checkpoint waiting in the graph");
+  assert.equal(await t.js(`[...document.querySelectorAll(".runs .run-col")].length`), 2, "two steps: plan, then the checkpoint");
+  await axe(t, "flow runs");
+  await t.click(".run-node-decide .btn");
+  await t.until(`document.querySelector(".runs .run-status")?.textContent.startsWith("Done")`, "the run done once approved");
+  const pane = JSON.parse(flow("show", run, "--json").stdout).nodes.find((n) => n.id === "plan").pane;
+  await t.click(".runs .run-node.done .run-node-main");
+  await t.until(`!document.querySelector(".runs")`, "the view to close");
+  assert.equal(await t.js(`+document.querySelector(".stage .leaf.focused")?.dataset.pane`), pane, "the node's pane in view, focused");
 });
 step("usage opens and closes with Escape while a terminal has focus", async (t) => {
   await t.click(".tab:nth-child(1)");

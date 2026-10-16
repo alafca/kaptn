@@ -1,0 +1,138 @@
+// Flow runs: each run's graph as it goes, read-only (the flow is a file: docs/FLOWS.md). A node shows
+// its state, round and verdict; clicking one brings its pane into view. Checkpoints are answered here.
+import { useState } from "react";
+import { X } from "lucide-react";
+import { client } from "./client";
+import { Dot, Modal, useEscape } from "./Palette";
+import type { NodeInfo, RunInfo } from "./protocol";
+
+/** Columns by step: a node goes one column after the last of the nodes it comes after. */
+export function columns(nodes: NodeInfo[]): NodeInfo[][] {
+  const depth = new Map<string, number>();
+  const of = (n: NodeInfo, seen: string[] = []): number => {
+    if (depth.has(n.id)) return depth.get(n.id)!;
+    const before = n.after.filter((a) => !seen.includes(a)).map((a) => nodes.find((x) => x.id === a)).filter((x) => x !== undefined);
+    const d = before.length ? 1 + Math.max(...before.map((b) => of(b, [...seen, n.id]))) : 0;
+    depth.set(n.id, d);
+    return d;
+  };
+  const cols: NodeInfo[][] = [];
+  nodes.forEach((n) => (cols[of(n)] ??= []).push(n));
+  return cols;
+}
+
+/** What a node's state dot shows: the panes' own marks where they mean the same. */
+const DOT: Record<string, string> = { running: "working", needs: "needs", done: "done" };
+
+/** A node in words: for its button's title, and its second line (who does it, what it is now). */
+function describe(n: NodeInfo, checkpoint: boolean) {
+  const decided = n.state === "done" && n.verdict ? `${n.verdict}d` : n.state;
+  const title = `${n.id}: ${decided}${n.round > 1 ? `, round ${n.round}` : ""}`;
+  const who = n.agent ? `${n.agent} · ${n.role}` : checkpoint ? "you" : "kaptn";
+  return { title: n.pane === null ? title : `${title}. Show its pane`, line: `${who} · ${decided}` };
+}
+
+/** A checkpoint's answer, given here. */
+function Decide({ run, node }: { run: string; node: string }) {
+  const decide = (approve: boolean) => client.request({ t: "flowdecide", run, node, approve }).catch(() => {});
+  return (
+    <span className="run-node-decide">
+      <button className="btn" onClick={() => decide(true)}>
+        Approve
+      </button>
+      <button onClick={() => decide(false)}>Reject</button>
+    </span>
+  );
+}
+
+function NodeCard({ run, n, onPane }: { run: RunInfo; n: NodeInfo; onPane: (pane: number) => void }) {
+  const checkpoint = n.state === "needs" && n.pane === null;
+  const { title, line } = describe(n, checkpoint);
+  return (
+    <div className={"run-node " + n.state}>
+      <button className="run-node-main" disabled={n.pane === null} onClick={() => n.pane !== null && onPane(n.pane)} title={title}>
+        <span className="run-node-head">
+          <Dot state={DOT[n.state]} />
+          <b>{n.id}</b>
+          {n.round > 1 && <span className="muted">round {n.round}</span>}
+        </span>
+        <span className="muted">{line}</span>
+        {n.why && <span className={n.state === "failed" ? "run-node-why failed" : "run-node-why"}>{n.why}</span>}
+      </button>
+      {checkpoint && <Decide run={run.id} node={n.id} />}
+    </div>
+  );
+}
+
+function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void }) {
+  const status = run.ended ? (run.ended[0] ? `Done: ${run.ended[1]}` : `Failed: ${run.ended[1]}`) : "Going";
+  return (
+    <section className="run" aria-label={`Run ${run.id} of ${run.flow}`}>
+      <div className="run-head">
+        <b>{run.flow}</b>
+        <span className="muted" title={run.cwd}>
+          {run.id}
+        </span>
+        <span className={"run-status" + (run.ended && !run.ended[0] ? " failed" : "")}>{status}</span>
+        {!run.ended && (
+          <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>
+            Stop
+          </button>
+        )}
+      </div>
+      <div className="run-graph">
+        {columns(run.nodes).map((col, i) => (
+          <div className="run-col" key={i}>
+            {col.map((n) => (
+              <NodeCard key={n.id} run={run} n={n} onPane={onPane} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function Runs({ runs, onPane, onClose }: { runs: Record<string, RunInfo>; onPane: (pane: number) => void; onClose: () => void }) {
+  useEscape(onClose);
+  const all = Object.values(runs).sort((a, b) => b.id.localeCompare(a.id));
+  const [showEnded, setShowEnded] = useState(true);
+  const shown = all.filter((r) => showEnded || !r.ended);
+  return (
+    <Modal onClose={onClose}>
+      <div className="settings runs" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="settings-title">
+          Flow runs
+          <button className="close-x" title="Close (Esc)" aria-label="Close flow runs" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="runs-body">
+          {all.some((r) => r.ended) && (
+            <label className="check">
+              <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} />
+              <span>Show runs that ended</span>
+            </label>
+          )}
+          {!shown.length && (
+            <div className="empty-state">
+              <p className="empty-state-title">No flow runs</p>
+              <p className="settings-help">
+                Start one from a terminal or an agent: <code>kaptn flow run review &lt;task&gt;</code>. Its graph shows here as it goes.
+              </p>
+            </div>
+          )}
+          {shown.map((r) => (
+            <RunView key={r.id} run={r} onPane={onPane} />
+          ))}
+        </div>
+        <div className="settings-foot">
+          <span>Runs started while this window was open, and the ones going.</span>
+          <button onClick={onClose}>
+            <kbd>ESC</kbd> Close
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client } from "./client";
 import { chordMatches, commands } from "./commands";
-import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace, place, setRatio, split, swap, uid, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace, place, reveal, setRatio, split, swap, uid, type Layout, type Tab, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
@@ -17,6 +17,7 @@ import { applyUi, themeById, THEMES } from "./themes";
 import { useDaemon } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
+import { Runs } from "./Runs";
 import { store, stored, useLatest } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
@@ -26,6 +27,7 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { settings: true; section?: Section }
   | { usage: true }
+  | { runs: true }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
@@ -75,7 +77,7 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
   const onState = useLatest((id: number, state: string) => settings?.notifications && void notifyIfAway(ref.current, panes, id, state));
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters } = useDaemon(replace, onState);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters, runs } = useDaemon(replace, onState);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
@@ -330,6 +332,7 @@ export default function App() {
     gotoWorkspace,
     settings: (section) => setModal({ settings: true, section }),
     usage: () => setModal({ usage: true }),
+    runs: () => setModal({ runs: true }),
     cycleTab,
     nextTheme,
     moveFocus,
@@ -383,6 +386,17 @@ export default function App() {
           removeAccount={removeAccount}
           startLogin={startLogin}
           onPaneExit={(id, cb) => exitWaiters.current.set(id, cb)}
+          onClose={closeModal}
+        />
+      );
+    if ("runs" in modal)
+      return (
+        <Runs
+          runs={runs}
+          onPane={(id) => {
+            update((l) => reveal(l, id));
+            closeModal();
+          }}
           onClose={closeModal}
         />
       );

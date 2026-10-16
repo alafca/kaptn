@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, type PaneInfo, type Panes } from "./names";
-import type { Account, Agent, Event, KaptnSettings, Msg } from "./protocol";
+import type { Account, Agent, Event, KaptnSettings, Msg, RunInfo } from "./protocol";
 
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
@@ -14,6 +14,8 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setStatus] = useState<string | null>(null);
   const [settings, setSettings] = useState<KaptnSettings | null>(null);
+  /** Flow runs: the ones going, and the ones that ended while this window was open. */
+  const [runs, setRuns] = useState<Record<string, RunInfo>>({});
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -33,13 +35,15 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
       settings: (m) => setSettings(m.settings),
+      run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
       error: (m) => setStatus(m.error),
     };
     client.onStatus = setStatus;
     client.onEvent = (m) => (on[m.t] as ((m: Msg) => void) | undefined)?.(m);
     client.onOpen = async () => {
       try {
-        const [lm, pm, am, sm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" }), client.request({ t: "settings" })]);
+        const [lm, pm, am, sm, rm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" }), client.request({ t: "settings" }), client.request({ t: "flowruns" })]);
+        setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) }));
         setAgentInfo({ agents: am.agents, accounts: am.accounts });
         setSettings(sm.settings);
         // Sign-in panes belong to the settings pop-up, not the layout.
@@ -53,5 +57,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters, runs };
 }
