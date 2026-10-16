@@ -1,0 +1,449 @@
+//! What the daemon does: its state (`St`) and the answer to every request (`dispatch`), whoever sends
+//! it. Transport-free: server.rs carries requests in (WebSocket, HTTP) and answers out.
+use crate::pane::{Pane, Spawn};
+use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, WaitEnd};
+use crate::settings::Settings;
+use crate::{agents, config, prompt, resume, saved, sessions, usage};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+pub struct St {
+    pub token: String,
+    /// A leaf lock: nothing else is locked while it's held (`pane`, `all_panes` copy out of it).
+    pub panes: Mutex<HashMap<u32, Arc<Pane>>>,
+    pub next_id: AtomicU32,
+    /// Events for every connected window, as JSON, tagged with the sending connection (0 = the daemon).
+    pub events: broadcast::Sender<(u64, String)>,
+    pub next_conn: AtomicU64,
+    /// Workspaces, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
+    pub layout: Mutex<serde_json::Value>,
+    pub accounts: agents::Accounts,
+    pub settings: Mutex<Settings>,
+    /// Asks the saver thread to write `panes.json` (saved.rs).
+    pub save: std::sync::mpsc::SyncSender<()>,
+    /// One writer at a time for `panes.json`.
+    pub writing: Mutex<()>,
+    /// Panes kept in `panes.json` without running (saved.rs).
+    pub held: Mutex<HashMap<u32, saved::Saved>>,
+}
+
+impl St {
+    pub fn auto_continue(&self) -> bool {
+        self.settings.lock().unwrap().auto_continue
+    }
+
+    /// To every window but connection `from` (which has it as its reply).
+    pub fn emit(&self, from: u64, m: &Msg) {
+        let _ = self.events.send((from, m.to_json(None)));
+    }
+
+    pub fn pane(&self, id: u32) -> Option<Arc<Pane>> {
+        self.panes.lock().unwrap().get(&id).cloned()
+    }
+
+    /// The panes, copied out of the lock: callers lock each pane's fields freely.
+    pub fn all_panes(&self) -> Vec<Arc<Pane>> {
+        self.panes.lock().unwrap().values().cloned().collect()
+    }
+}
+
+pub fn layout_path() -> PathBuf {
+    crate::state_dir().join("layout.json")
+}
+
+/// A request's answer: ready now, or later (slow work, which mustn't hold up the sender's other
+/// requests and terminal input).
+pub enum Answer {
+    Now(Msg),
+    Later(Pin<Box<dyn Future<Output = Msg> + Send>>),
+}
+
+/// Answers a request from connection `from` (0: the CLI or an agent's hook). Most are answered on
+/// the spot, in the order they come; slow ones later.
+pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
+    let st2 = st.clone();
+    let pane = |id| st.pane(id).ok_or_else(|| Msg::error(format!("no pane {id}")));
+    let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| pane(id).map_or_else(|e| e, |p| f(&p));
+    Answer::Now(match req {
+        Req::Spawn(s) => return blocking(move || spawn_pane(&st2, s, from)),
+        Req::Usage => return blocking(move || usage_msg(&st2)),
+        Req::Wait { id, text, timeout } => return Answer::Later(Box::pin(async move { wait_pane(&st2, id, text, timeout).await })),
+        Req::List => {
+            let mut panes: Vec<_> = st.all_panes().iter().map(|p| p.info()).collect();
+            panes.sort_by_key(|p| p.id);
+            Msg::Panes { panes }
+        }
+        Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
+        Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
+        Req::Kill { id } => on_pane(id, &|p| (p.kill(), Msg::Ok).1),
+        Req::Send { id, text, enter } => on_pane(id, &|p| (p.send_text(&text, enter), Msg::Ok).1),
+        Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
+        Req::Result { id } => on_pane(id, &|p| prompt::read_result(p)),
+        Req::Seen { id } => on_pane(id, &|p| {
+            if p.state() == PaneState::Done {
+                p.set_state(PaneState::Idle);
+            }
+            Msg::Ok
+        }),
+        Req::Notify { pane: id, state, session } => on_pane(id, &|p| {
+            if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
+                saved::save(st);
+            }
+            p.set_state(state);
+            Msg::Ok
+        }),
+        Req::Attach { .. } => Msg::error("attach needs a window's connection"),
+        Req::Agents => accounts_msg(st),
+        Req::AddAccount { agent, name, existing } => match st.accounts.add(&agent, &name, existing) {
+            Ok(account) => {
+                st.emit(from, &accounts_msg(st));
+                Msg::Account { account }
+            }
+            Err(e) => Msg::error(e),
+        },
+        Req::RemoveAccount { id } => match st.accounts.remove(&id) {
+            Ok(()) => {
+                st.emit(from, &accounts_msg(st));
+                accounts_msg(st)
+            }
+            Err(e) => Msg::error(e),
+        },
+        Req::Config { account } => config_msg(st, &account),
+        Req::SetConfig { account, file, key, value } => match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
+            Ok(()) => config_msg(st, &account),
+            Err(e) => Msg::error(e),
+        },
+        Req::OpenConfig { account, file } => match config_file(st, &account, &file).and_then(|f| open_in_editor(&f.path)) {
+            Ok(()) => Msg::Ok,
+            Err(e) => Msg::error(e),
+        },
+        Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
+        Req::SetSetting { key, value } => crate::settings::set(st, &key, value),
+        Req::Layout => Msg::Layout { layout: st.layout.lock().unwrap().clone() },
+        Req::SetLayout { layout } => {
+            // Written under its lock: the file ends as the last layout set, not the last one written.
+            // ponytail: a small write on the connection's task; the daemon-owned layout moves it off.
+            let mut cur = st.layout.lock().unwrap();
+            if let Err(e) = crate::files::write_atomic(&layout_path(), layout.to_string().as_bytes()) {
+                eprintln!("saving layout: {e}");
+            }
+            st.emit(from, &Msg::Layout { layout: layout.clone() });
+            *cur = layout;
+            Msg::Ok
+        }
+    })
+}
+
+fn blocking(f: impl FnOnce() -> Msg + Send + 'static) -> Answer {
+    Answer::Later(Box::pin(async move { tokio::task::spawn_blocking(f).await.unwrap_or_else(Msg::error) }))
+}
+
+/// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
+/// exits; with `text`, until that text shows after what was last sent (`Pane::shows`; for shells,
+/// which have no states).
+async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> Msg {
+    if st.pane(id).is_none() {
+        return Msg::error(format!("no pane {id}"));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
+    let state = loop {
+        let Some(p) = st.pane(id) else { break WaitEnd::Exited };
+        if let Some(state) = waited(&p, text.as_deref()) {
+            break state;
+        }
+        if std::time::Instant::now() >= deadline {
+            break WaitEnd::Timeout;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    Msg::Waited { state }
+}
+
+fn waited(p: &Pane, text: Option<&str>) -> Option<WaitEnd> {
+    if let Some(t) = text {
+        return p.shows(t).then_some(WaitEnd::Text);
+    }
+    if p.finished() {
+        return Some(WaitEnd::Done);
+    }
+    (p.state() == PaneState::Needs).then_some(WaitEnd::Needs)
+}
+
+/// Every second: activity timeouts, and automatic "continue"s that are due.
+pub fn tick(st: &St) {
+    let panes = st.all_panes();
+    panes.iter().for_each(|p| p.tick());
+    for p in panes.into_iter().filter(|p| p.resume_at.lock().unwrap().is_some_and(|at| at <= resume::now())) {
+        p.set_resume(None);
+        // Only into a finished agent (a pane waiting on a permission prompt would take the Enter as
+        // "yes"), and only if the setting is still on.
+        let finished = matches!(p.state(), PaneState::Done | PaneState::Idle);
+        if st.auto_continue() && finished {
+            tokio::spawn(async move {
+                p.input(b"\x1b[200~continue\x1b[201~");
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                p.input(b"\r");
+            });
+        }
+    }
+}
+
+/// Ctrl+Z / Ctrl+Y (undo / redo; the window sends the same for Cmd+Z / Cmd+Shift+Z) as the pane's
+/// agent's own undo / redo keys, from its TOML. Shells, and agents without them, get the key as typed
+/// (a shell's Ctrl+Z is its own: PowerShell undoes, a Unix shell suspends the job).
+fn agent_key(p: &Pane, data: &str) -> Option<String> {
+    let redo = match data {
+        "\u{1a}" => false,
+        "\u{19}" => true,
+        _ => return None,
+    };
+    let keys = agents::agent(&p.agent.as_ref()?.0)?.keys;
+    if redo { keys.redo } else { keys.undo }
+}
+
+/// What to run for a spawn request: command, extra env, title, whether to infer state from output,
+/// and (for agents, not sign-ins) the agent id and config dir its limits are recorded under.
+struct LaunchSpec {
+    cmd: Vec<String>,
+    env: Vec<(String, String)>,
+    title: Option<String>,
+    activity: bool,
+    agent: Option<(String, PathBuf)>,
+    login: bool,
+    account: Option<String>,
+}
+
+fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
+    let Some(agent) = &s.agent else {
+        let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
+        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None });
+    };
+    let login = s.login;
+    let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
+    // A pane brought back keeps "no account" (the agent's default config), not "the only one".
+    let restoring = s.id.is_some();
+    let acct = if restoring && s.account.is_none() { None } else { pick_account(st, &a.id, s.account.as_deref())? };
+    // "Claude Code · work": the agent and the name the user gave the account.
+    let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
+    let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
+    if login {
+        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(&a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None });
+    }
+    let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
+    let (cmd, env) = agents::launch(&a, dir, &crate::state_dir());
+    let activity = a.state != agents::StateSource::ClaudeHooks;
+    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id, config)), login: false, account: acct.map(|x| x.id) })
+}
+
+/// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
+/// account, or none at all (the agent's default config).
+fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Result<Option<agents::Account>> {
+    let mine: Vec<_> = st.accounts.list().into_iter().filter(|x| x.agent == agent).collect();
+    match wanted {
+        Some(w) => mine.iter().find(|x| x.id == w || x.name.eq_ignore_ascii_case(w)).cloned().map(Some).ok_or_else(|| {
+            let names: Vec<_> = mine.iter().map(|x| x.name.as_str()).collect();
+            anyhow::anyhow!("no {agent} account \"{w}\" (there are: {})", if names.is_empty() { "none".into() } else { names.join(", ") })
+        }),
+        None if mine.len() == 1 => Ok(mine.into_iter().next()),
+        None => Ok(None),
+    }
+}
+
+/// Starts a pane. Blocking (it may look up conversations and start a process): from the blocking
+/// pool, or at startup.
+pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+    if s.prompt.as_deref().is_some_and(|p| p.trim().is_empty()) {
+        return Msg::error("the prompt is empty");
+    }
+    let mut spec = match launch_spec(st, &s) {
+        Ok(s) => s,
+        Err(e) => return Msg::error(e),
+    };
+    // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
+    spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
+    let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
+    let st2 = st.clone();
+    let on_exit = move |ok: bool| {
+        saved::ended(&st2, id);
+        st2.emit(0, &Msg::Exit { id, ok });
+    };
+    let st3 = st.clone();
+    let emit = move |m: Msg| {
+        match &m {
+            Msg::State { state: PaneState::Done, .. } => {
+                let st = st3.clone();
+                std::thread::spawn(move || learn_session(&st, id));
+                if st3.auto_continue() {
+                    schedule_resume_if_limited(st3.clone(), id);
+                }
+            }
+            Msg::Cwd { .. } => saved::save(&st3),
+            _ => {}
+        }
+        st3.emit(0, &m)
+    };
+    let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let mut resumed = None;
+    if let Some((agent, config)) = &spec.agent {
+        resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
+        if resumed.is_none() && !s.fresh && s.prompt.is_none() {
+            resumed = resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+        }
+        if st.settings.lock().unwrap().kaptn_skill {
+            agents::install_skill(agent, config);
+        }
+    }
+    let start = start_dir.to_string_lossy();
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account };
+    let p = match Pane::spawn(spawn, on_exit, emit) {
+        Ok(p) => p,
+        Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
+    };
+    if let Some(sess) = &resumed {
+        p.set_session(sess);
+    }
+    st.panes.lock().unwrap().insert(id, p.clone());
+    saved::save(st);
+    // Other windows (and every window, for `kaptn pane spawn`) put it in their layout; a window's
+    // own panes reach the layout through that window.
+    st.emit(from, &Msg::Pane { pane: p.info(), near: s.near, place: from == 0 });
+    if let (Some(text), Some((agent, _))) = (s.prompt, &p.agent) {
+        let asks = agents::agent(agent).map(|a| a.asks).unwrap_or_default();
+        prompt::deliver(p.clone(), text, asks);
+    }
+    Msg::Spawned(p.info())
+}
+
+/// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
+/// otherwise, and the pane starts as a new one would.
+fn resume_session(agent: &str, config: &Path, cwd: &Path, id: &str, cmd: &mut Vec<String>) -> bool {
+    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return false };
+    if !sessions::exists(a.usage, config, cwd, id) {
+        return false;
+    }
+    cmd.extend(a.resume.iter().map(|s| s.replace("{id}", id)));
+    true
+}
+
+/// Picks up the folder's newest conversation (kaptn setting `resume_last`; from before kaptn too, see
+/// sessions.rs), unless a pane of the same agent and account already runs in that folder, or another
+/// pane has that conversation (one being brought back, say): two panes on one conversation would both
+/// write it. The conversation it picked up, if any.
+fn resume_last_session(st: &St, agent: &str, config: &Path, cwd: &Path, cmd: &mut Vec<String>) -> Option<String> {
+    let a = agents::agent(agent).filter(|a| !a.resume.is_empty())?;
+    if !st.settings.lock().unwrap().resume_last {
+        return None;
+    }
+    let panes = st.all_panes();
+    let same = |p: &Pane| p.agent.as_ref().is_some_and(|(id, dir)| id == agent && dir == config);
+    if panes.iter().any(|p| same(p) && sessions::same_dir(Path::new(&*p.cwd.lock().unwrap()), cwd)) {
+        return None;
+    }
+    let id = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd)?;
+    let held = st.held.lock().unwrap().values().any(|h| h.session.as_deref() == Some(&id));
+    if held || panes.iter().any(|p| p.session().as_deref() == Some(&id)) {
+        return None;
+    }
+    cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
+    Some(id)
+}
+
+/// opencode doesn't say which conversation it's in: after each of its turns, the newest one in its
+/// folder since the pane started is the one (Claude's hooks and Codex's notification report theirs).
+// ponytail: two opencode panes of one account in one folder can swap conversations; a per-pane
+// session marker if that ever matters.
+fn learn_session(st: &St, id: u32) {
+    let Some(p) = st.pane(id) else { return };
+    let Some((agent, config)) = &p.agent else { return };
+    let Some(a) = agents::agent(agent).filter(|a| a.state == agents::StateSource::Activity) else { return };
+    let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
+    if let Some(s) = sessions::newest_since(a.usage, config, &cwd, p.started_ms).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
+        eprintln!("pane {id}: in conversation {s}");
+        saved::save(st);
+    }
+}
+
+/// An agent that just finished may have stopped on a usage limit: if so, schedule its "continue".
+fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
+    let finished = std::time::Instant::now();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500)); // let the agent record its limits
+        let Some(p) = st.pane(id) else { return };
+        // The user may have typed a new prompt during the delay: then it's theirs, not ours.
+        let untouched = p.state() == PaneState::Done && p.last_input() < finished;
+        if let Some(at) = resume::limited_until(&p, &crate::state_dir()).filter(|_| untouched) {
+            p.set_resume(Some(at));
+        }
+    });
+}
+
+fn usage_msg(st: &St) -> Msg {
+    let accounts = st
+        .accounts
+        .list()
+        .into_iter()
+        .map(|a| {
+            let usage = agents::agent(&a.agent).map(|agent| usage::read(agent.usage, &st.accounts.resolved_dir(&agent, &a), &crate::state_dir()));
+            AccountUsage { id: a.id, agent: a.agent, name: a.name, usage }
+        })
+        .collect();
+    Msg::Usage { days: usage::DAYS, accounts }
+}
+
+/// The settings file `file` of `account`; the path always comes from the account, never the client.
+fn config_file(st: &St, account: &str, file: &str) -> anyhow::Result<config::File> {
+    account_files(st, account)?.into_iter().find(|f| f.id == file).ok_or_else(|| anyhow::anyhow!("no settings file {file}"))
+}
+
+fn account_files(st: &St, account: &str) -> anyhow::Result<Vec<config::File>> {
+    let a = st.accounts.get(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
+    let agent = agents::agent(&a.agent).ok_or_else(|| anyhow::anyhow!("unknown agent {}", a.agent))?;
+    Ok(config::files(&agent, &st.accounts.resolved_dir(&agent, &a)))
+}
+
+fn config_msg(st: &St, account: &str) -> Msg {
+    let files = match account_files(st, account) {
+        Ok(f) => f,
+        Err(e) => return Msg::error(e),
+    };
+    let files = files
+        .into_iter()
+        .map(|f| match config::read(&f) {
+            Ok((values, editable)) => ConfigFile { id: f.id, path: f.path, values, editable, error: None },
+            Err(e) => ConfigFile { id: f.id, path: f.path, values: serde_json::json!({}), editable: false, error: Some(e.to_string()) },
+        })
+        .collect();
+    Msg::Config { account: account.into(), files }
+}
+
+/// Opens a file with the OS's default app for it (creating it first, so there's something to open).
+fn open_in_editor(path: &Path) -> anyhow::Result<()> {
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, if path.extension().is_some_and(|e| e == "toml") { "" } else { "{}\n" })?;
+    }
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(path).spawn()?;
+    Ok(())
+}
+
+fn accounts_msg(st: &St) -> Msg {
+    let agents = agents::agents().into_iter().map(|a| AgentName { id: a.id, name: a.name }).collect();
+    let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
+    Msg::Agents { agents, accounts }
+}
+
+fn default_shell() -> Vec<String> {
+    if cfg!(windows) {
+        let sh = if which::which("pwsh").is_ok() { "pwsh" } else { "powershell" };
+        vec![sh.into(), "-NoLogo".into()]
+    } else {
+        vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())]
+    }
+}

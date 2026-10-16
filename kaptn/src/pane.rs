@@ -6,6 +6,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
+use crate::protocol::{Msg, PaneInfo, PaneState};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -65,8 +66,8 @@ pub struct Pane {
     tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
     /// Working directory as last reported by the shell (OSC 7 or the PowerShell prompt).
     pub cwd: Mutex<String>,
-    /// "idle" | "working" | "needs" | "done". Agents only; shells stay "idle".
-    pub state: Mutex<&'static str>,
+    /// Agents only; shells stay idle.
+    state: Mutex<PaneState>,
     /// Infer "working"/"done" from output (agents without precise signals).
     activity: bool,
     /// Activity counts only after the user typed something: startup redraws aren't work.
@@ -75,8 +76,8 @@ pub struct Pane {
     last_output: Mutex<Instant>,
     /// When the agent last finished a turn ("done"); `finished()` compares it with the last input.
     last_done: Mutex<Option<Instant>>,
-    /// Sends a JSON event (cwd, state) to every client.
-    emit: Box<dyn Fn(serde_json::Value) + Send + Sync>,
+    /// Sends an event (cwd, state, resume) to every window.
+    emit: Box<dyn Fn(Msg) + Send + Sync>,
     pub agent: Option<(String, PathBuf)>,
     /// When kaptn will type "continue" (unix seconds): the agent stopped on a usage limit.
     pub resume_at: Mutex<Option<i64>>,
@@ -165,7 +166,7 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
         // Output that isn't just the echo of what the user typed means the agent is busy.
         if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input().elapsed() > Duration::from_millis(500) {
             *p.last_output.lock().unwrap() = Instant::now();
-            p.set_state("working");
+            p.set_state(PaneState::Working);
         }
     }
 }
@@ -175,7 +176,7 @@ impl Pane {
     pub fn spawn(
         s: Spawn,
         on_exit: impl FnOnce(bool) + Send + 'static,
-        emit: impl Fn(serde_json::Value) + Send + Sync + 'static,
+        emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
         let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
@@ -202,7 +203,7 @@ impl Pane {
             size,
             tx: Mutex::new(Some(tx)),
             cwd: Mutex::new(start_dir.to_string_lossy().into()),
-            state: Mutex::new("idle"),
+            state: Mutex::new(PaneState::Idle),
             activity,
             armed: AtomicBool::new(false),
             last_input: Mutex::new(Instant::now()),
@@ -236,29 +237,32 @@ impl Pane {
         Ok(pane)
     }
 
-    /// What clients need to know about the pane (list and spawned replies).
-    pub fn info(&self) -> serde_json::Value {
-        serde_json::json!({
-            "id": self.id,
-            "title": self.title,
-            "cwd": *self.cwd.lock().unwrap(),
-            "state": *self.state.lock().unwrap(),
-            "resume_at": *self.resume_at.lock().unwrap(),
-            "login": self.login,
-            // Which agent runs here (none: a shell); closing an agent pane asks first.
-            "agent": self.agent.as_ref().map(|(id, _)| id),
-        })
+    /// What windows know about the pane (list and spawned replies).
+    pub fn info(&self) -> PaneInfo {
+        PaneInfo {
+            id: self.id,
+            title: self.title.clone(),
+            cwd: self.cwd.lock().unwrap().clone(),
+            state: self.state(),
+            resume_at: *self.resume_at.lock().unwrap(),
+            login: self.login,
+            agent: self.agent.as_ref().map(|(id, _)| id.clone()),
+        }
+    }
+
+    pub fn state(&self) -> PaneState {
+        *self.state.lock().unwrap()
     }
 
     fn set_cwd(&self, dir: String) {
         let changed = std::mem::replace(&mut *self.cwd.lock().unwrap(), dir.clone()) != dir;
         if changed {
-            (self.emit)(serde_json::json!({"t": "cwd", "id": self.id, "cwd": dir}));
+            (self.emit)(Msg::Cwd { id: self.id, cwd: dir });
         }
     }
 
-    pub fn set_state(&self, s: &'static str) {
-        if s == "done" {
+    pub fn set_state(&self, s: PaneState) {
+        if s == PaneState::Done {
             // Redraws after a finished turn aren't new work; only the next input starts some.
             self.armed.store(false, Ordering::Relaxed);
             *self.last_done.lock().unwrap() = Some(Instant::now());
@@ -266,15 +270,15 @@ impl Pane {
         // Released before the event (see ARCHITECTURE.md, locks).
         let changed = std::mem::replace(&mut *self.state.lock().unwrap(), s) != s;
         if changed {
-            (self.emit)(serde_json::json!({"t": "state", "id": self.id, "state": s}));
+            (self.emit)(Msg::State { id: self.id, state: s });
         }
     }
 
     /// Called every second: activity-watched panes that went quiet are done.
     // ponytail: 4 s of silence = done; a pattern per agent if a TUI pauses mid-turn.
     pub fn tick(&self) {
-        if self.activity && *self.state.lock().unwrap() == "working" && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4) {
-            self.set_state("done");
+        if self.activity && self.state() == PaneState::Working && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4) {
+            self.set_state(PaneState::Done);
         }
     }
 
@@ -282,7 +286,7 @@ impl Pane {
     pub fn set_resume(&self, at: Option<i64>) {
         let changed = std::mem::replace(&mut *self.resume_at.lock().unwrap(), at) != at;
         if changed {
-            (self.emit)(serde_json::json!({"t": "resume", "id": self.id, "at": at}));
+            (self.emit)(Msg::Resume { id: self.id, at });
         }
     }
 

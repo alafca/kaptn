@@ -3,10 +3,8 @@
 import { useEffect, useId, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
-import type { Account, Agent } from "./Settings";
+import type { Account, Agent, ConfigFile } from "./protocol";
 import { AccountNav, EmptyAccounts } from "./Palette";
-
-type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 
 const get = (obj: unknown, key: string) => key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
 

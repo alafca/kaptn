@@ -18,8 +18,13 @@ a u32 LE pane id, then the bytes.
 | Path | What |
 |------|------|
 | `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation, and what undo / redo type (`[keys]`). Built into the daemon. |
-| `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
-| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close): how agents drive other panes, one HTTP request per command to the daemon's `/cli`; and the skill that teaches agents to use it (installed into each agent's skills folder) |
+| `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`) and the state dir |
+| `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
+| `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
+| `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
+| `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+| `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
+| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
@@ -45,12 +50,15 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
 
 - **A new agent is a TOML file.** If one needs code, add a field the code dispatches on. Never add
   `if agent == "..."`.
-- **Windows and `kaptn pane` speak one protocol.** The CLI sends the same requests a window does
-  (`Req` in `main.rs`), over HTTP instead of a WebSocket. A new pane action is one `Req` variant,
-  usable from both.
+- **Windows, `kaptn pane` and agents' hooks speak one protocol.** All of them send `Req`s
+  (`protocol.rs`), and `engine::dispatch` answers each one the same way whichever transport
+  carried it. A new action is one `Req` variant and one arm in `dispatch`, plus the same change in
+  `protocol.ts`. The engine knows no transport. The only request `server.rs` answers itself is
+  `attach`, because terminal bytes need the WebSocket.
 - **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
   `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
-  (usage scans, spawning) goes through `answer_in_background`, never the connection loop.
+  (usage scans, spawning, waits) comes back from `dispatch` as `Answer::Later`, so it never holds up the
+  connection.
 - **Locks are short and never nested across owners.** `St.panes` is a leaf: copy the panes out
   (`st.pane(id)`, `st.all_panes()`) before touching one. A pane releases its own locks before it
   emits an event, because the listeners read the pane and the daemon. Disk and database work

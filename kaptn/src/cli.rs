@@ -1,8 +1,10 @@
 //! `kaptn pane …`: drives the panes of the running kaptn from a terminal, or from an agent inside a
 //! pane (the kaptn skill, skill/SKILL.md). Each command is one request to the daemon's `/cli` (the
-//! same requests a window sends), and prints plain text an agent can read.
+//! same requests a window sends), and prints plain text an agent can read. `kaptn notify` (agents'
+//! hooks) sends its request the same way.
 use crate::files::read_json;
-use crate::{info_path, DaemonInfo};
+use crate::lifecycle::info_path;
+use crate::DaemonInfo;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -116,6 +118,27 @@ fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
         "exited" => 4,
         _ => 0,
     })
+}
+
+/// `kaptn notify <state> [--hook | <codex's JSON>]`: an agent's hook or notification reports its
+/// pane's state (the pane: KAPTN_PANE_ID), and the conversation it's in: Claude's hooks give
+/// `session_id` on stdin (`--hook`), Codex appends a JSON argument with `thread-id`. Never fails
+/// loudly: a hook that errors shows up inside the agent's UI.
+pub fn notify(args: &[String]) -> anyhow::Result<()> {
+    let state = args.first().cloned().unwrap_or_default();
+    let input = if args.iter().any(|a| a == "--hook") {
+        let mut s = String::new();
+        let _ = std::io::stdin().read_to_string(&mut s);
+        s
+    } else {
+        args.get(1).cloned().unwrap_or_default()
+    };
+    let v: Value = serde_json::from_str(&input).unwrap_or_default();
+    let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
+    let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
+    // One connection, no liveness probe first: hooks run on every tool call and block Claude meanwhile.
+    let _ = ask(json!({"t": "notify", "pane": pane, "state": state, "session": session}));
+    Ok(())
 }
 
 /// "90s", "20m", "1h", or plain seconds.

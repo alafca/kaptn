@@ -1,0 +1,235 @@
+//! What windows, `kaptn pane` and `kaptn notify` say to the daemon (`Req`), and what it says back
+//! (`Msg`: replies and events alike). JSON, tagged by `t`. A request that carries a `rid` gets
+//! exactly one reply, with the same `rid`. `app/src/protocol.ts` mirrors these types.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Req {
+    List,
+    Spawn(SpawnReq),
+    /// Types `text` into a pane as a paste, then Enter (unless `enter` is false).
+    Send {
+        id: u32,
+        text: String,
+        #[serde(default = "yes")]
+        enter: bool,
+    },
+    /// The pane's screen as plain text, scrollback included: its last `lines` lines (default 200).
+    Read { id: u32, lines: Option<usize> },
+    /// Answers once the pane's agent finished what it was last given (or needs you, or exited); with
+    /// `text`, once that text shows after what was last sent. `timeout` in seconds (default 20 minutes).
+    Wait { id: u32, text: Option<String>, timeout: Option<u64> },
+    /// What a helper agent wrote to `.kaptn/out/<id>.md` in its folder (asked for when it got its prompt).
+    Result { id: u32 },
+    /// Streams the pane to this window (windows only: terminal bytes need the WebSocket).
+    Attach { id: u32, cols: u16, rows: u16 },
+    Input { id: u32, data: String },
+    Resize { id: u32, cols: u16, rows: u16 },
+    Kill { id: u32 },
+    Layout,
+    SetLayout { layout: serde_json::Value },
+    Agents,
+    AddAccount {
+        agent: String,
+        name: String,
+        #[serde(default)]
+        existing: bool,
+    },
+    RemoveAccount { id: String },
+    /// The user looked at the pane: "done" becomes "idle".
+    Seen { id: u32 },
+    /// Token use and limits per account, from the agents' own local files.
+    Usage,
+    /// An account's settings files and their current values.
+    Config { account: String },
+    /// Sets (or with a null value, removes) one setting in one of the account's files.
+    SetConfig { account: String, file: String, key: String, value: serde_json::Value },
+    /// Opens one of the account's settings files in the system's default editor.
+    OpenConfig { account: String, file: String },
+    /// kaptn's own settings.
+    Settings,
+    SetSetting { key: String, value: serde_json::Value },
+    /// An agent's hook or notification (`kaptn notify`): the pane's state, and the conversation it's in.
+    Notify { pane: u32, state: PaneState, session: Option<String> },
+}
+
+/// A new pane: `agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
+#[derive(Deserialize, Default)]
+pub struct SpawnReq {
+    pub cmd: Option<Vec<String>>,
+    pub agent: Option<String>,
+    /// Account id or name. None: the agent's only account, or else its default config.
+    pub account: Option<String>,
+    /// Run the agent's sign-in command for `account` instead of the agent itself.
+    #[serde(default)]
+    pub login: bool,
+    pub cwd: Option<String>,
+    #[serde(default = "default_cols")]
+    pub cols: u16,
+    #[serde(default = "default_rows")]
+    pub rows: u16,
+    /// The agent's first instructions. kaptn types them in once the agent is ready (prompt.rs), and
+    /// asks for the answer in `.kaptn/out/<pane>.md`. Implies a fresh conversation.
+    pub prompt: Option<String>,
+    /// The pane that asked (`kaptn pane spawn` inside a pane): windows put the new pane beside it.
+    pub near: Option<u32>,
+    /// A new conversation even where `resume_last` would continue one.
+    #[serde(default)]
+    pub fresh: bool,
+    /// Bringing back a pane after a restart (saved.rs): its old id, and its conversation.
+    #[serde(skip)]
+    pub id: Option<u32>,
+    #[serde(skip)]
+    pub session: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+fn default_cols() -> u16 {
+    120
+}
+fn default_rows() -> u16 {
+    32
+}
+
+/// What an agent pane is doing. Shells stay idle.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum PaneState {
+    Idle,
+    Working,
+    /// Asking the user something (a permission, a question).
+    Needs,
+    /// Finished a turn the user hasn't looked at yet.
+    Done,
+}
+
+/// How a `wait` ended.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitEnd {
+    Done,
+    Text,
+    Needs,
+    Exited,
+    Timeout,
+}
+
+/// What windows and `kaptn pane list` know about a pane.
+#[derive(Serialize, Clone, Debug)]
+pub struct PaneInfo {
+    pub id: u32,
+    pub title: String,
+    pub cwd: String,
+    pub state: PaneState,
+    /// When kaptn will type "continue" (unix seconds).
+    pub resume_at: Option<i64>,
+    /// A sign-in pane (settings → accounts), not part of any layout.
+    pub login: bool,
+    /// Which agent runs here (none: a shell); closing an agent pane asks first.
+    pub agent: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct AgentName {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct AccountInfo {
+    #[serde(flatten)]
+    pub account: crate::agents::Account,
+    /// Its config dir; None: the agent's usual one.
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ConfigFile {
+    pub id: String,
+    pub path: PathBuf,
+    pub values: serde_json::Value,
+    pub editable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AccountUsage {
+    pub id: String,
+    pub agent: String,
+    pub name: String,
+    pub usage: Option<crate::usage::Usage>,
+}
+
+/// From the daemon: a reply, or an event every window gets (pane, exit, state, cwd, resume, layout,
+/// agents, settings, resync).
+#[derive(Serialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Msg {
+    Ok,
+    Error { error: String },
+    Panes { panes: Vec<PaneInfo> },
+    /// The reply to a spawn.
+    Spawned(PaneInfo),
+    /// A pane started. Windows put it in their layout when `place` (it didn't come from a window,
+    /// which places its own), beside `near`.
+    Pane {
+        #[serde(flatten)]
+        pane: PaneInfo,
+        near: Option<u32>,
+        place: bool,
+    },
+    Exit { id: u32, ok: bool },
+    State { id: u32, state: PaneState },
+    Cwd { id: u32, cwd: String },
+    Resume { id: u32, at: Option<i64> },
+    Text { text: String },
+    Waited { state: WaitEnd },
+    Result { text: String, path: PathBuf },
+    Account { account: crate::agents::Account },
+    Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
+    Config { account: String, files: Vec<ConfigFile> },
+    Settings { settings: crate::settings::Settings },
+    Usage { days: u64, accounts: Vec<AccountUsage> },
+    Layout { layout: serde_json::Value },
+    /// The window fell behind the events and missed some: it fetches everything again.
+    Resync,
+}
+
+impl Msg {
+    pub fn error(e: impl std::fmt::Display) -> Msg {
+        Msg::Error { error: e.to_string() }
+    }
+
+    /// As JSON text, with the request's `rid` when it had one.
+    pub fn to_json(&self, rid: Option<&serde_json::Value>) -> String {
+        let mut v = serde_json::to_value(self).expect("Msg serializes");
+        if let Some(rid) = rid {
+            v["rid"] = rid.clone();
+        }
+        v.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wire_format() {
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None };
+        let v: serde_json::Value = serde_json::from_str(&Msg::Pane { pane: info.clone(), near: Some(1), place: true }.to_json(None)).unwrap();
+        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "near": 1, "place": true}));
+        let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
+        assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
+        assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
+        let r: Req = serde_json::from_str(r#"{"t":"notify","pane":2,"state":"needs","session":"s1"}"#).unwrap();
+        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_) }));
+        assert!(serde_json::from_str::<Req>(r#"{"t":"notify","pane":2,"state":"sleeping"}"#).is_err(), "only real states");
+        assert!(matches!(serde_json::from_str(r#"{"t":"send","id":1,"text":"x"}"#).unwrap(), Req::Send { enter: true, .. }));
+    }
+}

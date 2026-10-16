@@ -4,9 +4,8 @@ import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
 import { X } from "lucide-react";
 import { Keys, Modal, type Item } from "./Palette";
+import type { Account, Agent } from "./protocol";
 
-export type Agent = { id: string; name: string };
-export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
 
 export const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];

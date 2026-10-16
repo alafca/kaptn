@@ -9,7 +9,8 @@ import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace
 import { paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
-import { Settings, type Account, type Agent, type Section } from "./Settings";
+import { Settings, type Section } from "./Settings";
+import type { Account, Agent } from "./protocol";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";

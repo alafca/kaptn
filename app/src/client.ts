@@ -4,10 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
+import type { Msg, Reply, Req } from "./protocol";
 
 /** Terminal colors come from the active theme (themes.ts). */
 
-export type Msg = { t: string; rid?: number; [k: string]: any };
 
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
 type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
@@ -97,8 +97,7 @@ export class Client {
         this.terms.get(new DataView(e.data).getUint32(0, true))?.term.write(new Uint8Array(e.data, 4));
         return;
       }
-      const m: Msg = JSON.parse(e.data);
-      // This window fell behind the daemon's events and missed some: fetch everything again.
+      const m: Msg & { rid?: number } = JSON.parse(e.data);
       if (m.t === "resync") return this.onOpen();
       const done = m.rid !== undefined && this.pending.get(m.rid);
       if (done) {
@@ -116,17 +115,22 @@ export class Client {
     };
   }
 
-  send(m: Msg) {
+  /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
+  send(m: Req) {
+    this.raw(m);
+  }
+
+  private raw(m: Req & { rid?: number }) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
   /** Sends a request and resolves with its reply; rejects with the daemon's message when it fails. */
-  request(m: Msg): Promise<Msg> {
+  request<R extends Req>(m: R): Promise<Reply<R>> {
     if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("daemon not connected"));
     const rid = ++this.rid;
     return new Promise((resolve, reject) => {
-      this.pending.set(rid, (reply) => (reply.t === "error" ? reject(new Error(reply.error)) : resolve(reply)));
-      this.send({ ...m, rid });
+      this.pending.set(rid, (reply) => (reply.t === "error" ? reject(new Error(reply.error)) : resolve(reply as Reply<R>)));
+      this.raw({ ...m, rid });
     });
   }
 

@@ -1,0 +1,80 @@
+// Mirrors kaptn/src/protocol.rs: what a window says to the daemon (`Req`) and what it says back
+// (`Msg`: replies and events alike). Change both together.
+import type { Layout } from "./layout";
+
+export type PaneState = "idle" | "working" | "needs" | "done";
+export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
+/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. */
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null };
+export type Agent = { id: string; name: string };
+/** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
+export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
+/** kaptn's own settings (settings.rs). */
+export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean; kaptn_skill: boolean };
+export type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
+export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
+export type Limit = { label: string; used_percent: number; resets_at?: number };
+export type AccountUsage = {
+  id: string;
+  agent: string;
+  name: string;
+  usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at?: number } | null;
+};
+
+/** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
+export type Req =
+  | { t: "list" }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean }
+  | { t: "send"; id: number; text: string; enter?: boolean }
+  | { t: "read"; id: number; lines?: number }
+  | { t: "wait"; id: number; text?: string; timeout?: number }
+  | { t: "result"; id: number }
+  | { t: "attach"; id: number; cols: number; rows: number }
+  | { t: "input"; id: number; data: string }
+  | { t: "resize"; id: number; cols: number; rows: number }
+  | { t: "kill"; id: number }
+  | { t: "layout" }
+  | { t: "setlayout"; layout: Layout }
+  | { t: "agents" }
+  | { t: "addaccount"; agent: string; name: string; existing?: boolean }
+  | { t: "removeaccount"; id: string }
+  | { t: "seen"; id: number }
+  | { t: "usage" }
+  | { t: "config"; account: string }
+  | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
+  | { t: "openconfig"; account: string; file: string }
+  | { t: "settings" }
+  | { t: "setsetting"; key: string; value: unknown };
+
+export type Msg =
+  | { t: "ok" }
+  | { t: "error"; error: string }
+  | { t: "panes"; panes: PaneInfo[] }
+  | ({ t: "spawned" } & PaneInfo)
+  /** A pane started elsewhere: `place` it in the layout (beside `near`) unless a window started it. */
+  | ({ t: "pane"; near: number | null; place: boolean } & PaneInfo)
+  | { t: "exit"; id: number; ok: boolean }
+  | { t: "state"; id: number; state: PaneState }
+  | { t: "cwd"; id: number; cwd: string }
+  | { t: "resume"; id: number; at: number | null }
+  | { t: "text"; text: string }
+  | { t: "waited"; state: WaitEnd }
+  | { t: "result"; text: string; path: string }
+  | { t: "account"; account: Account }
+  | { t: "agents"; agents: Agent[]; accounts: Account[] }
+  | { t: "config"; account: string; files: ConfigFile[] }
+  | { t: "settings"; settings: KaptnSettings }
+  | { t: "usage"; days: number; accounts: AccountUsage[] }
+  | { t: "layout"; layout: Layout | null }
+  /** This window missed events: fetch everything again. */
+  | { t: "resync" };
+
+/** The reply each request gets, when it doesn't fail. */
+type Replies = {
+  list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
+  input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "ok"; agents: "agents"; addaccount: "account";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
+  settings: "settings"; setsetting: "settings";
+};
+export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
+export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

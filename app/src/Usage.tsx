@@ -1,18 +1,9 @@
 // Usage: tokens and limits per account, from each agent's own local records (read by the daemon).
 import { useEffect, useState } from "react";
 import { client } from "./client";
-import type { Agent } from "./Settings";
+import type { AccountUsage, Agent, Tokens } from "./protocol";
 import { X } from "lucide-react";
 import { AccountNav, EmptyAccounts, Modal, useEscape } from "./Palette";
-
-type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
-type Limit = { label: string; used_percent: number; resets_at?: number };
-type AccountUsage = {
-  id: string;
-  agent: string;
-  name: string;
-  usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at?: number } | null;
-};
 
 const total = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0);
 const fmt = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
