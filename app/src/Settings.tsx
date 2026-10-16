@@ -2,13 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
+import { X } from "lucide-react";
 import { Keys, Modal, type Item } from "./Palette";
 
 export type Agent = { id: string; name: string };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string };
 
-export const SECTIONS = ["kaptn", "theme", "coding agent accounts", "coding agent settings", "keyboard shortcuts"] as const;
+export const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
+const SECTION_NAME: Record<Section, string> = {
+  general: "General",
+  theme: "Theme",
+  accounts: "Agent accounts",
+  "agent-settings": "Agent settings",
+  shortcuts: "Keyboard shortcuts",
+};
 
 /** A running sign-in: the account being logged in and its terminal pane. */
 type Login = { account: Account; agentName: string; pane?: number; failed?: boolean };
@@ -30,7 +38,7 @@ export function Settings(props: {
   onPaneExit: (id: number, cb: (ok: boolean) => void) => void;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<Section>(props.section ?? "kaptn");
+  const [section, setSection] = useState<Section>(props.section ?? "general");
   const [adding, setAdding] = useState<string | null>(null); // agent whose "add account" field is open
   const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
   const [login, setLogin] = useState<Login | null>(null);
@@ -91,15 +99,15 @@ export function Settings(props: {
     <Modal onClose={close}>
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title">
-          settings
-          <button className="close-x" title="close (esc)" aria-label="Close settings" onClick={() => (login ? endLogin() : close())}>
-            ×
+          Settings
+          <button className="close-x" title="Close (Esc)" aria-label="Close settings" onClick={() => (login ? endLogin() : close())}>
+            <X size={18} aria-hidden />
           </button>
         </div>
         <div className="settings-tabs">
           {SECTIONS.map((s) => (
             <button key={s} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
-              {s}
+              {SECTION_NAME[s]}
             </button>
           ))}
         </div>
@@ -109,14 +117,14 @@ export function Settings(props: {
             <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
           ) : (
             <>
-              {section === "kaptn" && <KaptnSettings />}
+              {section === "general" && <KaptnSettings />}
 
               {section === "theme" && (
                 <>
-                  <div className="settings-help">
-                    // colors for the window and the terminals. the gbc ones are the 12 palettes a game boy color lets you
-                    pick at boot (hold the direction, plus a or b).
-                  </div>
+                  <p className="settings-help">
+                    Colors for the window and the terminals. The GBC ones are the 12 palettes a Game Boy Color lets you pick
+                    at boot (hold a direction, plus A or B).
+                  </p>
                   {THEMES.map((t) => (
                     <button key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
                       <span className="radio">{t.id === props.theme ? "●" : "○"}</span>
@@ -132,36 +140,36 @@ export function Settings(props: {
                 </>
               )}
 
-              {section === "coding agent accounts" && (
+              {section === "accounts" && (
                 <>
-                  <div className="settings-help">
-                    // an agent appears in the new-pane picker once it has an account. use the login you already have, or add
+                  <p className="settings-help">
+                    An agent appears in the new-pane picker once it has an account. Use the login you already have, or add
                     another one: kaptn keeps it in its own folder and opens the sign-in here.
-                  </div>
+                  </p>
                   {props.agents.map((a) => {
                     const mine = props.accounts.filter((x) => x.agent === a.id);
                     return (
                       <div key={a.id} className="agent-block">
                         <div className="agent-name">{a.name}</div>
-                        {!mine.length && <div className="account-dir">not set up</div>}
+                        {!mine.length && <div className="account-dir">Not set up</div>}
                         {mine.map((x) => (
                           <div key={x.id} className="account-row">
                             <span className="account-name">{x.name}</span>
                             <span className="account-dir" title={x.dir ?? ""}>
-                              {x.existing ? "your existing login" : x.dir}
+                              {x.existing ? "Your existing login" : x.dir}
                             </span>
                             {!x.existing && (
                               <button className="link" onClick={() => beginLogin(x, a.name)}>
-                                log in again
+                                Log in again
                               </button>
                             )}
                             {confirm === x.id ? (
                               <button className="link danger" onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
-                                {x.existing ? "remove? (your login is untouched)" : "remove? (its login stays on disk)"}
+                                {x.existing ? "Remove? (your login is untouched)" : "Remove? (its login stays on disk)"}
                               </button>
                             ) : (
                               <button className="link danger" onClick={() => setConfirm(x.id)}>
-                                remove
+                                Remove
                               </button>
                             )}
                           </div>
@@ -169,7 +177,7 @@ export function Settings(props: {
                         <div className="account-actions">
                           {!mine.some((x) => x.existing) && (
                             <button className="link add" onClick={() => props.addAccount(a.id, "my login", true)}>
-                              + use my existing login
+                              + Use my existing login
                             </button>
                           )}
                           {adding === a.id ? (
@@ -178,7 +186,7 @@ export function Settings(props: {
                               aria-label="Name for the new account"
                               data-own-escape
                               autoFocus
-                              placeholder="name for the new account, e.g. work · enter to sign in, esc to cancel"
+                              placeholder="e.g. work · Enter to sign in, Esc to cancel"
                               onKeyDown={async (e) => {
                                 if (e.key === "Escape") setAdding(null);
                                 const name = e.currentTarget.value.trim();
@@ -192,7 +200,7 @@ export function Settings(props: {
                             />
                           ) : (
                             <button className="link add" onClick={() => setAdding(a.id)}>
-                              + add another account
+                              + Add another account
                             </button>
                           )}
                         </div>
@@ -202,9 +210,9 @@ export function Settings(props: {
                 </>
               )}
 
-              {section === "coding agent settings" && <AgentSettings agents={props.agents} accounts={props.accounts} />}
+              {section === "agent-settings" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
 
-              {section === "keyboard shortcuts" && (
+              {section === "shortcuts" && (
                 <ul className="settings-commands">
                   {props.commands.map((c) => (
                     <li key={c.label}>
@@ -221,9 +229,9 @@ export function Settings(props: {
         </div>
 
         <div className="settings-foot">
-          <span>{login ? "follow the sign-in below; this closes by itself when you're logged in" : "←/→ sections"}</span>
+          <span>{login ? "Follow the sign-in below. This closes by itself once you're logged in." : "← → switch sections"}</span>
           <button onClick={() => (login ? endLogin() : close())}>
-            <kbd>ESC</kbd> {login ? "cancel" : "close"}
+            <kbd>ESC</kbd> {login ? "Cancel" : "Close"}
           </button>
         </div>
       </div>
@@ -244,18 +252,18 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
   }, [login.pane, login.failed]);
   return (
     <div className="login">
-      <div className="settings-help">
-        // signing in to {login.agentName} · {login.account.name}
-      </div>
+      <p className="settings-help">
+        Signing in to {login.agentName} · {login.account.name}
+      </p>
       {login.failed ? (
         <div className="login-failed">
-          sign-in didn't finish.{" "}
+          The sign-in didn't finish.{" "}
           <button className="link" onClick={onRetry}>
-            try again
+            Try again
           </button>{" "}
           ·{" "}
           <button className="link" onClick={onDone}>
-            back
+            Back
           </button>
         </div>
       ) : (
@@ -273,18 +281,18 @@ function KaptnSettings() {
   }, []);
   const set = (key: string, value: unknown) =>
     client.request({ t: "setsetting", key, value }).then((m) => setValues(m.settings));
-  if (!values) return <div className="settings-help">// loading…</div>;
+  if (!values) return <p className="settings-help">Loading…</p>;
   return (
     <>
-      <div className="settings-help">// how kaptn itself behaves</div>
+      <p className="settings-help">How kaptn itself behaves.</p>
       <label className="check">
         <input type="checkbox" checked={!!values.auto_continue} onChange={(e) => set("auto_continue", e.target.checked)} />
         <span>
-          <b>continue automatically after a usage limit resets</b>
+          <b>Continue automatically after a usage limit resets</b>
           <span className="vs-help">
-            when an agent stops because its account hit its 5-hour or weekly limit, kaptn types "continue" into that pane
-            right after the limit resets. the pane shows when. typing in the pane yourself cancels it. claude code already
-            does this on its own (its autoContinueAtUsageLimit setting, on by default), so kaptn only steps in for claude
+            When an agent stops because its account hit its 5-hour or weekly limit, kaptn types “continue” into that pane
+            right after the limit resets. The pane shows when. Typing in the pane yourself cancels it. Claude Code already
+            does this on its own (its autoContinueAtUsageLimit setting, on by default), so kaptn only steps in for Claude
             accounts where that is turned off.
           </span>
         </span>
@@ -292,22 +300,22 @@ function KaptnSettings() {
       <label className="check">
         <input type="checkbox" checked={!!values.resume_last} onChange={(e) => set("resume_last", e.target.checked)} />
         <span>
-          <b>new agent panes continue the folder's last conversation</b>
+          <b>New agent panes continue the folder's last conversation</b>
           <span className="vs-help">
-            opening claude code, codex or opencode in a folder picks up that agent's newest conversation there, for the
-            same account. a fresh one starts when there is none, or when that agent already has a pane open in the folder.
-            to start over inside a pane: /clear in claude code, /new in codex and opencode.
+            Opening Claude Code, Codex or opencode in a folder picks up that agent's newest conversation there, for the
+            same account. A fresh one starts when there is none, or when that agent already has a pane open in the folder.
+            To start over inside a pane: /clear in Claude Code, /new in Codex and opencode.
           </span>
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
         <span>
-          <b>desktop notifications</b>
+          <b>Desktop notifications</b>
           <span className="vs-help">
-            a system notification when an agent needs you or finishes while you're looking elsewhere. the dots next to
-            workspaces, tabs and panes show the same thing either way. windows shows nothing if notifications are turned
-            off in its own settings (system → notifications).
+            A system notification when an agent needs you or finishes while you're looking elsewhere. The marks next to
+            workspaces, tabs and panes show the same thing either way. Windows shows nothing if notifications are turned
+            off in its own settings (System → Notifications).
           </span>
         </span>
       </label>

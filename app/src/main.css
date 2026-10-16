@@ -67,7 +67,7 @@ kbd {
   background: var(--panel);
 }
 .brand { font: 600 var(--text-2xl)/1 var(--display); letter-spacing: 0.08em; padding: 0 var(--sp-3) var(--sp-6); }
-.section { color: var(--muted); padding: var(--sp-3) var(--sp-3); }
+.section { margin: 0; font: inherit; color: var(--muted); padding: var(--sp-3) var(--sp-3); }
 .workspace {
   border: 1px solid var(--line);
   margin-bottom: var(--sp-2);
@@ -87,11 +87,9 @@ kbd {
 .workspace-path { color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .action {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: var(--sp-4);
   padding: var(--sp-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   border-radius: 4px;
 }
 .action:hover { background: var(--raised); }
@@ -119,9 +117,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .tab.active { color: var(--text); border-bottom-color: var(--focus); }
 .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-new { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); color: var(--muted); }
-.hints { display: flex; align-items: center; gap: var(--sp-3); color: var(--muted); text-transform: uppercase; font-size: var(--text-xs); letter-spacing: 0.04em; }
-.x { color: var(--muted); padding: 0 var(--sp-1); cursor: pointer; }
+.tab-new { display: flex; align-items: center; padding: 0 var(--sp-4); color: var(--muted); }
+.tab-new:hover { color: var(--text); }
+.hints { display: flex; align-items: center; gap: var(--sp-3); color: var(--muted); font-size: var(--text-xs); }
+.x { display: inline-flex; color: var(--muted); padding: var(--sp-1); border-radius: 3px; cursor: pointer; }
+.x:hover { background: var(--raised); }
 .x:hover { color: var(--danger); }
 
 .stage { flex: 1; min-height: 0; padding: var(--sp-3); display: flex; }
@@ -142,10 +142,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   border-radius: 4px;
   overflow: hidden;
 }
-.leaf.focused { border-color: var(--focus); }
+.leaf.focused { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.leaf.focused .leaf-head { background: var(--selected); }
+.split .leaf:not(.focused) .leaf-body { opacity: 0.7; transition: opacity 120ms; }
 .leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); border-bottom: 1px solid var(--line); flex: none; }
 .leaf.focused .leaf-head { color: var(--text); }
-.leaf-title { flex: 1; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+.leaf-title { flex: 1; color: var(--muted); }
 .leaf.focused .leaf-title { color: var(--text); }
 .leaf-body { flex: 1; min-height: 0; padding: var(--sp-2) 0 0 var(--sp-3); }
 .term { width: 100%; height: 100%; }
@@ -256,11 +258,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .settings-title { font: 600 var(--text-xl)/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
 .settings-tabs { display: flex; gap: var(--sp-2); padding: 0 var(--sp-5); border-bottom: 1px solid var(--line); }
-.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); text-transform: uppercase; font-size: var(--text-xs); letter-spacing: 0.04em; border-radius: 4px 4px 0 0; }
+.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); font-size: var(--text-xs); border-radius: 4px 4px 0 0; }
 .settings-tabs button.active { color: var(--bg); background: var(--focus); font-weight: 700; }
 .settings-body { flex: 1; min-height: 0; padding: var(--sp-6) var(--sp-6); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
 .overlay:has(.settings) { align-items: center; padding: var(--sp-6); }
-.settings-help { color: var(--muted); margin-bottom: var(--sp-4); }
+.settings-help { color: var(--muted); margin: 0 0 var(--sp-4); }
 .settings .choice { display: flex; gap: var(--sp-5); align-items: center; padding: var(--sp-3) var(--sp-4); border-radius: 4px; text-align: left; }
 .settings .choice:hover { background: var(--selected); }
 .settings .choice.on { color: var(--text); font-weight: 700; }
@@ -270,7 +272,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .account-row { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-2) 0; }
 .account-name { min-width: 90px; }
 .account-dir { flex: 1; min-width: 0; color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.link { color: var(--focus); text-transform: lowercase; }
+.link { color: var(--focus); }
 .link:hover { text-decoration: underline; }
 .link.danger { color: var(--danger); }
 .link.add { margin-top: var(--sp-2); }
@@ -318,18 +320,17 @@ body.dragging .leaf-body { pointer-events: none; }
   border: 1px solid var(--focus);
   border-radius: 4px;
   opacity: 0.75;
-  text-transform: uppercase;
   font-size: var(--text-xs);
 }
 
 .new-ws { border: 1px dashed var(--line); border-radius: 0; margin-top: var(--sp-1); }
 .new-ws:hover { border-color: var(--focus); }
 .workspace.active { border-color: var(--focus); box-shadow: inset 3px 0 0 var(--focus); }
-.grip { color: var(--muted); opacity: 0; cursor: grab; font-size: var(--text-sm); margin-right: -4px; transition: opacity 120ms; }
+.grip { display: inline-flex; color: var(--muted); opacity: 0; cursor: grab; margin-right: -4px; transition: opacity 120ms; }
 .reorder:hover .grip { opacity: 1; }
 .reorder { cursor: grab; }
 .settings-title { display: flex; justify-content: space-between; align-items: center; }
-.close-x { font: 400 var(--text-xl)/1 var(--mono); color: var(--muted); padding: 0 var(--sp-2); }
+.close-x { display: inline-flex; color: var(--muted); padding: var(--sp-2); border-radius: 4px; }
 .close-x:hover { color: var(--danger); }
 
 /* VS Code-style two-column panes (coding agent settings, usage) */
@@ -368,7 +369,6 @@ body.dragging .leaf-body { pointer-events: none; }
 .tile-label { color: var(--muted); font-size: var(--text-xs); margin-top: var(--sp-2); }
 .meter { margin: var(--sp-2) 0 var(--sp-4); }
 .meter-head { display: flex; justify-content: space-between; font-size: var(--text-xs); margin-bottom: var(--sp-2); }
-.meter-head span:first-child { text-transform: uppercase; letter-spacing: 0.04em; }
 .meter-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--line) 60%, transparent); overflow: hidden; }
 .meter-fill { height: 100%; border-radius: 4px; background: var(--focus); }
 .meter-fill.high { background: var(--danger); }
@@ -403,7 +403,11 @@ body.dragging .leaf-body { pointer-events: none; }
 .limit-head { display: flex; justify-content: space-between; margin-bottom: var(--sp-3); }
 .limit-head b { font-size: var(--text-md); }
 .limit-reset { color: var(--muted); font-size: var(--text-xs); margin-top: var(--sp-2); }
-.resume-badge { color: var(--warning); font-size: var(--text-xs); text-transform: none; white-space: nowrap; }
+.resume-badge { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--warning); font-size: var(--text-xs); white-space: nowrap; }
 
 /* xterm stacks its own layers with z-index; keep them inside the terminal so overlays sit above */
 .leaf-body, .login-term { isolation: isolate; }
+
+/* where an account-based view starts: what it is and how to set one up */
+.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-6); }
+.empty-state-title { margin: 0; font-weight: 700; }

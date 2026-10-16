@@ -49,7 +49,7 @@ export type CommandActions = {
   changeFolder: () => void;
   closeWorkspace: () => void;
   gotoWorkspace: (i: number) => void;
-  settings: (section?: "coding agent accounts") => void;
+  settings: (section?: "accounts") => void;
   usage: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
@@ -71,7 +71,7 @@ export function commands(a: CommandActions): Command[] {
     { label: "Close workspace", run: a.closeWorkspace },
     { label: "Settings…", keys: K.settings, run: () => a.settings() },
     { label: "Usage…", keys: K.usage, run: a.usage },
-    { label: "Coding agent accounts…", run: () => a.settings("coding agent accounts") },
+    { label: "Agent accounts…", run: () => a.settings("accounts") },
     { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },
     { label: "Next theme", keys: K.theme, run: a.nextTheme },

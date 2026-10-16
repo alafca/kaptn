@@ -1,16 +1,17 @@
-// "coding agent settings": VS Code-style editor. Accounts (grouped by agent) on the left,
+// "Agent settings": VS Code-style editor. Accounts (grouped by agent) on the left,
 // that account's settings on the right. Each change is written to the agent's own file at once.
 import { useEffect, useId, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent } from "./Settings";
-import { AccountNav } from "./Palette";
+import { AccountNav, EmptyAccounts } from "./Palette";
 
 type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 
 const get = (obj: unknown, key: string) => key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
 
-export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts: Account[] }) {
+/** `onSetUp`: go to agent accounts (shown when there are none yet). */
+export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; accounts: Account[]; onSetUp: () => void }) {
   const [sel, setSel] = useState(accounts[0]?.id);
   const [files, setFiles] = useState<ConfigFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +34,7 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
     }
   };
 
-  if (!accounts.length) return <div className="settings-help">// add an account in "coding agent accounts" first.</div>;
+  if (!accounts.length) return <EmptyAccounts what="Each agent's own settings show here, per account." onSetUp={onSetUp} />;
   const spec = account && AGENT_SETTINGS[account.agent];
   const q = filter.toLowerCase();
 
@@ -46,20 +47,20 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
         {account && spec && (
           <>
             <div className="vs-head">
-              <input className="vs-filter" aria-label="Search settings" placeholder="search settings" value={filter} onChange={(e) => setFilter(e.target.value)} />
+              <input className="vs-filter" aria-label="Search settings" placeholder="Search settings…" value={filter} onChange={(e) => setFilter(e.target.value)} />
               {files?.map((file) => (
                 <div key={file.id} className="vs-file">
                   <span title={file.path}>{file.path}</span>
                   <button className="link" onClick={() => client.request({ t: "openconfig", account: sel, file: file.id }).catch((e) => setError(e.message))}>
-                    open file
+                    Open file
                   </button>
-                  {!file.editable && <span className="vs-warn">has comments: read-only here</span>}
+                  {!file.editable && <span className="vs-warn">Has comments: read-only here</span>}
                 </div>
               ))}
               {error && <div className="vs-warn">{error}</div>}
             </div>
             {!files ? (
-              <div className="settings-help">// loading…</div>
+              <p className="settings-help">Loading…</p>
             ) : (
               spec.groups.map(([group, fields]) => {
                 const shown = fields.filter((fd) => !q || (fd.key + " " + fd.help).toLowerCase().includes(q));
@@ -92,16 +93,16 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
   if (field.type === "bool") {
     control = (
       <select {...named} disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value === "" ? null : e.target.value === "true")}>
-        <option value="">default</option>
-        <option value="true">on</option>
-        <option value="false">off</option>
+        <option value="">Default</option>
+        <option value="true">On</option>
+        <option value="false">Off</option>
       </select>
     );
   } else if (field.type === "enum") {
     const opts = set && !field.options!.includes(String(value)) ? [...field.options!, String(value)] : field.options!;
     control = (
       <select {...named} disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value || null)}>
-        <option value="">default</option>
+        <option value="">Default</option>
         {opts.map((o) => (
           <option key={o} value={o}>
             {o}
@@ -122,7 +123,7 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
         disabled={disabled}
         type={field.type === "number" ? "number" : "text"}
         defaultValue={set ? String(value) : ""}
-        placeholder="default"
+        placeholder="Default"
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
       />

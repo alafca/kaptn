@@ -160,13 +160,15 @@ async function pasteAndCopy(t) {
   const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
   const marker = `pasted-${Date.now()}`;
   await t.js(`navigator.clipboard.writeText(${JSON.stringify("echo " + marker)})`);
+  const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
+  // A shell that is still starting drops what's pasted: wait for its prompt.
+  await t.until(`${screen}.then((s) => /[>$#%]/.test(s))`, "the shell prompt", 30000);
   await t.js(`(async () => (${term}).focus())()`);
   // The terminal must leave Ctrl+V to the browser (or it sends ^V and the browser never pastes).
   const ctrlV = `new KeyboardEvent("keydown", { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true, bubbles: true, cancelable: true })`;
   assert.equal(await t.js(`(() => { const e = ${ctrlV}; document.activeElement.dispatchEvent(e); return e.defaultPrevented; })()`), false, "the terminal took Ctrl+V");
   await t.key("Ctrl+V", ["paste"]);
   await t.key("Enter");
-  const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
   await t.until(`${screen}.then((s) => s.split(${JSON.stringify(marker)}).length > 2)`, "the pasted command and its output");
   await t.js(`(async () => (${term}).select(0, 0, 10))()`);
   const selected = await t.js(`(async () => (${term}).getSelection())()`);
@@ -291,10 +293,10 @@ step("no serious accessibility issues: main window, palette, every settings tab,
   await t.key("Escape");
   await t.until(`!document.querySelector(".usage")`, "usage to close");
 });
-step("settings opens on kaptn, switches tabs, keeps its size, closes with Escape", async (t) => {
+step("settings opens on General, switches tabs, keeps its size, closes with Escape", async (t) => {
   await t.key("Ctrl+Shift+,");
   await t.until(`!!document.querySelector(".settings")`, "settings");
-  assert.equal(await t.js(`document.querySelector(".settings-tabs .active").textContent`), "kaptn");
+  assert.equal(await t.js(`document.querySelector(".settings-tabs .active").textContent`), "General");
   const size = () => t.js(`(({ width, height }) => width + "x" + height)(document.querySelector(".settings").getBoundingClientRect())`);
   const first = await size();
   for (let i = 1; i < 5; i++) {
@@ -327,7 +329,7 @@ step("a second workspace appears and workspaces reorder by dragging", async (t) 
   await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
   const ids = () => t.js(`[...document.querySelectorAll(".workspace")].map((e) => e.querySelector(".workspace-name").textContent + e.className.includes("active"))`);
   const before = await ids();
-  await t.drag(".workspace:nth-of-type(3)", ".workspace:nth-of-type(4)", 0.5, 0.9);
+  await t.drag(".workspace:nth-child(3)", ".workspace:nth-child(4)", 0.5, 0.9);
   assert.deepEqual(await ids(), [before[1], before[0]]);
 });
 step("right-click on a workspace offers rename, change folder and close", async (t) => {

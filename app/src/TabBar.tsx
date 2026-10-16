@@ -1,8 +1,9 @@
-// The active workspace's tabs, plus the shortcut hints.
+// The active workspace's tabs, plus the one hint that leads to everything else: the palette.
 import { K } from "./commands";
 import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
+import { GripVertical, Plus, X } from "lucide-react";
 import { Dot, Keys, Rename, rowKeys } from "./Palette";
 
 type Props = {
@@ -34,7 +35,9 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
           onClick={() => onSelect(t.id)}
           onContextMenu={(e) => onMenu(e, t)}
         >
-          <span className="grip" title="drag to reorder">⠿</span>
+          <span className="grip" aria-hidden>
+            <GripVertical size={14} />
+          </span>
           <span className="num">#{i + 1}</span>
           <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
           {renaming === t.id ? (
@@ -46,17 +49,17 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
             </span>
           )}
           {/* Out of the tab order: the tab's menu (menu key) and Ctrl+Shift+W close it from the keyboard. */}
-          <button className="x" tabIndex={-1} aria-label="Close tab" title="close tab" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
-            ×
+          <button className="x" tabIndex={-1} aria-label="Close tab" title="Close tab" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
+            <X size={13} aria-hidden />
           </button>
         </div>
       ))}
-      <button className="tab-new" onClick={onNew}>
-        + <Keys k={K.tab} />
+      <button className="tab-new" aria-label="New tab" title={`New tab (${K.tab})`} onClick={onNew}>
+        <Plus size={15} aria-hidden />
       </button>
       <div className="grow" />
       <span className="hints">
-        split <Keys k={K.right} /> <Keys k={K.down} /> close <Keys k={K.close} /> move <kbd>CTRL⇧←↑→↓</kbd>
+        Commands <Keys k={K.palette} />
       </span>
     </div>
   );

@@ -1,6 +1,7 @@
 // The window: wires the daemon, the layout and the keyboard to the sidebar, tabs and panes.
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client } from "./client";
 import { chordMatches, commands } from "./commands";
@@ -96,7 +97,7 @@ export default function App() {
     const { agents, accounts } = agentInfo;
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const items: Item[] = [
-      { label: "Shell", hint: "default shell", run: () => runAgent(SHELL, then) },
+      { label: "Shell", hint: "Default shell", run: () => runAgent(SHELL, then) },
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
@@ -105,18 +106,18 @@ export default function App() {
           run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id }, then) : pickAccount(a, mine, then)),
         };
       }),
-      { label: ready.length ? "Manage agents…" : "Set up coding agents…", hint: "settings", run: () => setModal({ settings: true, section: "coding agent accounts" }) },
+      { label: ready.length ? "Agent accounts…" : "Set up an agent account…", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
   };
   const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void) => {
     const last = stored(`account:${a.id}`, "");
     setModal({
-      title: `${a.name} · which account`,
+      title: `${a.name} · Which account?`,
       start: Math.max(0, mine.findIndex((x) => x.id === last)),
       items: mine.map((x) => ({
         label: x.name,
-        hint: x.existing ? "your existing login" : "",
+        hint: x.existing ? "Your existing login" : "",
         run: () => {
           store(`account:${a.id}`, x.id);
           runAgent({ label: a.name, agent: a.id, account: x.id }, then);
@@ -133,7 +134,7 @@ export default function App() {
     then(m.id);
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
-    pickAgent(`new pane · enter repeats last`, (id) =>
+    pickAgent("New pane · Enter repeats the last choice", (id) =>
       update((l) => {
         if (where === "tab") {
           const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
@@ -224,16 +225,16 @@ export default function App() {
   };
   const startWorkspace = () =>
     setModal({
-      title: "new workspace",
+      title: "New workspace",
       items: [
         {
           label: "Shell",
-          hint: "in your home folder",
+          hint: "In your home folder",
           run: () => addWorkspace("", () => runAgent(SHELL, (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
         },
         {
           label: "Choose folder…",
-          hint: "then pick shell or agent",
+          hint: "Then pick a shell or an agent",
           run: async () => {
             const path = await open({ directory: true, title: "New workspace folder" });
             if (typeof path === "string") addWorkspace(path, () => spawnPane("here"));
@@ -312,7 +313,7 @@ export default function App() {
   // ---- commands and keys ----
 
   const all = commands({
-    palette: () => setModal({ title: "commands", filter: true, items: [] }), // items filled at render
+    palette: () => setModal({ title: "Commands", filter: true, items: [] }), // items filled at render
     split: spawnPane,
     closePane: () => closePane(ref.current ? focused(ref.current) : undefined),
     closeTab: () => closeTab(activeTab(activeWs(ref.current!)).id),
@@ -382,7 +383,7 @@ export default function App() {
           onClose={closeModal}
         />
       );
-    if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} />;
+    if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
@@ -413,7 +414,7 @@ export default function App() {
         <div className="empty" onClick={() => spawnPane("here")}>
           <div className="empty-title">{wsName(ws)}</div>
           <div>
-            // no panes here. new pane <kbd>ENTER</kbd>
+            No panes here. New pane <kbd>ENTER</kbd>
           </div>
         </div>
       )}
@@ -459,7 +460,7 @@ export default function App() {
           <div className="status" role="status" onClick={() => setStatus(null)}>
             {status}
             <button className="x" aria-label="Dismiss">
-              ×
+              <X size={14} aria-hidden />
             </button>
           </div>
         )}

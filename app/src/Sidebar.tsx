@@ -3,7 +3,8 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { Dot, Keys, Rename, rowKeys } from "./Palette";
+import { BarChart3, GripVertical, Plus, Settings as SettingsIcon } from "lucide-react";
+import { Dot, Rename, rowKeys } from "./Palette";
 
 type Props = {
   layout: Layout;
@@ -24,7 +25,7 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
   return (
     <aside className="sidebar">
       <div className="brand">KAPTN</div>
-      <div className="section">// workspaces</div>
+      <h2 className="section">Workspaces</h2>
       {layout.workspaces.map((w, i) => (
         <div
           key={w.id}
@@ -32,12 +33,14 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           style={drag.style(i)}
           onPointerDown={(e) => drag.start(e, i)}
           className={"workspace reorder" + (w.id === activeWs(layout).id ? " active" : "")}
-          title="drag to reorder · right-click for options"
+          title={(i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Drag to reorder · Right-click for options"}
           onClick={() => onGoto(i)}
           onContextMenu={(e) => onMenu(e, w)}
           {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
         >
-          <span className="grip" title="drag to reorder">⠿</span>
+          <span className="grip" aria-hidden>
+            <GripVertical size={14} />
+          </span>
           <span className="dot-slot">
             <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
           </span>
@@ -47,18 +50,17 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
               {w.path || "~"}
             </div>
           </div>
-          {i < 9 && <Keys k={`Ctrl+Shift+${i + 1}`} />}
         </div>
       ))}
-      <button className="action new-ws" onClick={onNew}>
-        + new workspace <Keys k={K.workspace} />
+      <button className="action new-ws" title={`New workspace (${K.workspace})`} onClick={onNew}>
+        <Plus size={14} aria-hidden /> New workspace
       </button>
       <div className="grow" />
-      <button className="action" onClick={onUsage}>
-        usage <Keys k={K.usage} />
+      <button className="action" title={`Usage (${K.usage})`} onClick={onUsage}>
+        <BarChart3 size={14} aria-hidden /> Usage
       </button>
-      <button className="action" onClick={onSettings}>
-        settings <Keys k={K.settings} />
+      <button className="action" title={`Settings (${K.settings})`} onClick={onSettings}>
+        <SettingsIcon size={14} aria-hidden /> Settings
       </button>
     </aside>
   );

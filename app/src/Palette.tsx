@@ -52,7 +52,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
     <Modal onClose={props.onClose}>
       {/* preventDefault: clicks must not steal focus from the input that handles the keys */}
       <div className="palette" onMouseDown={(e) => (e.stopPropagation(), e.target !== e.currentTarget.querySelector("input") && e.preventDefault())}>
-        <div className="palette-title">// {props.title}</div>
+        <div className="palette-title">{props.title}</div>
         <input
           autoFocus
           role="combobox"
@@ -62,7 +62,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           aria-activedescendant={items[sel] ? `${id}-${sel}` : undefined}
           className={props.filter ? "" : "hidden-input"}
           value={q}
-          placeholder="type to filter"
+          placeholder="Type to filter…"
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
         />
@@ -77,7 +77,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
               onMouseEnter={() => setSel(n)}
               onClick={() => pick(i)}
             >
-              <span className="num">#{n + 1}</span>
+              {!props.filter && <span className="num">{n + 1}</span>}
               <span className="label">{i.label}</span>
               {i.hint && <span className="hint">{i.hint}</span>}
               {i.keys && <Keys k={i.keys} />}
@@ -242,4 +242,17 @@ const STATE_LABEL: Record<string, string> = { working: "working", needs: "needs 
 export function Dot({ state }: { state?: string }) {
   if (!state || !STATE_LABEL[state]) return null;
   return <span className={"dot " + state} role="img" aria-label={STATE_LABEL[state]} title={STATE_LABEL[state]} />;
+}
+
+/** Where an account-based view starts: what it is, and the way to set an account up. */
+export function EmptyAccounts({ what, onSetUp }: { what: string; onSetUp: () => void }) {
+  return (
+    <div className="empty-state">
+      <p className="empty-state-title">No agent accounts yet</p>
+      <p className="settings-help">{what}</p>
+      <button className="btn" onClick={onSetUp}>
+        Set up an agent account
+      </button>
+    </div>
+  );
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import type { Node, Side } from "./layout";
+import { Hourglass, X } from "lucide-react";
 import { Dot, Rename } from "./Palette";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
@@ -134,13 +135,13 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, o
       onContextMenu={(e) => onMenu(e, id)}
     >
       {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
-      <div className="leaf-head" onPointerDown={(e) => onDragStart(e, id)} title="drag to move">
+      <div className="leaf-head" onPointerDown={(e) => onDragStart(e, id)} title="Drag to move">
         <span className="num">#{id}</span>
         <Dot state={state(id)} />
         {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
         <ResumeBadge at={resumeAt(id)} />
-        <button className="x" tabIndex={-1} aria-label="Close pane" title="close pane" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
-          ×
+        <button className="x" tabIndex={-1} aria-label="Close pane" title="Close pane" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
+          <X size={13} aria-hidden />
         </button>
       </div>
       <div className="leaf-body" ref={body} />
@@ -151,8 +152,8 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onFocus, o
 function ResumeBadge({ at }: { at?: number }) {
   if (!at) return null;
   return (
-    <span className="resume-badge" title="usage limit: kaptn types &quot;continue&quot; then. typing here cancels it.">
-      ⏳ continues {new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+    <span className="resume-badge" title="Usage limit: kaptn types “continue” then. Typing here cancels it.">
+      <Hourglass size={11} aria-hidden /> Continues at {new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
     </span>
   );
 }

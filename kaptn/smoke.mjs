@@ -36,7 +36,7 @@ a.send({ t: "spawn", cols: 100, rows: 30 });
 const { id } = await a.until(() => a.msgs.find((m) => m.t === "spawned"));
 a.send({ t: "attach", id, cols: 100, rows: 30 });
 await a.until(() => a.text().length > 0);
-await new Promise((r) => setTimeout(r, 1500)); // shell prompt
+await a.until(() => /[>$#%]/.test(a.text()), 30000); // the shell's prompt (a busy machine starts it slowly)
 const marker = `kaptn-${Date.now()}`;
 a.send({ t: "input", id, data: `echo ${marker}-ok\r` });
 await a.until(() => a.text().includes(`${marker}-ok`));

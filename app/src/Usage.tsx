@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import type { Agent } from "./Settings";
-import { AccountNav, Modal, useEscape } from "./Palette";
+import { X } from "lucide-react";
+import { AccountNav, EmptyAccounts, Modal, useEscape } from "./Palette";
 
 type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
 type Limit = { label: string; used_percent: number; resets_at?: number };
@@ -45,21 +46,21 @@ function Limits({ a, agentName }: { a: AccountUsage; agentName: string }) {
           </div>
         ))
       ) : (
-        <div className="settings-help">
-          //{" "}
+        <p className="settings-help">
           {a.agent === "claude"
             ? "Claude reports its limits only inside a running session: open a Claude pane for this account in kaptn and send it one message."
             : a.agent === "codex"
               ? "Codex reports its limits after this account's first session."
               : "opencode has no limits of its own; they're its providers'."}
-        </div>
+        </p>
       )}
-      {u.limits_at && <div className="limit-reset">as of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
+      {u.limits_at && <div className="limit-reset">As of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
     </div>
   );
 }
 
-export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
+/** `onSetUp`: open agent accounts in settings (shown when there are none yet). */
+export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: () => void; onSetUp: () => void }) {
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
   const [sel, setSel] = useState<string>();
 
@@ -76,14 +77,14 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
     <Modal onClose={onClose}>
       <div className="settings usage" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-title">
-          usage
-          <button className="close-x" title="close (esc)" aria-label="Close usage" onClick={onClose}>
-            ×
+          Usage
+          <button className="close-x" title="Close (Esc)" aria-label="Close usage" onClick={onClose}>
+            <X size={18} aria-hidden />
           </button>
         </div>
         <div className="vs">
           <nav className="vs-nav">
-            {!data && <div className="settings-help">// reading…</div>}
+            {!data && <p className="settings-help">Reading…</p>}
             {data && (
               <AccountNav
                 agents={agents}
@@ -93,16 +94,17 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
                 hint={(x) => fmt(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
               />
             )}
-            {data && !data.accounts.length && <div className="settings-help">// no accounts yet</div>}
+
           </nav>
           <section className="vs-body">
+            {data && !data.accounts.length && <EmptyAccounts what="Token use and limits show here for each agent account." onSetUp={onSetUp} />}
             {acct && <AccountView a={acct} days={data!.days} agentName={agents.find((x) => x.id === acct.agent)?.name ?? acct.agent} />}
           </section>
         </div>
         <div className="settings-foot">
-          <span>// from the agents' own local records; limits as last reported by the agent</span>
+          <span>From the agents' own local records. Limits as each agent last reported them.</span>
           <button onClick={onClose}>
-            <kbd>ESC</kbd> close
+            <kbd>ESC</kbd> Close
           </button>
         </div>
       </div>
@@ -112,7 +114,7 @@ export function Usage({ agents, onClose }: { agents: Agent[]; onClose: () => voi
 
 function AccountView({ a, days, agentName }: { a: AccountUsage; days: number; agentName: string }) {
   const u = a.usage;
-  if (!u) return <div className="settings-help">// no usage data for this agent.</div>;
+  if (!u) return <p className="settings-help">No usage recorded for this account yet.</p>;
   // The last `days` UTC days, oldest first, including days with no use.
   const series = Array.from({ length: days }, (_, i) => {
     const d = utcDay(new Date(Date.now() - (days - 1 - i) * 86400000));
@@ -125,19 +127,19 @@ function AccountView({ a, days, agentName }: { a: AccountUsage; days: number; ag
     <div className="usage-body">
       <Limits a={a} agentName={agentName} />
       <div className="tiles">
-        <Tile label="today" value={fmt(sum(1))} />
-        <Tile label="last 7 days" value={fmt(sum(7))} />
-        <Tile label={`last ${days} days`} value={fmt(sum(days))} />
-        <Tile label="sessions" value={String(u.sessions)} />
+        <Tile label="Today" value={fmt(sum(1))} />
+        <Tile label="Last 7 days" value={fmt(sum(7))} />
+        <Tile label={`Last ${days} days`} value={fmt(sum(days))} />
+        <Tile label="Sessions" value={String(u.sessions)} />
       </div>
 
 
-      <div className="vs-group-name">tokens per day</div>
+      <div className="vs-group-name">Tokens per day</div>
       <DailyBars series={series} />
 
       {models.length > 0 && (
         <>
-          <div className="vs-group-name">models (last {days} days)</div>
+          <div className="vs-group-name">Models (last {days} days)</div>
           <table className="models">
             <tbody>
               {models.map(([m, n]) => (
