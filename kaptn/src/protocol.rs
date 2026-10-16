@@ -78,11 +78,14 @@ pub struct SpawnReq {
     /// A new conversation even where `resume_last` would continue one.
     #[serde(default)]
     pub fresh: bool,
-    /// Bringing back a pane after a restart (saved.rs): its old id, and its conversation.
+    /// Bringing back a pane after a restart (saved.rs): its old id, its conversation, the pane that
+    /// started it.
     #[serde(skip)]
     pub id: Option<u32>,
     #[serde(skip)]
     pub session: Option<String>,
+    #[serde(skip)]
+    pub parent: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -131,6 +134,8 @@ pub struct PaneInfo {
     pub login: bool,
     /// Which agent runs here (none: a shell); closing an agent pane asks first.
     pub agent: Option<String>,
+    /// The pane whose agent started it (`kaptn pane spawn`); none: the user did.
+    pub parent: Option<u32>,
 }
 
 #[derive(Serialize, Clone)]
@@ -221,9 +226,9 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane { pane: info.clone(), near: Some(1), place: true }.to_json(None)).unwrap();
-        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "near": 1, "place": true}));
+        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null, "near": 1, "place": true}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);

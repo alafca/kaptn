@@ -89,6 +89,11 @@ pub struct Pane {
     pub started_ms: i64,
     /// The user closed it (`kill`), as opposed to its program ending on its own or being killed by the OS.
     killed: AtomicBool,
+    /// The pane whose agent started this one (`kaptn pane spawn`); None: the user did.
+    pub parent: Option<u32>,
+    /// Its own secret, in its env (`KAPTN_PANE_TOKEN`): `kaptn pane` and hooks inside it sign with it,
+    /// so the daemon knows which pane asks.
+    pub token: String,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
@@ -122,11 +127,13 @@ pub struct Spawn<'a> {
     /// A sign-in pane (settings → accounts), not part of any layout.
     pub login: bool,
     pub account: Option<String>,
+    pub parent: Option<u32>,
+    pub token: String,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
 /// started in `cwd` with a clean environment plus `env`.
-fn command(id: u32, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> anyhow::Result<(CommandBuilder, PathBuf)> {
+fn command(id: u32, token: &str, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> anyhow::Result<(CommandBuilder, PathBuf)> {
     let program = which::which(&cmd[0]).map_err(|_| anyhow::anyhow!("it isn't installed, or isn't on PATH. Install it, then open the pane again."))?;
     let mut cb = CommandBuilder::new(&program);
     cb.args(&cmd[1..]);
@@ -144,6 +151,7 @@ fn command(id: u32, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> any
     cb.env("TERM", "xterm-256color");
     cb.env("COLORTERM", "truecolor");
     cb.env("KAPTN_PANE_ID", id.to_string());
+    cb.env("KAPTN_PANE_TOKEN", token);
     // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -190,10 +198,10 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
-        let (cb, program) = command(id, cmd, &start_dir, env)?;
+        let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
         let mut child = pair.slave.spawn_command(cb)?;
         drop(pair.slave);
 
@@ -228,6 +236,8 @@ impl Pane {
             session: Mutex::new(None),
             started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
             killed: AtomicBool::new(false),
+            parent,
+            token,
             sent: Mutex::new(None),
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
@@ -259,6 +269,7 @@ impl Pane {
             resume_at: *self.resume_at.lock().unwrap(),
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
+            parent: self.parent,
         }
     }
 
@@ -336,6 +347,7 @@ impl Pane {
             session: self.session.lock().unwrap().clone(),
             cols,
             rows,
+            parent: self.parent,
         }
     }
 

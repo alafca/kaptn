@@ -55,6 +55,13 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
   carried it. A new action is one `Req` variant and one arm in `dispatch`, plus the same change in
   `protocol.ts`. The engine knows no transport. The only request `server.rs` answers itself is
   `attach`, because terminal bytes need the WebSocket.
+- **`/cli` is for pane verbs only** (list, spawn, send, read, wait, result, close, notify). Settings,
+  accounts, the layout and raw keystrokes belong to windows. Inside a pane, `kaptn` signs with the
+  pane's own token (`KAPTN_PANE_TOKEN`), so the engine knows which pane asks. A helper (a pane
+  another pane started, `parent`) may type into or close only its own panes. Helpers nest two
+  deep at most. Nobody can `send` into a pane that is asking the user something. This is a policy,
+  not a sandbox: the daemon's token is readable by anything the user runs. Scoped tokens come before
+  remote access.
 - **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
   `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
   (usage scans, spawning, waits) comes back from `dispatch` as `Answer::Later`, so it never holds up the

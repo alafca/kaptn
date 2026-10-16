@@ -64,14 +64,32 @@ pub enum Answer {
     Later(Pin<Box<dyn Future<Output = Msg> + Send>>),
 }
 
-/// Answers a request from connection `from` (0: the CLI or an agent's hook). Most are answered on
-/// the spot, in the order they come; slow ones later.
-pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
-    let st2 = st.clone();
+/// Who sent a request: a window's connection (0: over HTTP), and the pane it came from when that
+/// pane's own token signed it (`kaptn pane` or a hook running inside the pane).
+#[derive(Clone, Copy)]
+pub struct Caller {
+    pub conn: u64,
+    pub pane: Option<u32>,
+}
+
+/// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
+const MAX_DEPTH: usize = 2;
+
+/// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
+pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
+    let (st2, from) = (st.clone(), by.conn);
     let pane = |id| st.pane(id).ok_or_else(|| Msg::error(format!("no pane {id}")));
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| pane(id).map_or_else(|e| e, |p| f(&p));
     Answer::Now(match req {
-        Req::Spawn(s) => return blocking(move || spawn_pane(&st2, s, from)),
+        Req::Spawn(mut s) => {
+            if let Some(c) = by.pane {
+                if ancestors(st, c).len() >= MAX_DEPTH {
+                    return Answer::Now(Msg::error(format!("pane {c} is a helper's helper: it can't start more panes")));
+                }
+                (s.parent, s.near) = (Some(c), s.near.or(Some(c)));
+            }
+            return blocking(move || spawn_pane(&st2, s, from));
+        }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Wait { id, text, timeout } => return Answer::Later(Box::pin(async move { wait_pane(&st2, id, text, timeout).await })),
         Req::List => {
@@ -81,8 +99,13 @@ pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
         }
         Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
-        Req::Kill { id } => on_pane(id, &|p| (p.kill(), Msg::Ok).1),
-        Req::Send { id, text, enter } => on_pane(id, &|p| (p.send_text(&text, enter), Msg::Ok).1),
+        Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(|e| e, |()| (p.kill(), Msg::Ok).1)),
+        Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
+            Err(e) => e,
+            // Text typed into a question would answer it (a permission prompt takes Enter as "yes").
+            Ok(()) if p.state() == PaneState::Needs => Msg::error(format!("pane {id} is asking the user something; it needs them, not a message")),
+            Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
+        }),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
         Req::Result { id } => on_pane(id, &|p| prompt::read_result(p)),
         Req::Seen { id } => on_pane(id, &|p| {
@@ -91,6 +114,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
             }
             Msg::Ok
         }),
+        Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
         Req::Notify { pane: id, state, session } => on_pane(id, &|p| {
             if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
                 saved::save(st);
@@ -138,6 +162,29 @@ pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
             Msg::Ok
         }
     })
+}
+
+/// The panes above `id`: the one that started it, the one that started that, and so on.
+fn ancestors(st: &St, id: u32) -> Vec<u32> {
+    let mut up = vec![];
+    let mut cur = st.pane(id).and_then(|p| p.parent);
+    while let Some(p) = cur.filter(|p| !up.contains(p) && up.len() < 16) {
+        up.push(p);
+        cur = st.pane(p).and_then(|p| p.parent);
+    }
+    up
+}
+
+/// Whether the caller may type into or close pane `p`. The user's own agents may drive any pane (as
+/// the user would); a helper only the panes it started, and theirs: not the user's, not its siblings.
+// ponytail: a policy, not a sandbox: anything in a pane can read daemon.json's token. Scoped tokens
+// before kaptn is reachable remotely.
+fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), Msg> {
+    let Some(c) = by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent.is_some())) else { return Ok(()) };
+    if p.id == c || ancestors(st, p.id).contains(&c) {
+        return Ok(());
+    }
+    Err(Msg::error(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id)))
 }
 
 fn blocking(f: impl FnOnce() -> Msg + Send + 'static) -> Answer {
@@ -307,7 +354,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
         }
     }
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret() };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),

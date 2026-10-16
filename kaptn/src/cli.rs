@@ -162,8 +162,10 @@ fn print(reply: Value, field: &str) -> anyhow::Result<i32> {
 fn ask(req: Value) -> anyhow::Result<Value> {
     let info: DaemonInfo = read_json(&info_path()).ok_or_else(|| anyhow::anyhow!("kaptn isn't running (no daemon.json)"))?;
     let body = req.to_string();
+    // Inside a pane, signed as that pane (which panes a helper may drive depends on it).
+    let auth = std::env::var("KAPTN_PANE_TOKEN").map_or_else(|_| format!("token={}", info.token), |t| format!("pane_token={t}"));
     let mut s = std::net::TcpStream::connect(("127.0.0.1", info.port)).map_err(|e| anyhow::anyhow!("kaptn isn't running: {e}"))?;
-    write!(s, "POST /cli?token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", info.token, body.len())?;
+    write!(s, "POST /cli?{auth} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
     let mut raw = String::new();
     s.read_to_string(&mut raw)?;
     let (head, reply) = raw.split_once("\r\n\r\n").ok_or_else(|| anyhow::anyhow!("no reply from kaptn"))?;

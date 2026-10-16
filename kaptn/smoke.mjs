@@ -122,6 +122,17 @@ if (process.env.KAPTN_STATE_DIR) {
   assert.equal(cli("wait", String(keep), "--text", "only-in-the-command", "--timeout", "3s").status, 3, "the echoed command isn't its output");
   cli("send", String(keep), win ? "echo ('kaptn-said-' + 2)" : "echo kaptn-said-$((1+1))");
   assert.equal(cli("wait", String(keep), "--text", "kaptn-said-2", "--timeout", "30s").status, 0, "its output is");
+  // /cli is for pane verbs: settings, accounts and the layout belong to windows.
+  const refused = await fetch(`http://127.0.0.1:${info.port}/cli?token=${info.token}`, { method: "POST", body: JSON.stringify({ t: "settings" }) }).then((r) => r.json());
+  assert.equal(refused.t, "error", "settings aren't reachable over /cli");
+  // A helper (a pane another pane started) drives only its own panes, never the one that started it.
+  cli("send", String(keep), "kaptn pane spawn");
+  const child = (await b.until(() => b.msgs.find((m) => m.t === "pane" && m.parent === keep))).id;
+  assert.equal(cli("wait", String(child), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+  cli("send", String(child), `kaptn pane close ${keep}`);
+  assert.equal(cli("wait", String(child), "--text", "drives only its own panes", "--timeout", "30s").status, 0, "the helper was refused");
+  assert.equal(cli("close", String(child)).status, 0);
+  await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === child));
   assert.equal(cli("close", String(gone)).status, 0);
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
   cli("send", String(ended), "exit");

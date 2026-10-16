@@ -4,8 +4,9 @@ import type { Layout } from "./layout";
 
 export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
-/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null };
+/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the
+ *  pane whose agent started it (none: the user did). */
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null };
 export type Agent = { id: string; name: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };

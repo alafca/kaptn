@@ -100,6 +100,13 @@ fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 32 random bytes as hex: the daemon's token, a pane's.
+pub fn secret() -> String {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).expect("the OS's random numbers");
+    raw.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A state file read at startup; trouble reading it is logged (see `read_state`) and it starts empty.
 fn startup_state<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
     read_state(path).unwrap_or_else(|e| {
@@ -118,9 +125,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         anyhow::bail!("a daemon is already running");
     }
     remove_old_copies();
-    let mut raw = [0u8; 32];
-    getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let token = secret();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };

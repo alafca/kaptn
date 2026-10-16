@@ -1,6 +1,6 @@
 //! How requests reach the engine: windows over a WebSocket (`/ws`), `kaptn pane` and `kaptn notify`
 //! one request per HTTP POST (`/cli`). Both need the daemon's token.
-use crate::engine::{dispatch, Answer, St};
+use crate::engine::{dispatch, Answer, Caller, St};
 use crate::pane::Pane;
 use crate::protocol::{Msg, Req};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -22,10 +22,30 @@ pub fn router(st: Arc<St>) -> axum::Router {
 
 type Params = Query<HashMap<String, String>>;
 
-/// The request carries the daemon's token (compared in constant time).
+/// The request carries the daemon's token (`token`, compared in constant time).
 fn authed(st: &St, q: &HashMap<String, String>) -> bool {
-    let (a, b) = (q.get("token").map_or(&[][..], |t| t.as_bytes()), st.token.as_bytes());
+    q.get("token").is_some_and(|t| same(t, &st.token))
+}
+
+/// Who signed a `/cli` request: the daemon's token (a terminal: None), or a pane's (`pane_token`:
+/// that pane). Neither: refused.
+fn signer(st: &St, q: &HashMap<String, String>) -> Option<Option<u32>> {
+    if authed(st, q) {
+        return Some(None);
+    }
+    let t = q.get("pane_token")?;
+    st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| Some(p.id))
+}
+
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// What `kaptn pane` and agents' hooks may ask: the pane verbs. Settings, accounts, the layout and
+/// raw keystrokes belong to windows.
+fn cli_may(req: &Req) -> bool {
+    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. })
 }
 
 async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {
@@ -42,12 +62,11 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
 
 /// `kaptn pane …` (cli.rs) and `kaptn notify`: one request per HTTP call, one reply.
 async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) -> Response {
-    if !authed(&st, &q) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
+    let Some(pane) = signer(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
     let reply = match serde_json::from_str::<Req>(&body) {
         Err(e) => Msg::error(e),
-        Ok(req) => match dispatch(&st, req, 0) {
+        Ok(req) if !cli_may(&req) => Msg::error("not something kaptn pane can do"),
+        Ok(req) => match dispatch(&st, req, Caller { conn: 0, pane }) {
             Answer::Now(m) => m,
             Answer::Later(f) => f.await,
         },
@@ -91,7 +110,7 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 }
                 None => Msg::error(format!("no pane {id}")),
             }),
-            Ok(req) => dispatch(&st, req, me),
+            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None }),
         };
         match answer {
             Answer::Now(m) => reply(&out, m, rid).await,
