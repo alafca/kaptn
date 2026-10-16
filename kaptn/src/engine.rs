@@ -144,35 +144,42 @@ fn blocking(f: impl FnOnce() -> Msg + Send + 'static) -> Answer {
     Answer::Later(Box::pin(async move { tokio::task::spawn_blocking(f).await.unwrap_or_else(Msg::error) }))
 }
 
-/// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
-/// exits; with `text`, until that text shows after what was last sent (`Pane::shows`; for shells,
-/// which have no states).
+/// Until the pane's agent finished what it was last given (`Status::finished`), needs you, or exits;
+/// with `text`, until that text shows after what was last sent (`Pane::shows`; for shells, which
+/// have no states). Woken by the pane's changes, not polling.
 async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> Msg {
-    if st.pane(id).is_none() {
-        return Msg::error(format!("no pane {id}"));
-    }
-    let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
+    let Some(p) = st.pane(id) else { return Msg::error(format!("no pane {id}")) };
+    let mut changes = p.watch();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
     let state = loop {
-        let Some(p) = st.pane(id) else { break WaitEnd::Exited };
-        if let Some(state) = waited(&p, text.as_deref()) {
-            break state;
+        let now = *changes.borrow_and_update();
+        if let Some(end) = waited(&p, now, text.as_deref()) {
+            break end;
         }
-        if std::time::Instant::now() >= deadline {
-            break WaitEnd::Timeout;
+        if text.is_some() {
+            // Reading the screen isn't free: look again at most every 100 ms however fast output comes.
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        match tokio::time::timeout_at(deadline, changes.changed()).await {
+            Err(_) => break WaitEnd::Timeout,
+            Ok(Err(_)) => break WaitEnd::Exited,
+            Ok(Ok(())) => {}
+        }
     };
     Msg::Waited { state }
 }
 
-fn waited(p: &Pane, text: Option<&str>) -> Option<WaitEnd> {
+fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<WaitEnd> {
+    if now.exited {
+        return Some(WaitEnd::Exited);
+    }
     if let Some(t) = text {
         return p.shows(t).then_some(WaitEnd::Text);
     }
-    if p.finished() {
+    if now.finished {
         return Some(WaitEnd::Done);
     }
-    (p.state() == PaneState::Needs).then_some(WaitEnd::Needs)
+    (now.state == PaneState::Needs).then_some(WaitEnd::Needs)
 }
 
 /// Every second: activity timeouts, and automatic "continue"s that are due.

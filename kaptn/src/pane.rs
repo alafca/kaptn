@@ -66,16 +66,14 @@ pub struct Pane {
     tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
     /// Working directory as last reported by the shell (OSC 7 or the PowerShell prompt).
     pub cwd: Mutex<String>,
-    /// Agents only; shells stay idle.
-    state: Mutex<PaneState>,
+    /// What the pane is doing, for anyone to watch (`watch`) instead of polling.
+    status: tokio::sync::watch::Sender<Status>,
     /// Infer "working"/"done" from output (agents without precise signals).
     activity: bool,
     /// Activity counts only after the user typed something: startup redraws aren't work.
     armed: AtomicBool,
     last_input: Mutex<Instant>,
     last_output: Mutex<Instant>,
-    /// When the agent last finished a turn ("done"); `finished()` compares it with the last input.
-    last_done: Mutex<Option<Instant>>,
     /// Sends an event (cwd, state, resume) to every window.
     emit: Box<dyn Fn(Msg) + Send + Sync>,
     pub agent: Option<(String, PathBuf)>,
@@ -94,6 +92,19 @@ pub struct Pane {
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
+}
+
+/// A pane's state as `Pane::watch` sees it change.
+#[derive(Clone, Copy, Debug)]
+pub struct Status {
+    /// Agents only; shells stay idle.
+    pub state: PaneState,
+    /// The agent finished what it was last given: "done" since the last input. Stays true after the
+    /// user looks at it (done → idle), so `kaptn pane wait` can't miss it.
+    pub finished: bool,
+    /// Counts output chunks: it changes whenever something new is on screen.
+    pub output: u64,
+    pub exited: bool,
 }
 
 /// How a pane is started.
@@ -160,6 +171,7 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
         }
         let found = osc7_cwd(&buf[..n]).or_else(|| scrape_prompt.then(|| prompt_cwd(&cursor_line(&term))).flatten());
         drop(term);
+        p.status.send_modify(|s| s.output += 1);
         if let Some(dir) = found {
             p.set_cwd(dir);
         }
@@ -203,12 +215,11 @@ impl Pane {
             size,
             tx: Mutex::new(Some(tx)),
             cwd: Mutex::new(start_dir.to_string_lossy().into()),
-            state: Mutex::new(PaneState::Idle),
+            status: tokio::sync::watch::channel(Status { state: PaneState::Idle, finished: false, output: 0, exited: false }).0,
             activity,
             armed: AtomicBool::new(false),
             last_input: Mutex::new(Instant::now()),
             last_output: Mutex::new(Instant::now()),
-            last_done: Mutex::new(None),
             emit: Box::new(emit),
             agent,
             resume_at: Mutex::new(None),
@@ -232,6 +243,7 @@ impl Pane {
             std::thread::sleep(std::time::Duration::from_millis(100)); // let the last output drain
             p.master.lock().unwrap().take();
             p.tx.lock().unwrap().take();
+            p.status.send_modify(|s| s.exited = true);
             on_exit(ok);
         });
         Ok(pane)
@@ -251,7 +263,12 @@ impl Pane {
     }
 
     pub fn state(&self) -> PaneState {
-        *self.state.lock().unwrap()
+        self.status.borrow().state
+    }
+
+    /// Its status now, and every change after.
+    pub fn watch(&self) -> tokio::sync::watch::Receiver<Status> {
+        self.status.subscribe()
     }
 
     fn set_cwd(&self, dir: String) {
@@ -265,10 +282,16 @@ impl Pane {
         if s == PaneState::Done {
             // Redraws after a finished turn aren't new work; only the next input starts some.
             self.armed.store(false, Ordering::Relaxed);
-            *self.last_done.lock().unwrap() = Some(Instant::now());
         }
-        // Released before the event (see ARCHITECTURE.md, locks).
-        let changed = std::mem::replace(&mut *self.state.lock().unwrap(), s) != s;
+        let mut changed = false;
+        self.status.send_if_modified(|st| {
+            changed = st.state != s;
+            let finished = st.finished || s == PaneState::Done;
+            let modified = changed || finished != st.finished;
+            (st.state, st.finished) = (s, finished);
+            modified
+        });
+        // After the watch's lock is released (see ARCHITECTURE.md, locks).
         if changed {
             (self.emit)(Msg::State { id: self.id, state: s });
         }
@@ -319,12 +342,6 @@ impl Pane {
     /// When the user last typed into the pane.
     pub fn last_input(&self) -> Instant {
         *self.last_input.lock().unwrap()
-    }
-
-    /// The agent finished what it was last given (a later "done" than the last input). Stays true
-    /// after the user looks at it (done → idle), so `kaptn pane wait` can't miss it.
-    pub fn finished(&self) -> bool {
-        self.last_done.lock().unwrap().is_some_and(|d| d > self.last_input())
     }
 
     /// Types `text` as the user would paste it (bracketed when the program asked for that, so a
@@ -382,12 +399,13 @@ impl Pane {
 
     pub fn input(&self, bytes: &[u8]) {
         // Focus and mouse reports the terminal sends on its own (clicking between panes) aren't input:
-        // they neither start work nor undo a finished turn (`finished`).
+        // they neither start work nor undo a finished turn (`Status::finished`).
         if !is_terminal_report(bytes) {
             // The user took over: whatever they type replaces a pending automatic "continue".
             self.set_resume(None);
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
+            self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
         }
         let mut w = self.writer.lock().unwrap();
         let _ = w.write_all(bytes);
