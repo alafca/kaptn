@@ -8,7 +8,7 @@ import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace, place, setRatio, split, swap, uid, type Layout, type Tab, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
-import { nearestPane, SplitView, usePaneDrag, type Zone } from "./Panes";
+import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Account, type Agent, type Section } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
@@ -361,6 +361,7 @@ export default function App() {
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
   useFocusedPane(tab, panes, !!(modal || menu || renaming));
+  useFileDrop(useLatest(focusPane)); // the pane a file lands on takes the keyboard
 
   if (!layout || !ws || !tab) return <div className="boot">{status ?? "connecting to kaptn daemon…"}</div>;
 

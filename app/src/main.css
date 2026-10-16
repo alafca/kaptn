@@ -297,6 +297,8 @@ body.dragging .leaf-body { pointer-events: none; }
 .leaf { position: relative; transition: opacity 150ms ease; }
 .leaf-head { cursor: grab; touch-action: none; }
 .leaf.drag-src { opacity: 0.5; }
+/* files dragged from the desktop: the pane they would be pasted into */
+.leaf.file-over { border-color: var(--focus); box-shadow: inset 0 0 0 2px var(--focus); }
 .drop-zone {
   position: absolute;
   z-index: 4;

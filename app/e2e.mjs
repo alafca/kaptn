@@ -175,6 +175,21 @@ async function pasteAndCopy(t) {
   await t.key("Ctrl+C");
   assert.equal(clipboard(), selected);
 }
+step("files dropped on a pane are typed in as paths (quoted when they have spaces)", async (t) => {
+  // The same events Tauri sends for a drop from the desktop, at the pane's center (physical pixels).
+  const center = `(() => { const r = document.querySelector(".stage [data-pane]").getBoundingClientRect(); return { x: (r.x + r.width / 2) * devicePixelRatio, y: (r.y + r.height / 2) * devicePixelRatio }; })()`;
+  const send = (event, payload) =>
+    t.js(`window.__TAURI_INTERNALS__.invoke("plugin:event|emit_to", { target: { kind: "Webview", label: "main" }, event: ${JSON.stringify(event)}, payload: ${payload} }).then(() => 1)`);
+  await send("tauri://drag-over", `{ position: ${center} }`);
+  await t.until(`!!document.querySelector(".leaf.file-over")`, "the pane to light up");
+  const file = "C:\\Program Files\\kaptn drop test.txt";
+  await send("tauri://drag-drop", `{ paths: [${JSON.stringify(file)}], position: ${center} }`);
+  await t.until(`!document.querySelector(".leaf.file-over")`, "the highlight to clear");
+  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
+  await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`"${file}"`)}))`, "the quoted path in the terminal");
+  await t.key("Escape"); // PowerShell clears the line
+});
 step("cd in the focused shell moves the workspace's folder (where new panes start)", async (t) => {
   const dir = process.env.SystemRoot ?? "C:\\Windows";
   await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`cd ${dir}\r`)} }))()`);

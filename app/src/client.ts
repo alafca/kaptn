@@ -170,6 +170,11 @@ export class Client {
     this.send({ t: "attach", id, cols: term.cols, rows: term.rows });
   }
 
+  /** Types `text` into the pane as a paste (bracketed, when the program asked for that). */
+  paste(id: number, text: string) {
+    this.terms.get(id)?.term.paste(text);
+  }
+
   focus(id: number) {
     this.terms.get(id)?.term.focus();
   }

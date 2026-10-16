@@ -1,5 +1,6 @@
 // The split tree on screen: terminals, the dividers between them, and dragging panes around.
 import { useEffect, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import type { Node, Side } from "./layout";
@@ -44,6 +45,40 @@ export function nearestPane(cur: number | undefined, dx: number, dy: number): nu
     })
     .filter((c) => c.gap >= -2);
   return scored.sort((a, b) => a.score - b.score)[0]?.id;
+}
+
+const WINDOWS = navigator.userAgent.includes("Windows");
+
+/** A path as a shell reads it: quoted only when it has to be ("…" on Windows, '…' elsewhere). */
+export function shellQuote(p: string) {
+  if (WINDOWS) return /[\s"'&()^%!;,`]/.test(p) ? `"${p}"` : p;
+  return /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`;
+}
+
+/** Files dragged from the desktop onto a pane: the pane lights up, and the drop types the files'
+ *  paths into it as a paste, as a terminal does (agents attach a pasted image path). The window
+ *  gets drops from the OS with real paths (a web page wouldn't); positions are physical pixels. */
+export function useFileDrop(onDrop: (pane: number) => void) {
+  useEffect(() => {
+    let lit: HTMLElement | null = null;
+    const light = (el: HTMLElement | null) => {
+      lit?.classList.remove("file-over");
+      lit = el;
+      lit?.classList.add("file-over");
+    };
+    const paneAt = (p: { x: number; y: number }) =>
+      document.elementFromPoint(p.x / devicePixelRatio, p.y / devicePixelRatio)?.closest<HTMLElement>(".stage [data-pane]") ?? null;
+    const off = getCurrentWebview().onDragDropEvent(({ payload: e }) => {
+      if (e.type === "leave") return light(null);
+      const el = paneAt(e.position);
+      if (e.type !== "drop") return light(el);
+      light(null);
+      if (!el || !e.paths.length) return;
+      client.paste(paneOf(el), e.paths.map(shellQuote).join(" "));
+      onDrop(paneOf(el));
+    });
+    return () => void off.then((f) => f());
+  }, [onDrop]);
 }
 
 /** Dragging a pane by its header onto another pane: `onDrop` swaps them or places it beside. */
