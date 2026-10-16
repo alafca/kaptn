@@ -13,6 +13,11 @@ default_dir = "~/.claude"
 usage = "claude-transcripts"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--resume", "{id}"]
+
+# What Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) type here: the agent's own undo and redo keys.
+# Claude Code undoes with Ctrl+_ and has no redo, so Ctrl+Y stays its "paste deleted text".
+[keys]
+undo = "\u001f"
 # Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
 continues_itself = "autoContinueAtUsageLimit"
 

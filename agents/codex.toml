@@ -7,6 +7,7 @@ account_env = "CODEX_HOME"
 state = "codex-notify"
 default_dir = "~/.codex"
 usage = "codex-rollouts"
+# No [keys]: Codex's editor has no undo outside its Vim mode, so Ctrl+Z / Ctrl+Y reach it as typed.
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["resume", "{id}"]
 

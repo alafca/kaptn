@@ -9,6 +9,12 @@ usage = "opencode-db"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--session", "{id}"]
 
+# What Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) type here: opencode's own undo (Ctrl+-) and
+# redo (Ctrl+.), as kitty-protocol keys (it reads those; on Unix a plain Ctrl+Z would suspend it).
+[keys]
+undo = "\u001b[45;5u"
+redo = "\u001b[46;5u"
+
 # Shared by all opencode accounts: accounts only separate its data dir (logins).
 # The first path that exists is used, else the last.
 [[settings]]

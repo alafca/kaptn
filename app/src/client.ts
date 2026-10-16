@@ -12,11 +12,29 @@ export type Msg = { t: string; rid?: number; [k: string]: any };
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
 type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
 
-/** Windows-terminal clipboard keys. Ctrl+C copies when text is selected (else it's ^C as usual).
+const MAC = navigator.userAgent.includes("Mac");
+
+/** Undo / redo as this platform spells them, as the bytes of Ctrl+Z / Ctrl+Y: Cmd+Z / Cmd+Shift+Z on
+ *  macOS, Ctrl+Shift+Z (the other common redo) elsewhere. Plain Ctrl+Z / Ctrl+Y already are. The
+ *  daemon turns them into the pane's agent's own keys (agents/*.toml, [keys]). */
+function undoRedo(e: KeyboardEvent): string | undefined {
+  if (e.code !== "KeyZ" || e.altKey) return;
+  const [UNDO, REDO] = ["\u001a", "\u0019"]; // Ctrl+Z, Ctrl+Y
+  if (MAC) return e.metaKey && !e.ctrlKey ? (e.shiftKey ? REDO : UNDO) : undefined;
+  return e.ctrlKey && e.shiftKey && !e.metaKey ? REDO : undefined;
+}
+
+/** Editing keys as in a Windows terminal. Ctrl+C copies when text is selected (else it's ^C as usual).
  *  Ctrl+V is left to the browser, whose paste event xterm turns into a (bracketed) paste. With no
- *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself. */
-function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) => void) {
+ *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself. Undo and
+ *  redo: see `undoRedo`. */
+function editingKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) => void) {
   term.attachCustomKeyEventHandler((e) => {
+    const seq = undoRedo(e);
+    if (seq) {
+      if (e.type === "keydown") sendRaw(seq);
+      return false;
+    }
     const plain = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
     if (plain && e.code === "KeyV") return false;
     if (plain && e.code === "KeyC" && term.hasSelection()) {
@@ -121,7 +139,7 @@ export class Client {
     term.loadAddon(fit);
     swallowQueries(term);
     const el = document.createElement("div");
-    clipboardKeys(term, el, (data) => this.send({ t: "input", id, data }));
+    editingKeys(term, el, (data) => this.send({ t: "input", id, data }));
     term.onData((data) => this.send({ t: "input", id, data }));
     // The view refits live; the daemon (and the program in the pane) hears about it once the size
     // settles: every resize makes it reflow its scrollback and a TUI repaint its whole screen.

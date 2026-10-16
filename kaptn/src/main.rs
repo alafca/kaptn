@@ -469,7 +469,7 @@ fn handle(
             }
             None
         }
-        Req::Input { id, data } => pane(id).map(|p| p.input(data.as_bytes())).and(None),
+        Req::Input { id, data } => pane(id).map(|p| p.input(agent_key(&p, &data).as_deref().unwrap_or(&data).as_bytes())).and(None),
         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
         Req::Agents => Some(accounts_msg(st)),
@@ -518,6 +518,19 @@ fn handle(
             None
         }
     }
+}
+
+/// Ctrl+Z / Ctrl+Y (undo / redo; the window sends the same for Cmd+Z / Cmd+Shift+Z) as the pane's
+/// agent's own undo / redo keys, from its TOML. Shells, and agents without them, get the key as typed
+/// (a shell's Ctrl+Z is its own: PowerShell undoes, a Unix shell suspends the job).
+fn agent_key(p: &Pane, data: &str) -> Option<String> {
+    let redo = match data {
+        "\u{1a}" => false,
+        "\u{19}" => true,
+        _ => return None,
+    };
+    let keys = agents::agent(&p.agent.as_ref()?.0)?.keys;
+    if redo { keys.redo } else { keys.undo }
 }
 
 fn err(e: impl std::fmt::Display) -> serde_json::Value {

@@ -54,6 +54,16 @@ pub struct Agent {
     pub resume: Vec<String>,
     #[serde(default)]
     pub settings: Vec<SettingsFile>,
+    /// What the window's undo / redo keys type into this agent (`[keys]`; none = sent as typed).
+    #[serde(default)]
+    pub keys: Keys,
+}
+
+/// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Keys {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
 }
 
 // ponytail: built-in only; read user overrides from <state dir>/agents/*.toml when someone needs a new agent.
@@ -222,6 +232,9 @@ mod tests {
         let claude = agent("claude").unwrap();
         assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
         assert!(expand(&claude.default_dir).ends_with(".claude"));
+        assert_eq!(claude.keys, Keys { undo: Some("\u{1f}".into()), redo: None }, "Ctrl+_ undoes; no redo");
+        assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
+        assert_eq!(agent("codex").unwrap().keys, Keys::default());
 
         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
         let accts = Accounts::new(&dir);

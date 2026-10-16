@@ -17,7 +17,7 @@ a u32 LE pane id, then the bytes.
 
 | Path | What |
 |------|------|
-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files. Built into the daemon. |
+| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation, and what undo / redo type (`[keys]`). Built into the daemon. |
 | `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
