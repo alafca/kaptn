@@ -30,12 +30,22 @@ pub fn ensure() -> anyhow::Result<()> {
     let log = std::fs::File::create(state_dir().join("daemon.log"))?;
     let mut cmd = std::process::Command::new(daemon_copy()?);
     cmd.arg("daemon").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log);
-    detach(&mut cmd)?;
-    for _ in 0..50 {
+    let mut daemon = detach(&mut cmd)?;
+    // Bringing many panes back can take a while, and it comes before the daemon answers: wait as long
+    // as it's alive (up to a minute), not a fixed few seconds.
+    // Once it has left (another daemon won a start race, or it failed), 2 more seconds for the winner.
+    let mut left_for = 0;
+    for _ in 0..600 {
         std::thread::sleep(Duration::from_millis(100));
         if let Some(info) = running() {
             println!("{}", serde_json::to_string(&info)?);
             return Ok(());
+        }
+        if daemon.try_wait()?.is_some() {
+            left_for += 1;
+            if left_for > 20 {
+                break;
+            }
         }
     }
     anyhow::bail!("daemon did not start; see {}", state_dir().join("daemon.log").display())
@@ -68,7 +78,7 @@ fn remove_old_copies() {
 }
 
 /// Starts `cmd` so it outlives the caller (the app window, a terminal, a job object).
-fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
+fn detach(cmd: &mut std::process::Command) -> anyhow::Result<std::process::Child> {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
@@ -86,8 +96,8 @@ fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
         // Breakaway fails when the parent's job forbids it; then run inside the job.
-        if cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
-            return Ok(());
+        if let Ok(child) = cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+            return Ok(child);
         }
         cmd.creation_flags(flags);
     }
@@ -96,8 +106,7 @@ fn detach(cmd: &mut std::process::Command) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    cmd.spawn()?;
-    Ok(())
+    Ok(cmd.spawn()?)
 }
 
 /// 32 random bytes as hex: the daemon's token, a pane's.
@@ -106,6 +115,77 @@ pub fn secret() -> String {
     getrandom::fill(&mut raw).expect("the OS's random numbers");
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Windows is logging off or shutting down (see `watch_for_the_end`): panes ending now are being
+/// killed with it, not closed, so they stay saved.
+static ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn ending() -> bool {
+    ENDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Listens for the session ending. Windows asks every top-level window first (WM_QUERYENDSESSION),
+/// before it closes programs, so a hidden one hears it in time. (A console handler wouldn't: Windows
+/// skips them in a process that loads user32, as this one does through its dependencies.)
+// ponytail: Windows only; elsewhere the exit grace in saved.rs covers a shutdown.
+#[cfg(windows)]
+fn watch_for_the_end() {
+    use std::ffi::c_void;
+    type Wnd = *mut c_void;
+    #[repr(C)]
+    struct WndClass {
+        style: u32,
+        proc_: unsafe extern "system" fn(Wnd, u32, usize, isize) -> isize,
+        cls_extra: i32,
+        wnd_extra: i32,
+        instance: *mut c_void,
+        icon: *mut c_void,
+        cursor: *mut c_void,
+        background: *mut c_void,
+        menu: *const u16,
+        class: *const u16,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn RegisterClassW(c: *const WndClass) -> u16;
+        #[allow(clippy::too_many_arguments)]
+        fn CreateWindowExW(ex: u32, class: *const u16, name: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Wnd, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> Wnd;
+        fn GetMessageW(msg: *mut c_void, w: Wnd, min: u32, max: u32) -> i32;
+        fn DispatchMessageW(msg: *const c_void) -> isize;
+        fn DefWindowProcW(w: Wnd, msg: u32, wp: usize, lp: isize) -> isize;
+    }
+    unsafe extern "system" fn on_message(w: Wnd, msg: u32, wp: usize, lp: isize) -> isize {
+        const WM_QUERYENDSESSION: u32 = 0x11;
+        const WM_ENDSESSION: u32 = 0x16;
+        if msg == WM_QUERYENDSESSION || (msg == WM_ENDSESSION && wp != 0) {
+            if !ENDING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("the session is ending: panes that end now stay saved");
+            }
+            return 1; // fine by us
+        }
+        unsafe { DefWindowProcW(w, msg, wp, lp) }
+    }
+    std::thread::spawn(|| {
+        let class: Vec<u16> = "kaptn-daemon\0".encode_utf16().collect();
+        let wc = WndClass { style: 0, proc_: on_message, cls_extra: 0, wnd_extra: 0, instance: std::ptr::null_mut(), icon: std::ptr::null_mut(), cursor: std::ptr::null_mut(), background: std::ptr::null_mut(), menu: std::ptr::null(), class: class.as_ptr() };
+        let null = std::ptr::null_mut();
+        // A top-level window, never shown: message-only windows don't get the session's broadcasts.
+        let w = unsafe {
+            RegisterClassW(&wc);
+            CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null, null, null, null)
+        };
+        if w.is_null() {
+            return eprintln!("no window to hear the session end; the exit grace covers it");
+        }
+        let mut msg = [0usize; 8]; // a MSG (48 bytes on 64-bit), with room to spare
+        while unsafe { GetMessageW(msg.as_mut_ptr().cast(), null, 0, 0) } > 0 {
+            unsafe { DispatchMessageW(msg.as_ptr().cast()) };
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn watch_for_the_end() {}
 
 /// A state file read at startup; trouble reading it is logged (see `read_state`) and it starts empty.
 fn startup_state<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
@@ -125,6 +205,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         anyhow::bail!("a daemon is already running");
     }
     remove_old_copies();
+    watch_for_the_end();
     let token = secret();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

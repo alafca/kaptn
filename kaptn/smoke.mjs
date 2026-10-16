@@ -138,8 +138,15 @@ if (process.env.KAPTN_STATE_DIR) {
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === child));
   assert.equal(cli("close", String(gone)).status, 0);
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
+  if (win) {
+    // Windows says the session is ending (as at a reboot): a pane that ends after that stays saved,
+    // even past the exit grace.
+    const told = execFileSync("powershell", ["-NoProfile", "-File", resolve(repo, "kaptn", "smoke-end-session.ps1"), String(info.pid)]).toString().trim();
+    assert.equal(told, "1", "the daemon's window heard the session end");
+  }
   cli("send", String(ended), "exit");
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === ended));
+  if (win) await new Promise((r) => setTimeout(r, 11000)); // past saved.rs's EXIT_GRACE
   b.ws.close();
   process.kill(info.pid); // as abrupt as a reboot: nothing gets to save on the way out
   await new Promise((r) => setTimeout(r, 1000));

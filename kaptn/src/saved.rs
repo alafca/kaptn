@@ -2,7 +2,8 @@
 //! crash) brings them back when it starts: agents resume their own conversation, shells reopen in
 //! their folder, each with its old id so it lands back in its place in the layout. A pane the user
 //! closes leaves the file at once; one whose program ends on its own leaves it a few seconds later
-//! (a reboot ends programs before the daemon: `EXIT_GRACE`). Sign-in panes are never in it.
+//! (a reboot ends programs before the daemon: `EXIT_GRACE`), and never while the session is ending
+//! (`lifecycle::ending`). Sign-in panes are never in it.
 use crate::engine::{spawn_pane, St};
 use crate::protocol::{Msg, SpawnReq};
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,10 @@ pub fn ended(st: &Arc<St>, id: u32) {
         let st = st.clone();
         std::thread::spawn(move || {
             std::thread::sleep(EXIT_GRACE);
+            // The session is ending: it was killed with it, and comes back with the others.
+            if crate::lifecycle::ending() {
+                return;
+            }
             st.held.lock().unwrap().remove(&id);
             save(&st);
             crate::layout::persist(&st);
