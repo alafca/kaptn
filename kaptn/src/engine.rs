@@ -352,6 +352,14 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
         if st.settings.lock().unwrap().kaptn_skill {
             agents::install_skill(agent, config);
         }
+        if let Some(text) = &s.prompt {
+            let a = agents::agent(agent).filter(|a| !a.prompt.is_empty());
+            let Some(a) = a else { return Msg::error(format!("{agent} can't be given a first prompt")) };
+            match prompt::hand_off(&start_dir, id, text) {
+                Ok(arg) => spec.cmd.extend(a.prompt.iter().map(|p| p.replace("{prompt}", &arg))),
+                Err(e) => return Msg::error(format!("writing the task into {}: {e}", start_dir.display())),
+            }
+        }
     }
     let start = start_dir.to_string_lossy();
     let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret() };
@@ -367,9 +375,9 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     // Other windows (and every window, for `kaptn pane spawn`) put it in their layout; a window's
     // own panes reach the layout through that window.
     st.emit(from, &Msg::Pane { pane: p.info(), near: s.near, place: from == 0 });
-    if let (Some(text), Some((agent, _))) = (s.prompt, &p.agent) {
-        let asks = agents::agent(agent).map(|a| a.asks).unwrap_or_default();
-        prompt::deliver(p.clone(), text, asks);
+    if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
+        p.began();
+        prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks).unwrap_or_default());
     }
     Msg::Spawned(p.info())
 }

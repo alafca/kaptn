@@ -9,11 +9,16 @@ default_dir = "~/.codex"
 usage = "codex-rollouts"
 # Where it reads skills (relative to CODEX_HOME): kaptn puts its own there.
 skills_dir = "skills"
-# Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.
+# Questions it asks before it starts: while one is on screen, the pane needs you.
 asks = ["Trust this folder?"]
+# Turns Codex runs on its own (naming the conversation) also notify "turn complete"; a notification
+# whose first input message starts like this isn't the user's turn ending.
+background_turns = ["Generate a concise, single-line task title"]
 # No [keys]: Codex's editor has no undo outside its Vim mode, so Ctrl+Z / Ctrl+Y reach it as typed.
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["resume", "{id}"]
+# Arguments that start a new conversation with a first message (`kaptn pane spawn --prompt`).
+prompt = ["{prompt}"]
 
 [[settings]]
 id = "config"

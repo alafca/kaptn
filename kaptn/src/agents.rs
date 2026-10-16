@@ -52,6 +52,9 @@ pub struct Agent {
     /// Arguments that open a past conversation; `{id}` is its session id (see sessions.rs).
     #[serde(default)]
     pub resume: Vec<String>,
+    /// Arguments that start a new conversation with a first message; `{prompt}` is the message.
+    #[serde(default)]
+    pub prompt: Vec<String>,
     #[serde(default)]
     pub settings: Vec<SettingsFile>,
     /// What the window's undo / redo keys type into this agent (`[keys]`; none = sent as typed).
@@ -60,10 +63,14 @@ pub struct Agent {
     /// Where the agent reads skills: relative to the account's config dir, or `~/…`.
     #[serde(default)]
     pub skills_dir: Option<String>,
-    /// Screen text meaning the agent asks something before its input box (e.g. trust this folder?):
-    /// kaptn never types a prompt into that; the pane needs you until it's answered.
+    /// Screen text meaning the agent asks something before it starts (e.g. trust this folder?): the
+    /// pane needs you until it's answered.
     #[serde(default)]
     pub asks: Vec<String>,
+    /// How the agent's notification (Codex's `notify`) starts its first input message when the turn
+    /// that ended was the agent's own background work, not the one it was given.
+    #[serde(default)]
+    pub background_turns: Vec<String>,
 }
 
 /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
@@ -304,6 +311,7 @@ mod tests {
         assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
         assert!(!claude.asks.is_empty(), "Claude's trust question");
+        assert!(agents().iter().all(|a| a.prompt.iter().any(|p| p.contains("{prompt}"))), "every agent takes a first prompt");
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
         assert_eq!(agent("codex").unwrap().keys, Keys::default());
         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));

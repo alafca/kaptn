@@ -386,11 +386,6 @@ impl Pane {
         count(&self.text(SHOWN_LINES)) > sent.as_ref().map_or(0, |(_, before)| count(before))
     }
 
-    /// The program turned on bracketed paste: its input is up and ready for typed text.
-    pub fn accepts_paste(&self) -> bool {
-        self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE)
-    }
-
     /// The screen as plain text, scrollback included: the last `lines` non-empty-trailing lines.
     pub fn text(&self, lines: usize) -> String {
         let term = self.term.lock().unwrap();
@@ -407,6 +402,12 @@ impl Pane {
             out.pop();
         }
         out.split_off(out.len().saturating_sub(lines)).join("\n")
+    }
+
+    /// A turn began without anything typed: the agent got its first prompt on the command line.
+    pub fn began(&self) {
+        *self.last_input.lock().unwrap() = Instant::now();
+        self.armed.store(true, Ordering::Relaxed);
     }
 
     pub fn input(&self, bytes: &[u8]) {

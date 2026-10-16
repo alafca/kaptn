@@ -70,8 +70,8 @@ pub struct SpawnReq {
     pub cols: u16,
     #[serde(default = "default_rows")]
     pub rows: u16,
-    /// The agent's first instructions. kaptn types them in once the agent is ready (prompt.rs), and
-    /// asks for the answer in `.kaptn/out/<pane>.md`. Implies a fresh conversation.
+    /// The agent's first instructions: handed over in `.kaptn/in/<pane>.md` (prompt.rs), with the
+    /// answer asked for in `.kaptn/out/<pane>.md`. Implies a fresh conversation.
     pub prompt: Option<String>,
     /// The pane that asked (`kaptn pane spawn` inside a pane): windows put the new pane beside it.
     pub near: Option<u32>,

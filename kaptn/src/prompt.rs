@@ -1,7 +1,7 @@
 //! A helper agent's first instructions (`kaptn pane spawn --prompt`), and where its answer goes.
 use crate::pane::Pane;
 use crate::protocol::{Msg, PaneState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,62 +29,59 @@ pub fn read_result(p: &Pane) -> Msg {
     }
 }
 
-/// Types the first instructions into a new agent pane. Typed rather than passed on the command line,
-/// which mangles quotes, newlines and `&` through Windows' `.cmd` shims.
-pub fn deliver(p: Arc<Pane>, prompt: String, asks: Vec<String>) {
-    // An answer from an earlier pane with this id (after a restart) mustn't pass for this one's.
-    let _ = std::fs::remove_file(result_file(&p));
-    let text = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{}.md in this folder (create the folder if needed).", p.id);
+/// Hands a new helper its task: written to `.kaptn/in/<id>.md` in its folder, with where to put the
+/// answer, and a short pointer to it for the agent's command line (its TOML `prompt`). The task
+/// itself never goes on the command line: Windows' `.cmd` shims mangle quotes, newlines and `&`.
+/// An answer left by an earlier pane with this id (before a restart) is removed first.
+pub fn hand_off(cwd: &Path, id: u32, prompt: &str) -> std::io::Result<String> {
+    let dir = cwd.join(".kaptn");
+    let _ = std::fs::remove_file(dir.join("out").join(format!("{id}.md")));
+    if !dir.join(".gitignore").exists() {
+        crate::files::write_atomic(&dir.join(".gitignore"), b"# kaptn's hand-offs between agents\n*\n")?;
+    }
+    let task = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n");
+    crate::files::write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
+    Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
+}
+
+/// Until the agent starts on its task: while one of its own questions is on screen (`asks` in its
+/// TOML, e.g. trust this folder?), the pane needs the user. Agents ask these before any hook runs.
+// ponytail: reads the screen every half second until the first turn starts (30 minutes at most).
+pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
+    if asks.is_empty() {
+        return;
+    }
     std::thread::spawn(move || {
-        for attempt in 1..=5 {
-            if !wait_until_ready(&p, &asks) {
-                return eprintln!("pane {}: gave up waiting for the agent's input", p.id);
+        let mut asked = false;
+        for _ in 0..(30 * 60 * 2) {
+            std::thread::sleep(Duration::from_millis(500));
+            let status = *p.watch().borrow();
+            if status.exited || matches!(status.state, PaneState::Working | PaneState::Done) {
+                return;
             }
-            eprintln!("pane {}: typing its prompt (try {attempt})", p.id);
-            p.send_text(&text, false);
-            if in_input_box(&p, &prompt) {
-                std::thread::sleep(Duration::from_millis(150));
-                return p.input(b"\r");
+            let screen = p.text(60);
+            let asking = asks.iter().any(|a| screen.contains(a.as_str()));
+            if asking != asked {
+                asked = asking;
+                p.set_state(if asking { PaneState::Needs } else { PaneState::Idle });
             }
         }
-        eprintln!("pane {}: the agent didn't take its prompt after 5 tries", p.id);
     });
 }
 
-/// Until the agent can take a prompt: bracketed paste is on (its input is up), none of its own
-/// questions is on screen (`asks` in its TOML; while one is, the pane needs you), and the screen has
-/// been still for a second. False if the pane is gone or 30 minutes pass.
-fn wait_until_ready(p: &Pane, asks: &[String]) -> bool {
-    let (mut last, mut steady, mut asked) = (String::new(), 0, false);
-    for i in 0..(30 * 60 * 4) {
-        if i % 40 == 0 {
-            eprintln!("pane {}: waiting for its input (paste {}, still {steady}, asking {asked})", p.id, p.accepts_paste());
-        }
-        std::thread::sleep(Duration::from_millis(250));
-        let screen = p.text(60);
-        let asking = asks.iter().any(|a| screen.contains(a.as_str()));
-        if asking != asked {
-            asked = asking;
-            p.set_state(if asking { PaneState::Needs } else { PaneState::Idle });
-        }
-        steady = if screen == last { steady + 1 } else { 0 };
-        last = screen;
-        if !asking && steady >= 4 && p.accepts_paste() {
-            return true;
-        }
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hand_off_writes_the_task_beside_the_answer() {
+        let dir = std::env::temp_dir().join(format!("kaptn-prompt-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".kaptn/out")).unwrap();
+        std::fs::write(dir.join(".kaptn/out/7.md"), "an old answer").unwrap();
+        let arg = super::hand_off(&dir, 7, "Review \"this\" & that\nline two").unwrap();
+        assert!(!arg.contains(['"', '&', '\n', '%', '^', '<', '>', '|', '(']), "safe through cmd.exe: {arg}");
+        let task = std::fs::read_to_string(dir.join(".kaptn/in/7.md")).unwrap();
+        assert!(task.starts_with("Review \"this\" & that\nline two") && task.contains(".kaptn/out/7.md"));
+        assert!(!dir.join(".kaptn/out/7.md").exists(), "the old answer is gone");
+        assert!(dir.join(".kaptn/.gitignore").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
-    false
-}
-
-/// Whether the prompt just typed (without Enter) shows in the agent's input box within 3 seconds.
-/// An agent still starting up can drop what's typed even with its input box drawn; then the caller
-/// types it again. Checked on the box rather than on states: startup animations look like work.
-fn in_input_box(p: &Pane, prompt: &str) -> bool {
-    // Long pastes show as a "[Pasted …]" marker in all three agents' input boxes, short ones as text.
-    let head: String = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(30).collect();
-    (0..12).any(|_| {
-        std::thread::sleep(Duration::from_millis(250));
-        let screen = p.text(60);
-        screen.contains("[Pasted") || screen.contains(head.trim())
-    })
 }

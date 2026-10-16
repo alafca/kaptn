@@ -13,6 +13,8 @@ default_dir = "~/.claude"
 usage = "claude-transcripts"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--resume", "{id}"]
+# Arguments that start a new conversation with a first message (`kaptn pane spawn --prompt`).
+prompt = ["{prompt}"]
 # Where it reads skills (relative to the account's config dir): kaptn puts its own there.
 skills_dir = "skills"
 # Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.

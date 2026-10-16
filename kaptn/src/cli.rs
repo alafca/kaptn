@@ -15,8 +15,8 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
   kaptn pane spawn [--agent <claude|codex|opencode>] [--account <name>] [--cwd <folder>]
                    [--prompt <task>] [--fresh]
                                            a new pane (a shell without --agent); prints its id.
-                                           --prompt: typed in once the agent is ready, which is
-                                           asked to write its answer to .kaptn/out/<id>.md
+                                           --prompt: the agent's task (handed over in
+                                           .kaptn/in/<id>.md); its answer goes to .kaptn/out/<id>.md
   kaptn pane send <id> <text…> [--no-enter]
                                            types text into the pane, then Enter
   kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
@@ -134,6 +134,10 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
         args.get(1).cloned().unwrap_or_default()
     };
     let v: Value = serde_json::from_str(&input).unwrap_or_default();
+    let first = v["input-messages"][0].as_str().unwrap_or_default();
+    if crate::agents::agents().iter().flat_map(|a| a.background_turns.iter()).any(|b| first.starts_with(b.as_str())) {
+        return Ok(()); // the agent's own side work (naming the conversation), not the turn it was given
+    }
     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
     // One connection, no liveness probe first: hooks run on every tool call and block Claude meanwhile.
