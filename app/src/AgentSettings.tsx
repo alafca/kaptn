@@ -1,6 +1,6 @@
 // "coding agent settings": VS Code-style editor. Accounts (grouped by agent) on the left,
 // that account's settings on the right. Each change is written to the agent's own file at once.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent } from "./Settings";
@@ -46,7 +46,7 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
         {account && spec && (
           <>
             <div className="vs-head">
-              <input className="vs-filter" placeholder="search settings" value={filter} onChange={(e) => setFilter(e.target.value)} />
+              <input className="vs-filter" aria-label="Search settings" placeholder="search settings" value={filter} onChange={(e) => setFilter(e.target.value)} />
               {files?.map((file) => (
                 <div key={file.id} className="vs-file">
                   <span title={file.path}>{file.path}</span>
@@ -85,10 +85,13 @@ export function AgentSettings({ agents, accounts }: { agents: Agent[]; accounts:
 /** One setting: name and help on the left, its control on the right. Unset = the agent's default. */
 function Row({ field, value, disabled, onSave }: { field: Field; value: unknown; disabled: boolean; onSave: (v: unknown) => void }) {
   const set = value !== undefined;
+  // The control is named by the row's key and described by its help text.
+  const id = useId();
+  const named = { "aria-labelledby": id + "key", "aria-describedby": id + "help" };
   let control;
   if (field.type === "bool") {
     control = (
-      <select disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value === "" ? null : e.target.value === "true")}>
+      <select {...named} disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value === "" ? null : e.target.value === "true")}>
         <option value="">default</option>
         <option value="true">on</option>
         <option value="false">off</option>
@@ -97,7 +100,7 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
   } else if (field.type === "enum") {
     const opts = set && !field.options!.includes(String(value)) ? [...field.options!, String(value)] : field.options!;
     control = (
-      <select disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value || null)}>
+      <select {...named} disabled={disabled} value={set ? String(value) : ""} onChange={(e) => onSave(e.target.value || null)}>
         <option value="">default</option>
         {opts.map((o) => (
           <option key={o} value={o}>
@@ -114,6 +117,7 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
     };
     control = (
       <input
+        {...named}
         key={String(value)} // refresh when the file changes
         disabled={disabled}
         type={field.type === "number" ? "number" : "text"}
@@ -127,8 +131,12 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
   return (
     <div className={"vs-row" + (set ? " set" : "")}>
       <div className="vs-text">
-        <div className="vs-key">{field.label}</div>
-        <div className="vs-help">{field.help}</div>
+        <div className="vs-key" id={id + "key"}>
+          {field.label}
+        </div>
+        <div className="vs-help" id={id + "help"}>
+          {field.help}
+        </div>
       </div>
       <div className="vs-control">{control}</div>
     </div>

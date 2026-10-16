@@ -175,6 +175,7 @@ export function Settings(props: {
                           {adding === a.id ? (
                             <input
                               className="account-input"
+                              aria-label="Name for the new account"
                               data-own-escape
                               autoFocus
                               placeholder="name for the new account, e.g. work · enter to sign in, esc to cancel"
@@ -206,9 +207,11 @@ export function Settings(props: {
               {section === "keyboard shortcuts" && (
                 <ul className="settings-commands">
                   {props.commands.map((c) => (
-                    <li key={c.label} onClick={() => run(c)}>
-                      <span className="label">{c.label}</span>
-                      {c.keys && <Keys k={c.keys} />}
+                    <li key={c.label}>
+                      <button onClick={() => run(c)}>
+                        <span className="label">{c.label}</span>
+                        {c.keys && <Keys k={c.keys} />}
+                      </button>
                     </li>
                   ))}
                 </ul>

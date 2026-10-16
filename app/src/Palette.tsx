@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export type Item = { label: string; hint?: string; keys?: string; run: () => void };
 
@@ -26,6 +26,8 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
   const items = props.items.filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
   useEffect(() => setSel(q ? 0 : (props.start ?? 0)), [q]);
   const list = useRef<HTMLUListElement>(null);
+  // A combobox over a listbox: the field keeps focus, screen readers follow the selected option.
+  const id = useId();
   useEffect(() => {
     // Braces: scrollIntoView returns a promise in newer Chromium, and an effect may only return a cleanup.
     void list.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
@@ -53,15 +55,28 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
         <div className="palette-title">// {props.title}</div>
         <input
           autoFocus
+          role="combobox"
+          aria-label={props.title}
+          aria-expanded
+          aria-controls={id}
+          aria-activedescendant={items[sel] ? `${id}-${sel}` : undefined}
           className={props.filter ? "" : "hidden-input"}
           value={q}
           placeholder="type to filter"
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
         />
-        <ul ref={list}>
+        <ul ref={list} id={id} role="listbox" aria-label={props.title}>
           {items.map((i, n) => (
-            <li key={i.label} className={n === sel ? "sel" : ""} onMouseEnter={() => setSel(n)} onClick={() => pick(i)}>
+            <li
+              key={i.label}
+              id={`${id}-${n}`}
+              role="option"
+              aria-selected={n === sel}
+              className={n === sel ? "sel" : ""}
+              onMouseEnter={() => setSel(n)}
+              onClick={() => pick(i)}
+            >
               <span className="num">#{n + 1}</span>
               <span className="label">{i.label}</span>
               {i.hint && <span className="hint">{i.hint}</span>}

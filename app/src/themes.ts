@@ -8,9 +8,22 @@ export type Theme = {
   /** Button combo for Game Boy Color palettes, shown as a keycap. */
   combo?: string;
   swatch: string[];
-  /** Window colors by role. Text-like ones (muted, focus, danger, warning, success) are kept readable
-   *  on both bg and panel: see `readable` and themes.check.ts. */
-  ui: { bg: string; panel: string; text: string; line: string; muted: string; focus: string; danger: string; warning: string; success: string };
+  /** Window colors by role. Surfaces: bg, panel, raised (hovered and current rows), selected (the
+   *  chosen item in a list). Text-like ones (muted, focus, danger, warning, success) are kept readable
+   *  on every surface: see `readable` and themes.check.ts. */
+  ui: {
+    bg: string;
+    panel: string;
+    raised: string;
+    selected: string;
+    text: string;
+    line: string;
+    muted: string;
+    focus: string;
+    danger: string;
+    warning: string;
+    success: string;
+  };
   term: ITheme;
 };
 
@@ -63,10 +76,15 @@ const STATUS = { danger: "#fb2c36", warning: "#ffcd42", success: "#2e7d5b" };
 
 type Base = Omit<Theme, "ui"> & { ui: Pick<Theme["ui"], "bg" | "panel" | "text" | "line" | "muted" | "focus"> };
 
+export const SURFACES = ["bg", "panel", "raised", "selected"] as const;
+
 function finish(t: Base): Theme {
-  const { bg, panel, text } = t.ui;
-  const fit = (c: string) => readable(c, [bg, panel], text);
-  return { ...t, ui: { ...t.ui, muted: fit(t.ui.muted), focus: fit(t.ui.focus), danger: fit(STATUS.danger), warning: fit(STATUS.warning), success: fit(STATUS.success) } };
+  const { bg, panel, text, line, focus } = t.ui;
+  const raised = mix(panel, line, 0.4);
+  const selected = mix(panel, focus, 0.22);
+  const fit = (c: string) => readable(c, [bg, panel, raised, selected], text);
+  const ui = { ...t.ui, raised, selected, muted: fit(t.ui.muted), focus: fit(focus), danger: fit(STATUS.danger), warning: fit(STATUS.warning), success: fit(STATUS.success) };
+  return { ...t, ui };
 }
 
 const BASE: Base[] = [

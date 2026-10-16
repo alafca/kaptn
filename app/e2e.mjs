@@ -117,6 +117,17 @@ async function connect(url) {
   return { js, key, click, drag, until, viewport, errors, close: () => ws.close() };
 }
 
+// axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
+// own markup (xterm) is skipped: it isn't ours to fix and screen readers use its own a11y mode.
+const AXE = readFileSync(new URL("node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
+async function axe(t, where) {
+  if (!(await t.js("!!window.axe"))) await t.js(AXE + ";1");
+  const found = await t.js(`axe.run({ exclude: [[".xterm"]] }).then((r) => r.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => v.id + ": " + v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")))`);
+  assert.deepEqual(found, [], `accessibility issues in ${where}`);
+}
+
 // ---- the checks ----
 const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +e.dataset.pane)`;
 const steps = [];
@@ -246,7 +257,7 @@ step("the palette fits a small window and scrolls to the selection", async (t) =
   }
 });
 step("a tab's menu opens from the keyboard and its items are reachable with arrows", async (t) => {
-  await t.js(`document.querySelector(".tab").focus()`);
+  await t.js(`document.querySelector(".tab-label").focus()`);
   await t.key("Shift+F10");
   await t.until(`!!document.querySelector(".menu")`, "the tab menu");
   assert.equal(await t.js(`document.activeElement.textContent`), "New tab");
@@ -254,6 +265,31 @@ step("a tab's menu opens from the keyboard and its items are reachable with arro
   assert.equal(await t.js(`document.activeElement.textContent`), "Rename");
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
+});
+step("no serious accessibility issues: main window, palette, every settings tab, usage", async (t) => {
+  await axe(t, "the main window");
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  assert.equal(
+    await t.js(`document.querySelector(".palette input").getAttribute("aria-activedescendant") === document.querySelector(".palette li.sel").id`),
+    true,
+    "screen readers follow the palette selection",
+  );
+  await axe(t, "the palette");
+  await t.key("Escape");
+  await t.key("Ctrl+Shift+,");
+  await t.until(`!!document.querySelector(".settings")`, "settings");
+  for (let i = 1; i <= 5; i++) {
+    await t.click(`.settings-tabs button:nth-child(${i})`);
+    await axe(t, `settings tab ${i}`);
+  }
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings to close");
+  await t.key("Ctrl+Shift+U");
+  await t.until(`!!document.querySelector(".usage")`, "usage");
+  await axe(t, "usage");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".usage")`, "usage to close");
 });
 step("settings opens on kaptn, switches tabs, keeps its size, closes with Escape", async (t) => {
   await t.key("Ctrl+Shift+,");

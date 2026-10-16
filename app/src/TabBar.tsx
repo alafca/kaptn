@@ -33,7 +33,6 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
           className={"tab reorder" + (t.id === active.id ? " active" : "")}
           onClick={() => onSelect(t.id)}
           onContextMenu={(e) => onMenu(e, t)}
-          {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
         >
           <span className="grip" title="drag to reorder">⠿</span>
           <span className="num">#{i + 1}</span>
@@ -41,7 +40,8 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onReorde
           {renaming === t.id ? (
             <Rename value={t.name ?? ""} onDone={onRename} />
           ) : (
-            <span className="tab-label" title={tabName(layout, panes, t)}>
+            // The name is the tab's keyboard stop (the close button can't sit inside a button).
+            <span className="tab-label" title={tabName(layout, panes, t)} {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}>
               {tabName(layout, panes, t)}
             </span>
           )}

@@ -9,6 +9,8 @@
   --line: #363331;
   --muted: #736860;
   --focus: #3d7bff;
+  --raised: #1f2734;
+  --selected: #142a4f;
   /* status roles; every theme sets its own (themes.ts), these are the dark theme's */
   --danger: #fb2c36;
   --warning: #ffcd42;
@@ -21,6 +23,8 @@
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--text); font: 12px/1.4 var(--mono); }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+/* One keyboard focus ring for every control (fields also turn their border to the focus color). */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .grow { flex: 1; }
 .num { color: var(--muted); }
 kbd {
@@ -58,8 +62,8 @@ kbd {
   border-radius: 0;
   cursor: pointer;
 }
-.workspace:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
-.workspace.active { border-left-color: var(--focus); background: color-mix(in srgb, var(--line) 45%, transparent); }
+.workspace:hover { background: var(--raised); }
+.workspace.active { border-left-color: var(--focus); background: var(--raised); }
 .workspace-text { flex: 1; min-width: 0; }
 /* the state dot's place, kept when there is no dot so names stay lined up */
 .dot-slot { flex: none; width: 8px; display: inline-flex; }
@@ -73,7 +77,7 @@ kbd {
   text-transform: uppercase;
   border-radius: 4px;
 }
-.action:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
+.action:hover { background: var(--raised); }
 
 /* main */
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
@@ -164,12 +168,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .overlay::backdrop { background: transparent; }
 .palette { display: flex; flex-direction: column; max-height: 100%; width: min(520px, 90vw); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.4); }
 .palette-title { color: var(--muted); padding: 2px 6px 8px; }
-.palette input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; outline: none; margin-bottom: 6px; }
+.palette input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; }
 .palette input:focus { border-color: var(--focus); }
 .palette .hidden-input { position: absolute; opacity: 0; pointer-events: none; height: 0; padding: 0; border: 0; }
 .palette ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
 .palette li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
-.palette li.sel { background: color-mix(in srgb, var(--focus) 22%, transparent); }
+.palette li.sel { background: var(--selected); }
 .palette .label { flex: 1; }
 .palette .hint { color: var(--muted); }
 
@@ -187,7 +191,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
 }
 .menu button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 4px; }
-.menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--focus) 22%, transparent); outline: none; }
+.menu button:hover, .menu button:focus-visible { background: var(--selected); outline: none; }
 .menu button.danger { color: var(--danger); }
 .menu button.danger:hover, .menu button.danger:focus-visible { background: color-mix(in srgb, var(--danger) 22%, transparent); }
 
@@ -210,7 +214,6 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   padding: 0 4px;
   width: 100%;
   min-width: 80px;
-  outline: none;
 }
 .workspace-name .rename, .workspace-text .rename { font: 600 16px/1.1 var(--display); text-transform: uppercase; }
 
@@ -242,7 +245,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .overlay:has(.settings) { align-items: center; padding: 16px; }
 .settings-help { color: var(--muted); margin-bottom: 8px; }
 .settings .choice { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; text-align: left; }
-.settings .choice:hover { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+.settings .choice:hover { background: var(--selected); }
 .settings .choice.on { color: var(--text); font-weight: 700; }
 .settings .radio { color: var(--focus); }
 .agent-block { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
@@ -254,10 +257,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .link:hover { text-decoration: underline; }
 .link.danger { color: var(--danger); }
 .link.add { margin-top: 4px; }
-.account-input { width: 100%; margin-top: 4px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 4px; padding: 5px 8px; outline: none; }
+.account-input { width: 100%; margin-top: 4px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 4px; padding: 5px 8px; }
 .settings-commands { list-style: none; margin: 0; padding: 0; }
-.settings-commands li { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
-.settings-commands li:hover { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+.settings-commands button { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 4px; text-align: left; }
+.settings-commands button:hover { background: var(--selected); }
 .settings-foot { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); }
 .settings-foot button { display: flex; gap: 6px; align-items: center; }
 .account-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
@@ -319,11 +322,11 @@ body.dragging .leaf-body { pointer-events: none; }
 .vs-agent { font: 600 15px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.04em; padding: 8px 8px 4px; }
 .vs-account { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: 5px 8px 5px 16px; border-radius: 3px; color: var(--muted); }
 .vs-account:hover { color: var(--text); }
-.vs-account.on { color: var(--text); background: color-mix(in srgb, var(--focus) 22%, transparent); }
+.vs-account.on { color: var(--text); background: var(--selected); }
 .vs-hint { color: var(--muted); font-size: 10px; }
 .vs-body { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 20px; }
 .vs-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-.vs-filter { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; outline: none; margin-bottom: 4px; }
+.vs-filter { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin-bottom: 4px; }
 .vs-filter:focus { border-color: var(--focus); }
 .vs-file { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 11px; }
 .vs-file span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
@@ -331,14 +334,14 @@ body.dragging .leaf-body { pointer-events: none; }
 .vs-group { margin-top: 12px; }
 .vs-group-name { font: 600 14px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--line); padding: 10px 0 4px; margin-bottom: 4px; }
 .vs-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 8px 6px; border-left: 2px solid transparent; }
-.vs-row:hover { background: color-mix(in srgb, var(--line) 25%, transparent); }
+.vs-row:hover { background: var(--raised); }
 .vs-row.set { border-left-color: var(--focus); }
 .vs-text { min-width: 0; }
 .vs-key { font-weight: 700; }
 .vs-help { color: var(--muted); font-size: 11px; }
 .vs-control { flex: none; width: 220px; }
 .vs-control select, .vs-control input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; }
-.vs-control select:focus, .vs-control input:focus { outline: none; border-color: var(--focus); }
+.vs-control select:focus, .vs-control input:focus { border-color: var(--focus); }
 
 /* usage */
 .usage-body { display: flex; flex-direction: column; gap: 6px; }
