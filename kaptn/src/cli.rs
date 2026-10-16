@@ -8,6 +8,7 @@ use crate::DaemonInfo;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::time::Duration;
 
 const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
 
@@ -109,7 +110,9 @@ fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
         Some(t) => Some(seconds(t).ok_or_else(|| anyhow::anyhow!("--timeout: like 90s, 20m or 1h"))?),
         None => None,
     };
-    let reply = ask(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}))?;
+    // The daemon answers when the wait ends; give it that long, and a margin.
+    let patience = Duration::from_secs(timeout.unwrap_or(20 * 60) + 30);
+    let reply = ask_within(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}), patience)?;
     let state = reply["state"].as_str().unwrap_or_default();
     println!("{state}");
     Ok(match state {
@@ -140,8 +143,9 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
     }
     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
-    // One connection, no liveness probe first: hooks run on every tool call and block Claude meanwhile.
-    let _ = ask(json!({"t": "notify", "pane": pane, "state": state, "session": session}));
+    // One connection, no liveness probe first, and a short wait: hooks run on every tool call and
+    // block Claude meanwhile.
+    let _ = ask_within(json!({"t": "notify", "pane": pane, "state": state, "session": session}), Duration::from_secs(3));
     Ok(())
 }
 
@@ -162,16 +166,27 @@ fn print(reply: Value, field: &str) -> anyhow::Result<i32> {
     Ok(0)
 }
 
+/// How long to wait for most replies (a spawn, a usage scan): a daemon that's hung doesn't hang us.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// One request to the daemon; its reply, or its error as an Err.
 fn ask(req: Value) -> anyhow::Result<Value> {
+    ask_within(req, PATIENCE)
+}
+
+/// One request, waiting at most `patience` for the reply.
+fn ask_within(req: Value, patience: Duration) -> anyhow::Result<Value> {
     let info: DaemonInfo = read_json(&info_path()).ok_or_else(|| anyhow::anyhow!("kaptn isn't running (no daemon.json)"))?;
     let body = req.to_string();
     // Inside a pane, signed as that pane (which panes a helper may drive depends on it).
     let auth = std::env::var("KAPTN_PANE_TOKEN").map_or_else(|_| format!("token={}", info.token), |t| format!("pane_token={t}"));
-    let mut s = std::net::TcpStream::connect(("127.0.0.1", info.port)).map_err(|e| anyhow::anyhow!("kaptn isn't running: {e}"))?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| anyhow::anyhow!("kaptn isn't running: {e}"))?;
+    s.set_read_timeout(Some(patience))?;
+    s.set_write_timeout(Some(Duration::from_secs(5)))?;
     write!(s, "POST /cli?{auth} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
     let mut raw = String::new();
-    s.read_to_string(&mut raw)?;
+    s.read_to_string(&mut raw).map_err(|e| anyhow::anyhow!("no reply from kaptn within {}s: {e}", patience.as_secs()))?;
     let (head, reply) = raw.split_once("\r\n\r\n").ok_or_else(|| anyhow::anyhow!("no reply from kaptn"))?;
     anyhow::ensure!(head.starts_with("HTTP/1.1 200"), "kaptn refused the request: {}", head.lines().next().unwrap_or_default());
     let reply: Value = serde_json::from_str(reply)?;
