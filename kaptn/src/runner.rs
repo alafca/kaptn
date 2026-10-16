@@ -191,12 +191,14 @@ fn save_list(st: &Arc<St>) {
     }
 }
 
-/// After a restart: every run still going, rebuilt from its log. A node that was running carries
-/// on in its pane (panes come back with their old ids, see saved.rs); one whose pane is gone starts
-/// again (nodes are safe to repeat: the same task, the same result file).
+/// After a restart: every run still going, rebuilt from its log. An agent node that was running
+/// carries on in its pane (panes come back with their old ids, see saved.rs), told so; one whose
+/// pane is gone fails. A check runs again; a checkpoint still waits. The time the daemon was down
+/// counts towards the limits.
 pub fn resume(st: &Arc<St>) {
     let list: Vec<(String, PathBuf)> = crate::files::read_state(&runs_list()).ok().flatten().unwrap_or_default();
     for (id, cwd) in list {
+        repair_log(&run_dir(&cwd, &id));
         match load(&id, &cwd) {
             Ok(mut a) => {
                 let running: Vec<(String, Option<u32>)> = a.run.status.iter().filter_map(|(n, s)| match s {
@@ -211,9 +213,10 @@ pub fn resume(st: &Arc<St>) {
                             }
                         }
                         _ if a.flow.node(&node).is_some_and(|n| n.kind() == Kind::Checkpoint) => {}
+                        _ if a.flow.node(&node).is_some_and(|n| n.kind() == Kind::Check) => start_check(&a, &node),
                         _ => {
                             let round = a.run.round[&node];
-                            a.record(Event::Failed { node: node.clone(), round, why: "lost in a restart".into() });
+                            a.record(Event::Failed { node: node.clone(), round, why: "its pane was gone after a restart".into() });
                         }
                     }
                 }
@@ -222,6 +225,20 @@ pub fn resume(st: &Arc<St>) {
             }
             Err(e) => eprintln!("run {id} in {}: can't carry on: {e}", cwd.display()),
         }
+    }
+}
+
+/// A daemon killed mid-write can leave half a line at the end of a run's log: it's dropped, so the
+/// next event starts a line of its own (instead of joining the half one, and being lost with it).
+fn repair_log(dir: &Path) {
+    let path = dir.join("events.jsonl");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    if text.is_empty() || text.ends_with('\n') {
+        return;
+    }
+    let whole: String = text.lines().filter(|l| serde_json::from_str::<Logged>(l).is_ok()).map(|l| format!("{l}\n")).collect();
+    if let Err(e) = crate::files::write_atomic(&path, whole.as_bytes()) {
+        eprintln!("repairing {}: {e}", path.display());
     }
 }
 
@@ -292,7 +309,8 @@ fn advance(st: &Arc<St>, a: &mut Active) {
     }
 }
 
-/// Ends the run now: what's running fails, what's waiting is skipped.
+/// Ends the run now: what's running fails, what's waiting is skipped. The panes stay open (their
+/// agents may still be going): close them yourself.
 pub fn stop(a: &mut Active, why: &str) {
     let open: Vec<(String, Status)> = a.run.status.iter().filter(|(_, s)| matches!(s, Status::Running { .. } | Status::Waiting)).map(|(n, s)| (n.clone(), s.clone())).collect();
     for (node, s) in open {
@@ -313,11 +331,7 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Event {
     match n.kind() {
         Kind::Checkpoint => Event::Started { node: node.into(), round, pane: None },
         Kind::Check => {
-            let (cmd, cwd, checks, key, limit) = (n.run.clone().unwrap(), a.cwd.clone(), a.checks.clone(), node.to_string(), n.minutes);
-            std::thread::spawn(move || {
-                let out = run_check(&cmd, &cwd, limit);
-                checks.lock().unwrap().insert(key, out);
-            });
+            start_check(a, node);
             Event::Started { node: node.into(), round, pane: None }
         }
         Kind::Agent => {
@@ -337,10 +351,24 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Event {
     }
 }
 
-/// The node's pane: the one it carries on in (`pane = …`), told its next task, or a new one.
+/// Runs a check node's command on its own thread; `collect` picks up what it found.
+fn start_check(a: &Active, node: &str) {
+    let n = a.flow.node(node).unwrap();
+    let (cmd, cwd, checks, key, limit) = (n.run.clone().unwrap_or_default(), a.cwd.clone(), a.checks.clone(), node.to_string(), n.minutes);
+    std::thread::spawn(move || {
+        let out = run_check(&cmd, &cwd, limit);
+        checks.lock().unwrap().insert(key, out);
+    });
+}
+
+/// The node's pane: the one it carries on in (`pane = …`), told its next task; a new one when it has
+/// none, or that pane was closed (the task file has everything; the conversation is what's lost).
 fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u32, String> {
     let rel = a.file(&n.id, "in.md").strip_prefix(&a.cwd).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
     if let Some(p) = n.pane.as_ref().and_then(|p| a.panes.get(p)).and_then(|id| st.pane(*id)) {
+        if matches!(p.state(), PaneState::Working | PaneState::Needs) {
+            return Err(format!("the pane it carries on in (pane {}) is busy: working, or asking you something", p.id));
+        }
         p.send_text(&format!("Your next task is in the file {rel} in this folder. Read it and do it."), true);
         return Ok(p.id);
     }
@@ -433,6 +461,8 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                         },
                         Err(why) if a.retried.get(&node).copied().unwrap_or(0) < round => {
                             a.retried.insert(node.clone(), round);
+                            // Gone, so the node waits for the one written again (not this one, next second).
+                            let _ = std::fs::remove_file(a.file(&node, "json"));
                             if let Some(p) = &p {
                                 p.send_text(&format!("Your result in {} isn't valid ({why}). Write it again: JSON only, in the shape your task gives.", a.result_rel(&node)), true);
                             }
@@ -464,18 +494,29 @@ fn judge(n: &flow::Node, text: &str) -> Result<Option<Verdict>, String> {
     }
 }
 
-/// Files a read-only node changed: `git status` before it started, and now.
+/// Files a read-only node changed: the changed files (with their contents) before it started, and
+/// now. Not judged while a node that edits is running too (its edits would be blamed on this one),
+/// nor after a restart (what was there before isn't known).
+// ponytail: git's view of the folder; a node editing ignored files goes unseen.
 fn edited(a: &Active, node: &str) -> Option<Vec<String>> {
     let before = a.before.get(node)?;
-    let now = changed_files(&a.cwd);
-    let new: Vec<String> = now.into_iter().filter(|f| !before.contains(f) && !f.starts_with(".kaptn/")).collect();
+    let editing = a.flow.nodes.iter().any(|n| n.edits() && matches!(a.run.status[&n.id], Status::Running { .. }));
+    if editing {
+        return None;
+    }
+    let new: Vec<String> = changed_files(&a.cwd).into_iter().filter(|f| !before.contains(f) && !f.starts_with(".kaptn/")).map(|f| f.split('\t').next().unwrap_or_default().to_string()).collect();
     (!new.is_empty()).then_some(new)
 }
 
-/// The files `git status` says are changed in `cwd` (none if it isn't a repo), with their status.
+/// The files `git status` says are changed in `cwd` (none if it isn't a repo), each with a hash of
+/// its contents ("path\thash"): an edit to a file that was already changed shows too.
 fn changed_files(cwd: &Path) -> Vec<String> {
     let out = std::process::Command::new("git").args(["status", "--porcelain", "--untracked-files=all"]).current_dir(cwd).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.get(3..).unwrap_or_default().to_string()).collect()).unwrap_or_default()
+    let paths: Vec<String> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.get(3..).unwrap_or_default().trim_matches('"').to_string()).collect()).unwrap_or_default();
+    paths.into_iter().map(|p| {
+        let hash = std::fs::read(cwd.join(&p)).map_or(0, |b| b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ *x as u64).wrapping_mul(0x100_0000_01b3)));
+        format!("{p}\t{hash:016x}")
+    }).collect()
 }
 
 /// Runs a check node's command in `cwd` (through the shell), at most `minutes`: passed, and the

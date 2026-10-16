@@ -65,6 +65,8 @@ fn node_minutes() -> u64 {
     30
 }
 const MAX_ROUNDS: u32 = 10;
+/// Why a node after a failed one didn't run.
+pub const BLOCKED: &str = "a node it comes after failed";
 
 /// What an agent node is there for; each role's result has its own shape (runner.rs).
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -224,6 +226,13 @@ fn check_graph(flow: &Flow, bad: &mut Vec<String>) {
             bad.push(format!("{}: it can carry on in {p}'s pane only after {p} (put {p} in its `after`, directly or not)", n.id));
         }
     }
+    for (i, a) in flow.nodes.iter().enumerate().filter(|(_, n)| n.pane.is_some()) {
+        for b in flow.nodes[i + 1..].iter().filter(|b| b.pane == a.pane) {
+            if !flow.ancestors(&a.id).contains(&b.id) && !flow.ancestors(&b.id).contains(&a.id) {
+                bad.push(format!("{} and {} could use {}'s pane at the same time; make one come after the other", a.id, b.id, a.pane.as_deref().unwrap_or("")));
+            }
+        }
+    }
     // ponytail: two nodes that edit at the same time need a worktree each, merged after: not yet.
     for (i, a) in flow.nodes.iter().enumerate().filter(|(_, n)| n.edits()) {
         for b in flow.nodes[i + 1..].iter().filter(|n| n.edits()) {
@@ -338,13 +347,17 @@ pub fn next(flow: &Flow, run: &Run) -> Next {
             continue;
         }
         let rejected = before.iter().any(|s| **s == Status::Done(Some(Verdict::Reject)));
+        // After a node that failed (or couldn't run because one before it did): this one can't run.
         let failed = before.iter().any(|s| matches!(s, Status::Failed(_)));
         let wanted = match n.when {
             None => true,
             Some(When::Rejected) => rejected,
             Some(When::Approved) => !rejected,
         };
-        if failed || !wanted {
+        if failed {
+            return Next::Record(Event::Failed { node: n.id.clone(), round: round(&n.id), why: BLOCKED.into() });
+        }
+        if !wanted {
             return Next::Record(Event::Skipped { node: n.id.clone(), round: round(&n.id) });
         }
         start.push(n.id.clone());
@@ -355,9 +368,11 @@ pub fn next(flow: &Flow, run: &Run) -> Next {
     if run.status.values().any(|s| !s.finished()) {
         return Next::Wait;
     }
-    let failed: Vec<_> = run.status.iter().filter_map(|(id, s)| matches!(s, Status::Failed(_)).then_some(id.as_str())).collect();
+    // The run's failure, by the nodes that failed themselves (not the ones they kept from running).
+    let failed: Vec<_> = run.status.iter().filter_map(|(id, s)| matches!(s, Status::Failed(w) if w != BLOCKED).then_some(id.as_str())).collect();
+    let blocked = run.status.values().any(|s| matches!(s, Status::Failed(_)));
     let why = if failed.is_empty() { "every node done or skipped".to_string() } else { format!("failed: {}", failed.join(", ")) };
-    Next::Record(Event::Ended { ok: failed.is_empty(), why })
+    Next::Record(Event::Ended { ok: !blocked, why })
 }
 
 #[cfg(test)]
@@ -454,7 +469,12 @@ mod tests {
         assert_eq!(fixes(&simulate(&f, &verdict(1))), 1, "rejected once: one fix, then approved");
         assert_eq!(fixes(&simulate(&f, &verdict(9))), f.node("fix").unwrap().rounds as usize, "always rejected: as many fixes as rounds, no more");
         let crash = simulate(&f, &|n: &Node, _| (n.id != "implement").then_some(None));
-        assert!(matches!(crash.last(), Some(Event::Ended { ok: false, .. })), "a failure ends the run, its dependents skipped");
+        assert!(matches!(crash.last(), Some(Event::Ended { ok: false, .. })), "a failure ends the run");
+        assert!(crash.iter().any(|e| matches!(e, Event::Failed { node, why, .. } if node == "review-codex" && why == BLOCKED)), "what comes after it doesn't run");
+        // A node skipped by its `when` doesn't stop what comes after it.
+        let f2 = parse("name='x'\n[[node]]\nid='r'\nagent='claude'\nrole='reviewer'\ntask='t'\n[[node]]\nid='fix'\nagent='claude'\ntask='t'\nafter=['r']\nwhen='rejected'\n[[node]]\nid='tests'\nrun='true'\nafter=['fix']");
+        let log = simulate(&f2, &|n: &Node, _| Some((n.role == Role::Reviewer).then_some(Verdict::Approve)));
+        assert!(log.iter().any(|e| matches!(e, Event::Started { node, .. } if node == "tests")), "tests run after a fix that wasn't needed");
     }
 
     /// Random flows: a few nodes, each after some earlier ones, maybe a `when`, and maybe one loop.

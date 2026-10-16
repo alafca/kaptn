@@ -1,0 +1,80 @@
+{
+  "task": "t2-files",
+  "mode": "flow",
+  "at": "2026-10-16T15:58:51.152Z",
+  "minutes": 12.26,
+  "pass": false,
+  "tests": [
+    {
+      "cmd": "cargo test -q -p kaptn",
+      "pass": false,
+      "tail": "  left: 2\n right: 1\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    files::hidden_check::bad_files_are_kept_and_writes_are_whole\n\ntest result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s\n\nerror: test failed, to rerun pass `-p kaptn --bin kaptn`\n"
+    },
+    {
+      "cmd": "cargo clippy -q --workspace --all-targets -- -D warnings",
+      "pass": true,
+      "tail": ""
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 76,
+    "output": 41070,
+    "cache_read": 3805884,
+    "cache_write": 171716
+  },
+  "codex": {
+    "input": 81102,
+    "output": 27467,
+    "cached": 530432
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 1: claude"
+    },
+    {
+      "at": 452,
+      "what": "pane 1: done "
+    },
+    {
+      "at": 452,
+      "what": "pane 2: codex"
+    },
+    {
+      "at": 452,
+      "what": "pane 3: claude"
+    },
+    {
+      "at": 621,
+      "what": "pane 2: done "
+    },
+    {
+      "at": 621,
+      "what": "pane 3: done "
+    },
+    {
+      "at": 621,
+      "what": "fix round"
+    },
+    {
+      "at": 736,
+      "what": "pane 1: done "
+    }
+  ],
+  "answers": [
+    {
+      "pane": "1",
+      "answer": "# kaptn writes files whole now\r\n\r\nDone. `cargo test -p kaptn` passes (12 tests) and `cargo clippy --workspace --all-targets -- -D warnings` is clean. Nothing is committed: the changes are in the working tree.\r\n\r\n## New: `kaptn/src/files.rs`\r\n- `write_atomic(path, bytes)` writes to `<name>.<pid>-<n>.kaptn-tmp` beside the target, calls `sync_all`, then renames it over the target. It creates missing parent folders. If anything fails it deletes the temporary file. Each write gets its own temp name, so two writers never share one. On Unix the new file keeps the old file's permissions.\r\n- `write_private`: the same, but the file is mode 0600 from the moment it's created. It replaces the old non-atomic `write_private` in main.rs and is used for `daemon.json` and `settings.json`.\r\n- `copy_atomic(from, to)`: the same approach for a copy.\r\n- `read_state<T>(path)`:\r\n  - a missing file gives `Ok(None)`\r\n  - a file that doesn't parse is renamed to `<name>.bad`, logged, and gives `Ok(None)`\r\n  - a file that can't be read, or can't be renamed aside, gives `Err`\r\n- One test covers: parent folders created, no temp file left, missing file, half a file going to `.bad`, an unreadable file being an error, and a failed copy leaving nothing behind.\r\n\r\n## Where they're used\r\n| File | Before | Now |\r\n|---|---|---|\r\n| layout.json, settings.json, panes.json | `read_json(..).unwrap_or_default()`; a bad file was overwritten | `read_state` at daemon start. If one can't be read the daemon refuses to start, before anything could overwrite it. Writes use `write_atomic` / `write_private`. `saved::load` now returns `Result`. |\r\n| daemon.json | non-atomic `write_private` | `files::write_private`; read with `read_state` (in `running`, `notify` and `kaptn pane`) |\r\n| accounts.json | read, change and write with no lock; read errors meant empty | A `Mutex` in `Accounts` is held from read to write. `add`/`remove` read with `load()?`, so an unreadable file is never overwritten. `list()`, used only for display, logs and shows nothing. Writes are atomic. |\r\n| agents' settings files (config.rs) | started from an empty file on *any* read error | Only a missing file starts empty; any other error is returned. Uses `write_atomic` (its own tmp-and-rename code is gone). Test added. |\r\n| claude-hooks.json | rewritten on every launch | written (atomically) only when its content changed |\r\n| kaptn skill SKILL.md | overwritten whenever it differed | A `.installed` file beside it records exactly what kaptn last wrote. kaptn updates SKILL.md only when it is missing or still matches that record; an edited copy is left alone (and logged). SKILL.md is written before `.installed`, so a crash between the two never makes kaptn's own copy look edited. Test added. |\r\n| conversation copies (sessions.rs `copy_new`) | `fs::copy`; a partial copy then counted as \"already exists\" | `copy_atomic` |\r\n| daemon binary copy (`bin/<stamp>/kaptn`) | `fs::copy` | `copy_atomic` |\r\n| `limits/claude-*.json` (statusline) | `fs::write` | `write_atomic`; usage.rs reads it with `read_state` |\r\n| files `open_in_editor` creates | `fs::write` | `write_atomic` |\r\n\r\n`crate::read_json` is gone. The one place that read a non-kaptn file with it, the user's own Claude `settings.json` in statusline.rs, now does a plain read-only parse. A file that belongs to Claude is never renamed to `.bad`.\r\n\r\n`daemon.log` (deliberately truncated on each start) and `daemon.lock` (empty) still use `File::create`. Neither holds data.\r\n\r\ndocs/ARCHITECTURE.md has a row for `files.rs` and a new rule: \"Files are written whole, through `files.rs`.\"\r\n\r\n## Things to know\r\n- **Old SKILL.md copies:** one installed by an earlier kaptn has no `.installed` record. If it differs from the current skill, it counts as edited: kaptn leaves it alone and logs that on every spawn. Delete it once and kaptn reinstalls it and takes over updating it.\r\n- **Daemon start:** if layout.json, settings.json or panes.json exists but can't be read (permissions, a lock he"
+    },
+    {
+      "pane": "2",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/agents.rs\",\"line\":284,\"severity\":\"medium\",\"problem\":\"`std::fs::read(&path).ok()` collapses every read error into the 'content differs' case, so an existing `claude-hooks.json` that cannot be read (for example because of permissions or a transient I/O error) is passed to `write_atomic` and may be replaced. That violates the no-overwrite-on-read-failure requirement and can lose the existing hooks file.\",\"fix\":\"Handle the read result explicitly: write only when the file is missing or was successfully read and differs; on any other read error, log/return without calling `write_atomic`.\"}]}"
+    },
+    {
+      "pane": "3",
+      "answer": "{\"verdict\": \"reject\", \"findings\": [\n{\"file\": \"kaptn/src/main.rs\", \"line\": 444, \"severity\": \"medium\", \"problem\": \"daemon() checks that layout.json, settings.json and panes.json can be read before going on, but not accounts.json. If accounts.json exists but can't be read at startup (sharing violation, AV lock, permissions), Accounts::list() logs the error and returns []. restore_panes then can't resolve any agent pane's account, drops every one as 'account gone', and save_panes (main.rs:231) writes panes.json without them. Every saved agent pane is lost for good, which is exactly the overwrite-after-unreadable data loss the task is meant to stop.\", \"fix\": \"At startup, alongside the other read_state calls, read accounts.json with read_state(...)? (or add an Accounts::check()) so the daemon stops before restore_panes. Or have restore_panes keep the saved entries it couldn't bring back instead of saving over them.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 729, \"severity\": \"low\", \"problem\": \"SetLayout (and set_setting at main.rs:986, which also holds the settings lock) now writes with write_atomic/write_private, which fsyncs. That runs inline in handle(), on the connection loop, for every layout update. ARCHITECTURE.md says disk work runs on its own thread, never under a lock or on the async runtime. The write was already inline before, but the added fsync makes each layout change block that loop for a disk flush.\", \"fix\": \"Send the layout save through the existing saver thread (as save_panes does), or use spawn_blocking. Write settings after dropping the lock.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 422, \"severity\": \"low\", \"problem\": \"running() (and notify at main.rs:413) turn read_state's Err into None with .ok(). When daemon.json is unreadable, `ensure` treats kaptn as not running and starts a daemon, which writes daemon.json over the file it couldn't read. The task says a caller must not write over an unreadable file.\", \"fix\": \"In running()/ensure, pass the Err up (fail with the read error) instead of treating it as 'not running'. Keep .ok() only in notify, which never writes.\"},\n{\"file\": \"kaptn/src/files.rs\", \"line\": 81, \"severity\": \"low\", \"problem\": \"read_state renames a bad file to <name>.bad with no check. A second corrupt file replaces the earlier .bad on Windows (rename replaces) and on unix, so the copy kept 'for a look' is silently lost.\", \"fix\": \"If <name>.bad already exists, pick a free name (e.g. <name>.bad.1), or keep the existing .bad.\"}\n]}"
+    }
+  ]
+}

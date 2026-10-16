@@ -129,19 +129,9 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             }
             Msg::Ok
         }),
-        Req::FlowRun { flow, input, cwd } => match crate::runner::find(&flow, Path::new(&cwd)).and_then(|(f, src)| crate::runner::start(st, f, &src, input, cwd.into())) {
-            Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, Msg::Run),
-            Err(e) => Msg::error(e),
-        },
-        Req::FlowRuns => Msg::Runs { runs: st.runs.lock().unwrap().values().map(crate::runner::summary).collect() },
-        Req::FlowShow { run, cwd } => crate::runner::show(st, &run, Path::new(&cwd)).map_or_else(Msg::error, Msg::Run),
-        // A checkpoint is the user's to answer, and stopping a run too: not an agent's in a pane.
+        // Flows read and write files: on the blocking pool, not the connection's task.
         Req::FlowDecide { .. } | Req::FlowStop { .. } if by.pane.is_some() => Msg::error("that's for the user to decide"),
-        Req::FlowDecide { run, node, approve, note } => crate::runner::decide(st, &run, &node, approve, note).map_or_else(Msg::error, |()| Msg::Ok),
-        Req::FlowStop { run } => match st.runs.lock().unwrap().get_mut(&run) {
-            Some(a) => (crate::runner::stop(a, "stopped by the user"), Msg::Ok).1,
-            None => Msg::error(format!("no run {run} going")),
-        },
+        req @ (Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req)),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
         Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| {
             if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
@@ -209,6 +199,24 @@ fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id))
+}
+
+/// The flow requests (runner.rs).
+fn flows(st: &Arc<St>, req: Req) -> Msg {
+    match req {
+        Req::FlowRun { flow, input, cwd } => match crate::runner::find(&flow, Path::new(&cwd)).and_then(|(f, src)| crate::runner::start(st, f, &src, input, cwd.into())) {
+            Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, Msg::Run),
+            Err(e) => Msg::error(e),
+        },
+        Req::FlowRuns => Msg::Runs { runs: st.runs.lock().unwrap().values().map(crate::runner::summary).collect() },
+        Req::FlowShow { run, cwd } => crate::runner::show(st, &run, Path::new(&cwd)).map_or_else(Msg::error, Msg::Run),
+        Req::FlowDecide { run, node, approve, note } => crate::runner::decide(st, &run, &node, approve, note).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::FlowStop { run } => match st.runs.lock().unwrap().get_mut(&run) {
+            Some(a) => (crate::runner::stop(a, "stopped by the user"), Msg::Ok).1,
+            None => Msg::error(format!("no run {run} going")),
+        },
+        _ => Msg::error("not a flow request"),
+    }
 }
 
 fn blocking(f: impl FnOnce() -> Msg + Send + 'static) -> Answer {

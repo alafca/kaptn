@@ -151,7 +151,7 @@ task = "never"
 );
 const r3 = flow("run", crash, "go").stdout.trim();
 assert.match(wait(r3, 1, "a crash fails the run"), /a\tfailed.*pane closed/);
-assert.equal(node(r3, "b").state, "skipped");
+assert.deepEqual([node(r3, "b").state, node(r3, "b").why], ["failed", "a node it comes after failed"], "what comes after it doesn't run");
 
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.

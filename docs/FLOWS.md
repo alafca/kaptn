@@ -76,11 +76,16 @@ after = ["tests"]
   reject, a check failed, a checkpoint was rejected). `when = "approved"` runs it only if none did.
   Otherwise the node is skipped, and what comes after it carries on.
 - A node that fails (crashed, invalid result, over its limit, or it edited files as a reviewer)
-  skips what comes after it, and the run ends as failed.
+  keeps what comes after it from running (they show as failed: "a node it comes after failed"), and
+  the run ends as failed. A node skipped by its `when` doesn't: what comes after it runs (a check
+  after a fix that wasn't needed still runs). A skipped node counts as not rejecting.
 - `again` makes a loop: once this node is done, the listed nodes run again, along with every node
   between them and this one. That repeats until `rounds` rounds have run, or a `when` stops it
   early (in `review`, an approval skips the fix). A loop always ends.
-- The run ends when nothing is running and nothing more can start.
+- The run ends when nothing is running and nothing more can start. `kaptn flow stop` ends it at
+once; its panes stay open (close them yourself). After kaptn restarts, a run carries on: agents in
+their restored panes, told so; a check runs again; a checkpoint still waits. The time kaptn was
+down counts towards the limits.
 
 `kaptn flow check` refuses a flow that might not end or can't run:
 - nodes that wait for each other in a circle (a loop is `again`, which has a limit);
