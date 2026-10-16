@@ -246,8 +246,8 @@ fn agent_key(p: &Pane, data: &str) -> Option<String> {
         "\u{19}" => true,
         _ => return None,
     };
-    let keys = agents::agent(&p.agent.as_ref()?.0)?.keys;
-    if redo { keys.redo } else { keys.undo }
+    let keys = &agents::agent(&p.agent.as_ref()?.0)?.keys;
+    if redo { keys.redo.clone() } else { keys.undo.clone() }
 }
 
 /// What to run for a spawn request: command, extra env, title, whether to infer state from output,
@@ -276,12 +276,12 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
     if login {
-        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(&a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None });
+        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None });
     }
     let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
-    let (cmd, env) = agents::launch(&a, dir, &crate::state_dir());
+    let (cmd, env) = agents::launch(a, dir, &crate::state_dir());
     let activity = a.state != agents::StateSource::ClaudeHooks;
-    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id, config)), login: false, account: acct.map(|x| x.id) })
+    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id.clone(), config)), login: false, account: acct.map(|x| x.id) })
 }
 
 /// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
@@ -371,7 +371,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     }
     if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
         p.began();
-        prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks).unwrap_or_default());
+        prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
     }
     Msg::Spawned(p.info())
 }
@@ -380,7 +380,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
 /// otherwise, and the pane starts as a new one would.
 fn resume_session(agent: &str, config: &Path, cwd: &Path, id: &str, cmd: &mut Vec<String>) -> bool {
     let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return false };
-    if !sessions::exists(a.usage, config, cwd, id) {
+    if !sessions::exists(a.store, config, cwd, id) {
         return false;
     }
     cmd.extend(a.resume.iter().map(|s| s.replace("{id}", id)));
@@ -401,7 +401,7 @@ fn resume_last_session(st: &St, agent: &str, config: &Path, cwd: &Path, cmd: &mu
     if panes.iter().any(|p| same(p) && sessions::same_dir(Path::new(&*p.cwd.lock().unwrap()), cwd)) {
         return None;
     }
-    let id = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd)?;
+    let id = sessions::last(a.store, config, &agents::expand(&a.default_dir), cwd)?;
     let held = st.held.lock().unwrap().values().any(|h| h.session.as_deref() == Some(&id));
     if held || panes.iter().any(|p| p.session().as_deref() == Some(&id)) {
         return None;
@@ -417,9 +417,9 @@ fn resume_last_session(st: &St, agent: &str, config: &Path, cwd: &Path, cmd: &mu
 fn learn_session(st: &St, id: u32) {
     let Some(p) = st.pane(id) else { return };
     let Some((agent, config)) = &p.agent else { return };
-    let Some(a) = agents::agent(agent).filter(|a| a.state == agents::StateSource::Activity) else { return };
+    let Some(a) = agents::agent(agent).filter(|a| a.session == agents::SessionSource::Newest) else { return };
     let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
-    if let Some(s) = sessions::newest_since(a.usage, config, &cwd, p.started_ms).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
+    if let Some(s) = sessions::newest_since(a.store, config, &cwd, p.started_ms).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
         eprintln!("pane {id}: in conversation {s}");
         saved::save(st);
     }
@@ -445,7 +445,7 @@ fn usage_msg(st: &St) -> Msg {
         .list()
         .into_iter()
         .map(|a| {
-            let usage = agents::agent(&a.agent).map(|agent| usage::read(agent.usage, &st.accounts.resolved_dir(&agent, &a), &crate::state_dir()));
+            let usage = agents::agent(&a.agent).map(|agent| usage::read(agent.store, &st.accounts.resolved_dir(agent, &a), &crate::state_dir()));
             AccountUsage { id: a.id, agent: a.agent, name: a.name, usage }
         })
         .collect();
@@ -460,7 +460,7 @@ fn config_file(st: &St, account: &str, file: &str) -> anyhow::Result<config::Fil
 fn account_files(st: &St, account: &str) -> anyhow::Result<Vec<config::File>> {
     let a = st.accounts.get(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
     let agent = agents::agent(&a.agent).ok_or_else(|| anyhow::anyhow!("unknown agent {}", a.agent))?;
-    Ok(config::files(&agent, &st.accounts.resolved_dir(&agent, &a)))
+    Ok(config::files(agent, &st.accounts.resolved_dir(agent, &a)))
 }
 
 fn config_msg(st: &St, account: &str) -> Msg {
@@ -490,7 +490,7 @@ fn open_in_editor(path: &Path) -> anyhow::Result<()> {
 }
 
 fn accounts_msg(st: &St) -> Msg {
-    let agents = agents::agents().into_iter().map(|a| AgentName { id: a.id, name: a.name }).collect();
+    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), limits_help: a.limits_help.clone() }).collect();
     let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
     Msg::Agents { agents, accounts }
 }

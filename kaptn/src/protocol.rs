@@ -143,6 +143,8 @@ pub struct PaneInfo {
 pub struct AgentName {
     pub id: String,
     pub name: String,
+    /// What the usage view says when the agent hasn't reported limits.
+    pub limits_help: String,
 }
 
 #[derive(Serialize, Clone)]

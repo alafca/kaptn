@@ -6,7 +6,7 @@ account_env = "CODEX_HOME"
 # Not hooks: injected hooks make Codex show its "Hooks need review" dialog.
 state = "codex-notify"
 default_dir = "~/.codex"
-usage = "codex-rollouts"
+store = "codex-rollouts"
 # Where it reads skills (relative to CODEX_HOME): kaptn puts its own there.
 skills_dir = "skills"
 # Questions it asks before it starts: while one is on screen, the pane needs you.
@@ -20,6 +20,8 @@ resume = ["resume", "{id}"]
 # Arguments that start a new conversation with a first message (`kaptn pane spawn --prompt`).
 prompt = ["{prompt}"]
 
+env_prefixes = ["CODEX_"]
+limits_help = "Codex reports its limits after this account's first session."
 [[settings]]
 id = "config"
 paths = ["config.toml"]

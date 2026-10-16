@@ -2,7 +2,7 @@
 //! - Claude: transcripts `<config>/projects/**/*.jsonl` (`message.usage`), limits from `kaptn statusline`.
 //! - Codex: rollouts `<CODEX_HOME>/sessions/YYYY/MM/DD/*.jsonl` (`token_count` events, with rate limits).
 //! - opencode: `<data>/opencode/opencode.db`, per-session totals (no limits of its own).
-use crate::agents::UsageSource;
+use crate::agents::Store;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -56,20 +56,20 @@ fn since() -> SystemTime {
 }
 
 /// Token use and limits for an account whose config (or data) dir is `dir`.
-pub fn read(source: UsageSource, dir: &Path, state_dir: &Path) -> Usage {
+pub fn read(source: Store, dir: &Path, state_dir: &Path) -> Usage {
     match source {
-        UsageSource::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir)),
-        UsageSource::CodexRollouts => codex(dir),
-        UsageSource::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db")),
+        Store::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir)),
+        Store::CodexRollouts => codex(dir),
+        Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db")),
     }
 }
 
 /// Only the latest limits (cheap; runs each time an agent finishes a turn, for auto-continue).
-pub fn limits(source: UsageSource, dir: &Path, state_dir: &Path) -> Vec<Limit> {
+pub fn limits(source: Store, dir: &Path, state_dir: &Path) -> Vec<Limit> {
     match source {
-        UsageSource::ClaudeTranscripts => claude_limits(&crate::statusline::limits_file(state_dir, dir)).1,
-        UsageSource::CodexRollouts => codex_latest_limits(dir),
-        UsageSource::OpencodeDb => vec![], // opencode's limits are its providers'
+        Store::ClaudeTranscripts => claude_limits(&crate::statusline::limits_file(state_dir, dir)).1,
+        Store::CodexRollouts => codex_latest_limits(dir),
+        Store::OpencodeDb => vec![], // opencode's limits are its providers'
     }
 }
 

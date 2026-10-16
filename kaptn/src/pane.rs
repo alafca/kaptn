@@ -138,11 +138,13 @@ fn command(id: u32, token: &str, cmd: &[String], cwd: &Path, env: &[(String, Str
     let mut cb = CommandBuilder::new(&program);
     cb.args(&cmd[1..]);
     cb.cwd(cwd);
-    // Strip agent env inherited from whoever started the daemon: a leaked
-    // CLAUDE_CODE_CHILD_SESSION silently turns off transcript saving.
+    // Agents' own env from whoever started the daemon (their TOML's `env_prefixes`) and kaptn's
+    // (a pane gets its own) don't pass on.
+    let ours = crate::agents::agents().iter().flat_map(|a| a.env_prefixes.iter().map(String::as_str)).chain(["KAPTN_"]);
+    let ours: Vec<&str> = ours.collect();
     for (k, _) in std::env::vars_os() {
         let k = k.to_string_lossy();
-        if k.starts_with("CLAUDE") || k.starts_with("CODEX_") || k.starts_with("KAPTN_") {
+        if ours.iter().any(|p| k.starts_with(p)) {
             cb.env_remove(&*k);
         }
     }

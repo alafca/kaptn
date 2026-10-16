@@ -14,13 +14,23 @@ pub enum StateSource {
     Activity,
 }
 
-/// Where an agent's token use and limits are recorded (see usage.rs).
+/// Where an agent keeps its conversations, token use and limits (read by sessions.rs and usage.rs).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "kebab-case")]
-pub enum UsageSource {
+pub enum Store {
     ClaudeTranscripts,
     CodexRollouts,
     OpencodeDb,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionSource {
+    /// The agent says so: in its hooks (Claude) or notifications (Codex).
+    #[default]
+    Reported,
+    /// It doesn't: after each turn, the newest conversation in the pane's folder (opencode).
+    Newest,
 }
 
 /// One settings file kaptn can edit. `paths`: relative to the account's config dir, or `~/…`;
@@ -45,7 +55,7 @@ pub struct Agent {
     pub state: StateSource,
     /// Config dir of an account registered with "use my existing login" (`~/` = home).
     pub default_dir: String,
-    pub usage: UsageSource,
+    pub store: Store,
     /// The agent's own setting for continuing after a usage limit resets (on unless set to false).
     #[serde(default)]
     pub continues_itself: Option<String>,
@@ -71,6 +81,16 @@ pub struct Agent {
     /// that ended was the agent's own background work, not the one it was given.
     #[serde(default)]
     pub background_turns: Vec<String>,
+    /// How kaptn learns which conversation a pane is in.
+    #[serde(default)]
+    pub session: SessionSource,
+    /// Env vars of this agent's own (by prefix) that never pass from the daemon's env into a pane:
+    /// inherited ones mislead it (a leaked CLAUDE_CODE_CHILD_SESSION turns off transcript saving).
+    #[serde(default)]
+    pub env_prefixes: Vec<String>,
+    /// What the usage view says when the agent hasn't reported any limits.
+    #[serde(default)]
+    pub limits_help: String,
 }
 
 /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
@@ -90,15 +110,16 @@ const BUILTIN: &[(&str, &str)] = &[
     ("opencode", include_str!("../../agents/opencode.toml")),
 ];
 
-pub fn agents() -> Vec<Agent> {
-    BUILTIN
-        .iter()
-        .map(|(id, src)| Agent { id: id.to_string(), ..toml::from_str(src).expect("built-in agent toml") })
-        .collect()
+static AGENTS: std::sync::LazyLock<Vec<Agent>> = std::sync::LazyLock::new(|| {
+    BUILTIN.iter().map(|(id, src)| Agent { id: id.to_string(), ..toml::from_str(src).expect("built-in agent toml") }).collect()
+});
+
+pub fn agents() -> &'static [Agent] {
+    &AGENTS
 }
 
-pub fn agent(id: &str) -> Option<Agent> {
-    agents().into_iter().find(|a| a.id == id)
+pub fn agent(id: &str) -> Option<&'static Agent> {
+    agents().iter().find(|a| a.id == id)
 }
 
 /// `~/x` → home/x; anything else as is.
@@ -237,7 +258,7 @@ fn fnv(bytes: &[u8]) -> String {
 }
 
 fn agent_skills_dir(agent: &str, config: &Path) -> Option<PathBuf> {
-    let d = self::agent(agent)?.skills_dir?;
+    let d = self::agent(agent)?.skills_dir.clone()?;
     Some(if d.starts_with("~/") { expand(&d) } else { config.join(d) })
 }
 
@@ -301,10 +322,10 @@ mod tests {
 
     #[test]
     fn builtin_agents_say_what_they_mean() {
-        let ids: Vec<_> = agents().into_iter().map(|a| a.id).collect();
+        let ids: Vec<_> = agents().iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["claude", "codex", "opencode"]);
         let claude = agent("claude").unwrap();
-        assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
+        assert_eq!(claude.store, Store::ClaudeTranscripts);
         assert!(expand(&claude.default_dir).ends_with(".claude"));
         assert_eq!(claude.keys, Keys { undo: Some("\u{1f}".into()), redo: None }, "Ctrl+_ undoes; no redo");
         // Top-level keys must come before any [table] in the TOML, or they land inside it.
@@ -312,6 +333,8 @@ mod tests {
         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
         assert!(!claude.asks.is_empty(), "Claude's trust question");
         assert!(agents().iter().all(|a| a.prompt.iter().any(|p| p.contains("{prompt}"))), "every agent takes a first prompt");
+        assert!(agents().iter().all(|a| !a.limits_help.is_empty()), "every agent says where its limits come from");
+        assert_eq!(agent("opencode").unwrap().session, SessionSource::Newest, "opencode doesn't report its conversation");
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
         assert_eq!(agent("codex").unwrap().keys, Keys::default());
         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
@@ -340,7 +363,7 @@ mod tests {
         assert!(accts.account_dir(&a.id).is_dir());
         let mine = accts.add("claude", "me", true).unwrap();
         assert_eq!(accts.config_dir(&mine), None, "existing login uses the usual config");
-        assert!(accts.resolved_dir(&claude, &mine).ends_with(".claude"));
+        assert!(accts.resolved_dir(claude, &mine).ends_with(".claude"));
         assert!(!accts.account_dir(&mine.id).exists());
         assert!(accts.add("claude", "me again", true).is_err(), "only one existing login per agent");
         assert_eq!(accts.get(&a.id).map(|x| x.name), Some("Work Stuff".into()));

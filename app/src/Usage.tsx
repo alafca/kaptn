@@ -16,7 +16,7 @@ const resetsIn = (unix: number) => {
   return "resets in " + (d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`);
 };
 /** The account's rate-limit windows, as the agent last reported them (labels come from the daemon). */
-function Limits({ a, agentName }: { a: AccountUsage; agentName: string }) {
+function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: string; limitsHelp: string }) {
   const u = a.usage!;
   return (
     <div className="limits">
@@ -37,13 +37,7 @@ function Limits({ a, agentName }: { a: AccountUsage; agentName: string }) {
           </div>
         ))
       ) : (
-        <p className="settings-help">
-          {a.agent === "claude"
-            ? "Claude reports its limits only inside a running session: open a Claude pane for this account in kaptn and send it one message."
-            : a.agent === "codex"
-              ? "Codex reports its limits after this account's first session."
-              : "opencode has no limits of its own; they're its providers'."}
-        </p>
+        <p className="settings-help">{limitsHelp}</p>
       )}
       {u.limits_at && <div className="limit-reset">As of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
     </div>
@@ -89,7 +83,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
           </nav>
           <section className="vs-body">
             {data && !data.accounts.length && <EmptyAccounts what="Token use and limits show here for each agent account." onSetUp={onSetUp} />}
-            {acct && <AccountView a={acct} days={data!.days} agentName={agents.find((x) => x.id === acct.agent)?.name ?? acct.agent} />}
+            {acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} />}
           </section>
         </div>
         <div className="settings-foot">
@@ -103,7 +97,8 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
   );
 }
 
-function AccountView({ a, days, agentName }: { a: AccountUsage; days: number; agentName: string }) {
+function AccountView({ a, days, agent }: { a: AccountUsage; days: number; agent?: Agent }) {
+  const agentName = agent?.name ?? a.agent;
   const u = a.usage;
   if (!u) return <p className="settings-help">No usage recorded for this account yet.</p>;
   // The last `days` UTC days, oldest first, including days with no use.
@@ -116,7 +111,7 @@ function AccountView({ a, days, agentName }: { a: AccountUsage; days: number; ag
 
   return (
     <div className="usage-body">
-      <Limits a={a} agentName={agentName} />
+      <Limits a={a} agentName={agentName} limitsHelp={agent?.limits_help ?? ""} />
       <div className="tiles">
         <Tile label="Today" value={fmt(sum(1))} />
         <Tile label="Last 7 days" value={fmt(sum(7))} />

@@ -8,7 +8,7 @@
 //! An account with no conversation for the folder takes the newest one from the agent's own config
 //! dir (`~/.claude`, `~/.codex`: where conversations from before kaptn live), copied in. From then on
 //! the two copies are separate. opencode's sessions are database rows, not files: those aren't copied.
-use crate::agents::UsageSource;
+use crate::agents::Store;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -21,7 +21,7 @@ struct Session {
 
 /// The id of the session to continue in `cwd`: the newest one of `dir` (the account's config dir),
 /// else the newest one of `own` (the agent's own config dir), copied into `dir`.
-pub fn last(source: UsageSource, dir: &Path, own: &Path, cwd: &Path) -> Option<String> {
+pub fn last(source: Store, dir: &Path, own: &Path, cwd: &Path) -> Option<String> {
     if let Some(s) = find(source, dir, cwd) {
         return Some(s.id);
     }
@@ -39,22 +39,22 @@ pub fn last(source: UsageSource, dir: &Path, own: &Path, cwd: &Path) -> Option<S
 }
 
 /// Whether conversation `id` is still there to resume (`dir`: the account's config dir).
-pub fn exists(source: UsageSource, dir: &Path, cwd: &Path, id: &str) -> bool {
+pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
     match source {
-        UsageSource::ClaudeTranscripts => dir.join("projects").join(claude_slug(cwd)).join(format!("{id}.jsonl")).is_file(),
-        UsageSource::CodexRollouts => {
+        Store::ClaudeTranscripts => dir.join("projects").join(claude_slug(cwd)).join(format!("{id}.jsonl")).is_file(),
+        Store::CodexRollouts => {
             let mut files = vec![];
             jsonl_files(&dir.join("sessions"), &mut files);
             files.iter().any(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id)))
         }
-        UsageSource::OpencodeDb => opencode_has(&dir.join("opencode").join("opencode.db"), id),
+        Store::OpencodeDb => opencode_has(&dir.join("opencode").join("opencode.db"), id),
     }
 }
 
 /// The newest conversation in `cwd` updated since `since_ms` (unix ms): how kaptn learns which one
 /// an opencode pane is in (Claude and Codex say so themselves, in their hooks and notifications).
-pub fn newest_since(source: UsageSource, dir: &Path, cwd: &Path, since_ms: i64) -> Option<String> {
-    let UsageSource::OpencodeDb = source else { return None };
+pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64) -> Option<String> {
+    let Store::OpencodeDb = source else { return None };
     let db = dir.join("opencode").join("opencode.db");
     let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     let mut q = conn
@@ -69,11 +69,11 @@ fn opencode_has(db: &Path, id: &str) -> bool {
     conn.query_row("SELECT 1 FROM session WHERE id = ?1", [id], |_| Ok(())).is_ok()
 }
 
-fn find(source: UsageSource, dir: &Path, cwd: &Path) -> Option<Session> {
+fn find(source: Store, dir: &Path, cwd: &Path) -> Option<Session> {
     match source {
-        UsageSource::ClaudeTranscripts => claude(dir, cwd),
-        UsageSource::CodexRollouts => codex(dir, cwd),
-        UsageSource::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), cwd),
+        Store::ClaudeTranscripts => claude(dir, cwd),
+        Store::CodexRollouts => codex(dir, cwd),
+        Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), cwd),
     }
 }
 
@@ -213,7 +213,7 @@ mod tests {
         std::fs::create_dir_all(project.join("s1/subagents")).unwrap();
         std::fs::write(project.join("s1.jsonl"), "{}\n").unwrap();
         std::fs::write(project.join("s1/subagents/a.jsonl"), "{}\n").unwrap();
-        let src = UsageSource::ClaudeTranscripts;
+        let src = Store::ClaudeTranscripts;
         assert_eq!(last(src, &acct, &own, cwd).as_deref(), Some("s1"));
         let copied = acct.join("projects").join(claude_slug(cwd));
         assert!(copied.join("s1.jsonl").is_file() && copied.join("s1/subagents/a.jsonl").is_file());

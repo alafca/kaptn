@@ -10,7 +10,7 @@ state = "claude-hooks"
 # Config dir of an account registered with "use my existing login".
 default_dir = "~/.claude"
 # Where kaptn reads token use and limits.
-usage = "claude-transcripts"
+store = "claude-transcripts"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--resume", "{id}"]
 # Arguments that start a new conversation with a first message (`kaptn pane spawn --prompt`).
@@ -24,6 +24,10 @@ continues_itself = "autoContinueAtUsageLimit"
 
 # What Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) type here: the agent's own undo and redo keys.
 # Claude Code undoes with Ctrl+_ and has no redo, so Ctrl+Y stays its "paste deleted text".
+# Its own env vars, never inherited from whoever started kaptn (a leaked CLAUDE_CODE_CHILD_SESSION
+# turns off transcript saving).
+env_prefixes = ["CLAUDE"]
+limits_help = "Claude reports its limits only inside a running session: open a Claude pane for this account in kaptn and send it one message."
 [keys]
 undo = "\u001f"
 

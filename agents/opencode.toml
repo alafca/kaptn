@@ -5,7 +5,7 @@ login = ["opencode", "auth", "login"]
 account_env = "XDG_DATA_HOME"
 state = "activity"
 default_dir = "~/.local/share"
-usage = "opencode-db"
+store = "opencode-db"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
 resume = ["--session", "{id}"]
 # Arguments that start a new conversation with a first message (`kaptn pane spawn --prompt`).
@@ -15,6 +15,9 @@ skills_dir = "~/.config/opencode/skills"
 
 # What Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) type here: opencode's own undo (Ctrl+-) and
 # redo (Ctrl+.), as kitty-protocol keys (it reads those; on Unix a plain Ctrl+Z would suspend it).
+# It doesn't say which conversation it's in: kaptn takes the folder's newest after each turn.
+session = "newest"
+limits_help = "opencode has no limits of its own; they're its providers'."
 [keys]
 undo = "\u001b[45;5u"
 redo = "\u001b[46;5u"
