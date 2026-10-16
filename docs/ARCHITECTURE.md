@@ -54,6 +54,9 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `accoun
   `useLayout` keeps one ref because several updates can run before React re-renders.
 - **Commands go in `commands.ts`.** A row there gives a palette entry, a shortcut (matched on
   `e.code`, so it works on any keyboard layout) and its keycap.
+- **Colors, sizes and spacing come from tokens.** Themes set colors by role (`themes.ts`; every
+  text color is fitted to 4.5:1 on every surface, `themes.check.ts`). Font sizes and spacing use
+  the scales at the top of `main.css` (`--text-*`, `--sp-*`); `styles.check.ts` rejects raw values.
 - **Complexity limits are errors:** ESLint `complexity` 12, clippy `cognitive_complexity` 20. Split a
   function into named pieces rather than raising the limit.
 
