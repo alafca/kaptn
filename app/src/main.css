@@ -61,6 +61,8 @@ kbd {
 .workspace:hover { background: color-mix(in srgb, var(--line) 35%, transparent); }
 .workspace.active { border-left-color: var(--focus); background: color-mix(in srgb, var(--line) 45%, transparent); }
 .workspace-text { flex: 1; min-width: 0; }
+/* the state dot's place, kept when there is no dot so names stay lined up */
+.dot-slot { flex: none; width: 8px; display: inline-flex; }
 .workspace-name { font: 600 17px/1.1 var(--display); text-transform: uppercase; letter-spacing: 0.04em; }
 .workspace-path { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .action {

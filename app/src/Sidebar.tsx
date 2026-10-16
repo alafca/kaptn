@@ -37,8 +37,9 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           onContextMenu={(e) => onMenu(e, w)}
         >
           <span className="grip" title="drag to reorder">⠿</span>
-          <span className="num">#{i + 1}</span>
-          <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
+          <span className="dot-slot">
+            <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
+          </span>
           <div className="workspace-text">
             {renaming === w.id ? <Rename value={w.name ?? wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}
             <div className="workspace-path">{w.path || "~"}</div>
