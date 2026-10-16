@@ -333,6 +333,20 @@ pub enum Next {
     Wait,
 }
 
+/// `n` comes after a node of a loop it isn't in, and that loop may still go round: it waits for the
+/// loop's last round, so it sees what the loop ended with (not a round in the middle).
+fn waits_for_a_loop(flow: &Flow, run: &Run, n: &Node) -> bool {
+    flow.nodes.iter().filter(|end| !end.again.is_empty()).any(|end| {
+        let body = flow.body(&end.id);
+        let over = match &run.status[&end.id] {
+            Status::Done(_) => run.round[&end.id] >= end.rounds,
+            Status::Skipped | Status::Failed(_) => true,
+            _ => false,
+        };
+        !over && !body.contains(&n.id) && n.after.iter().any(|a| body.contains(a))
+    })
+}
+
 pub fn next(flow: &Flow, run: &Run) -> Next {
     if run.ended.is_some() {
         return Next::Wait;
@@ -347,7 +361,7 @@ pub fn next(flow: &Flow, run: &Run) -> Next {
     let mut start = vec![];
     for n in flow.nodes.iter().filter(|n| run.status[&n.id] == Status::Waiting) {
         let before: Vec<&Status> = n.after.iter().map(|a| &run.status[a]).collect();
-        if !before.iter().all(|s| s.finished()) {
+        if !before.iter().all(|s| s.finished()) || waits_for_a_loop(flow, run, n) {
             continue;
         }
         let rejected = before.iter().any(|s| **s == Status::Done(Some(Verdict::Reject)));
@@ -474,6 +488,10 @@ mod tests {
         assert_eq!((fixes(&approved), approved.last()), (0, Some(&Event::Ended { ok: true, why: "every node done or skipped".into() })), "approved at once: no fix");
         assert_eq!(fixes(&simulate(&f, &verdict(1))), 1, "rejected once: one fix, then approved");
         assert_eq!(fixes(&simulate(&f, &verdict(9))), f.node("fix").unwrap().rounds as usize, "always rejected: as many fixes as rounds, no more");
+        // A node after a loop's node, outside it, waits for the loop to end (it saw a middle round).
+        let after = parse("name='x'\n[[node]]\nid='r'\nagent='claude'\nrole='reviewer'\ntask='t'\n[[node]]\nid='fix'\nagent='claude'\ntask='t'\nafter=['r']\nagain=['r']\nrounds=2\n[[node]]\nid='report'\nagent='claude'\nrole='planner'\ntask='t'\nafter=['r']\nwhen='approved'");
+        let log = simulate(&after, &|n: &Node, r: u32| Some((n.role == Role::Reviewer).then_some(if r == 1 { Verdict::Reject } else { Verdict::Approve })));
+        assert!(log.iter().any(|e| matches!(e, Event::Started { node, .. } if node == "report")), "the review approved in the end: the report runs");
         let crash = simulate(&f, &|n: &Node, _| (n.id != "implement").then_some(None));
         assert!(matches!(crash.last(), Some(Event::Ended { ok: false, .. })), "a failure ends the run");
         assert!(crash.iter().any(|e| matches!(e, Event::Failed { node, why, .. } if node == "review-codex" && why == BLOCKED)), "what comes after it doesn't run");
@@ -519,7 +537,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(300))]
+        #![proptest_config(ProptestConfig::with_cases(2000))]
 
         /// Every flow the checker accepts ends, whatever the nodes decide, with each node run at most
         /// its loop's rounds; and a run rebuilt from any part of its log carries on exactly as the

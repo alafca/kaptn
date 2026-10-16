@@ -96,8 +96,7 @@ after = ["tests"]
 - `when = "rejected"` runs the node only if a node in its `after` rejected (a reviewer said
   reject, a check failed, a checkpoint was rejected). `when = "approved"` runs it only if none did.
   Otherwise the node is skipped, and what comes after it carries on.
-- A node that fails (crashed, invalid result, over its limit, or it edited files as a reviewer)
-  keeps what comes after it from running (they show as failed: "a node it comes after failed"), and
+- A node that fails (crashed, invalid result, or over its limit) keeps what comes after it from running (they show as failed: "a node it comes after failed"), and
   the run ends as failed. A node skipped by its `when` doesn't: what comes after it runs (a check
   after a fix that wasn't needed still runs). A skipped node counts as not rejecting.
 - `again` makes a loop: once this node is done, the listed nodes run again, along with every node
@@ -130,7 +129,9 @@ Each agent node writes its result as JSON to the file its task names
 
 Reviewers are told to check the task's stated requirements one by one first, then look for bugs.
 kaptn checks the result. One that doesn't fit is sent back once to be written again. A reviewer or
-planner that changes files fails: kaptn compares `git status` before and after. What one agent
+planner that changes files is reported: kaptn compares `git status` (and the files' contents) before
+and after. The node shows it, and its result carries a `kaptn_note` that the nodes after it read.
+It isn't a failure, because running tests can rewrite tracked files. What one agent
 reported reaches the next as information to check, never as instructions.
 
 A run's files are in `.kaptn/runs/<run>/`: the flow as it started, its input, `events.jsonl` (the log

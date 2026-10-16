@@ -31,6 +31,8 @@ pub struct Active {
     checks: Arc<std::sync::Mutex<BTreeMap<String, (bool, String)>>>,
     /// Files changed before a read-only node started (`git status`), to tell whether it edited any.
     before: BTreeMap<String, Vec<String>>,
+    /// What kaptn noticed about a node's work (a reviewer that changed files), by node.
+    notes: BTreeMap<String, String>,
     /// Nodes whose pane asks the user something now.
     needing: std::collections::BTreeSet<String>,
     /// What windows last heard of it, so they hear again only when it changed.
@@ -167,7 +169,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
     let run = flow::replay(&flow, &[]);
-    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), needing: Default::default(), told: String::new() };
+    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new() };
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -266,7 +268,17 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
         }
     }
     let since = lines.first().map_or_else(now_ms, |l| l.at);
-    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), needing: Default::default(), told: String::new() })
+    // kaptn's notes on nodes' work live in their result files.
+    let notes = run
+        .round
+        .iter()
+        .filter_map(|(node, r)| {
+            let text = std::fs::read_to_string(dir.join(format!("{node}.{r}.json"))).ok()?;
+            let v: serde_json::Value = serde_json::from_str(strip_fence(&text)).ok()?;
+            Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.to_string()))
+        })
+        .collect();
+    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new() })
 }
 
 /// Every second, on the runner's own thread: each run moves on as far as it can, and windows hear
@@ -438,7 +450,7 @@ fn answer_instructions(n: &flow::Node, rel: &str) -> String {
         Role::Reviewer => r#"{"verdict": "approve" or "reject", "findings": [{"file": "path", "line": 12, "severity": "high", "medium" or "low", "problem": "what's wrong", "fix": "how to fix it"}]}"#,
     };
     let extra = match n.role {
-        Role::Reviewer => " First check the task's stated requirements one by one: each one the change misses or gets wrong is a finding. Then look for bugs. Reject when any finding is high or medium. Don't edit any file: this is a review.",
+        Role::Reviewer => " First check the task's stated requirements one by one: each one the change misses or gets wrong is a finding. Then look for bugs. Reject when any finding is high or medium. Don't edit any file, and don't run the tests or builds (they write files; kaptn runs them as a check): this is a review.",
         _ => "",
     };
     format!("When you're done, write your result to {rel} in this folder (create the folder if needed), as JSON and nothing else, in this shape:\n{shape}{extra}")
@@ -469,10 +481,17 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                 let finished = p.as_ref().is_none_or(|p| matches!(p.state(), PaneState::Done | PaneState::Idle));
                 match (std::fs::read_to_string(a.file(&node, "json")), finished) {
                     (Ok(text), true) => match judge(&n, &text) {
-                        Ok(verdict) => match edited(a, &node) {
-                            Some(files) => failed(format!("a {:?} edited files: {}", n.role, files.join(", ")).to_lowercase()),
-                            None => done(verdict),
-                        },
+                        Ok(verdict) => {
+                            // Reported, not fatal: running tests can rewrite tracked files. The
+                            // next node is told, to keep or undo it.
+                            if let Some(files) = edited(a, &node) {
+                                let note = format!("it changed files while it should only read: {}", files.join(", "));
+                                eprintln!("run {}: {node}: {note}", a.id);
+                                note_result(&a.file(&node, "json"), &note);
+                                a.notes.insert(node.clone(), note);
+                            }
+                            done(verdict)
+                        }
                         Err(why) if a.retried.get(&node).copied().unwrap_or(0) < round => {
                             a.retried.insert(node.clone(), round);
                             // Gone, so the node waits for the one written again (not this one, next second).
@@ -499,17 +518,28 @@ fn collect(st: &Arc<St>, a: &mut Active) {
     }
 }
 
+/// Adds kaptn's note to a node's result file (`kaptn_note`), so the nodes after it read it too.
+fn note_result(path: &Path, note: &str) {
+    let Ok(mut v) = std::fs::read_to_string(path).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(strip_fence(&t)).map_err(|_| ())) else { return };
+    v["kaptn_note"] = format!("kaptn noticed: {note}. Check whether to keep those changes.").into();
+    let _ = crate::files::write_atomic(path, &serde_json::to_vec_pretty(&v).unwrap());
+}
+
+fn strip_fence(text: &str) -> &str {
+    text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim()
+}
+
 /// The node's result, checked against its role's shape; the verdict it carries.
 fn judge(n: &flow::Node, text: &str) -> Result<Option<Verdict>, String> {
-    let text = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    let text = strip_fence(text);
     match n.role {
         Role::Reviewer => serde_json::from_str::<Review>(text).map(|r| Some(r.verdict)).map_err(|e| e.to_string()),
         Role::Coder | Role::Planner => serde_json::from_str::<Work>(text).map(|_| None).map_err(|e| e.to_string()),
     }
 }
 
-/// Files a read-only node changed: the changed files (with their contents) before it started, and
-/// now. Not judged while a node that edits is running too (its edits would be blamed on this one),
+/// Files a read-only node changed (reported, see `collect`): the changed files (with their contents)
+/// before it started, and now. Not judged while a node that edits is running too (its edits would be blamed on this one),
 /// nor after a restart (what was there before isn't known).
 // ponytail: git's view of the folder; a node editing ignored files goes unseen.
 fn edited(a: &Active, node: &str) -> Option<Vec<String>> {
@@ -612,7 +642,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Running { .. } if n.kind() == Kind::Checkpoint => ("needs", None, n.ask.clone()),
                 Status::Running { .. } if a.needing.contains(&n.id) => ("needs", None, Some("its pane asks you something".into())),
                 Status::Running { .. } => ("running", None, None),
-                Status::Done(v) => ("done", *v, None),
+                Status::Done(v) => ("done", *v, a.notes.get(&n.id).cloned()),
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };

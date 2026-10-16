@@ -127,7 +127,8 @@ const r2 = flow("run", gates, "ship").stdout.trim();
 assert.match(wait(r2, 2, "it waits at the checkpoint"), /gate\tneeds/);
 assert.equal(node(r2, "check").verdict, "approve", "the check passed");
 assert.equal(flow("approve", r2, "gate").status, 0);
-assert.match(wait(r2, 1, "the meddler fails the run"), /meddler\tfailed.*edited files: meddled\.txt/);
+assert.match(wait(r2, 0, "a meddling reviewer is reported, not fatal"), /meddler\tdone.*changed files while it should only read: meddled\.txt/);
+assert.match(readFileSync(join(work, ".kaptn", "runs", r2, "meddler.1.json"), "utf8"), /kaptn noticed: .*meddled\.txt/, "in its result, for the nodes after it");
 assert.equal(node(r2, "sloppy").state, "done", "asked again, it wrote a valid result");
 assert.equal(starts(r2, "sloppy"), 1, "in the same pane, not a new one");
 
