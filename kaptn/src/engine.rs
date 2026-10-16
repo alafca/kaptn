@@ -74,8 +74,7 @@ const MAX_DEPTH: usize = 2;
 /// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
 pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
     let (st2, from) = (st.clone(), by.conn);
-    let pane = |id| st.pane(id).ok_or_else(|| Msg::error(format!("no pane {id}")));
-    let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| pane(id).map_or_else(|e| e, |p| f(&p));
+    let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
         Req::Spawn(mut s) => {
             if let Some(c) = by.pane {
@@ -95,9 +94,9 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
-        Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(|e| e, |()| (p.kill(), Msg::Ok).1)),
+        Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (p.kill(), Msg::Ok).1)),
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
-            Err(e) => e,
+            Err(e) => Msg::error(e),
             // Text typed into a question would answer it (a permission prompt takes Enter as "yes").
             Ok(()) if p.state() == PaneState::Needs => Msg::error(format!("pane {id} is asking the user something; it needs them, not a message")),
             Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
@@ -111,11 +110,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Msg::Ok
         }),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
-        Req::Notify { pane: id, state, session } => on_pane(id, &|p| {
+        Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| {
             if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
                 saved::save(st);
             }
-            p.set_state(state);
+            match state {
+                PaneState::Needs => p.set_needs(reason.clone()),
+                _ => p.set_state(state),
+            }
             Msg::Ok
         }),
         Req::Attach { .. } => Msg::error("attach needs a window's connection"),
@@ -168,12 +170,12 @@ fn ancestors(st: &St, id: u32) -> Vec<u32> {
 /// the user would); a helper only the panes it started, and theirs: not the user's, not its siblings.
 // ponytail: a policy, not a sandbox: anything in a pane can read daemon.json's token. Scoped tokens
 // before kaptn is reachable remotely.
-fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), Msg> {
+fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
     let Some(c) = by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent.is_some())) else { return Ok(()) };
     if p.id == c || ancestors(st, p.id).contains(&c) {
         return Ok(());
     }
-    Err(Msg::error(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id)))
+    Err(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id))
 }
 
 fn blocking(f: impl FnOnce() -> Msg + Send + 'static) -> Answer {
@@ -202,7 +204,8 @@ async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>)
             Ok(Ok(())) => {}
         }
     };
-    Msg::Waited { state }
+    let asking = (state == WaitEnd::Needs).then(|| p.asking()).flatten();
+    Msg::Waited { state, asking }
 }
 
 fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<WaitEnd> {
@@ -367,7 +370,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     st.emit(from, &Msg::Pane(p.info()));
     // A window places the panes it starts itself (it knows where: a split, a tab).
     if from == 0 && !p.login {
-        crate::layout::place_new(st, id, s.near);
+        crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref());
     }
     if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
         p.began();

@@ -42,10 +42,10 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// What `kaptn pane` and agents' hooks may ask: the pane verbs. Settings, accounts, the layout and
-/// raw keystrokes belong to windows.
+/// What `kaptn pane` and agents' hooks may ask: the pane verbs, and reading the accounts and their
+/// usage. Changing settings or accounts, the layout and raw keystrokes belong to windows.
 fn cli_may(req: &Req) -> bool {
-    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. })
+    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage)
 }
 
 async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {

@@ -132,19 +132,21 @@ impl Layout {
     }
 
     /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
-    /// else in a new tab of the active workspace. Focus stays where it is.
-    fn place_new(&mut self, id: u32, near: Option<u32>) {
+    /// else (or with `tab`) in a new tab of `near`'s workspace or the active one. Focus stays where it is.
+    fn place_new(&mut self, id: u32, near: Option<u32>, tab: bool) {
         if self.panes().contains(&id) {
             return;
         }
-        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| near.is_some_and(|n| t.leaves().contains(&n))) {
+        let holds = |t: &Tab| near.is_some_and(|n| t.leaves().contains(&n));
+        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| !tab && holds(t)) {
             t.root = t.root.take().map(|r| r.split(near.unwrap(), id));
             return;
         }
-        let tab = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
+        let new = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
         let active = self.workspace.clone();
-        if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == active) {
-            w.tabs.push(tab);
+        let w = self.workspaces.iter().position(|w| w.tabs.iter().any(holds)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
+        if let Some(w) = w {
+            self.workspaces[w].tabs.push(new);
         }
     }
 
@@ -181,7 +183,7 @@ impl Layout {
             }
         }
         for &p in alive {
-            l.place_new(p, None);
+            l.place_new(p, None, false);
         }
         l
     }
@@ -223,10 +225,14 @@ pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
     Msg::Laid { rev: cur.rev }
 }
 
-pub fn place_new(st: &St, id: u32, near: Option<u32>) {
+/// `name`: what the window calls it (`kaptn pane spawn --name`).
+pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&str>) {
     change(st, true, |l| {
         let before = l.panes().len();
-        l.place_new(id, near);
+        l.place_new(id, near, tab);
+        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+            l.names.insert(id.to_string(), n.into());
+        }
         l.panes().len() != before
     });
 }
@@ -262,10 +268,13 @@ mod tests {
     fn panes_come_and_go() {
         let mut l = Layout::fit(None, &[]);
         assert_eq!((l.workspaces.len(), l.panes()), (1, vec![]), "a fresh start: one empty workspace");
-        l.place_new(1, None);
-        l.place_new(2, Some(1));
-        l.place_new(2, Some(1));
-        assert_eq!(l.panes(), vec![1, 2], "beside the pane that asked, once");
+        l.place_new(1, None, false);
+        l.place_new(2, Some(1), false);
+        l.place_new(2, Some(1), false);
+        l.place_new(3, Some(1), true);
+        assert_eq!(l.panes(), vec![1, 2, 3], "beside the pane that asked, once; with tab, in a tab of its own");
+        assert_eq!(l.workspaces[0].tabs.last().unwrap().root, Some(leaf(3)));
+        l.retain(&|p| p != 3);
         let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
         assert_eq!(tab.root, Some(Node::Split { dir: Dir::Row, ratio: 0.5, a: Box::new(leaf(1)), b: Box::new(leaf(2)) }));
         l.retain(&|p| p != 1);

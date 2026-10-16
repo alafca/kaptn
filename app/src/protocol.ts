@@ -5,8 +5,8 @@ import type { Layout } from "./layout";
 export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
 /** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the
- *  pane whose agent started it (none: the user did). */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null };
+ *  pane whose agent started it (none: the user did). `asking`: what it needs the user for. */
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null; asking?: string };
 /** `limits_help`: what the usage view says before the agent reported any limits. */
 export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
@@ -26,7 +26,7 @@ export type AccountUsage = {
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean }
   | { t: "send"; id: number; text: string; enter?: boolean }
   | { t: "read"; id: number; lines?: number }
   | { t: "wait"; id: number; text?: string; timeout?: number }
@@ -61,7 +61,7 @@ export type Msg =
   | { t: "cwd"; id: number; cwd: string }
   | { t: "resume"; id: number; at: number | null }
   | { t: "text"; text: string }
-  | { t: "waited"; state: WaitEnd }
+  | { t: "waited"; state: WaitEnd; asking?: string }
   | { t: "result"; text: string; path: string }
   | { t: "account"; account: Account }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }

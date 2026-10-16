@@ -52,8 +52,15 @@ pub enum Req {
     /// kaptn's own settings.
     Settings,
     SetSetting { key: String, value: serde_json::Value },
-    /// An agent's hook or notification (`kaptn notify`): the pane's state, and the conversation it's in.
-    Notify { pane: u32, state: PaneState, session: Option<String> },
+    /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
+    /// and when it needs the user, what for.
+    Notify {
+        pane: u32,
+        state: PaneState,
+        session: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+    },
 }
 
 /// A new pane: `agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
@@ -79,6 +86,11 @@ pub struct SpawnReq {
     /// A new conversation even where `resume_last` would continue one.
     #[serde(default)]
     pub fresh: bool,
+    /// Its name in the layout (`kaptn pane spawn --name`).
+    pub name: Option<String>,
+    /// In a new tab rather than beside `near` (`--tab`).
+    #[serde(default)]
+    pub tab: bool,
     /// Bringing back a pane after a restart (saved.rs): its old id, its conversation, the pane that
     /// started it.
     #[serde(skip)]
@@ -137,6 +149,9 @@ pub struct PaneInfo {
     pub agent: Option<String>,
     /// The pane whose agent started it (`kaptn pane spawn`); none: the user did.
     pub parent: Option<u32>,
+    /// While it needs the user: what for, when the agent said ("permission to use Bash").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asking: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -190,7 +205,12 @@ pub enum Msg {
     Cwd { id: u32, cwd: String },
     Resume { id: u32, at: Option<i64> },
     Text { text: String },
-    Waited { state: WaitEnd },
+    Waited {
+        state: WaitEnd,
+        /// When it needs the user: what for, if the agent said.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asking: Option<String>,
+    },
     Result { text: String, path: PathBuf },
     Account { account: crate::agents::Account },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
@@ -227,14 +247,14 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None, asking: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
         assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
         let r: Req = serde_json::from_str(r#"{"t":"notify","pane":2,"state":"needs","session":"s1"}"#).unwrap();
-        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_) }));
+        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_), reason: None }));
         assert!(serde_json::from_str::<Req>(r#"{"t":"notify","pane":2,"state":"sleeping"}"#).is_err(), "only real states");
         assert!(matches!(serde_json::from_str(r#"{"t":"send","id":1,"text":"x"}"#).unwrap(), Req::Send { enter: true, .. }));
     }

@@ -63,7 +63,10 @@ pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
             let asking = asks.iter().any(|a| screen.contains(a.as_str()));
             if asking != asked {
                 asked = asking;
-                p.set_state(if asking { PaneState::Needs } else { PaneState::Idle });
+                match asks.iter().find(|a| screen.contains(a.as_str())) {
+                    Some(a) => p.set_needs(Some(format!("it asks: {a}"))),
+                    None => p.set_state(PaneState::Idle),
+                }
             }
         }
     });

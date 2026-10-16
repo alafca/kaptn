@@ -24,7 +24,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
 | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
 | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
-| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
+| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close, accounts, usage; `--json`; parsed with clap) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
 | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
 | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
@@ -56,8 +56,8 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
   carried it. A new action is one `Req` variant and one arm in `dispatch`, plus the same change in
   `protocol.ts`. The engine knows no transport. The only request `server.rs` answers itself is
   `attach`, because terminal bytes need the WebSocket.
-- **`/cli` is for pane verbs only** (list, spawn, send, read, wait, result, close, notify). Settings,
-  accounts, the layout and raw keystrokes belong to windows. Inside a pane, `kaptn` signs with the
+- **`/cli` is for pane verbs only** (list, spawn, send, read, wait, result, close, notify), plus reading
+  accounts and usage. Changing settings or accounts, the layout and raw keystrokes belong to windows. Inside a pane, `kaptn` signs with the
   pane's own token (`KAPTN_PANE_TOKEN`), so the engine knows which pane asks. A helper (a pane
   another pane started, `parent`) may type into or close only its own panes. Helpers nest two
   deep at most. Nobody can `send` into a pane that is asking the user something. This is a policy,

@@ -61,8 +61,13 @@ assert(panes.some((p) => p.id === id), "pane survived the disconnect");
 b.send({ t: "attach", id, cols: 100, rows: 30 });
 await b.until(() => b.text().includes(`${marker}-ok`));
 // `kaptn` is on the pane's PATH and reports state for the pane it runs in.
-b.send({ t: "input", id, data: "kaptn notify needs\r" });
+// As Claude's permission hook does: the state on the command line, what for on stdin.
+const hook = `'{"message":"permission to use Bash"}' | kaptn notify needs --hook`;
+b.send({ t: "input", id, data: (process.platform === "win32" ? hook : `echo ${hook}`) + "\r" });
 await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state === "needs"));
+b.send({ t: "list", rid: 61 });
+const asking = (await b.until(() => b.msgs.find((m) => m.rid === 61))).panes.find((p) => p.id === id).asking;
+assert.equal(asking, "permission to use Bash", "a pane that needs you says what for");
 // Every request with a `rid` gets exactly one reply: "ok" when there's nothing to report, else an error.
 b.send({ t: "seen", id, rid: 21 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");
@@ -103,6 +108,13 @@ assert.equal(noAnswer.status, 1);
 assert.match(noAnswer.stderr, /no answer yet: .*[\\/]\.kaptn[\\/]out[\\/]\d+\.md doesn't exist/);
 assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell never finishes: timeout");
 assert.equal(cli("read", "99999").status, 1, "no such pane");
+assert.equal(JSON.parse(cli("list", "--json").stdout).t, "panes", "--json prints the reply");
+assert.equal(cli("accounts").status, 0);
+assert.equal(cli("spawn", "--prompt").status, 1, "a flag without its value is a mistake (exit 1, not 2)");
+assert.equal(cli("help").status, 0);
+const named = +cli("spawn", "--name", "builds", "--tab").stdout.trim();
+await b.until(() => b.msgs.find((m) => m.t === "layout" && m.layout.names?.[named] === "builds" && m.layout.workspaces.some((w) => w.tabs.some((t) => t.root?.pane === named))), 5000);
+assert.equal(cli("close", String(named)).status, 0);
 assert.equal(cli("close", String(sid)).status, 0);
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
 await b.until(() => b.msgs.findLast((m) => m.t === "layout")?.layout && !JSON.stringify(b.msgs.findLast((m) => m.t === "layout").layout).includes(`{"pane":${sid}}`)); // and dropped it
@@ -113,8 +125,10 @@ if (process.env.KAPTN_STATE_DIR) {
   const keep = +cli("spawn").stdout.trim();
   const gone = +cli("spawn").stdout.trim();
   const ended = +cli("spawn").stdout.trim(); // its program ends on its own, as a reboot ends them
-  assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
-  assert.equal(cli("wait", String(ended), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+  // Several panes in one wait: a line per pane as each ends.
+  const both = cli("wait", String(keep), String(ended), "--text", win ? ">" : "$", "--timeout", "30s");
+  assert.equal(both.status, 0, both.stderr);
+  assert.deepEqual(both.stdout.trim().split(/\r?\n/).map((l) => +l.split("\t")[0]).sort(), [keep, ended].sort());
   if (win) {
     const dir = process.env.SystemRoot;
     cli("send", String(keep), `cd ${dir}`);

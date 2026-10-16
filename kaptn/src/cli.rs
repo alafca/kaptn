@@ -1,38 +1,104 @@
 //! `kaptn pane …`: drives the panes of the running kaptn from a terminal, or from an agent inside a
 //! pane (the kaptn skill, skill/SKILL.md). Each command is one request to the daemon's `/cli` (the
-//! same requests a window sends), and prints plain text an agent can read. `kaptn notify` (agents'
-//! hooks) sends its request the same way.
+//! same requests a window sends), and prints plain text an agent can read, or with `--json` the
+//! daemon's reply as is. `kaptn notify` (agents' hooks) sends its request the same way.
 use crate::files::read_json;
 use crate::lifecycle::info_path;
 use crate::DaemonInfo;
+use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::time::Duration;
 
-const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+/// Other agents and shells in kaptn panes.
+#[derive(Parser)]
+#[command(name = "kaptn pane", disable_version_flag = true)]
+struct Pane {
+    /// Print the daemon's reply as JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
 
-  kaptn pane list                          every pane: id, state, agent, title, folder
-  kaptn pane spawn [--agent <claude|codex|opencode>] [--account <name>] [--cwd <folder>]
-                   [--prompt <task>] [--fresh]
-                                           a new pane (a shell without --agent); prints its id.
-                                           --prompt: the agent's task (handed over in
-                                           .kaptn/in/<id>.md); its answer goes to .kaptn/out/<id>.md
-  kaptn pane send <id> <text…> [--no-enter]
-                                           types text into the pane, then Enter
-  kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
-  kaptn pane wait <id> [--timeout <20m>] [--text <text>]
-                                           until its agent finished (exit 0), needs you (2), the
-                                           time's up (3), or the pane closed (4); --text: until that
-                                           text shows after what was last sent
-  kaptn pane result <id>                   the answer it wrote to .kaptn/out/<id>.md
-  kaptn pane close <id>                    ends the pane's program
-";
+#[derive(Subcommand)]
+enum Cmd {
+    /// Every pane: id, state, agent, title, folder.
+    List,
+    /// A new pane (a shell without --agent); prints its id.
+    Spawn {
+        #[arg(long)]
+        agent: Option<String>,
+        /// The agent's account, by name (default: its only one).
+        #[arg(long)]
+        account: Option<String>,
+        /// Where it starts (default: here).
+        #[arg(long)]
+        cwd: Option<String>,
+        /// Its task, handed over in .kaptn/in/<id>.md; its answer goes to .kaptn/out/<id>.md.
+        #[arg(long)]
+        prompt: Option<String>,
+        /// A new conversation, even where kaptn would continue the folder's last one.
+        #[arg(long)]
+        fresh: bool,
+        /// The pane's name in the window.
+        #[arg(long)]
+        name: Option<String>,
+        /// In a new tab, instead of beside the pane that asked.
+        #[arg(long)]
+        tab: bool,
+    },
+    /// Types text into the pane, then Enter.
+    Send {
+        id: u32,
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+        #[arg(long)]
+        no_enter: bool,
+    },
+    /// The pane's screen as text.
+    Read {
+        id: u32,
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+    },
+    /// Until the pane's agent finished (exit 0), needs you (2), the time's up (3), or the pane closed (4).
+    /// Several panes: until all of them, or with --any the first.
+    Wait {
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<u32>,
+        /// Like 90s, 20m or 1h (default 20m).
+        #[arg(long, value_parser = seconds)]
+        timeout: Option<u64>,
+        /// Until this text shows after what was last sent (for shells).
+        #[arg(long)]
+        text: Option<String>,
+        /// Until the first of the panes, not all of them.
+        #[arg(long)]
+        any: bool,
+    },
+    /// The answer it wrote to .kaptn/out/<id>.md.
+    Result { id: u32 },
+    /// Ends the pane's program.
+    Close { id: u32 },
+    /// The agents' accounts: agent, name, id.
+    Accounts,
+    /// Each account's usage limits, as its agent last reported them.
+    Usage,
+}
 
 /// Runs one `kaptn pane` command; the process exit code. 1: error; `wait`: 2 the pane needs you,
 /// 3 timeout, 4 the pane closed.
 pub fn run(args: &[String]) -> i32 {
-    match command(args) {
+    let p = match Pane::try_parse_from(std::iter::once("kaptn pane".to_string()).chain(args.iter().cloned())) {
+        Ok(p) => p,
+        // Help asked for: exit 0. A mistake: 1, never 2 (that's "needs you").
+        Err(e) => {
+            let _ = e.print();
+            return if e.use_stderr() { 1 } else { 0 };
+        }
+    };
+    match command(p.cmd, p.json) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("kaptn pane: {e}");
@@ -41,92 +107,113 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn command(args: &[String]) -> anyhow::Result<i32> {
-    let (cmd, pos, flags) = parse(args);
-    let id = || pos.first().and_then(|s| s.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("{cmd}: which pane? (an id from `kaptn pane list`)"));
-    let flag = |k: &str| flags.get(k).cloned();
-    match cmd.as_str() {
-        "list" => list(),
-        "spawn" => spawn(&flags),
-        "send" => {
-            let text = pos.get(1..).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("send: what text?"))?.join(" ");
-            ask(json!({"t": "send", "id": id()?, "text": text, "enter": !flags.contains_key("no-enter")})).map(|_| 0)
+fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
+    let out = |reply: &Value, text: &dyn Fn(&Value) -> String| println!("{}", if as_json { reply.to_string() } else { text(reply) });
+    let field = |k: &'static str| move |r: &Value| r[k].as_str().unwrap_or_default().trim_end().to_string();
+    match cmd {
+        Cmd::List => out(&ask(json!({"t": "list"}))?, &list_text),
+        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab } => {
+            let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()));
+            let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
+            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab});
+            out(&ask(req)?, &|r| r["id"].to_string());
         }
-        "read" => print(ask(json!({"t": "read", "id": id()?, "lines": flag("lines").and_then(|n| n.parse::<usize>().ok())}))?, "text"),
-        "wait" => wait(id()?, &flags),
-        "result" => print(ask(json!({"t": "result", "id": id()?}))?, "text"),
-        "close" => ask(json!({"t": "kill", "id": id()?})).map(|_| 0),
-        "help" | "--help" | "-h" | "" => {
-            print!("{HELP}");
-            Ok(0)
-        }
-        other => anyhow::bail!("unknown command `{other}`; see `kaptn pane help`"),
-    }
-}
-
-/// `[command, positionals…, --flag value | --switch]`.
-fn parse(args: &[String]) -> (String, Vec<String>, HashMap<String, String>) {
-    const SWITCHES: [&str; 2] = ["no-enter", "fresh"];
-    let mut pos = vec![];
-    let mut flags = HashMap::new();
-    let mut it = args.iter().skip(1);
-    while let Some(a) = it.next() {
-        match a.strip_prefix("--") {
-            Some(k) if SWITCHES.contains(&k) => drop(flags.insert(k.to_string(), String::new())),
-            Some(k) => drop(flags.insert(k.to_string(), it.next().cloned().unwrap_or_default())),
-            None => pos.push(a.clone()),
-        }
-    }
-    (args.first().cloned().unwrap_or_default(), pos, flags)
-}
-
-fn list() -> anyhow::Result<i32> {
-    let reply = ask(json!({"t": "list"}))?;
-    for p in reply["panes"].as_array().into_iter().flatten().filter(|p| p["login"] != true) {
-        let agent = p["agent"].as_str().unwrap_or("shell");
-        println!("{}\t{}\t{}\t{}\t{}", p["id"], p["state"].as_str().unwrap_or(""), agent, p["title"].as_str().unwrap_or(""), p["cwd"].as_str().unwrap_or(""));
+        Cmd::Send { id, text, no_enter } => quiet(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, as_json),
+        Cmd::Read { id, lines } => out(&ask(json!({"t": "read", "id": id, "lines": lines}))?, &field("text")),
+        Cmd::Wait { ids, timeout, text, any } => return wait(&ids, timeout, text.as_deref(), any, as_json),
+        Cmd::Result { id } => out(&ask(json!({"t": "result", "id": id}))?, &field("text")),
+        Cmd::Close { id } => quiet(ask(json!({"t": "kill", "id": id}))?, as_json),
+        Cmd::Accounts => out(&ask(json!({"t": "agents"}))?, &accounts_text),
+        Cmd::Usage => out(&ask(json!({"t": "usage"}))?, &usage_text),
     }
     Ok(0)
 }
 
-fn spawn(flags: &HashMap<String, String>) -> anyhow::Result<i32> {
-    let here = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
-    let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
-    let reply = ask(json!({
-        "t": "spawn",
-        "agent": flags.get("agent"),
-        "account": flags.get("account"),
-        "cwd": flags.get("cwd").cloned().or(here),
-        "prompt": flags.get("prompt"),
-        "near": near,
-        "fresh": flags.contains_key("fresh"),
-    }))?;
-    println!("{}", reply["id"]);
-    Ok(0)
+/// A command with nothing to say when it worked (but its reply, with --json).
+fn quiet(reply: Value, as_json: bool) {
+    if as_json {
+        println!("{reply}");
+    }
 }
 
-fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
-    let timeout = match flags.get("timeout") {
-        Some(t) => Some(seconds(t).ok_or_else(|| anyhow::anyhow!("--timeout: like 90s, 20m or 1h"))?),
-        None => None,
-    };
-    // The daemon answers when the wait ends; give it that long, and a margin.
-    let patience = Duration::from_secs(timeout.unwrap_or(20 * 60) + 30);
-    let reply = ask_within(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}), patience)?;
-    let state = reply["state"].as_str().unwrap_or_default();
-    println!("{state}");
-    Ok(match state {
+fn list_text(reply: &Value) -> String {
+    let panes = reply["panes"].as_array().into_iter().flatten().filter(|p| p["login"] != true);
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let rows: Vec<_> = panes.map(|p| [p["id"].to_string(), s(&p["state"]), p["agent"].as_str().unwrap_or("shell").into(), s(&p["title"]), s(&p["cwd"])].join("\t")).collect();
+    rows.join("\n")
+}
+
+fn accounts_text(reply: &Value) -> String {
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let rows: Vec<_> = reply["accounts"].as_array().into_iter().flatten().map(|a| [s(&a["agent"]), s(&a["name"]), s(&a["id"])].join("\t")).collect();
+    rows.join("\n")
+}
+
+/// One line per limit: agent, account, window, % used, when it resets (unix seconds).
+fn usage_text(reply: &Value) -> String {
+    let mut rows = vec![];
+    for a in reply["accounts"].as_array().into_iter().flatten() {
+        let (agent, name) = (a["agent"].as_str().unwrap_or_default(), a["name"].as_str().unwrap_or_default());
+        let limits = a["usage"]["limits"].as_array().cloned().unwrap_or_default();
+        if limits.is_empty() {
+            rows.push(format!("{agent}\t{name}\tno limits reported"));
+        }
+        for l in limits {
+            let used = l["used_percent"].as_f64().unwrap_or(0.0);
+            rows.push(format!("{agent}\t{name}\t{}\t{used:.0}%\t{}", l["label"].as_str().unwrap_or_default(), l["resets_at"]));
+        }
+    }
+    rows.join("\n")
+}
+
+/// How a pane's wait ended, as an exit code: 0 done, 2 needs you, 3 timeout, 4 closed.
+fn code(state: &str) -> i32 {
+    match state {
         "needs" => 2,
         "timeout" => 3,
         "exited" => 4,
         _ => 0,
-    })
+    }
+}
+
+/// Waits on each pane at once (one request each). With one pane prints its state (and, when it
+/// needs you, what it asks); with several, `<id> <state>` per pane as each ends, or only the first
+/// with `any`. The exit code is the most urgent outcome: needs you, then timeout, then closed.
+fn wait(ids: &[u32], timeout: Option<u64>, text: Option<&str>, any: bool, as_json: bool) -> anyhow::Result<i32> {
+    // The daemon answers when the wait ends; give it that long, and a margin.
+    let patience = Duration::from_secs(timeout.unwrap_or(20 * 60) + 30);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for &id in ids {
+        let (tx, req) = (tx.clone(), json!({"t": "wait", "id": id, "text": text, "timeout": timeout}));
+        std::thread::spawn(move || tx.send((id, ask_within(req, patience))));
+    }
+    drop(tx);
+    let mut codes = vec![];
+    for (id, reply) in rx {
+        let reply = reply?;
+        let state = reply["state"].as_str().unwrap_or_default();
+        let shown = match reply["asking"].as_str() {
+            Some(why) => format!("{state}\t{why}"),
+            None => state.to_string(),
+        };
+        match (as_json, ids.len()) {
+            (true, _) => println!("{}", json!({"id": id, "state": state, "asking": reply["asking"]})),
+            (false, 1) => println!("{shown}"),
+            (false, _) => println!("{id}\t{shown}"),
+        }
+        codes.push(code(state));
+        if any {
+            break;
+        }
+    }
+    Ok([2, 3, 4].into_iter().find(|c| codes.contains(c)).unwrap_or(0))
 }
 
 /// `kaptn notify <state> [--hook | <codex's JSON>]`: an agent's hook or notification reports its
-/// pane's state (the pane: KAPTN_PANE_ID), and the conversation it's in: Claude's hooks give
-/// `session_id` on stdin (`--hook`), Codex appends a JSON argument with `thread-id`. Never fails
-/// loudly: a hook that errors shows up inside the agent's UI.
+/// pane's state (the pane: KAPTN_PANE_ID), the conversation it's in, and when it needs the user, what
+/// for. Claude's hooks give `session_id` (and a `message`, or the `tool_name` asked about) on stdin
+/// (`--hook`); Codex appends a JSON argument with `thread-id`. Never fails loudly: a hook that errors
+/// shows up inside the agent's UI.
 pub fn notify(args: &[String]) -> anyhow::Result<()> {
     let state = args.first().cloned().unwrap_or_default();
     let input = if args.iter().any(|a| a == "--hook") {
@@ -142,28 +229,26 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
         return Ok(()); // the agent's own side work (naming the conversation), not the turn it was given
     }
     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
+    let reason = v["message"].as_str().map(String::from).or_else(|| v["tool_name"].as_str().map(|t| format!("permission to use {t}")));
     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
     // One connection, no liveness probe first, and a short wait: hooks run on every tool call and
     // block Claude meanwhile.
-    let _ = ask_within(json!({"t": "notify", "pane": pane, "state": state, "session": session}), Duration::from_secs(3));
+    let req = json!({"t": "notify", "pane": pane, "state": state, "session": session, "reason": reason});
+    let _ = ask_within(req, Duration::from_secs(3));
     Ok(())
 }
 
 /// "90s", "20m", "1h", or plain seconds.
-fn seconds(t: &str) -> Option<u64> {
+fn seconds(t: &str) -> Result<u64, String> {
+    let bad = || format!("{t:?}: like 90s, 20m or 1h");
     let (n, unit) = t.find(|c: char| !c.is_ascii_digit()).map_or((t, ""), |i| t.split_at(i));
-    let n: u64 = n.parse().ok()?;
-    Some(n * match unit {
+    let n: u64 = n.parse().map_err(|_| bad())?;
+    Ok(n * match unit {
         "" | "s" => 1,
         "m" => 60,
         "h" => 3600,
-        _ => return None,
+        _ => return Err(bad()),
     })
-}
-
-fn print(reply: Value, field: &str) -> anyhow::Result<i32> {
-    println!("{}", reply[field].as_str().unwrap_or_default().trim_end());
-    Ok(0)
 }
 
 /// How long to wait for most replies (a spawn, a usage scan): a daemon that's hung doesn't hang us.
@@ -200,13 +285,19 @@ fn ask_within(req: Value, patience: Duration) -> anyhow::Result<Value> {
 mod tests {
     use super::*;
 
+    fn parse(args: &[&str]) -> Result<Pane, clap::Error> {
+        Pane::try_parse_from(std::iter::once("kaptn pane").chain(args.iter().copied()))
+    }
+
     #[test]
-    fn args_and_durations() {
-        let a: Vec<String> = ["send", "4", "hello there", "--no-enter"].map(String::from).to_vec();
-        let (cmd, pos, flags) = parse(&a);
-        assert_eq!((cmd.as_str(), pos, flags.contains_key("no-enter")), ("send", vec!["4".into(), "hello there".into()], true));
-        let (_, _, f) = parse(&["spawn", "--agent", "codex", "--prompt", "review it"].map(String::from));
-        assert_eq!((f["agent"].as_str(), f["prompt"].as_str()), ("codex", "review it"));
-        assert_eq!((seconds("90s"), seconds("20m"), seconds("1h"), seconds("45"), seconds("2d")), (Some(90), Some(1200), Some(3600), Some(45), None));
+    fn commands_and_durations() {
+        let Cmd::Send { id, text, no_enter } = parse(&["send", "4", "hello", "there", "--no-enter"]).unwrap().cmd else { panic!() };
+        assert_eq!((id, text.join(" "), no_enter), (4, "hello there".into(), true));
+        let p = parse(&["wait", "3", "5", "--any", "--timeout", "20m", "--json"]).unwrap();
+        assert!(matches!(p.cmd, Cmd::Wait { ref ids, timeout: Some(1200), any: true, .. } if *ids == [3, 5]) && p.json);
+        assert!(parse(&["spawn", "--prompt"]).is_err(), "a flag without its value is an error, not an empty value");
+        assert!(parse(&["wait", "3", "--timeout", "2d"]).is_err());
+        assert_eq!((seconds("90s"), seconds("1h"), seconds("45")), (Ok(90), Ok(3600), Ok(45)));
+        assert_eq!([code("done"), code("needs"), code("timeout"), code("exited")], [0, 2, 3, 4]);
     }
 }

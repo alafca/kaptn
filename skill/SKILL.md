@@ -15,14 +15,21 @@ back. The user sees every pane and can step in.
 kaptn pane list                                   # every pane: id, state, agent, title, folder
 kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
+         [--name reviewer] [--tab]                #   its name in the window; a tab of its own
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
+kaptn pane wait <id> <id>… [--any]                # several: a line per pane; --any: just the first to end
 kaptn pane result <id>                            # its answer: .kaptn/out/<id>.md in its folder
 kaptn pane send <id> "…"                          # a follow-up message (Enter included)
 kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
 kaptn pane wait <id> --text "…"                   # (shells) until that text shows after what you last sent
 kaptn pane close <id>
+kaptn pane accounts                               # which accounts each agent has
+kaptn pane usage                                  # each account's limits, before you start a big job
 ```
+
+Add `--json` to any command for the daemon's reply as JSON. When `wait` says `needs`, it also says
+what for when the agent told kaptn ("permission to use Bash").
 
 Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you pass `--cwd`.
 
@@ -49,8 +56,9 @@ separate files.
 ```
 a=$(kaptn pane spawn --agent codex --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
 b=$(kaptn pane spawn --agent opencode --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
-kaptn pane wait $a && kaptn pane result $a
-kaptn pane wait $b && kaptn pane result $b
+kaptn pane wait $a $b
+kaptn pane result $a
+kaptn pane result $b
 ```
 
 Then check each point against the code, fix the real ones, and tell the user which you fixed and which

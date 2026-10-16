@@ -94,6 +94,8 @@ pub struct Pane {
     /// Its own secret, in its env (`KAPTN_PANE_TOKEN`): `kaptn pane` and hooks inside it sign with it,
     /// so the daemon knows which pane asks.
     pub token: String,
+    /// What it asks the user, while it needs them (`PaneInfo::asking`).
+    asking: Mutex<Option<String>>,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
@@ -240,6 +242,7 @@ impl Pane {
             killed: AtomicBool::new(false),
             parent,
             token,
+            asking: Mutex::new(None),
             sent: Mutex::new(None),
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
@@ -272,6 +275,7 @@ impl Pane {
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
             parent: self.parent,
+            asking: self.asking(),
         }
     }
 
@@ -291,7 +295,21 @@ impl Pane {
         }
     }
 
+    /// What it asks the user; kept only while it needs them.
+    pub fn asking(&self) -> Option<String> {
+        self.asking.lock().unwrap().clone()
+    }
+
+    /// It needs the user, for `why` (if the agent said).
+    pub fn set_needs(&self, why: Option<String>) {
+        *self.asking.lock().unwrap() = why;
+        self.set_state(PaneState::Needs);
+    }
+
     pub fn set_state(&self, s: PaneState) {
+        if s != PaneState::Needs {
+            self.asking.lock().unwrap().take();
+        }
         if s == PaneState::Done {
             // Redraws after a finished turn aren't new work; only the next input starts some.
             self.armed.store(false, Ordering::Relaxed);
