@@ -35,7 +35,8 @@ export type Req =
   | { t: "resize"; id: number; cols: number; rows: number }
   | { t: "kill"; id: number }
   | { t: "layout" }
-  | { t: "setlayout"; layout: Layout }
+  /** An edit of the layout, made on revision `rev`. */
+  | { t: "setlayout"; layout: Layout; rev: number }
   | { t: "agents" }
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
@@ -52,8 +53,8 @@ export type Msg =
   | { t: "error"; error: string }
   | { t: "panes"; panes: PaneInfo[] }
   | ({ t: "spawned" } & PaneInfo)
-  /** A pane started elsewhere: `place` it in the layout (beside `near`) unless a window started it. */
-  | ({ t: "pane"; near: number | null; place: boolean } & PaneInfo)
+  /** A pane started (the daemon places the ones `kaptn pane` starts in the layout). */
+  | ({ t: "pane" } & PaneInfo)
   | { t: "exit"; id: number; ok: boolean }
   | { t: "state"; id: number; state: PaneState }
   | { t: "cwd"; id: number; cwd: string }
@@ -66,14 +67,17 @@ export type Msg =
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
-  | { t: "layout"; layout: Layout | null }
+  /** The layout as of revision `rev`; also the answer to an edit made on an older one (redo it). */
+  | { t: "layout"; layout: Layout; rev: number }
+  /** The edit was taken: the layout is at `rev` now. */
+  | { t: "laid"; rev: number }
   /** This window missed events: fetch everything again. */
   | { t: "resync" };
 
 /** The reply each request gets, when it doesn't fail. */
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
-  input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "ok"; agents: "agents"; addaccount: "account";
+  input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings";
 };

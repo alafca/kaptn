@@ -88,6 +88,7 @@ pub fn ended(st: &Arc<St>, id: u32) {
     if p.login {
         return;
     }
+    crate::layout::drop_pane(st, id, p.was_killed());
     if !p.was_killed() {
         st.held.lock().unwrap().insert(id, p.saved());
         let st = st.clone();
@@ -95,6 +96,7 @@ pub fn ended(st: &Arc<St>, id: u32) {
             std::thread::sleep(EXIT_GRACE);
             st.held.lock().unwrap().remove(&id);
             save(&st);
+            crate::layout::persist(&st);
         });
     }
     // Written before anyone hears of the exit: a pane closed stays closed.

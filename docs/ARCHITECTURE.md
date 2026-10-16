@@ -35,7 +35,8 @@ a u32 LE pane id, then the bytes.
 | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
 | `app/src/client.ts` | The daemon connection and the terminals (one xterm per pane, reused across re-renders) |
 | `app/src/useDaemon.ts` | What's running (panes, agents, accounts) and the events that change it |
-| `app/src/useLayout.ts`, `layout.ts` | The layout (workspaces → tabs → split tree) and pure functions over it |
+| `kaptn/src/layout.rs` | The layout, owned by the daemon: its shape, revisions, and the changes the daemon makes itself |
+| `app/src/useLayout.ts`, `layout.ts` | The window's side of the layout: edits as pure functions, sent with the revision they were made on |
 | `app/src/commands.ts` | Every command and shortcut, in one table: the palette, the keyboard and the keycaps all read it |
 | `app/src/App.tsx` | Wires the above to `Sidebar`, `TabBar` and `Panes` (split view, pane drag) |
 | `app/src/drag.ts` | `startDrag`, the one drag gesture (threshold, pointer capture, `body.dragging`, click swallowing), and reordering |
@@ -77,8 +78,12 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
 - **Credentials are never read.** Accounts are config dirs that the agents' own sign-in fills.
   kaptn never opens `auth.json`, `.credentials.json` or opencode's auth tables. From opencode's database
   it reads the `session` table only, read-only.
-- **The layout is the daemon's.** The window edits it through `update()`, which saves it and shares it
-  with other windows. `localStorage` is only for per-window conveniences (theme, last agent picked).
+- **The layout is the daemon's** (`layout.rs`, typed, with a revision). A window edits it through
+  `update()`, which sends the whole layout stamped with the revision it was made on. An edit made on
+  an older revision comes back with the latest layout and is redone on that. The daemon itself places
+  panes that `kaptn pane` starts, drops panes that end, and follows a `cd`, so no window has to, and
+  several windows never race to do it. `localStorage` is only for per-window conveniences (theme,
+  last agent picked).
 - **Handlers registered once read state with `useLatest`**, not with refs that mirror state.
   `useLayout` keeps one ref because several updates can run before React re-renders.
 - **Commands go in `commands.ts`.** A row there gives a palette entry, a shortcut (matched on

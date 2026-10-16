@@ -29,7 +29,8 @@ pub enum Req {
     Resize { id: u32, cols: u16, rows: u16 },
     Kill { id: u32 },
     Layout,
-    SetLayout { layout: serde_json::Value },
+    /// A window's edit of the layout, made on revision `rev` (layout.rs).
+    SetLayout { layout: crate::layout::Layout, rev: u64 },
     Agents,
     AddAccount {
         agent: String,
@@ -180,14 +181,8 @@ pub enum Msg {
     Panes { panes: Vec<PaneInfo> },
     /// The reply to a spawn.
     Spawned(PaneInfo),
-    /// A pane started. Windows put it in their layout when `place` (it didn't come from a window,
-    /// which places its own), beside `near`.
-    Pane {
-        #[serde(flatten)]
-        pane: PaneInfo,
-        near: Option<u32>,
-        place: bool,
-    },
+    /// A pane started.
+    Pane(PaneInfo),
     Exit { id: u32, ok: bool },
     State { id: u32, state: PaneState },
     Cwd { id: u32, cwd: String },
@@ -200,7 +195,11 @@ pub enum Msg {
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },
     Usage { days: u64, accounts: Vec<AccountUsage> },
-    Layout { layout: serde_json::Value },
+    /// The layout as of revision `rev`: an event when it changes, the reply to `layout`, and the reply
+    /// to an edit made on an older revision (redo it on this one).
+    Layout { layout: crate::layout::Layout, rev: u64 },
+    /// The edit was taken: the layout is now at `rev`.
+    Laid { rev: u64 },
     /// The window fell behind the events and missed some: it fetches everything again.
     Resync,
 }
@@ -227,8 +226,8 @@ mod tests {
     #[test]
     fn the_wire_format() {
         let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None };
-        let v: serde_json::Value = serde_json::from_str(&Msg::Pane { pane: info.clone(), near: Some(1), place: true }.to_json(None)).unwrap();
-        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null, "near": 1, "place": true}));
+        let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
+        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);

@@ -1,16 +1,15 @@
 // The connection to the daemon: what's running (panes, agents, accounts) and the events that change it.
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
-import { allPanes, followCd, placeNew, prune, restore, type Layout } from "./layout";
+import type { Layout } from "./layout";
 import { BLANK, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent, Event, KaptnSettings, Msg } from "./protocol";
 
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
-type LayoutApi = { update: (f: (l: Layout) => Layout, send?: boolean) => void; replace: (l: Layout) => void };
 
 /** Its arguments must be stable (they're registered once). `onState`: a pane's state changed (working, needs, done…). */
-export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, state: string) => void) {
+export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: string) => void) {
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setStatus] = useState<string | null>(null);
@@ -21,21 +20,15 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
   useEffect(() => {
     const patch = (id: number, p: Partial<PaneInfo>) => setPanes((ps) => ({ ...ps, [id]: { ...BLANK, ...ps[id], ...p } }));
     const on: { [T in Msg["t"]]?: (m: Event<T>) => void } = {
-      layout: (m) => m.layout && replace(m.layout),
+      layout: (m) => replace(m.layout, m.rev),
       exit: (m) => {
         const waiter = exitWaiters.current.get(m.id);
         exitWaiters.current.delete(m.id);
         waiter?.(m.ok);
         client.drop(m.id);
-        update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
       },
-      cwd: (m) => (patch(m.id, { cwd: m.cwd }), update((l) => followCd(l, m.id, m.cwd))),
-      // A pane started elsewhere: another window (it places it), or `kaptn pane spawn` (we do).
-      pane: (m) => {
-        if (m.login) return;
-        patch(m.id, { title: m.title, cwd: m.cwd, state: m.state, agent: m.agent });
-        if (m.place) update((l) => placeNew(l, m.id, m.near));
-      },
+      cwd: (m) => patch(m.id, { cwd: m.cwd }),
+      pane: (m) => !m.login && patch(m.id, { title: m.title, cwd: m.cwd, state: m.state, agent: m.agent }),
       state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
@@ -52,15 +45,13 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
         // Sign-in panes belong to the settings pop-up, not the layout.
         const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
         setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at, agent: p.agent }])));
-        const restored = restore(lm.layout, list.map((p) => p.id));
-        replace(list.reduce((l, p) => followCd(l, p.id, p.cwd), restored));
-        update((l) => l); // save what restore fixed up
+        replace(lm.layout, lm.rev);
       } catch (e) {
         setStatus((e as Error).message);
       }
     };
     client.connect();
-  }, [update, replace, onState]);
+  }, [replace, onState]);
 
   return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters };
 }

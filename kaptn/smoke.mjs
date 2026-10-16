@@ -31,7 +31,8 @@ function connect({ port, token } = info) {
 
 const a = await connect();
 a.send({ t: "layout", rid: 1 });
-const saved = (await a.until(() => a.msgs.find((m) => m.rid === 1))).layout; // restored at the end
+const first = await a.until(() => a.msgs.find((m) => m.rid === 1));
+assert(first.layout.workspaces.length >= 1, "the daemon always has a layout");
 a.send({ t: "spawn", cols: 100, rows: 30 });
 const { id } = await a.until(() => a.msgs.find((m) => m.t === "spawned"));
 a.send({ t: "attach", id, cols: 100, rows: 30 });
@@ -40,8 +41,12 @@ await a.until(() => /[>$#%]/.test(a.text()), 30000); // the shell's prompt (a bu
 const marker = `kaptn-${Date.now()}`;
 a.send({ t: "input", id, data: `echo ${marker}-ok\r` });
 await a.until(() => a.text().includes(`${marker}-ok`));
-const layout = { projects: [{ id: "p", name: "smoke", tabs: [{ id: "t", root: { pane: id } }] }], marker };
-a.send({ t: "setlayout", layout });
+const layout = { workspaces: [{ id: "w", name: "smoke", path: "", tab: "t", tabs: [{ id: "t", root: { pane: id }, focus: id }] }], workspace: "w", names: { [id]: marker } };
+a.send({ t: "setlayout", layout, rev: first.rev, rid: 2 });
+assert.equal((await a.until(() => a.msgs.find((m) => m.rid === 2))).t, "laid", "an edit on the latest revision is taken");
+a.send({ t: "setlayout", layout: first.layout, rev: first.rev, rid: 3 });
+const stale = await a.until(() => a.msgs.find((m) => m.rid === 3));
+assert.deepEqual([stale.t, stale.layout], ["layout", layout], "one on an old revision gets the latest back instead");
 await new Promise((r) => setTimeout(r, 200));
 a.ws.close();
 
@@ -84,8 +89,7 @@ const cli = (...args) => spawnSync(exe, ["pane", ...args], { encoding: "utf8" })
 const started = cli("spawn");
 assert.equal(started.status, 0, started.stderr);
 const sid = +started.stdout.trim();
-const placed = await b.until(() => b.msgs.find((m) => m.t === "pane" && m.id === sid));
-assert.equal(placed.place, true, "windows place panes the CLI starts");
+await b.until(() => b.msgs.find((m) => m.t === "layout" && JSON.stringify(m.layout).includes(`{"pane":${sid}}`)), 5000); // the daemon placed it
 const win = process.platform === "win32";
 assert.equal(cli("wait", String(sid), "--text", win ? ">" : "$", "--timeout", "30s").status, 0, "the shell's prompt");
 // 40+2 is in the command, 42 only in its output.
@@ -101,8 +105,7 @@ assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell nev
 assert.equal(cli("read", "99999").status, 1, "no such pane");
 assert.equal(cli("close", String(sid)).status, 0);
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
-b.send({ t: "setlayout", layout: saved });
-await new Promise((r) => setTimeout(r, 200));
+await b.until(() => b.msgs.findLast((m) => m.t === "layout")?.layout && !JSON.stringify(b.msgs.findLast((m) => m.t === "layout").layout).includes(`{"pane":${sid}}`)); // and dropped it
 
 // Panes come back when the daemon stops and starts again (a restart, a reboot): same id, a shell in
 // its last folder; a pane closed before stays closed. Only on an isolated daemon: this kills it.

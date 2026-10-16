@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod engine;
 mod files;
+mod layout;
 mod lifecycle;
 mod pane;
 mod prompt;

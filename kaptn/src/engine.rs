@@ -21,8 +21,8 @@ pub struct St {
     /// Events for every connected window, as JSON, tagged with the sending connection (0 = the daemon).
     pub events: broadcast::Sender<(u64, String)>,
     pub next_conn: AtomicU64,
-    /// Workspaces, tabs and split trees. The UI owns the shape; the daemon keeps and shares it.
-    pub layout: Mutex<serde_json::Value>,
+    /// Workspaces, tabs and split trees (layout.rs).
+    pub layout: Mutex<crate::layout::Current>,
     pub accounts: agents::Accounts,
     pub settings: Mutex<Settings>,
     /// Asks the saver thread to write `panes.json` (saved.rs).
@@ -51,10 +51,6 @@ impl St {
     pub fn all_panes(&self) -> Vec<Arc<Pane>> {
         self.panes.lock().unwrap().values().cloned().collect()
     }
-}
-
-pub fn layout_path() -> PathBuf {
-    crate::state_dir().join("layout.json")
 }
 
 /// A request's answer: ready now, or later (slow work, which mustn't hold up the sender's other
@@ -149,18 +145,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         },
         Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
         Req::SetSetting { key, value } => crate::settings::set(st, &key, value),
-        Req::Layout => Msg::Layout { layout: st.layout.lock().unwrap().clone() },
-        Req::SetLayout { layout } => {
-            // Written under its lock: the file ends as the last layout set, not the last one written.
-            // ponytail: a small write on the connection's task; the daemon-owned layout moves it off.
-            let mut cur = st.layout.lock().unwrap();
-            if let Err(e) = crate::files::write_atomic(&layout_path(), layout.to_string().as_bytes()) {
-                eprintln!("saving layout: {e}");
-            }
-            st.emit(from, &Msg::Layout { layout: layout.clone() });
-            *cur = layout;
-            Msg::Ok
+        Req::Layout => {
+            let cur = st.layout.lock().unwrap();
+            Msg::Layout { layout: cur.layout.clone(), rev: cur.rev }
         }
+        Req::SetLayout { layout, rev } => crate::layout::set(st, layout, rev, from),
     })
 }
 
@@ -337,7 +326,10 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
                     schedule_resume_if_limited(st3.clone(), id);
                 }
             }
-            Msg::Cwd { .. } => saved::save(&st3),
+            Msg::Cwd { cwd, .. } => {
+                saved::save(&st3);
+                crate::layout::follow_cd(&st3, id, cwd);
+            }
             _ => {}
         }
         st3.emit(0, &m)
@@ -372,9 +364,11 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     }
     st.panes.lock().unwrap().insert(id, p.clone());
     saved::save(st);
-    // Other windows (and every window, for `kaptn pane spawn`) put it in their layout; a window's
-    // own panes reach the layout through that window.
-    st.emit(from, &Msg::Pane { pane: p.info(), near: s.near, place: from == 0 });
+    st.emit(from, &Msg::Pane(p.info()));
+    // A window places the panes it starts itself (it knows where: a split, a tab).
+    if from == 0 && !p.login {
+        crate::layout::place_new(st, id, s.near);
+    }
     if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
         p.began();
         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks).unwrap_or_default());

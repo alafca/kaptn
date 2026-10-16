@@ -1,4 +1,5 @@
-// Layout model: workspaces → tabs → binary split tree of panes. Pure functions only.
+// Layout model: workspaces → tabs → binary split tree of panes (the daemon's layout.rs has the same
+// shape, and places, drops and follows panes itself). Pure functions only.
 
 export type Node = { pane: number } | { dir: "row" | "col"; ratio: number; a: Node; b: Node };
 /** `name` is set only when the user renamed it; otherwise the UI derives one. */
@@ -50,22 +51,6 @@ export function setRatio(n: Node, path: string, ratio: number): Node {
   return { ...n, [step]: setRatio(n[step], rest, ratio) };
 }
 
-/** Drops every pane the daemon no longer has (it restarted, or the process exited while we were away). */
-export function prune(l: Layout, alive: Set<number>): Layout {
-  const keep = (n: Node | null): Node | null =>
-    leaves(n).filter((p) => !alive.has(p)).reduce<Node | null>((acc, p) => remove(acc, p), n);
-  return {
-    ...l,
-    workspaces: l.workspaces.map((p) => ({
-      ...p,
-      tabs: p.tabs.map((t) => {
-        const root = keep(t.root);
-        return { ...t, root, focus: leaves(root).includes(t.focus ?? -1) ? t.focus : leaves(root)[0] };
-      }),
-    })),
-  };
-}
-
 /** Swaps two panes' places in the tree. */
 export function swap(n: Node, a: number, b: number): Node {
   if ("pane" in n) return n.pane === a ? { pane: b } : n.pane === b ? { pane: a } : n;
@@ -103,25 +88,6 @@ export const newWorkspace = (path: string): Workspace => {
   return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
 };
 
-/** A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is, else
- *  in a new tab of the current workspace. Focus stays where it is.
- *  ponytail: with several windows open each one places it; first layout wins, the rest are no-ops. */
-export function placeNew(l: Layout, id: number, near?: number | null): Layout {
-  if (allPanes(l).includes(id)) return l;
-  const holds = (t: Tab) => near != null && leaves(t.root).includes(near);
-  if (l.workspaces.some((w) => w.tabs.some(holds))) {
-    return { ...l, workspaces: l.workspaces.map((w) => ({ ...w, tabs: w.tabs.map((t) => (holds(t) ? { ...t, root: split(t.root, near!, "row", id) } : t)) })) };
-  }
-  const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
-  return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab] }));
-}
-
-/** A workspace's folder (`path`) is where its new panes start. A `cd` in its focused pane moves it. */
-export const followCd = (l: Layout, pane: number, cwd: string): Layout =>
-  l.workspaces.some((w) => activeTab(w).focus === pane && w.path !== cwd)
-    ? { ...l, workspaces: l.workspaces.map((w) => (activeTab(w).focus === pane ? { ...w, path: cwd } : w)) }
-    : l;
-
 export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
 export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
 /** The focused pane of the active tab. */
@@ -141,20 +107,3 @@ export const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
 const RANK = ["idle", "done", "working", "needs"];
 export const worst = (states: (string | undefined)[]) =>
   states.reduce<string>((a, s) => (RANK.indexOf(s ?? "idle") > RANK.indexOf(a) ? s! : a), "idle");
-
-/** Turns whatever the daemon stored into a valid layout over the panes that are actually alive. */
-export function restore(raw: unknown, alive: number[]): Layout {
-  const r = (raw ?? {}) as Partial<Layout>;
-  let l: Layout = r.workspaces?.length
-    ? prune({ workspaces: r.workspaces, workspace: r.workspace ?? "", names: r.names }, new Set(alive))
-    : { workspaces: [newWorkspace("")], workspace: "" };
-  if (!l.workspaces.some((w) => w.id === l.workspace)) l = { ...l, workspace: l.workspaces[0].id };
-  // Panes the layout doesn't know about (an older window, the CLI) get a tab so they're never invisible.
-  const orphans = alive.filter((id) => !allPanes(l).includes(id));
-  if (orphans.length) {
-    const root = orphans.slice(1).reduce<Node>((n, id, i) => split(n, orphans[i], "row", id), { pane: orphans[0] });
-    const tab: Tab = { id: uid(), root, focus: orphans[0] };
-    l = { ...l, workspaces: l.workspaces.map((w, i) => (i === 0 ? { ...w, tabs: [...w.tabs, tab] } : w)) };
-  }
-  return l;
-}

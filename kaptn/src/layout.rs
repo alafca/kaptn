@@ -1,0 +1,288 @@
+//! The layout: workspaces → tabs → a binary split tree of panes (`app/src/layout.ts` has the same
+//! shape and the edits a window makes). The daemon owns it: windows send whole layouts stamped with
+//! the revision they edited (`set`), and the daemon itself places panes `kaptn pane` starts, drops
+//! panes that end, and moves a workspace's folder after a `cd` in its focused pane.
+use crate::engine::St;
+use crate::protocol::Msg;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Node {
+    Pane { pane: u32 },
+    Split { dir: Dir, ratio: f64, a: Box<Node>, b: Box<Node> },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Dir {
+    /// Side by side.
+    Row,
+    Col,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub id: String,
+    /// Set only when the user renamed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub root: Option<Node>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Workspace {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Where its new panes start.
+    pub path: String,
+    pub tabs: Vec<Tab>,
+    /// The active tab.
+    pub tab: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub workspaces: Vec<Workspace>,
+    /// The active workspace.
+    pub workspace: String,
+    /// Pane names the user gave, by pane id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
+}
+
+/// The layout and its revision: each change makes a new one, and a window's edit counts only if it
+/// was made on the latest.
+pub struct Current {
+    pub layout: Layout,
+    pub rev: u64,
+}
+
+pub fn path() -> PathBuf {
+    crate::state_dir().join("layout.json")
+}
+
+fn uid() -> String {
+    crate::lifecycle::secret()[..8].to_string()
+}
+
+fn new_workspace(path: &str) -> Workspace {
+    let tab = uid();
+    Workspace { id: uid(), name: None, path: path.into(), tabs: vec![Tab { id: tab.clone(), name: None, root: None, focus: None }], tab }
+}
+
+impl Node {
+    pub fn leaves(&self) -> Vec<u32> {
+        match self {
+            Node::Pane { pane } => vec![*pane],
+            Node::Split { a, b, .. } => [a.leaves(), b.leaves()].concat(),
+        }
+    }
+
+    /// Without leaf `pane`; its sibling takes the parent's place.
+    fn remove(self, pane: u32) -> Option<Node> {
+        match self {
+            Node::Pane { pane: p } => (p != pane).then_some(self),
+            Node::Split { dir, ratio, a, b } => match (a.remove(pane), b.remove(pane)) {
+                (Some(a), Some(b)) => Some(Node::Split { dir, ratio, a: Box::new(a), b: Box::new(b) }),
+                (one, other) => one.or(other),
+            },
+        }
+    }
+
+    /// Leaf `target` becomes a side-by-side split of it and `pane`.
+    fn split(self, target: u32, pane: u32) -> Node {
+        match self {
+            Node::Pane { pane: p } if p == target => Node::Split { dir: Dir::Row, ratio: 0.5, a: Box::new(self), b: Box::new(Node::Pane { pane }) },
+            Node::Pane { .. } => self,
+            Node::Split { dir, ratio, a, b } => Node::Split { dir, ratio, a: Box::new(a.split(target, pane)), b: Box::new(b.split(target, pane)) },
+        }
+    }
+}
+
+impl Tab {
+    fn leaves(&self) -> Vec<u32> {
+        self.root.as_ref().map(Node::leaves).unwrap_or_default()
+    }
+
+    /// Keeps only the panes `keep` says; focus moves to one still there.
+    fn retain(&mut self, keep: &dyn Fn(u32) -> bool) {
+        for p in self.leaves().into_iter().filter(|&p| !keep(p)) {
+            self.root = self.root.take().and_then(|r| r.remove(p));
+        }
+        let left = self.leaves();
+        if !self.focus.is_some_and(|f| left.contains(&f)) {
+            self.focus = left.first().copied();
+        }
+    }
+}
+
+impl Layout {
+    pub fn panes(&self) -> Vec<u32> {
+        self.workspaces.iter().flat_map(|w| w.tabs.iter().flat_map(Tab::leaves)).collect()
+    }
+
+    fn retain(&mut self, keep: &dyn Fn(u32) -> bool) {
+        self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).for_each(|t| t.retain(keep));
+    }
+
+    /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
+    /// else in a new tab of the active workspace. Focus stays where it is.
+    fn place_new(&mut self, id: u32, near: Option<u32>) {
+        if self.panes().contains(&id) {
+            return;
+        }
+        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| near.is_some_and(|n| t.leaves().contains(&n))) {
+            t.root = t.root.take().map(|r| r.split(near.unwrap(), id));
+            return;
+        }
+        let tab = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
+        let active = self.workspace.clone();
+        if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == active) {
+            w.tabs.push(tab);
+        }
+    }
+
+    /// A `cd` in a workspace's focused pane moves the workspace's folder (where new panes start).
+    fn follow_cd(&mut self, pane: u32, cwd: &str) -> bool {
+        let mut moved = false;
+        for w in &mut self.workspaces {
+            let focus = w.tabs.iter().find(|t| t.id == w.tab).or(w.tabs.first()).and_then(|t| t.focus);
+            if focus == Some(pane) && w.path != cwd {
+                w.path = cwd.into();
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// A valid layout over the panes that are alive: gone ones dropped, ones it doesn't hold (from
+    /// an older layout, or none) placed, at least one workspace, an active workspace and tab.
+    pub fn fit(raw: Option<Layout>, alive: &[u32]) -> Layout {
+        let mut l = raw.filter(|l| !l.workspaces.is_empty()).unwrap_or_else(|| {
+            let w = new_workspace("");
+            Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new() }
+        });
+        l.retain(&|p| alive.contains(&p));
+        if !l.workspaces.iter().any(|w| w.id == l.workspace) {
+            l.workspace = l.workspaces[0].id.clone();
+        }
+        for w in &mut l.workspaces {
+            if w.tabs.is_empty() {
+                *w = Workspace { id: w.id.clone(), name: w.name.take(), ..new_workspace(&w.path) };
+            }
+            if !w.tabs.iter().any(|t| t.id == w.tab) {
+                w.tab = w.tabs[0].id.clone();
+            }
+        }
+        for &p in alive {
+            l.place_new(p, None);
+        }
+        l
+    }
+}
+
+/// Writes `layout.json` (under the layout's lock, so the file is the latest).
+// ponytail: a small write wherever the change happens (a window's task, a pane's thread).
+fn store(cur: &Current) {
+    if let Err(e) = crate::files::write_atomic(&path(), &serde_json::to_vec(&cur.layout).unwrap()) {
+        eprintln!("saving the layout: {e}");
+    }
+}
+
+/// Changes the layout; if `f` changed anything, a new revision goes to every window, and to disk
+/// when `keep`.
+fn change(st: &St, keep: bool, f: impl FnOnce(&mut Layout) -> bool) {
+    let mut cur = st.layout.lock().unwrap();
+    if !f(&mut cur.layout) {
+        return;
+    }
+    cur.rev += 1;
+    if keep {
+        store(&cur);
+    }
+    st.emit(0, &Msg::Layout { layout: cur.layout.clone(), rev: cur.rev });
+}
+
+/// A window's edit, made on revision `rev`. Taken if that's still the latest: then the window that
+/// sent it already has it, and the others get it. Otherwise refused, with the latest layout, for the
+/// window to redo its edit on.
+pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
+    let mut cur = st.layout.lock().unwrap();
+    if rev != cur.rev {
+        return Msg::Layout { layout: cur.layout.clone(), rev: cur.rev };
+    }
+    (cur.layout, cur.rev) = (layout, rev + 1);
+    store(&cur);
+    st.emit(from, &Msg::Layout { layout: cur.layout.clone(), rev: cur.rev });
+    Msg::Laid { rev: cur.rev }
+}
+
+pub fn place_new(st: &St, id: u32, near: Option<u32>) {
+    change(st, true, |l| {
+        let before = l.panes().len();
+        l.place_new(id, near);
+        l.panes().len() != before
+    });
+}
+
+/// A pane ended. `keep`: written to disk now (the user closed it); otherwise only in memory until
+/// `persist` (it ended on its own, maybe because the machine is shutting down: then the saved layout
+/// still has it when the panes come back).
+pub fn drop_pane(st: &St, id: u32, keep: bool) {
+    change(st, keep, |l| {
+        let had = l.panes().contains(&id);
+        l.retain(&|p| p != id);
+        had
+    });
+}
+
+pub fn persist(st: &St) {
+    store(&st.layout.lock().unwrap());
+}
+
+pub fn follow_cd(st: &St, pane: u32, cwd: &str) {
+    change(st, true, |l| l.follow_cd(pane, cwd));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaf(pane: u32) -> Node {
+        Node::Pane { pane }
+    }
+
+    #[test]
+    fn panes_come_and_go() {
+        let mut l = Layout::fit(None, &[]);
+        assert_eq!((l.workspaces.len(), l.panes()), (1, vec![]), "a fresh start: one empty workspace");
+        l.place_new(1, None);
+        l.place_new(2, Some(1));
+        l.place_new(2, Some(1));
+        assert_eq!(l.panes(), vec![1, 2], "beside the pane that asked, once");
+        let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
+        assert_eq!(tab.root, Some(Node::Split { dir: Dir::Row, ratio: 0.5, a: Box::new(leaf(1)), b: Box::new(leaf(2)) }));
+        l.retain(&|p| p != 1);
+        let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
+        assert_eq!((tab.root.clone(), tab.focus), (Some(leaf(2)), Some(2)), "the sibling takes its place, and the focus");
+        let back = Layout::fit(Some(l.clone()), &[2, 5]);
+        assert_eq!(back.panes(), vec![2, 5], "a pane the layout lacked gets a tab");
+        assert!(Layout::fit(Some(l), &[]).panes().is_empty());
+    }
+
+    #[test]
+    fn the_wire_shape_is_the_windows() {
+        let raw = r#"{"workspaces":[{"id":"w","path":"C:\\x","tabs":[{"id":"t","root":{"dir":"col","ratio":0.3,"a":{"pane":1},"b":{"pane":2}},"focus":2}],"tab":"t"}],"workspace":"w","names":{"1":"build"}}"#;
+        let l: Layout = serde_json::from_str(raw).unwrap();
+        assert_eq!(serde_json::to_value(&l).unwrap(), serde_json::from_str::<serde_json::Value>(raw).unwrap());
+        let mut l = l;
+        assert!(l.follow_cd(2, "C:\\y") && l.workspaces[0].path == "C:\\y", "a cd in the focused pane moves the folder");
+        assert!(!l.follow_cd(1, "C:\\z"), "not in another pane");
+    }
+}

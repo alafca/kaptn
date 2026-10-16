@@ -1,7 +1,7 @@
 //! Starting the daemon (`kaptn daemon`), and finding or starting it (`kaptn ensure`).
 use crate::engine::St;
 use crate::files::{read_json, read_state, write_atomic};
-use crate::{agents, engine, saved, settings, state_dir, DaemonInfo};
+use crate::{agents, engine, layout, saved, settings, state_dir, DaemonInfo};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -137,7 +137,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         next_id: AtomicU32::new(1),
         events: broadcast::channel(1024).0,
         next_conn: AtomicU64::new(1),
-        layout: Mutex::new(startup_state(&engine::layout_path()).unwrap_or(serde_json::Value::Null)),
+        layout: Mutex::new(layout::Current { layout: layout::Layout::fit(startup_state(&layout::path()), &[]), rev: 0 }),
         accounts: agents::Accounts::new(&state_dir()),
         settings: Mutex::new(startup_state(&settings::path()).unwrap_or_default()),
         save,
@@ -148,6 +148,13 @@ pub async fn daemon() -> anyhow::Result<()> {
     std::thread::spawn(move || saved::saver(s, asks));
     // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
     saved::restore(&st);
+    {
+        // Back in shape over the panes that came back (a pane the layout lacked gets a tab).
+        let alive: Vec<u32> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.id).collect();
+        let mut cur = st.layout.lock().unwrap();
+        cur.layout = layout::Layout::fit(Some(cur.layout.clone()), &alive);
+    }
+    layout::persist(&st);
     write_atomic(&info_path(), &serde_json::to_vec(&info)?)?;
     eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
     let ticking = st.clone();
