@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
-import type { Node, Side } from "./layout";
+import { shellQuote, type Node, type Side } from "./layout";
 import { Hourglass, X } from "lucide-react";
 import { Dot, Rename } from "./Palette";
 
@@ -49,12 +49,6 @@ export function nearestPane(cur: number | undefined, dx: number, dy: number): nu
 
 const WINDOWS = navigator.userAgent.includes("Windows");
 
-/** A path as a shell reads it: quoted only when it has to be ("…" on Windows, '…' elsewhere). */
-export function shellQuote(p: string) {
-  if (WINDOWS) return /[\s"'&()^%!;,`]/.test(p) ? `"${p}"` : p;
-  return /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`;
-}
-
 /** Files dragged from the desktop onto a pane: the pane lights up, and the drop types the files'
  *  paths into it as a paste, as a terminal does (agents attach a pasted image path). The window
  *  gets drops from the OS with real paths (a web page wouldn't); positions are physical pixels. */
@@ -74,7 +68,7 @@ export function useFileDrop(onDrop: (pane: number) => void) {
       if (e.type !== "drop") return light(el);
       light(null);
       if (!el || !e.paths.length) return;
-      client.paste(paneOf(el), e.paths.map(shellQuote).join(" "));
+      client.paste(paneOf(el), e.paths.map((p) => shellQuote(p, WINDOWS)).join(" "));
       onDrop(paneOf(el));
     });
     return () => void off.then((f) => f());

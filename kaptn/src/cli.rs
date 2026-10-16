@@ -15,7 +15,8 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
                                            a new pane (a shell without --agent); prints its id.
                                            --prompt: typed in once the agent is ready, which is
                                            asked to write its answer to .kaptn/out/<id>.md
-  kaptn pane send <id> <text> [--no-enter] types text into the pane, then Enter
+  kaptn pane send <id> <text…> [--no-enter]
+                                           types text into the pane, then Enter
   kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
   kaptn pane wait <id> [--timeout <20m>] [--text <text>]
                                            until its agent finished (exit 0), needs you (2), the
@@ -45,7 +46,7 @@ fn command(args: &[String]) -> anyhow::Result<i32> {
         "list" => list(),
         "spawn" => spawn(&flags),
         "send" => {
-            let text = pos.get(1).ok_or_else(|| anyhow::anyhow!("send: what text?"))?;
+            let text = pos.get(1..).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("send: what text?"))?.join(" ");
             ask(json!({"t": "send", "id": id()?, "text": text, "enter": !flags.contains_key("no-enter")})).map(|_| 0)
         }
         "read" => print(ask(json!({"t": "read", "id": id()?, "lines": flag("lines").and_then(|n| n.parse::<usize>().ok())}))?, "text"),

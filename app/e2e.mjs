@@ -226,7 +226,7 @@ step("files dropped on a pane are typed in as paths (quoted when they have space
   await t.until(`!document.querySelector(".leaf.file-over")`, "the highlight to clear");
   const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
   const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
-  await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`"${file}"`)}))`, "the quoted path in the terminal");
+  await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`'${file}'`)}))`, "the quoted path in the terminal");
   await t.key("Escape"); // PowerShell clears the line
 });
 step("cd in the focused shell moves the workspace's folder (where new panes start)", async (t) => {

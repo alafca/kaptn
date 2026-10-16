@@ -10,6 +10,13 @@ export type Layout = { workspaces: Workspace[]; workspace: string; names?: Recor
 /** Last path segment, for either slash style. */
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** A path as the pane's shell reads it, quoted only when it has to be: '…' (PowerShell on Windows,
+ *  where "…" would expand `$(…)`; it also ends strings at curly single quotes), '…' elsewhere. */
+export function shellQuote(p: string, windows: boolean) {
+  if (windows) return /^[\w:.\\/-]+$/.test(p) ? p : `'${p.replace(/['‘’‚‛]/g, "$&$&")}'`;
+  return /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`;
+}
+
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 export function leaves(n: Node | null): number[] {

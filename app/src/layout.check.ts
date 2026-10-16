@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, followCd, leaves, placeNew, move, place, prune, remove, setRatio, split, swap, type Layout } from "./layout.ts";
+import { basename, followCd, leaves, placeNew, move, place, prune, remove, setRatio, shellQuote, split, swap, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -33,4 +33,8 @@ assert.deepEqual(leaves(place(t, 3, 1, "left")), [3, 1, 2]);
 assert.equal(place(t, 2, 2, "left"), t, "dropping on itself changes nothing");
 assert.deepEqual(move(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
 assert.deepEqual(move(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
+assert.equal(shellQuote("C:\\Users\\me\\a.png", true), "C:\\Users\\me\\a.png");
+assert.equal(shellQuote("C:\\x\\$(calc) it's.png", true), "'C:\\x\\$(calc) it''s.png'", "nothing expands in PowerShell");
+assert.equal(shellQuote("C:\\x\\a’b.png", true), "'C:\\x\\a’’b.png'");
+assert.equal(shellQuote("/tmp/it's here.png", false), "'/tmp/it'\\''s here.png'");
 console.log("layout ok");

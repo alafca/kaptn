@@ -289,7 +289,7 @@ fn learn_session(st: &St, id: u32) {
     let Some((agent, config)) = &p.agent else { return };
     let Some(a) = agents::agent(agent).filter(|a| a.state == agents::StateSource::Activity) else { return };
     let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
-    if let Some(s) = sessions::newest_since(a.usage, config, &cwd, p.started_ms).filter(|s| p.set_session(s)) {
+    if let Some(s) = sessions::newest_since(a.usage, config, &cwd, p.started_ms).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
         eprintln!("pane {id}: in conversation {s}");
         save_panes(st);
     }
@@ -513,7 +513,7 @@ async fn notified(Query(q): Query<HashMap<String, String>>, State(st): State<Arc
     let pane = q.get("pane").and_then(|p| p.parse().ok()).and_then(|id| st.pane(id));
     match pane {
         Some(p) => {
-            if q.get("session").is_some_and(|s| !s.is_empty() && p.set_session(s)) {
+            if q.get("session").is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
                 save_panes(&st);
             }
             p.set_state(state);
@@ -752,13 +752,7 @@ fn handle(
             None => err(format!("no pane {id}")),
         }),
         Req::Result { id } => Some(match pane(id) {
-            Some(p) => {
-                let file = result_file(&p);
-                match std::fs::read_to_string(&file) {
-                    Ok(text) => serde_json::json!({"t": "result", "text": text, "path": file}),
-                    Err(_) => err(format!("no answer yet: {} doesn't exist", file.display())),
-                }
-            }
+            Some(p) => read_result(&p),
             None => err(format!("no pane {id}")),
         }),
         Req::AddAccount { agent, name, existing } => Some(match st.accounts.add(&agent, &name, existing) {
@@ -866,9 +860,30 @@ fn result_file(p: &Pane) -> PathBuf {
     PathBuf::from(&*p.cwd.lock().unwrap()).join(".kaptn").join("out").join(format!("{}.md", p.id))
 }
 
+/// The helper's answer, if it's a plain file inside the pane's folder: not a link to somewhere else
+/// (whatever runs in the pane can make one, and the answer goes to the agent that asked).
+fn read_result(p: &Pane) -> serde_json::Value {
+    let file = result_file(p);
+    let inside = |f: &std::path::Path| {
+        let dir = std::fs::canonicalize(&*p.cwd.lock().unwrap()).ok()?;
+        let real = std::fs::canonicalize(f).ok()?;
+        (real.starts_with(dir) && std::fs::symlink_metadata(f).ok()?.is_file()).then_some(real)
+    };
+    if !file.exists() {
+        return err(format!("no answer yet: {} doesn't exist", file.display()));
+    }
+    match inside(&file).map(std::fs::read_to_string) {
+        Some(Ok(text)) => serde_json::json!({"t": "result", "text": text, "path": file}),
+        Some(Err(e)) => err(format!("reading {}: {e}", file.display())),
+        None => err(format!("{} isn't a file in the pane's folder", file.display())),
+    }
+}
+
 /// Types the first instructions into a new agent pane. Typed rather than passed on the command line,
 /// which mangles quotes, newlines and `&` through Windows' `.cmd` shims.
 fn deliver(p: Arc<Pane>, prompt: String, asks: Vec<String>) {
+    // An answer from an earlier pane with this id (after a restart) mustn't pass for this one's.
+    let _ = std::fs::remove_file(result_file(&p));
     let text = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{}.md in this folder (create the folder if needed).", p.id);
     std::thread::spawn(move || {
         for attempt in 1..=5 {
@@ -916,7 +931,7 @@ fn wait_until_ready(p: &Pane, asks: &[String]) -> bool {
 /// types it again. Checked on the box rather than on states: startup animations look like work.
 fn in_input_box(p: &Pane, prompt: &str) -> bool {
     // Long pastes show as a "[Pasted …]" marker in all three agents' input boxes, short ones as text.
-    let head: String = prompt.lines().next().unwrap_or_default().chars().take(30).collect();
+    let head: String = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(30).collect();
     (0..12).any(|_| {
         std::thread::sleep(Duration::from_millis(250));
         let screen = p.text(60);
@@ -925,6 +940,9 @@ fn in_input_box(p: &Pane, prompt: &str) -> bool {
 }
 
 fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+    if s.prompt.as_deref().is_some_and(|p| p.trim().is_empty()) {
+        return err("the prompt is empty");
+    }
     let mut spec = match launch_spec(st, &s) {
         Ok(s) => s,
         Err(e) => return err(e),

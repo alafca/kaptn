@@ -127,6 +127,8 @@ fn command(id: u32, cmd: &[String], cwd: &Path, env: &[(String, String)]) -> any
             cb.env_remove(&*k);
         }
     }
+    // Windows: commands typed in the pane aren't looked up in its folder first (a planted git.exe).
+    cb.env("NoDefaultCurrentDirectoryInExePath", "1");
     cb.env("TERM", "xterm-256color");
     cb.env("COLORTERM", "truecolor");
     cb.env("KAPTN_PANE_ID", id.to_string());
@@ -325,6 +327,7 @@ impl Pane {
     /// multi-line message stays one message), then Enter on its own: TUIs ignore an Enter that
     /// arrives inside a paste.
     pub fn send_text(self: &Arc<Self>, text: &str, enter: bool) {
+        let text = &plain(text);
         let first = text.lines().next().unwrap_or_default().trim().to_string();
         *self.sent.lock().unwrap() = Some((first, self.text(SHOWN_LINES)));
         let bracketed = self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE);
@@ -525,6 +528,12 @@ fn color(s: &mut String, c: Color, base: u8) {
     };
 }
 
+/// Text without control characters (but tabs and newlines; `\r\n` becomes `\n`): what `send_text`
+/// types can't end the paste early (`ESC [201~`) or press keys.
+fn plain(text: &str) -> String {
+    text.replace("\r\n", "\n").chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
+}
+
 /// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
 fn is_terminal_report(b: &[u8]) -> bool {
     b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
@@ -536,24 +545,31 @@ fn cursor_line<T>(term: &Term<T>) -> String {
     (0..g.columns()).map(|c| row[Column(c)].c).collect()
 }
 
-/// `ESC ] 7 ; file://host/path BEL` → the path. Only looks inside one read chunk.
+/// `ESC ] 7 ; file://host/path BEL` → the path, when it's a folder on this machine: the folder
+/// becomes the pane's (saved, resumed in, written to by `kaptn pane result`), and any program in the
+/// pane can print this. Only looks inside one read chunk.
 // ponytail: a sequence split across two reads is missed; the next prompt reports again.
 fn osc7_cwd(chunk: &[u8]) -> Option<String> {
+    let path = osc7_path(chunk)?;
+    std::path::Path::new(&path).is_dir().then_some(path)
+}
+
+/// The path of an OSC 7 `file://` URI, never a network (UNC) path: Windows would connect to it.
+/// The host isn't checked (shells name it in different ways); another machine's path is almost never
+/// a folder here (`osc7_cwd`).
+fn osc7_path(chunk: &[u8]) -> Option<String> {
     let start = chunk.windows(4).rposition(|w| w == b"\x1b]7;")? + 4;
     let rest = &chunk[start..];
     let end = rest.iter().position(|&b| b == 0x07 || b == 0x1b)?;
-    let uri = std::str::from_utf8(&rest[..end]).ok()?;
-    let path = match uri.strip_prefix("file://") {
-        Some(r) => &r[r.find('/')?..], // drop the host
-        None => uri,
-    };
-    let path = percent_decode(path)?;
+    let uri = std::str::from_utf8(&rest[..end]).ok()?.strip_prefix("file://")?;
+    let path = percent_decode(&uri[uri.find('/')?..])?; // drop the host
     // file:///C:/Users → C:/Users on Windows.
     let path = match path.as_bytes() {
         [b'/', d, b':', ..] if d.is_ascii_alphabetic() => path[1..].to_string(),
         _ => path,
     };
-    (!path.is_empty()).then_some(path)
+    let unc = path.starts_with("//") || path.starts_with("\\\\");
+    (!path.is_empty() && !unc).then_some(path)
 }
 
 /// `%20` → space, etc. None on a malformed escape or invalid UTF-8.
@@ -588,9 +604,16 @@ mod tests {
 
     #[test]
     fn cwd_detection() {
-        assert_eq!(osc7_cwd(b"x\x1b]7;file://host/tmp/my%20repo\x07y").as_deref(), Some("/tmp/my repo"));
-        assert_eq!(osc7_cwd(b"\x1b]7;file:///C:/Users/me\x1b\\").as_deref(), Some("C:/Users/me"));
-        assert_eq!(osc7_cwd(b"no osc here"), None);
+        assert_eq!(osc7_path(b"x\x1b]7;file://localhost/tmp/my%20repo\x07y").as_deref(), Some("/tmp/my repo"));
+        assert_eq!(osc7_path(b"\x1b]7;file:///C:/Users/me\x1b\\").as_deref(), Some("C:/Users/me"));
+        assert_eq!(osc7_path(b"no osc here"), None);
+        assert_eq!(osc7_path(b"\x1b]7;file:////server/share\x07"), None, "a network path");
+        assert_eq!(osc7_path(b"\x1b]7;/tmp\x07"), None, "not a file:// URI");
+        let here = std::env::temp_dir().to_string_lossy().replace('\\', "/");
+        let here = if here.starts_with('/') { here } else { format!("/{here}") };
+        assert!(osc7_cwd(format!("\x1b]7;file://{here}\x07").as_bytes()).is_some(), "a folder that exists");
+        assert_eq!(osc7_cwd(b"\x1b]7;file:///no/such/folder/kaptn\x07"), None, "one that doesn't");
+        assert_eq!(plain("a\x1b[201~\rb\r\nc\td\u{9b}"), "a[201~b\nc\td", "no escapes, no stray CR");
         assert_eq!(prompt_cwd(r"(base) PS C:\Users\me\kaptn> git status").as_deref(), Some(r"C:\Users\me\kaptn"));
         assert_eq!(prompt_cwd(r"PS D:\> ").as_deref(), Some(r"D:\"));
         assert_eq!(prompt_cwd("echo PS hello"), None);

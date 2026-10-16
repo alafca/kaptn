@@ -77,6 +77,13 @@ fn find(source: UsageSource, dir: &Path, cwd: &Path) -> Option<Session> {
     }
 }
 
+/// Whether `id` can be a conversation id: it ends up as a command-line argument (`resume` in the
+/// agent's TOML), so nothing that could read as a flag or a path. Ids from hooks, notifications and
+/// `panes.json` are checked with it.
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 128 && id.starts_with(|c: char| c.is_ascii_alphanumeric()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Folders compare as the OS does: case-insensitive on Windows, trailing separator ignored.
 pub fn same_dir(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
@@ -170,6 +177,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("kaptn-sessions-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn conversation_ids() {
+        assert!(valid_id("0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b") && valid_id("ses_3f2a1b"));
+        assert!(!valid_id("") && !valid_id("--dangerously-skip-permissions") && !valid_id("../x") && !valid_id("a b"));
     }
 
     #[test]

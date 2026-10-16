@@ -20,11 +20,17 @@ pub struct Saved {
     pub rows: u16,
 }
 
+/// The saved panes. A conversation id that isn't one (`sessions::valid_id`) is dropped: the pane
+/// comes back as a new conversation.
 pub fn load(path: &Path) -> Vec<Saved> {
-    crate::files::read_state(path).unwrap_or_else(|e| {
+    let mut panes: Vec<Saved> = crate::files::read_state(path).unwrap_or_else(|e| {
         eprintln!("{e}");
         None
-    }).unwrap_or_default()
+    }).unwrap_or_default();
+    for p in &mut panes {
+        p.session = p.session.take().filter(|s| crate::sessions::valid_id(s));
+    }
+    panes
 }
 
 /// Written whole (`write_atomic`), so a daemon killed mid-write leaves the old list.
