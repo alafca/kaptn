@@ -1,7 +1,7 @@
 // The connection to the daemon: what's running (panes, agents, accounts) and the events that change it.
 import { useEffect, useRef, useState } from "react";
 import { client, type Msg } from "./client";
-import { allPanes, prune, restore, type Layout } from "./layout";
+import { allPanes, followCd, prune, restore, type Layout } from "./layout";
 import { BLANK, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent } from "./Settings";
 
@@ -31,7 +31,7 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
         client.drop(m.id);
         update((l) => prune(l, new Set(allPanes(l).filter((p) => p !== m.id))));
       },
-      cwd: (m) => patch(m.id, { cwd: m.cwd }),
+      cwd: (m) => (patch(m.id, { cwd: m.cwd }), update((l) => followCd(l, m.id, m.cwd))),
       state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
@@ -48,7 +48,8 @@ export function useDaemon({ update, replace }: LayoutApi, onState: (id: number, 
         // Sign-in panes belong to the settings pop-up, not the layout.
         const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
         setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at }])));
-        replace(restore(lm.layout, list.map((p) => p.id)));
+        const restored = restore(lm.layout, list.map((p) => p.id));
+        replace(list.reduce((l, p) => followCd(l, p.id, p.cwd), restored));
         update((l) => l); // save what restore fixed up
       } catch (e) {
         setStatus((e as Error).message);

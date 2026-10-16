@@ -122,9 +122,7 @@ export default function App() {
   };
   const runAgent = async (c: Choice, then: (id: number) => void) => {
     store("agent", c.label);
-    // New panes start where the focused pane is now, so they follow `cd`.
-    const w = ref.current && activeWs(ref.current);
-    const cwd = w ? panes[activeTab(w).focus ?? -1]?.cwd || w.path : "";
+    const cwd = ref.current ? activeWs(ref.current).path : "";
     const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
     setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle" } }));
@@ -223,6 +221,11 @@ export default function App() {
         },
       ],
     });
+  /** Where the workspace's new panes start; panes already open stay where they are. */
+  const changeFolder = async (w: Workspace) => {
+    const path = await open({ directory: true, title: "Workspace folder", defaultPath: w.path || undefined });
+    if (typeof path === "string") update((l) => mapWs(l, (x) => ({ ...x, path }), w.id));
+  };
   const cycleTab = (d: number) =>
     update((l) =>
       mapWs(l, (w) => {
@@ -281,6 +284,7 @@ export default function App() {
       ...at(e),
       items: [
         { label: "Rename", run: () => setRenaming({ kind: "ws", id: w.id }) },
+        { label: "Change folder…", run: () => changeFolder(w) },
         { label: "Close", danger: true, run: () => closeWorkspace(w.id) },
       ],
     });
@@ -377,7 +381,7 @@ export default function App() {
         />
       ) : (
         <div className="empty" onClick={() => spawnPane("here")}>
-          <div className="empty-title">{wsName(panes, ws)}</div>
+          <div className="empty-title">{wsName(ws)}</div>
           <div>
             // no panes here. new pane <kbd>ENTER</kbd>
           </div>

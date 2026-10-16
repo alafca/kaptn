@@ -592,7 +592,8 @@ fn spawn_pane(st: &Arc<St>, cmd: Option<Vec<String>>, agent: Option<String>, acc
     }
 }
 
-/// Picks up the folder's newest conversation (kaptn setting `resume_last`), unless a pane of the same
+/// Picks up the folder's newest conversation (kaptn setting `resume_last`; from before kaptn too, see
+/// sessions.rs), unless a pane of the same
 /// agent and account already runs in that folder: two panes on one conversation would both write it.
 fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) {
     let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return };
@@ -604,7 +605,7 @@ fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std
     if busy {
         return;
     }
-    if let Some(id) = sessions::last(a.usage, config, cwd) {
+    if let Some(id) = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd) {
         cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
     }
 }

@@ -161,6 +161,11 @@ async function pasteAndCopy(t) {
   await t.key("Ctrl+C");
   assert.equal(clipboard(), selected);
 }
+step("cd in the focused shell moves the workspace's folder (where new panes start)", async (t) => {
+  const dir = process.env.SystemRoot ?? "C:\\Windows";
+  await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`cd ${dir}\r`)} }))()`);
+  await t.until(`document.querySelector(".workspace.active .workspace-path")?.textContent.toLowerCase() === ${JSON.stringify(dir.toLowerCase())}`, "the workspace to follow the cd");
+});
 step("split right and down make three panes", async (t) => {
   for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
     await t.key(chord);
@@ -249,6 +254,12 @@ step("a second workspace appears and workspaces reorder by dragging", async (t) 
   const before = await ids();
   await t.drag(".workspace:nth-of-type(3)", ".workspace:nth-of-type(4)", 0.5, 0.9);
   assert.deepEqual(await ids(), [before[1], before[0]]);
+});
+step("right-click on a workspace offers rename, change folder and close", async (t) => {
+  await t.click(".workspace", "right");
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Close"]);
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });
 
 // ---- run ----

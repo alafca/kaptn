@@ -2,7 +2,7 @@
 import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
-import { wsDir, wsName, type Panes } from "./names";
+import { wsName, type Panes } from "./names";
 import { Dot, Keys, Rename } from "./Palette";
 
 type Props = {
@@ -40,8 +40,8 @@ export function Sidebar({ layout, panes, renaming, onRename, onReorder, onGoto, 
           <span className="num">#{i + 1}</span>
           <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
           <div className="workspace-text">
-            {renaming === w.id ? <Rename value={w.name ?? wsName(panes, w)} onDone={onRename} /> : <div className="workspace-name">{wsName(panes, w)}</div>}
-            <div className="workspace-path">{wsDir(panes, w) || "~"}</div>
+            {renaming === w.id ? <Rename value={w.name ?? wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}
+            <div className="workspace-path">{w.path || "~"}</div>
           </div>
           {i < 9 && <Keys k={`Ctrl+Shift+${i + 1}`} />}
         </div>

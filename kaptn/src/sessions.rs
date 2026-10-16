@@ -1,18 +1,47 @@
 //! The newest conversation an agent has for a folder, so a new pane can pick it up again.
 //! Read from where each agent keeps its sessions (the same places usage is read from):
 //! - Claude: `<config>/projects/<folder with every non-alphanumeric char as '-'>/<session id>.jsonl`
+//!   (plus a `<session id>/` folder of subagent transcripts and tool output)
 //! - Codex: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl`, whose first line names its `cwd` and `id`
 //! - opencode: the `session` table of `<data>/opencode/opencode.db` (read-only; only that table)
+//!
+//! An account with no conversation for the folder takes the newest one from the agent's own config
+//! dir (`~/.claude`, `~/.codex`: where conversations from before kaptn live), copied in. From then on
+//! the two copies are separate. opencode's sessions are database rows, not files: those aren't copied.
 use crate::agents::UsageSource;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The id of the newest session `dir` (the account's config dir) has for `cwd`.
-pub fn last(source: UsageSource, dir: &Path, cwd: &Path) -> Option<String> {
+struct Session {
+    id: String,
+    /// Its files, relative to the config dir; empty when it isn't made of files (opencode).
+    files: Vec<PathBuf>,
+}
+
+/// The id of the session to continue in `cwd`: the newest one of `dir` (the account's config dir),
+/// else the newest one of `own` (the agent's own config dir), copied into `dir`.
+pub fn last(source: UsageSource, dir: &Path, own: &Path, cwd: &Path) -> Option<String> {
+    if let Some(s) = find(source, dir, cwd) {
+        return Some(s.id);
+    }
+    if same_dir(dir, own) {
+        return None;
+    }
+    let s = find(source, own, cwd).filter(|s| !s.files.is_empty())?;
+    for f in &s.files {
+        if let Err(e) = copy_new(&own.join(f), &dir.join(f)) {
+            eprintln!("copying {} into the account: {e}", f.display());
+            return None;
+        }
+    }
+    Some(s.id)
+}
+
+fn find(source: UsageSource, dir: &Path, cwd: &Path) -> Option<Session> {
     match source {
-        UsageSource::ClaudeTranscripts => claude(&dir.join("projects").join(claude_slug(cwd))),
-        UsageSource::CodexRollouts => codex(&dir.join("sessions"), cwd),
+        UsageSource::ClaudeTranscripts => claude(dir, cwd),
+        UsageSource::CodexRollouts => codex(dir, cwd),
         UsageSource::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), cwd),
     }
 }
@@ -26,31 +55,56 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// Copies a file or folder tree, keeping whatever already exists at `to`.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_new(&e.path(), &to.join(e.file_name()))?;
+        }
+        return Ok(());
+    }
+    if !to.exists() {
+        std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
 // ponytail: Claude shortens and hashes very long folder names (200+ chars); those don't resume.
 fn claude_slug(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-/// Newest `<id>.jsonl` directly in the project folder (subfolders hold subagent transcripts).
-fn claude(project: &Path) -> Option<String> {
+/// Newest `<id>.jsonl` directly in the project folder, with its `<id>/` folder if there is one.
+fn claude(config: &Path, cwd: &Path) -> Option<Session> {
+    let project = Path::new("projects").join(claude_slug(cwd));
     let modified = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-    let files = std::fs::read_dir(project).ok()?.flatten().map(|e| e.path());
+    let files = std::fs::read_dir(config.join(&project)).ok()?.flatten().map(|e| e.path());
     let newest = files.filter(|p| p.extension().is_some_and(|x| x == "jsonl")).max_by_key(modified)?;
-    Some(newest.file_stem()?.to_string_lossy().into())
+    let id = newest.file_stem()?.to_string_lossy().to_string();
+    let mut files = vec![project.join(format!("{id}.jsonl"))];
+    if config.join(&project).join(&id).is_dir() {
+        files.push(project.join(&id));
+    }
+    Some(Session { id, files })
 }
 
 /// Rollouts newest first (their paths sort by date and time), the first one started in `cwd`.
-fn codex(sessions: &Path, cwd: &Path) -> Option<String> {
+fn codex(home: &Path, cwd: &Path) -> Option<Session> {
     let mut files = vec![];
-    jsonl_files(sessions, &mut files);
+    jsonl_files(&home.join("sessions"), &mut files);
     files.sort_unstable_by(|a, b| b.cmp(a));
     files.iter().find_map(|f| {
         let mut first = String::new();
         BufReader::new(std::fs::File::open(f).ok()?).read_line(&mut first).ok()?;
         let meta: serde_json::Value = serde_json::from_str(&first).ok()?;
         let p = &meta["payload"];
-        let here = meta["type"] == "session_meta" && same_dir(Path::new(p["cwd"].as_str()?), cwd);
-        here.then(|| p["id"].as_str().map(String::from)).flatten()
+        if meta["type"] != "session_meta" || !same_dir(Path::new(p["cwd"].as_str()?), cwd) {
+            return None;
+        }
+        Some(Session { id: p["id"].as_str()?.into(), files: vec![f.strip_prefix(home).ok()?.into()] })
     })
 }
 
@@ -66,18 +120,25 @@ fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Newest top-level, not archived session whose folder is `cwd`.
-fn opencode(db: &Path, cwd: &Path) -> Option<String> {
+fn opencode(db: &Path, cwd: &Path) -> Option<Session> {
     let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     let mut q = conn
         .prepare("SELECT id, directory FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC")
         .ok()?;
     let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?;
-    rows.flatten().find(|(_, dir)| same_dir(Path::new(dir), cwd)).map(|(id, _)| id)
+    let id = rows.flatten().find(|(_, dir)| same_dir(Path::new(dir), cwd)).map(|(id, _)| id)?;
+    Some(Session { id, files: vec![] })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kaptn-sessions-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
 
     #[test]
     fn claude_folder_names() {
@@ -86,16 +147,37 @@ mod tests {
     }
 
     #[test]
-    fn newest_session_for_a_folder() {
-        let tmp = std::env::temp_dir().join(format!("kaptn-sessions-{}", std::process::id()));
-        let day = tmp.join("sessions/2026/10/15");
+    fn newest_codex_session_for_a_folder() {
+        let home = tmp("codex");
+        let day = home.join("sessions/2026/10/15");
         std::fs::create_dir_all(&day).unwrap();
         let meta = |id: &str, cwd: &str| serde_json::json!({"type": "session_meta", "payload": {"id": id, "cwd": cwd}}).to_string() + "\n";
         std::fs::write(day.join("rollout-2026-10-15T10-00-00-a.jsonl"), meta("old", "/work/x")).unwrap();
         std::fs::write(day.join("rollout-2026-10-15T11-00-00-b.jsonl"), meta("new", "/work/x/")).unwrap();
         std::fs::write(day.join("rollout-2026-10-15T12-00-00-c.jsonl"), meta("other", "/work/y")).unwrap();
-        assert_eq!(codex(&tmp.join("sessions"), Path::new("/work/x")).as_deref(), Some("new"));
-        assert_eq!(codex(&tmp.join("sessions"), Path::new("/work/z")), None);
-        std::fs::remove_dir_all(&tmp).unwrap();
+        let s = codex(&home, Path::new("/work/x")).unwrap();
+        assert_eq!((s.id.as_str(), s.files[0].clone()), ("new", PathBuf::from("sessions/2026/10/15/rollout-2026-10-15T11-00-00-b.jsonl")));
+        assert!(codex(&home, Path::new("/work/z")).is_none());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn copies_a_claude_conversation_from_the_agents_own_dir() {
+        let (own, acct, cwd) = (tmp("own"), tmp("acct"), Path::new("/work/x"));
+        let project = own.join("projects").join(claude_slug(cwd));
+        std::fs::create_dir_all(project.join("s1/subagents")).unwrap();
+        std::fs::write(project.join("s1.jsonl"), "{}\n").unwrap();
+        std::fs::write(project.join("s1/subagents/a.jsonl"), "{}\n").unwrap();
+        let src = UsageSource::ClaudeTranscripts;
+        assert_eq!(last(src, &acct, &own, cwd).as_deref(), Some("s1"));
+        let copied = acct.join("projects").join(claude_slug(cwd));
+        assert!(copied.join("s1.jsonl").is_file() && copied.join("s1/subagents/a.jsonl").is_file());
+        // The account has its own now: that one wins, nothing is copied again.
+        std::fs::write(copied.join("s2.jsonl"), "{}\n").unwrap();
+        assert_eq!(last(src, &acct, &own, cwd).as_deref(), Some("s2"));
+        assert_eq!(last(src, &acct, &own, Path::new("/elsewhere")), None);
+        for d in [own, acct] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

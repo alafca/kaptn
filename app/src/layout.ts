@@ -96,6 +96,12 @@ export const newWorkspace = (path: string): Workspace => {
   return { id: uid(), path, tab, tabs: [{ id: tab, root: null }] };
 };
 
+/** A workspace's folder (`path`) is where its new panes start. A `cd` in its focused pane moves it. */
+export const followCd = (l: Layout, pane: number, cwd: string): Layout =>
+  l.workspaces.some((w) => activeTab(w).focus === pane && w.path !== cwd)
+    ? { ...l, workspaces: l.workspaces.map((w) => (activeTab(w).focus === pane ? { ...w, path: cwd } : w)) }
+    : l;
+
 export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.workspace) ?? l.workspaces[0];
 export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
 /** The focused pane of the active tab. */
