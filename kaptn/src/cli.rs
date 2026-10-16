@@ -398,8 +398,11 @@ fn ask(req: Value) -> anyhow::Result<Value> {
 fn ask_within(req: Value, patience: Duration) -> anyhow::Result<Value> {
     let info: DaemonInfo = read_json(&info_path()).ok_or_else(|| anyhow::anyhow!("kaptn isn't running (no daemon.json)"))?;
     let body = req.to_string();
-    // Inside a pane, signed as that pane (which panes a helper may drive depends on it).
-    let auth = std::env::var("KAPTN_PANE_TOKEN").map_or_else(|_| format!("token={}", info.token), |t| format!("pane_token={t}"));
+    // Inside a pane, signed as that pane (which panes a helper may drive depends on it), when it's
+    // the daemon that made the pane: one a test in the pane started has its own token.
+    let ours = std::env::var_os("KAPTN_PANE_DAEMON").is_some_and(|d| std::path::Path::new(&d) == crate::state_dir());
+    let pane = std::env::var("KAPTN_PANE_TOKEN").ok().filter(|_| ours);
+    let auth = pane.map_or_else(|| format!("token={}", info.token), |t| format!("pane_token={t}"));
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| anyhow::anyhow!("kaptn isn't running: {e}"))?;
     s.set_read_timeout(Some(patience))?;

@@ -158,6 +158,8 @@ fn command(id: u32, token: &str, cmd: &[String], cwd: &Path, env: &[(String, Str
     cb.env("COLORTERM", "truecolor");
     cb.env("KAPTN_PANE_ID", id.to_string());
     cb.env("KAPTN_PANE_TOKEN", token);
+    // Whose token it is: a test in the pane that starts its own daemon (KAPTN_STATE_DIR) mustn't use it.
+    cb.env("KAPTN_PANE_DAEMON", crate::state_dir());
     // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         let path = std::env::var_os("PATH").unwrap_or_default();
