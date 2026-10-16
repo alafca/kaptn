@@ -1,7 +1,8 @@
 //! The open panes, kept in `<state>/panes.json`, so a daemon that stops (a restart, a reboot, a
 //! crash) brings them back when it starts: agents resume their own conversation, shells reopen in
-//! their folder, each with its old id so it lands back in its place in the layout. A pane that's
-//! closed or exits leaves the file; sign-in panes are never in it.
+//! their folder, each with its old id so it lands back in its place in the layout. A pane the user
+//! closes leaves the file at once; one whose program ends on its own leaves it a few seconds later
+//! (a reboot ends programs before the daemon: `EXIT_GRACE` in main.rs). Sign-in panes are never in it.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

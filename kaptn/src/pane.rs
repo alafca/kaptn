@@ -85,6 +85,8 @@ pub struct Pane {
     session: Mutex<Option<String>>,
     /// When it started (unix ms): opencode's conversation is the newest one in its folder since then.
     pub started_ms: i64,
+    /// The user closed it (`kill`), as opposed to its program ending on its own or being killed by the OS.
+    killed: AtomicBool,
 }
 
 /// How a pane is started.
@@ -205,6 +207,7 @@ impl Pane {
             account,
             session: Mutex::new(None),
             started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+            killed: AtomicBool::new(false),
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -280,6 +283,10 @@ impl Pane {
         let changed = cur.as_deref() != Some(id);
         *cur = Some(id.to_string());
         changed
+    }
+
+    pub fn session(&self) -> Option<String> {
+        self.session.lock().unwrap().clone()
     }
 
     /// What `saved.rs` keeps of the pane to bring it back after a restart.
@@ -371,8 +378,14 @@ impl Pane {
         }
     }
 
+    /// The user closes the pane.
     pub fn kill(&self) {
+        self.killed.store(true, Ordering::Relaxed);
         let _ = self.killer.lock().unwrap().kill();
+    }
+
+    pub fn was_killed(&self) -> bool {
+        self.killed.load(Ordering::Relaxed)
     }
 
     /// Screen snapshot as escape sequences plus a receiver for everything after it.

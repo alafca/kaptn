@@ -188,6 +188,8 @@ struct St {
     save: std::sync::mpsc::SyncSender<()>,
     /// One writer at a time for `panes.json`.
     writing: Mutex<()>,
+    /// Panes kept in `panes.json` without running (see `write_panes`).
+    held: Mutex<HashMap<u32, saved::Saved>>,
 }
 
 fn panes_path() -> PathBuf {
@@ -208,29 +210,74 @@ fn saver(st: Arc<St>, asks: std::sync::mpsc::Receiver<()>) {
     }
 }
 
-/// Writes `panes.json` now. Blocks: only from threads of our own (the saver, a pane's exit).
+/// Writes `panes.json` now: the running panes, and the held ones. Blocks: only from threads of our
+/// own (the saver, a pane's exit) and from startup.
 fn write_panes(st: &St) {
     let _one = st.writing.lock().unwrap();
-    let mut panes: Vec<_> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.saved()).collect();
-    panes.sort_by_key(|p| p.id);
-    saved::store(&panes_path(), &panes);
+    let mut panes: std::collections::BTreeMap<u32, saved::Saved> = st.held.lock().unwrap().clone().into_iter().collect();
+    panes.extend(st.all_panes().iter().filter(|p| !p.login).map(|p| (p.id, p.saved())));
+    saved::store(&panes_path(), &panes.into_values().collect::<Vec<_>>());
+}
+
+/// How long a pane that ended on its own stays in `panes.json`. A reboot or a logoff kills the
+/// panes' programs before it gets to the daemon; then they're still in the file when it starts again.
+// ponytail: a fixed grace period; a shutdown signal (WM_QUERYENDSESSION) would say it outright.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
+
+/// A pane ended: the user closed it (it leaves `panes.json` now), or it ended on its own (after
+/// `EXIT_GRACE`, unless the daemon is gone by then).
+fn pane_ended(st: &Arc<St>, id: u32) {
+    let Some(p) = st.panes.lock().unwrap().remove(&id) else { return };
+    if p.login {
+        return;
+    }
+    if !p.was_killed() {
+        st.held.lock().unwrap().insert(id, p.saved());
+        let st = st.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(EXIT_GRACE);
+            st.held.lock().unwrap().remove(&id);
+            save_panes(&st);
+        });
+    }
+    // Written before anyone hears of the exit: a pane closed stays closed.
+    write_panes(st);
 }
 
 /// Brings back the panes that were open when the last daemon stopped, with their old ids (the layout
-/// refers to them). One that can't come back (its account is gone) is logged and dropped.
+/// refers to them). They're all held while this runs, so `panes.json` stays whole however far it
+/// gets. One that can't start now stays held, for the next start; one that never can (its account or
+/// folder is gone) is dropped.
 fn restore_panes(st: &Arc<St>) {
     let panes = saved::load(&panes_path());
     if let Some(max) = panes.iter().map(|p| p.id).max() {
         st.next_id.store(max + 1, Ordering::Relaxed);
     }
+    *st.held.lock().unwrap() = panes.iter().map(|p| (p.id, p.clone())).collect();
     for p in panes {
-        let req = SpawnReq { cmd: None, agent: p.agent, account: p.account, login: false, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, prompt: None, near: None, fresh: false, id: Some(p.id), session: p.session };
+        let id = p.id;
+        if let Some(why) = never_back(st, &p) {
+            eprintln!("not bringing back pane {id}: {why}");
+            st.held.lock().unwrap().remove(&id);
+            continue;
+        }
+        let req = SpawnReq { cmd: None, agent: p.agent, account: p.account, login: false, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, prompt: None, near: None, fresh: false, id: Some(id), session: p.session };
         let r = spawn_pane(st, req, 0);
         if r["t"] == "error" {
-            eprintln!("bringing back pane {}: {}", p.id, r["error"]);
+            eprintln!("bringing back pane {id} next time: {}", r["error"]);
+        } else {
+            st.held.lock().unwrap().remove(&id);
         }
     }
-    save_panes(st);
+    write_panes(st);
+}
+
+/// Why a saved pane can never come back, if so.
+fn never_back(st: &St, p: &saved::Saved) -> Option<String> {
+    if let Some(a) = p.account.as_deref().filter(|a| st.accounts.get(a).is_none()) {
+        return Some(format!("account {a} is gone"));
+    }
+    (!std::path::Path::new(&p.cwd).is_dir()).then(|| format!("{} is gone", p.cwd))
 }
 
 /// opencode doesn't say which conversation it's in: after each of its turns, the newest one in its
@@ -325,6 +372,7 @@ async fn daemon() -> anyhow::Result<()> {
         settings: Mutex::new(startup_state(&settings_path()).unwrap_or_default()),
         save,
         writing: Mutex::new(()),
+        held: Default::default(),
     });
     let s = st.clone();
     std::thread::spawn(move || saver(s, asks));
@@ -782,7 +830,8 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     };
     let login = s.login;
     let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
-    let acct = pick_account(st, &a.id, s.account.as_deref())?;
+    let restoring = s.id.is_some();
+    let acct = if restoring && s.account.is_none() { None } else { pick_account(st, &a.id, s.account.as_deref())? };
     // "Claude Code · work": the agent and the name the user gave the account.
     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
@@ -882,9 +931,7 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
-        st2.panes.lock().unwrap().remove(&id);
-        // Written before anyone hears of the exit: a pane closed stays closed.
-        write_panes(&st2);
+        pane_ended(&st2, id);
         st2.emit(0, serde_json::json!({"t": "exit", "id": id, "ok": ok}));
     };
     let st3 = st.clone();
@@ -906,7 +953,7 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
     if let Some((agent, config)) = &spec.agent {
         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
         if resumed.is_none() && !s.fresh && s.prompt.is_none() {
-            resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+            resumed = resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
         }
         if st.settings.lock().unwrap().kaptn_skill {
             agents::install_skill(agent, config);
@@ -950,21 +997,26 @@ fn resume_session(agent: &str, config: &std::path::Path, cwd: &std::path::Path, 
 }
 
 /// Picks up the folder's newest conversation (kaptn setting `resume_last`; from before kaptn too, see
-/// sessions.rs), unless a pane of the same
-/// agent and account already runs in that folder: two panes on one conversation would both write it.
-fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) {
-    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return };
+/// sessions.rs), unless a pane of the same agent and account already runs in that folder, or another
+/// pane has that conversation (one being brought back, say): two panes on one conversation would both
+/// write it. The conversation it picked up, if any.
+fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) -> Option<String> {
+    let a = agents::agent(agent).filter(|a| !a.resume.is_empty())?;
     if !st.settings.lock().unwrap().resume_last {
-        return;
+        return None;
     }
+    let panes = st.all_panes();
     let same = |p: &Pane| p.agent.as_ref().is_some_and(|(id, dir)| id == agent && dir == config);
-    let busy = st.all_panes().iter().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd));
-    if busy {
-        return;
+    if panes.iter().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd)) {
+        return None;
     }
-    if let Some(id) = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd) {
-        cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
+    let id = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd)?;
+    let held = st.held.lock().unwrap().values().any(|h| h.session.as_deref() == Some(&id));
+    if held || panes.iter().any(|p| p.session().as_deref() == Some(&id)) {
+        return None;
     }
+    cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
+    Some(id)
 }
 
 /// An agent that just finished may have stopped on a usage limit: if so, schedule its "continue".
