@@ -4,9 +4,10 @@
 //! - opencode: `<data>/opencode/opencode.db`, per-session totals (no limits of its own).
 use crate::agents::Store;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 #[derive(Serialize, Default, Clone, Copy)]
@@ -73,16 +74,62 @@ pub fn limits(source: Store, dir: &Path, state_dir: &Path) -> Vec<Limit> {
     }
 }
 
+/// A transcript file as last seen: where, when it was modified, how big.
+type Seen = (PathBuf, SystemTime, u64);
+
 /// `*.jsonl` under `dir` modified in the last DAYS days. `DirEntry` metadata is free on Windows.
-fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn jsonl_files(dir: &Path, out: &mut Vec<Seen>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(meta) = e.metadata() else { continue };
         if meta.is_dir() {
             jsonl_files(&e.path(), out);
-        } else if e.path().extension().is_some_and(|x| x == "jsonl") && meta.modified().is_ok_and(|t| t >= since()) {
-            out.push(e.path());
+        } else if let Some(t) = meta.modified().ok().filter(|t| *t >= since() && e.path().extension().is_some_and(|x| x == "jsonl")) {
+            out.push((e.path(), t, meta.len()));
         }
     }
+}
+
+/// One counted message of a transcript.
+struct Entry {
+    /// Claude logs a streamed message more than once; its id counts it once.
+    id: Option<String>,
+    day: String,
+    tokens: Tokens,
+    model: Option<String>,
+}
+
+/// What one transcript file holds, read once: the usage view opens often, and most files are old
+/// and never change again.
+#[derive(Default)]
+struct Summary {
+    entries: Vec<Entry>,
+    /// Codex: the newest rate limits in it, with their timestamp.
+    limits: Option<(String, serde_json::Value)>,
+}
+
+/// Each file's summary, with the modified time and size it was read at.
+type Summaries = HashMap<PathBuf, (SystemTime, u64, Arc<Summary>)>;
+static SUMMARIES: LazyLock<Mutex<Summaries>> = LazyLock::new(Default::default);
+
+/// The files' summaries: from the cache when a file is unchanged (same modified time and size), else
+/// read with `read`. Files under `root` that are gone (or older than DAYS) leave the cache.
+fn summaries(root: &Path, files: &[Seen], read: fn(&Path) -> Summary) -> Vec<Arc<Summary>> {
+    let cached = |p: &Path, t: SystemTime, len: u64| {
+        let c = SUMMARIES.lock().unwrap();
+        c.get(p).filter(|(ct, clen, _)| (*ct, *clen) == (t, len)).map(|(_, _, s)| s.clone())
+    };
+    let out = files
+        .iter()
+        .map(|(p, t, len)| {
+            cached(p, *t, *len).unwrap_or_else(|| {
+                let s = Arc::new(read(p));
+                SUMMARIES.lock().unwrap().insert(p.clone(), (*t, *len, s.clone()));
+                s
+            })
+        })
+        .collect();
+    SUMMARIES.lock().unwrap().retain(|p, _| !p.starts_with(root) || files.iter().any(|(f, ..)| f == p));
+    out
 }
 
 /// Lines of a JSONL file that contain one of `needles`, parsed. Transcripts are mostly huge tool
@@ -103,39 +150,54 @@ fn n(v: &serde_json::Value, k: &str) -> u64 {
     v.get(k).and_then(|x| x.as_u64()).unwrap_or(0)
 }
 
-/// `config`: the account's Claude config dir; `limits_file`: what `kaptn statusline` saved for it.
-fn claude(config: &Path, limits_file: &Path) -> Usage {
+/// Adds up the entries of the last DAYS days, each message id once.
+fn add_up(summaries: &[Arc<Summary>]) -> Usage {
     let mut u = Usage::default();
-    let mut files = vec![];
-    jsonl_files(&config.join("projects"), &mut files);
     let cutoff = chrono_day(since());
     let mut seen = HashSet::new();
-    for f in &files {
+    for s in summaries {
         let mut counted = false;
-        for v in lines(f, &["\"usage\""]) {
-            let Some(usage) = v.pointer("/message/usage") else { continue };
-            // A streamed message is logged more than once; count each message id once.
-            let id = v.pointer("/message/id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
-            if !id.is_empty() && !seen.insert(id) {
+        for e in &s.entries {
+            if e.day < cutoff || e.id.as_ref().is_some_and(|id| !seen.insert(id)) {
                 continue;
             }
-            let Some(d) = day(&v["timestamp"]).filter(|d| *d >= cutoff) else { continue };
-            let t = Tokens {
-                input: n(usage, "input_tokens"),
-                output: n(usage, "output_tokens"),
-                cache_read: n(usage, "cache_read_input_tokens"),
-                cache_write: n(usage, "cache_creation_input_tokens"),
-            };
-            u.days.entry(d).or_default().add(t);
-            if let Some(m) = v.pointer("/message/model").and_then(|x| x.as_str()) {
-                *u.models.entry(m.into()).or_default() += t.total();
+            u.days.entry(e.day.clone()).or_default().add(e.tokens);
+            if let Some(m) = &e.model {
+                *u.models.entry(m.clone()).or_default() += e.tokens.total();
             }
             counted = true;
         }
         u.sessions += counted as usize;
     }
+    u
+}
+
+/// `config`: the account's Claude config dir; `limits_file`: what `kaptn statusline` saved for it.
+fn claude(config: &Path, limits_file: &Path) -> Usage {
+    let root = config.join("projects");
+    let mut files = vec![];
+    jsonl_files(&root, &mut files);
+    let mut u = add_up(&summaries(&root, &files, claude_file));
     (u.limits_at, u.limits) = claude_limits(limits_file);
     u
+}
+
+fn claude_file(f: &Path) -> Summary {
+    let entries = lines(f, &["\"usage\""])
+        .filter_map(|v| {
+            let usage = v.pointer("/message/usage")?;
+            let tokens = Tokens {
+                input: n(usage, "input_tokens"),
+                output: n(usage, "output_tokens"),
+                cache_read: n(usage, "cache_read_input_tokens"),
+                cache_write: n(usage, "cache_creation_input_tokens"),
+            };
+            let id = v.pointer("/message/id").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
+            let model = v.pointer("/message/model").and_then(|x| x.as_str()).map(String::from);
+            Some(Entry { id, day: day(&v["timestamp"])?, tokens, model })
+        })
+        .collect();
+    Summary { entries, limits: None }
 }
 
 /// What `kaptn statusline` recorded: when, and Claude's windows.
@@ -185,43 +247,40 @@ fn opencode(db: &Path) -> Usage {
 
 /// `home`: the account's CODEX_HOME.
 fn codex(home: &Path) -> Usage {
-    let mut u = Usage::default();
+    let root = home.join("sessions");
     let mut files = vec![];
-    jsonl_files(&home.join("sessions"), &mut files);
-    let mut latest: Option<(String, serde_json::Value)> = None;
-    for f in &files {
-        let mut counted = false;
-        let mut model = None;
-        // Models come from turn_context lines, tokens and limits from token_count events.
-        for v in lines(f, &["token_count", "turn_context"]) {
-            let p = &v["payload"];
-            if let Some(m) = p.get("model").and_then(|x| x.as_str()) {
-                model = Some(m.to_string());
-            }
-            if p["type"] != "token_count" {
-                continue;
-            }
-            let ts = v["timestamp"].as_str().unwrap_or_default().to_string();
-            if let Some(t) = p.pointer("/info/last_token_usage").map(codex_tokens) {
-                if let Some(d) = day(&v["timestamp"]) {
-                    u.days.entry(d).or_default().add(t);
-                }
-                if let Some(m) = &model {
-                    *u.models.entry(m.clone()).or_default() += t.total();
-                }
-                counted = true;
-            }
-            if p["rate_limits"].is_object() && latest.as_ref().is_none_or(|(t, _)| ts > *t) {
-                latest = Some((ts, p["rate_limits"].clone()));
-            }
-        }
-        u.sessions += counted as usize;
-    }
+    jsonl_files(&root, &mut files);
+    let summaries = summaries(&root, &files, codex_file);
+    let mut u = add_up(&summaries);
+    let latest = summaries.iter().filter_map(|s| s.limits.as_ref()).max_by(|a, b| a.0.cmp(&b.0));
     if let Some((ts, rl)) = latest {
-        u.limits_at = parse_unix(&ts);
-        u.limits = codex_limits(&rl);
+        u.limits_at = parse_unix(ts);
+        u.limits = codex_limits(rl);
     }
     u
+}
+
+fn codex_file(f: &Path) -> Summary {
+    let mut s = Summary::default();
+    let mut model = None;
+    // Models come from turn_context lines, tokens and limits from token_count events.
+    for v in lines(f, &["token_count", "turn_context"]) {
+        let p = &v["payload"];
+        if let Some(m) = p.get("model").and_then(|x| x.as_str()) {
+            model = Some(m.to_string());
+        }
+        if p["type"] != "token_count" {
+            continue;
+        }
+        let ts = v["timestamp"].as_str().unwrap_or_default().to_string();
+        if let (Some(tokens), Some(day)) = (p.pointer("/info/last_token_usage").map(codex_tokens), day(&v["timestamp"])) {
+            s.entries.push(Entry { id: None, day, tokens, model: model.clone() });
+        }
+        if p["rate_limits"].is_object() && s.limits.as_ref().is_none_or(|(t, _)| ts > *t) {
+            s.limits = Some((ts, p["rate_limits"].clone()));
+        }
+    }
+    s
 }
 
 /// The rate limits in the newest rollout of `home`, looking only at today's and yesterday's folders
@@ -233,8 +292,8 @@ fn codex_latest_limits(home: &Path) -> Vec<Limit> {
         let d = chrono_day(t); // YYYY-MM-DD
         jsonl_files(&home.join("sessions").join(&d[0..4]).join(&d[5..7]).join(&d[8..10]), &mut files);
     }
-    let newest = files.into_iter().max_by_key(|f| f.metadata().and_then(|m| m.modified()).ok());
-    let last = newest.and_then(|f| lines(&f, &["rate_limits"]).filter(|v| v["payload"]["rate_limits"].is_object()).last());
+    let newest = files.into_iter().max_by_key(|(_, t, _)| *t);
+    let last = newest.and_then(|(f, ..)| lines(&f, &["rate_limits"]).filter(|v| v["payload"]["rate_limits"].is_object()).last());
     last.map(|v| codex_limits(&v["payload"]["rate_limits"])).unwrap_or_default()
 }
 
@@ -314,5 +373,26 @@ mod tests {
         assert_eq!(window_label(300), "Session (5h)");
         assert_eq!(window_label(10080), "Weekly");
         assert_eq!(window_label(43200), "30-day window");
+    }
+
+    #[test]
+    fn transcripts_are_read_once_until_they_change() {
+        let dir = std::env::temp_dir().join(format!("kaptn-usage-{}", std::process::id()));
+        let project = dir.join("projects/p");
+        std::fs::create_dir_all(&project).unwrap();
+        let today = chrono_day(SystemTime::now());
+        let line = |id: &str, out: u64| serde_json::json!({"timestamp": format!("{today}T10:00:00Z"), "message": {"id": id, "model": "m", "usage": {"input_tokens": 1, "output_tokens": out}}}).to_string() + "
+";
+        std::fs::write(project.join("a.jsonl"), line("m1", 10) + &line("m1", 10)).unwrap();
+        std::fs::write(project.join("b.jsonl"), line("m1", 10)).unwrap();
+        let total = |u: &Usage| u.days.values().map(Tokens::total).sum::<u64>();
+        let u = claude(&dir, &dir.join("no-limits.json"));
+        assert_eq!((total(&u), u.sessions), (11, 1), "a message counts once, wherever it's logged");
+        std::fs::write(project.join("a.jsonl"), line("m1", 10) + &line("m2", 5)).unwrap();
+        assert_eq!(total(&claude(&dir, &dir.join("no-limits.json"))), 17, "a changed file is read again");
+        std::fs::remove_file(project.join("b.jsonl")).unwrap();
+        claude(&dir, &dir.join("no-limits.json"));
+        assert!(!SUMMARIES.lock().unwrap().keys().any(|p| p.ends_with("b.jsonl")), "a gone file leaves the cache");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -388,22 +388,20 @@ impl Pane {
         count(&self.text(SHOWN_LINES)) > sent.as_ref().map_or(0, |(_, before)| count(before))
     }
 
-    /// The screen as plain text, scrollback included: the last `lines` non-empty-trailing lines.
+    /// The screen as plain text, scrollback included: its last `lines` lines, not counting empty ones
+    /// at the bottom. Read from the bottom up, so it costs the lines asked for, not the scrollback.
     pub fn text(&self, lines: usize) -> String {
         let term = self.term.lock().unwrap();
         let grid = term.grid();
+        let row_text = |l: i32| {
+            let row = &grid[Line(l)];
+            let s: String = (0..grid.columns()).filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| row[Column(c)].c).collect();
+            s.trim_end().to_string()
+        };
         let top = -(grid.history_size() as i32);
-        let mut out: Vec<String> = (top..grid.screen_lines() as i32)
-            .map(|l| {
-                let row = &grid[Line(l)];
-                let s: String = (0..grid.columns()).filter(|&c| !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| row[Column(c)].c).collect();
-                s.trim_end().to_string()
-            })
-            .collect();
-        while out.last().is_some_and(String::is_empty) {
-            out.pop();
-        }
-        out.split_off(out.len().saturating_sub(lines)).join("\n")
+        let mut out: Vec<String> = (top..grid.screen_lines() as i32).rev().map(row_text).skip_while(String::is_empty).take(lines).collect();
+        out.reverse();
+        out.join("\n")
     }
 
     /// A turn began without anything typed: the agent got its first prompt on the command line.
