@@ -15,6 +15,7 @@ mod sessions;
 mod settings;
 mod statusline;
 mod usage;
+mod wake;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

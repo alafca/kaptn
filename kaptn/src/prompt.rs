@@ -44,29 +44,37 @@ pub fn hand_off(cwd: &Path, id: u32, prompt: &str) -> std::io::Result<String> {
     Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
 }
 
-/// Until the agent starts on its task: while one of its own questions is on screen (`asks` in its
-/// TOML, e.g. trust this folder?), the pane needs the user. Agents ask these before any hook runs.
-// ponytail: reads the screen every half second until the first turn starts (30 minutes at most).
+/// While one of the agent's own questions is on screen (`asks` in its TOML, e.g. trust this folder?),
+/// the pane needs the user: agents ask these before any hook runs, and a question on screen looks
+/// to activity tracking like work that went quiet. Once it's answered, the agent starts on its task
+/// as if it had just been given it (`Pane::began`).
+// ponytail: reads the screen every half second, until 20 s pass with no question on it (30 minutes
+// at most).
 pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
     if asks.is_empty() {
         return;
     }
     std::thread::spawn(move || {
-        let mut asked = false;
+        let (mut asked, mut quiet) = (false, 0);
         for _ in 0..(30 * 60 * 2) {
             std::thread::sleep(Duration::from_millis(500));
-            let status = *p.watch().borrow();
-            if status.exited || matches!(status.state, PaneState::Working | PaneState::Done) {
+            if p.watch().borrow().exited {
                 return;
             }
             let screen = p.text(60);
-            let asking = asks.iter().any(|a| screen.contains(a.as_str()));
-            if asking != asked {
-                asked = asking;
-                match asks.iter().find(|a| screen.contains(a.as_str())) {
-                    Some(a) => p.set_needs(Some(format!("it asks: {a}"))),
-                    None => p.set_state(PaneState::Idle),
+            let ask = asks.iter().find(|a| screen.contains(a.as_str()));
+            match (ask, asked) {
+                (Some(a), false) => p.set_needs(Some(format!("it asks: {a}"))),
+                (None, true) => {
+                    p.set_state(PaneState::Idle);
+                    p.began();
                 }
+                _ => {}
+            }
+            asked = ask.is_some();
+            quiet = if asked { 0 } else { quiet + 1 };
+            if quiet >= 40 {
+                return;
             }
         }
     });

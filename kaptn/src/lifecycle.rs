@@ -224,6 +224,8 @@ pub async fn daemon() -> anyhow::Result<()> {
         save,
         writing: Mutex::new(()),
         held: Default::default(),
+        news: Default::default(),
+        seen: Default::default(),
     });
     let s = st.clone();
     std::thread::spawn(move || saved::saver(s, asks));

@@ -94,6 +94,8 @@ pub struct Pane {
     /// Its own secret, in its env (`KAPTN_PANE_TOKEN`): `kaptn pane` and hooks inside it sign with it,
     /// so the daemon knows which pane asks.
     pub token: String,
+    /// Counts the times it finished a turn or started asking the user something (wake.rs).
+    seq: std::sync::atomic::AtomicU64,
     /// What it asks the user, while it needs them (`PaneInfo::asking`).
     asking: Mutex<Option<String>>,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
@@ -187,8 +189,9 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
         if let Some(dir) = found {
             p.set_cwd(dir);
         }
-        // Output that isn't just the echo of what the user typed means the agent is busy.
-        if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input().elapsed() > Duration::from_millis(500) {
+        // Output that isn't just the echo of what the user typed means the agent is busy; not while it
+        // asks the user something (a question redraws too).
+        if p.activity && p.armed.load(Ordering::Relaxed) && n > 16 && p.last_input().elapsed() > Duration::from_millis(500) && p.state() != PaneState::Needs {
             *p.last_output.lock().unwrap() = Instant::now();
             p.set_state(PaneState::Working);
         }
@@ -242,6 +245,7 @@ impl Pane {
             killed: AtomicBool::new(false),
             parent,
             token,
+            seq: Default::default(),
             asking: Mutex::new(None),
             sent: Mutex::new(None),
         });
@@ -295,6 +299,10 @@ impl Pane {
         }
     }
 
+    pub fn seq(&self) -> u64 {
+        self.seq.load(Ordering::Relaxed)
+    }
+
     /// What it asks the user; kept only while it needs them.
     pub fn asking(&self) -> Option<String> {
         self.asking.lock().unwrap().clone()
@@ -317,11 +325,15 @@ impl Pane {
         let mut changed = false;
         self.status.send_if_modified(|st| {
             changed = st.state != s;
-            let finished = st.finished || s == PaneState::Done;
+            // Asking the user something is never finished; a "done" after it is.
+            let finished = s == PaneState::Done || (st.finished && s != PaneState::Needs);
             let modified = changed || finished != st.finished;
             (st.state, st.finished) = (s, finished);
             modified
         });
+        if changed && matches!(s, PaneState::Done | PaneState::Needs) {
+            self.seq.fetch_add(1, Ordering::Relaxed);
+        }
         // After the watch's lock is released (see ARCHITECTURE.md, locks).
         if changed {
             (self.emit)(Msg::State { id: self.id, state: s });

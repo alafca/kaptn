@@ -23,6 +23,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
 | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
 | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+| `kaptn/src/wake.rs` | A helper's news (finished, needs the user, ended) typed into the agent that started it, once that agent is idle |
 | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
 | `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close, accounts, usage; `--json`; parsed with clap) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |

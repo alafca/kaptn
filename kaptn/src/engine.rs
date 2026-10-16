@@ -31,6 +31,10 @@ pub struct St {
     pub writing: Mutex<()>,
     /// Panes kept in `panes.json` without running (saved.rs).
     pub held: Mutex<HashMap<u32, saved::Saved>>,
+    /// Helpers' news for the panes that started them, by parent, then helper (wake.rs).
+    pub news: Mutex<HashMap<u32, std::collections::BTreeMap<u32, crate::wake::News>>>,
+    /// How far each parent has seen each of its helpers: (parent, helper) → the helper's seq.
+    pub seen: Mutex<HashMap<(u32, u32), u64>>,
 }
 
 impl St {
@@ -86,7 +90,16 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             return blocking(move || spawn_pane(&st2, s, from));
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
-        Req::Wait { id, text, timeout } => return Answer::Later(Box::pin(async move { wait_pane(&st2, id, text, timeout).await })),
+        Req::Wait { id, text, timeout } => {
+            return Answer::Later(Box::pin(async move {
+                let reply = wait_pane(&st2, id, text, timeout).await;
+                // What the wait said, the pane that asked won't be told again (wake.rs).
+                if let Some(c) = by.pane {
+                    crate::wake::seen(&st2, c, id);
+                }
+                reply
+            }));
+        }
         Req::List => {
             let mut panes: Vec<_> = st.all_panes().iter().map(|p| p.info()).collect();
             panes.sort_by_key(|p| p.id);
@@ -102,7 +115,12 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
         }),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
-        Req::Result { id } => on_pane(id, &|p| prompt::read_result(p)),
+        Req::Result { id } => on_pane(id, &|p| {
+            if let Some(c) = by.pane {
+                crate::wake::seen(st, c, id);
+            }
+            prompt::read_result(p)
+        }),
         Req::Seen { id } => on_pane(id, &|p| {
             if p.state() == PaneState::Done {
                 p.set_state(PaneState::Idle);
@@ -225,6 +243,7 @@ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<Wait
 pub fn tick(st: &St) {
     let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
+    crate::wake::deliver(st);
     for p in panes.into_iter().filter(|p| p.resume_at.lock().unwrap().is_some_and(|at| at <= resume::now())) {
         p.set_resume(None);
         // Only into a finished agent (a pane waiting on a permission prompt would take the Enter as
@@ -316,11 +335,19 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
+        // A helper that ended on its own (not closed): the pane that started it hears of it.
+        if let Some(p) = st2.pane(id).filter(|p| !p.was_killed()) {
+            crate::wake::tell(&st2, &p, None);
+        }
         saved::ended(&st2, id);
         st2.emit(0, &Msg::Exit { id, ok });
     };
     let st3 = st.clone();
     let emit = move |m: Msg| {
+        // A helper finished or needs the user: the pane that started it hears of it (wake.rs).
+        if let (Msg::State { state: s @ (PaneState::Done | PaneState::Needs), .. }, Some(p)) = (&m, st3.pane(id)) {
+            crate::wake::tell(&st3, &p, Some(*s));
+        }
         match &m {
             Msg::State { state: PaneState::Done, .. } => {
                 let st = st3.clone();
