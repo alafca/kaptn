@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
+/// How far back `shows` looks.
+const SHOWN_LINES: usize = 1000;
+
 pub const FG: Rgb = Rgb { r: 0xc7, g: 0xbb, b: 0xb2 };
 pub const BG: Rgb = Rgb { r: 0x07, g: 0x13, b: 0x24 };
 
@@ -87,6 +90,9 @@ pub struct Pane {
     pub started_ms: i64,
     /// The user closed it (`kill`), as opposed to its program ending on its own or being killed by the OS.
     killed: AtomicBool,
+    /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
+    /// what came after.
+    sent: Mutex<Option<(String, String)>>,
 }
 
 /// How a pane is started.
@@ -208,6 +214,7 @@ impl Pane {
             session: Mutex::new(None),
             started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
             killed: AtomicBool::new(false),
+            sent: Mutex::new(None),
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -318,6 +325,8 @@ impl Pane {
     /// multi-line message stays one message), then Enter on its own: TUIs ignore an Enter that
     /// arrives inside a paste.
     pub fn send_text(self: &Arc<Self>, text: &str, enter: bool) {
+        let first = text.lines().next().unwrap_or_default().trim().to_string();
+        *self.sent.lock().unwrap() = Some((first, self.text(SHOWN_LINES)));
         let bracketed = self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE);
         let pasted = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text.to_string() };
         self.input(pasted.as_bytes());
@@ -328,6 +337,17 @@ impl Pane {
                 p.input(b"\r");
             });
         }
+    }
+
+    /// Whether `t` showed up on screen after what `send_text` last typed (anywhere, if nothing was
+    /// typed yet). The line echoing what was typed (a shell's command line) doesn't count.
+    // ponytail: counts occurrences in the last SHOWN_LINES lines; over that much output in between,
+    // older ones scroll out and a new one can go unseen. An output counter per line if that bites.
+    pub fn shows(&self, t: &str) -> bool {
+        let sent = self.sent.lock().unwrap().clone();
+        let echo = sent.as_ref().map(|(s, _)| s.as_str()).filter(|s| !s.is_empty());
+        let count = |screen: &str| screen.lines().filter(|l| l.contains(t) && !echo.is_some_and(|e| l.contains(e))).count();
+        count(&self.text(SHOWN_LINES)) > sent.as_ref().map_or(0, |(_, before)| count(before))
     }
 
     /// The program turned on bracketed paste: its input is up and ready for typed text.
@@ -354,13 +374,14 @@ impl Pane {
     }
 
     pub fn input(&self, bytes: &[u8]) {
-        // The user took over: whatever they type replaces a pending automatic "continue".
-        // Focus and mouse reports the terminal sends on its own (clicking between panes) don't count.
+        // Focus and mouse reports the terminal sends on its own (clicking between panes) aren't input:
+        // they neither start work nor undo a finished turn (`finished`).
         if !is_terminal_report(bytes) {
+            // The user took over: whatever they type replaces a pending automatic "continue".
             self.set_resume(None);
+            *self.last_input.lock().unwrap() = Instant::now();
+            self.armed.store(true, Ordering::Relaxed);
         }
-        *self.last_input.lock().unwrap() = Instant::now();
-        self.armed.store(true, Ordering::Relaxed);
         let mut w = self.writer.lock().unwrap();
         let _ = w.write_all(bytes);
         let _ = w.flush();

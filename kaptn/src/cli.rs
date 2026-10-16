@@ -18,13 +18,15 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
   kaptn pane send <id> <text> [--no-enter] types text into the pane, then Enter
   kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
   kaptn pane wait <id> [--timeout <20m>] [--text <text>]
-                                           until its agent finished (exit 0), needs you (2), exited,
-                                           or the time's up (3); --text: until that text shows
+                                           until its agent finished (exit 0), needs you (2), the
+                                           time's up (3), or the pane closed (4); --text: until that
+                                           text shows after what was last sent
   kaptn pane result <id>                   the answer it wrote to .kaptn/out/<id>.md
   kaptn pane close <id>                    ends the pane's program
 ";
 
-/// Runs one `kaptn pane` command; the process exit code. 1: error, 2: the pane needs you, 3: timeout.
+/// Runs one `kaptn pane` command; the process exit code. 1: error; `wait`: 2 the pane needs you,
+/// 3 timeout, 4 the pane closed.
 pub fn run(args: &[String]) -> i32 {
     match command(args) {
         Ok(code) => code,
@@ -104,18 +106,15 @@ fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
         Some(t) => Some(seconds(t).ok_or_else(|| anyhow::anyhow!("--timeout: like 90s, 20m or 1h"))?),
         None => None,
     };
-    match ask(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout})) {
-        Ok(reply) => {
-            let state = reply["state"].as_str().unwrap_or_default();
-            println!("{state}");
-            Ok(if state == "needs" { 2 } else { 0 })
-        }
-        Err(e) if e.to_string().starts_with("timed out") => {
-            eprintln!("kaptn pane: {e}");
-            Ok(3)
-        }
-        Err(e) => Err(e),
-    }
+    let reply = ask(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}))?;
+    let state = reply["state"].as_str().unwrap_or_default();
+    println!("{state}");
+    Ok(match state {
+        "needs" => 2,
+        "timeout" => 3,
+        "exited" => 4,
+        _ => 0,
+    })
 }
 
 /// "90s", "20m", "1h", or plain seconds.

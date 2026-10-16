@@ -469,27 +469,29 @@ async fn answer(st: Arc<St>, req: Req) -> serde_json::Value {
 }
 
 /// Polls the pane until its agent finished what it was last given (`Pane::finished`), needs you, or
-/// exits; with `text`, until that text is on screen (for shells, which have no states).
+/// exits; with `text`, until that text shows after what was last sent (`Pane::shows`; for shells,
+/// which have no states). The state it ended in: "done", "text", "needs", "exited" or "timeout".
 async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>) -> serde_json::Value {
     if st.pane(id).is_none() {
         return err(format!("no pane {id}"));
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(20 * 60));
-    loop {
-        let Some(p) = st.pane(id) else { return serde_json::json!({"t": "waited", "state": "exited"}) };
+    let state = loop {
+        let Some(p) = st.pane(id) else { break "exited" };
         if let Some(state) = waited(&p, text.as_deref()) {
-            return serde_json::json!({"t": "waited", "state": state});
+            break state;
         }
         if std::time::Instant::now() >= deadline {
-            return err(format!("timed out waiting for pane {id}"));
+            break "timeout";
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    };
+    serde_json::json!({"t": "waited", "state": state})
 }
 
 fn waited(p: &Pane, text: Option<&str>) -> Option<&'static str> {
     if let Some(t) = text {
-        return p.text(500).contains(t).then_some("text");
+        return p.shows(t).then_some("text");
     }
     if p.finished() {
         return Some("done");
@@ -684,7 +686,8 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
             }
             Ok(Req::Wait { id, text, timeout }) => {
                 let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
-                tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await });
+                tasks.retain(|t| !t.is_finished());
+                tasks.push(tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await }));
                 continue;
             }
             Ok(req) => handle(req, me, &st, &out, &mut attached),

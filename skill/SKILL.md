@@ -16,11 +16,11 @@ kaptn pane list                                   # every pane: id, state, agent
 kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
 kaptn pane spawn                                  # a shell pane
-kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3)
+kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane result <id>                            # its answer: .kaptn/out/<id>.md in its folder
 kaptn pane send <id> "…"                          # a follow-up message (Enter included)
 kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
-kaptn pane wait <id> --text "…"                   # (shells) until that text is on screen
+kaptn pane wait <id> --text "…"                   # (shells) until that text shows after what you last sent
 kaptn pane close <id>
 ```
 

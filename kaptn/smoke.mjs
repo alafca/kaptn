@@ -117,6 +117,11 @@ if (process.env.KAPTN_STATE_DIR) {
     cli("send", String(keep), `cd ${dir}`);
     await b.until(() => b.msgs.find((m) => m.t === "cwd" && m.id === keep && m.cwd.toLowerCase() === dir.toLowerCase()));
   }
+  // --text waits for what comes after the last send: not the command's own echo, not what was there.
+  cli("send", String(keep), win ? "rem only-in-the-command" : ": only-in-the-command");
+  assert.equal(cli("wait", String(keep), "--text", "only-in-the-command", "--timeout", "3s").status, 3, "the echoed command isn't its output");
+  cli("send", String(keep), win ? "echo ('kaptn-said-' + 2)" : "echo kaptn-said-$((1+1))");
+  assert.equal(cli("wait", String(keep), "--text", "kaptn-said-2", "--timeout", "30s").status, 0, "its output is");
   assert.equal(cli("close", String(gone)).status, 0);
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
   cli("send", String(ended), "exit");
