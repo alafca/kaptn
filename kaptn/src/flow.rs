@@ -32,6 +32,12 @@ pub struct Node {
     pub account: Option<String>,
     #[serde(default)]
     pub role: Role,
+    /// A role of the user's own (roles.rs), which `role` is the shape of; set when the flow is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    /// What it's told before its task (a role's instructions, or the node's own).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
     /// An agent node's model (from its agent's own list) and effort. None: the agent's own default.
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -598,6 +604,8 @@ mod tests {
                     agent: (*kind != 0).then(|| "fake".into()),
                     account: None,
                     role: if *kind == 1 { Role::Reviewer } else { Role::Planner },
+                    role_name: None,
+                    instructions: String::new(),
                     model: None,
                     effort: None,
                     access: None,

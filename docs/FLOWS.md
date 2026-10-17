@@ -79,6 +79,18 @@ planner on an agent that can't be made read-only (one of your own without `[read
 TOML) may edit, and kaptn reports it; asking such a node for `access = "read-only"` is refused. A
 node that carries on in another's pane (`pane`) has that pane's model, effort and access.
 
+**Roles of your own:** `role = "security"` names a file `.kaptn/roles/security.toml` in the folder
+(or `<kaptn's state dir>/roles/`, for every folder). Its instructions come before the node's task,
+and `shape` says which built-in role's result it gives, so `when` still reads its verdict:
+
+```toml
+description = "Looks for security problems only"
+shape = "reviewer"                  # coder, reviewer or planner: the result it gives
+instructions = "Look for injection, unchecked input and leaked secrets. Nothing else is a finding."
+```
+
+A run keeps its roles as they were when it started. A node can also have `instructions` of its own.
+
 **Vars:** values a flow's tasks and checks use as `{name}`, with defaults. A run sets them with
 `--set name=value`. A check whose command comes out empty is skipped.
 

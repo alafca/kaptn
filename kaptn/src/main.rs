@@ -11,6 +11,7 @@ mod prompt;
 mod runner;
 mod protocol;
 mod resume;
+mod roles;
 mod saved;
 mod server;
 mod sessions;

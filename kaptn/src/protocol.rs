@@ -49,6 +49,9 @@ pub enum Req {
         #[serde(default)]
         account: Option<String>,
     },
+    /// The roles flow nodes can have in a folder: the user's own (roles.rs); the built-in ones are
+    /// coder, reviewer and planner.
+    Roles { cwd: String },
     /// An account's settings files and their current values.
     Config { account: String },
     /// Sets (or with a null value, removes) one setting in one of the account's files.
@@ -284,6 +287,7 @@ pub enum Msg {
     Usage { days: u64, accounts: Vec<AccountUsage> },
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
+    Roles { roles: Vec<crate::roles::RoleDef> },
     /// The layout as of revision `rev`: an event when it changes, the reply to `layout`, and the reply
     /// to an edit made on an older revision (redo it on this one).
     Layout { layout: crate::layout::Layout, rev: u64 },

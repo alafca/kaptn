@@ -235,6 +235,35 @@ wait(r7, 0, "it ends");
 assert.match(node(r7, "fix").why ?? "", /round 2 wasn't looked at again by review/, "the unreviewed last fix is said");
 assert.deepEqual([node(r7, "final").verdict, node(r7, "final").why], ["reject", "it rejected, and nothing after it acted on that"], "so is the failing final check");
 
+// 7. A role of the user's own (.kaptn/roles/): its instructions come before the node's task, and
+// its result has its shape's (a reviewer's verdict decides the `when`).
+mkdirSync(join(work, ".kaptn", "roles"), { recursive: true });
+writeFileSync(join(work, ".kaptn", "roles", "stern.toml"), `shape = "reviewer"\ninstructions = "STERN-MODE: reject anything unproven."\n`);
+const roled = file(
+  "roled",
+  `name = "fake-roled"
+[[node]]
+id = "judge"
+agent = "fake"
+role = "stern"
+task = """judge it
+fake: answer ${approve}
+fake: if STERN-MODE then answer ${reject}"""
+[[node]]
+id = "appeal"
+agent = "fake"
+role = "planner"
+after = ["judge"]
+when = "rejected"
+task = """appeal: {results}
+fake: answer {"summary": "appealed"}"""
+`,
+);
+const r8 = flow("run", roled, "go").stdout.trim();
+wait(r8, 0, "a run with a role of the user's own");
+assert.deepEqual([node(r8, "judge").verdict, node(r8, "appeal").state], ["reject", "done"], "the role's instructions reached the agent; its verdict counted");
+assert.match(readFileSync(join(work, ".kaptn", "runs", r8, "appeal.1.in.md"), "utf8"), /From judge \(fake, stern\)/, "the next node hears who said it");
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

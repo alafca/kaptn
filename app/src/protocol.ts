@@ -20,6 +20,10 @@ export type Limit = { label: string; used_percent: number; resets_at?: number };
  * reply: other names are taken too. */
 export type ModelInfo = { id: string; efforts: string[]; default_effort?: string };
 
+/** A role of the user's own for flow nodes: its result has the shape of a built-in role's.
+ * `from`: the folder's (.kaptn/roles/) or kaptn's (the user's own, for every folder). */
+export type RoleDef = { name: string; description: string; shape: "coder" | "reviewer" | "planner"; instructions: string; from: "folder" | "kaptn" };
+
 export type AccountUsage = {
   id: string;
   agent: string;
@@ -54,6 +58,7 @@ export type Req =
   | { t: "seen"; id: number }
   | { t: "usage" }
   | { t: "models"; agent: string; account?: string }
+  | { t: "roles"; cwd: string }
   | { t: "config"; account: string }
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
@@ -83,6 +88,7 @@ export type Msg =
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
+  | { t: "roles"; roles: RoleDef[] }
   /** The layout as of revision `rev`; also the answer to an edit made on an older one (redo it). */
   | { t: "layout"; layout: Layout; rev: number }
   /** The edit was taken: the layout is at `rev` now. */
@@ -99,6 +105,7 @@ type Replies = {
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok";
+  models: "models"; roles: "roles";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

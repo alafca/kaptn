@@ -93,6 +93,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
+        Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(Path::new(&cwd)) }),
         Req::Wait { id, text, timeout } => {
             return Answer::Later(Box::pin(async move {
                 let reply = wait_pane(&st2, id, text, timeout).await;
