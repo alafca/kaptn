@@ -39,6 +39,17 @@ pub struct Active {
     told: String,
     /// Tokens it has used, against its budgets.
     spend: Spend,
+    /// Nodes waiting for their account's usage limit to reset.
+    waits: Waits,
+}
+
+/// Nodes waiting for a usage limit: until when (unix seconds), when that was last checked (ms), and
+/// the last tick (ms): the time they wait doesn't count towards the run's limits.
+#[derive(Default)]
+struct Waits {
+    until: BTreeMap<String, i64>,
+    checked: BTreeMap<String, i64>,
+    tick: i64,
 }
 
 /// A run's token use, measured every few seconds from its panes' conversations (usage.rs), and kept
@@ -225,7 +236,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
     let run = flow::replay(&flow, &[]);
-    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default() };
+    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default() };
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -335,7 +346,7 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
             Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.trim_end_matches('.').to_string()))
         })
         .collect();
-    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default() })
+    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(), waits: Default::default() })
 }
 
 /// Every second, on the runner's own thread: each run moves on as far as it can, and windows hear
@@ -368,6 +379,7 @@ pub fn tick(st: &Arc<St>) {
 fn advance(st: &Arc<St>, a: &mut Active) {
     collect(st, a);
     measure(st, a);
+    hold_the_clock(a);
     if a.run.ended.is_none() && now_ms() - a.since > a.flow.minutes as i64 * 60_000 {
         stop(a, &format!("the run took longer than its {} minutes", a.flow.minutes));
     }
@@ -395,6 +407,46 @@ fn advance(st: &Arc<St>, a: &mut Active) {
                 }
             }
             Next::Wait => return,
+        }
+    }
+}
+
+/// Whether `node` (no result yet) waits for its account's usage limit to reset, by the agent's own
+/// numbers, checked every 30 s. Once the reset has passed, an agent that doesn't continue by itself
+/// is told to (as auto-continue does).
+fn limit_wait(a: &mut Active, node: &str, p: Option<&Arc<crate::pane::Pane>>) -> bool {
+    let Some(p) = p else { return false };
+    let now = now_ms();
+    if let Some(at) = a.waits.until.get(node).copied().filter(|at| *at * 1000 <= now) {
+        a.waits.until.remove(node);
+        if p.state() != PaneState::Working && crate::resume::continues_by_itself(p) == Some(false) {
+            eprintln!("run {}: {node}: the limit reset at {at}; telling it to continue", a.id);
+            p.send_text("continue", true);
+        }
+        return false;
+    }
+    if now - a.waits.checked.get(node).copied().unwrap_or(0) >= 30_000 {
+        a.waits.checked.insert(node.into(), now);
+        match crate::resume::exhausted_until(p, &crate::state_dir()) {
+            Some(at) => drop(a.waits.until.insert(node.into(), at)),
+            None => drop(a.waits.until.remove(node)),
+        }
+    }
+    a.waits.until.contains_key(node)
+}
+
+/// While a node waits for a usage limit, the run's clock and that node's stand still.
+fn hold_the_clock(a: &mut Active) {
+    let now = now_ms();
+    let held = now - a.waits.tick.max(now - 5_000);
+    a.waits.tick = now;
+    if a.waits.until.is_empty() || a.run.ended.is_some() {
+        return;
+    }
+    a.since += held;
+    for node in a.waits.until.keys() {
+        if let Some(t) = a.started.get_mut(node) {
+            *t += held;
         }
     }
 }
@@ -728,6 +780,8 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                         Err(why) => failed(format!("its result isn't valid: {why}")),
                     },
                     (Err(_), _) if p.is_none() => failed("its pane closed before it wrote its result".into()),
+                    // Its account is out of usage: it waits for the reset, and its time doesn't count.
+                    _ if limit_wait(a, &node, p.as_ref()) => continue,
                     _ => {
                         let took = now_ms() - a.started.get(&node).copied().unwrap_or_else(now_ms);
                         if took <= n.minutes as i64 * 60_000 {
@@ -909,6 +963,8 @@ pub struct NodeInfo {
     pub kind: Kind,
     pub budget: Option<u64>,
     pub spent: u64,
+    /// Waiting for its account's usage limit to reset, until then (unix seconds).
+    pub limited: Option<i64>,
 }
 
 pub fn summary(a: &Active) -> RunInfo {
@@ -927,7 +983,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id) }
+            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied() }
         })
         .collect();
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone() }

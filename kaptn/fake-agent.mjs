@@ -18,6 +18,8 @@
 //                              agent does when a background task of its own finishes)
 //   fake: spend <tokens>       uses this many tokens: recorded as Claude records them, in a transcript
 //                              of its conversation (fake-<pane>) in its home, which kaptn reads
+//   fake: limit <seconds>      its account is out of usage until then (reported as Claude reports it,
+//                              through `kaptn statusline`): it stops without its answer
 //   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -73,6 +75,7 @@ async function handle(message) {
   const directives = mine.filter(([r]) => r === round).map(([, what, arg]) => [what, arg]);
   const first = message.split(/\r?\n/).find((l) => l.trim() && !/^fake/.test(l.trim())) ?? "";
   let answer = `done: ${first.trim()}`;
+  let limited = false;
   for (const [what, arg] of directives) {
     if (what === "ask") {
       console.log(`Fake asks: ${arg}`);
@@ -87,6 +90,12 @@ async function handle(message) {
   for (const [what, arg] of directives) {
     if (what === "sleep") await sleep(+arg);
     if (what === "spend") spend(+arg);
+    if (what === "limit") {
+      const rate_limits = { five_hour: { used_percentage: 100, resets_at: Math.floor(Date.now() / 1000) + +arg } };
+      spawnSync("kaptn", ["statusline"], { input: JSON.stringify({ rate_limits }), env: { ...process.env, CLAUDE_CONFIG_DIR: home.replace(/\\/g, "/") } });
+      console.log("fake agent: you've hit your usage limit");
+      limited = true;
+    }
     if (what === "crash") process.exit(3);
     if (what === "stall") await new Promise(() => {});
     if (what === "answer") answer = arg;
@@ -97,7 +106,7 @@ async function handle(message) {
     }
   }
   const to = resultTo ?? (id && `.kaptn/out/${id}.md`);
-  if (to) {
+  if (to && !limited) {
     mkdirSync(dirname(to), { recursive: true });
     writeFileSync(to, answer + "\n");
   }

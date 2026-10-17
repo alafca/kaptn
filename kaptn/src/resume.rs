@@ -3,8 +3,11 @@
 use crate::pane::Pane;
 use std::path::Path;
 
-/// Margin after the reported reset, so the first request lands in the new window.
-const MARGIN_SECS: i64 = 60;
+/// Margin after the reported reset, so the first request lands in the new window (60 s; tests set
+/// KAPTN_LIMIT_MARGIN_SECS to wait less).
+fn margin() -> i64 {
+    std::env::var("KAPTN_LIMIT_MARGIN_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60)
+}
 
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
@@ -24,7 +27,22 @@ pub fn limited_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
     // exhausted windows, wait for the last reset.
     let limits = crate::usage::limits(agent.store, dir, state_dir);
     let exhausted = limits.iter().filter(|l| l.used_percent >= 99.5).filter_map(|l| l.resets_at).filter(|at| *at > now()).max();
-    exhausted.map(|at| at + MARGIN_SECS)
+    exhausted.map(|at| at + margin())
+}
+
+/// When `pane`'s account's usage is used up (a window at 99.5% or more that hasn't reset), until when,
+/// by the agent's own numbers: whether or not it continues by itself after.
+pub fn exhausted_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
+    let (id, dir) = pane.agent.as_ref()?;
+    let agent = crate::agents::agent(id)?;
+    let limits = crate::usage::limits(agent.store, dir, state_dir);
+    limits.iter().filter(|l| l.used_percent >= 99.5).filter_map(|l| l.resets_at).filter(|at| *at > now()).max().map(|at| at + margin())
+}
+
+/// Whether the pane's agent continues by itself after a reset; None for a pane that isn't an agent's.
+pub fn continues_by_itself(pane: &Pane) -> Option<bool> {
+    let (id, dir) = pane.agent.as_ref()?;
+    Some(continues_itself(crate::agents::agent(id)?, dir))
 }
 
 /// The agent continues by itself after a reset (e.g. Claude's autoContinueAtUsageLimit, on by default).

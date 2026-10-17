@@ -21,7 +21,7 @@ const steps = [
   ["style tokens", "node src/styles.check.ts", join(root, "app")],
   ["build", "cargo build -q --workspace --bin kaptn", root],
   ["daemon smoke", "node kaptn/smoke.mjs", root, { KAPTN_STATE_DIR: smokeState }],
-  ["flows (fake agents)", "node kaptn/flows.mjs", root, { KAPTN_STATE_DIR: flowsState }],
+  ["flows (fake agents)", "node kaptn/flows.mjs", root, { KAPTN_STATE_DIR: flowsState, KAPTN_LIMIT_MARGIN_SECS: "1" }],
 ];
 if (process.argv.includes("--e2e")) steps.push(["ui e2e", "node e2e.mjs", join(root, "app")]);
 

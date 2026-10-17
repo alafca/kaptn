@@ -129,6 +129,11 @@ that node may use, from when it started. Past one, the run pauses: what's runnin
 nothing new starts, and the run view (or `kaptn flow wait`, which exits 2) asks you to raise it or
 stop the run: `kaptn flow budget <run> <tokens> [--node <id>]`. A raised budget is in the run's log.
 
+**Usage limits.** When a node's account runs out of usage (by the agent's own numbers), the node
+waits for the reset, shown with its time in the run view, and that time doesn't count towards its
+limit or the run's. After the reset, an agent that doesn't continue by itself is told to (Claude
+does by itself, unless its autoContinueAtUsageLimit is off). Nodes on other accounts keep going.
+
 **A checkpoint's note.** Approving or rejecting, you can add a note (in the run view, or
 `kaptn flow approve <run> <node> --note "also handle X"`). Every node after the checkpoint,
 directly or not, gets it after its task, as yours: unlike other agents' words, it's an instruction.

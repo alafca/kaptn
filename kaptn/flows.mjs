@@ -331,6 +331,29 @@ assert.equal(flow("budget", r10, "20000").status, 0);
 wait(r10, 0, "raised, it goes on");
 assert.equal(show(r10).spent, 8000);
 
+// 10. A node's account runs out of usage: it waits for the reset (its time doesn't count, with a
+// 1-minute limit it would have failed otherwise), then it's told to continue, and it does.
+const limited = file(
+  "limited",
+  `name = "fake-limited"
+[[node]]
+id = "worker"
+agent = "fake"
+role = "planner"
+minutes = 1
+task = """work
+fake: limit 4
+fake[2]: answer {"summary": "carried on after the reset"}"""
+`,
+);
+// (A minute is the shortest node limit: the wait below must not count towards it.)
+const r11 = flow("run", limited, "go").stdout.trim();
+let saw = false;
+for (let i = 0; i < 40 && !saw; i++, await sleep(250)) saw = (show(r11).nodes[0].limited ?? 0) > 0;
+assert.ok(saw, "it shows it waits for the limit, with the reset time");
+wait(r11, 0, "after the reset it carried on");
+assert.match(readFileSync(join(work, ".kaptn", "runs", r11, "worker.1.json"), "utf8"), /carried on after the reset/);
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

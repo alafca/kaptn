@@ -95,6 +95,11 @@ function NodeCard({ run, n, onPane }: { run: RunInfo; n: NodeInfo; onPane: (pane
           {n.spent > 0 && ` · ${tokens(n.spent)}${n.budget !== null ? ` of ${tokens(n.budget)}` : ""} tokens`}
         </span>
         {n.why && <span className={n.state === "failed" ? "run-node-why failed" : "run-node-why"}>{n.why}</span>}
+        {n.limited !== null && (
+          <span className="run-node-why">
+            Its account is out of usage: it carries on after {new Date(n.limited * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (this time doesn't count).
+          </span>
+        )}
       </button>
       {checkpoint && <Decide run={run.id} node={n.id} />}
     </div>

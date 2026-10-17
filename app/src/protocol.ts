@@ -33,7 +33,7 @@ export type AccountUsage = {
 
 /** A flow run's node (runner.rs). `state`: waiting, running, needs (its pane asks you, or a
  *  checkpoint waits), done, skipped, failed; `why` says what it asks, or why it failed. */
-export type NodeInfo = { id: string; after: string[]; agent: string | null; role: string; round: number; state: string; verdict: "approve" | "reject" | null; why: string | null; pane: number | null; kind: "agent" | "check" | "checkpoint" | "exit"; budget: number | null; spent: number };
+export type NodeInfo = { id: string; after: string[]; agent: string | null; role: string; round: number; state: string; verdict: "approve" | "reject" | null; why: string | null; pane: number | null; kind: "agent" | "check" | "checkpoint" | "exit"; budget: number | null; spent: number; limited: number | null };
 /** `ended`: null while it's going, then [it went well, why it ended]. */
 export type RunInfo = { id: string; flow: string; cwd: string; ended: [boolean, string] | null; nodes: NodeInfo[]; budget: number | null; spent: number; paused: string | null };
 
