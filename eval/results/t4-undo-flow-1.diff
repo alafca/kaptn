@@ -1,0 +1,144 @@
+diff --git a/agents/claude.toml b/agents/claude.toml
+index 393b7e8..a47435e 100644
+--- a/agents/claude.toml
++++ b/agents/claude.toml
+@@ -21,3 +21,7 @@ continues_itself = "autoContinueAtUsageLimit"
+ id = "settings"
+ paths = ["settings.json"]
+ format = "json"
++
++# The agent's own undo/redo; the window's Ctrl+Z / Ctrl+Y become these. Claude undoes with Ctrl+_ and has no redo.
++[keys]
++undo = "\u001f"
+diff --git a/agents/opencode.toml b/agents/opencode.toml
+index 4ebba6f..4b3fdb4 100644
+--- a/agents/opencode.toml
++++ b/agents/opencode.toml
+@@ -20,3 +20,8 @@ format = "json"
+ id = "tui"
+ paths = ["~/.config/opencode/tui.jsonc", "~/.config/opencode/tui.json"]
+ format = "json"
++
++# Ctrl+- / Ctrl+. in the kitty keyboard protocol, on every OS.
++[keys]
++undo = "\u001b[45;5u"
++redo = "\u001b[46;5u"
+diff --git a/app/src/client.ts b/app/src/client.ts
+index 483670b..e9721ad 100644
+--- a/app/src/client.ts
++++ b/app/src/client.ts
+@@ -17,6 +17,11 @@ type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolea
+  *  text on the clipboard (an image), the program gets ^V and can read the clipboard itself. */
+ function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) => void) {
+   term.attachCustomKeyEventHandler((e) => {
++    const undoRedo = undoRedoKey(e);
++    if (undoRedo) {
++      if (e.type === "keydown") sendRaw(undoRedo);
++      return false;
++    }
+     const plain = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+     if (plain && e.code === "KeyV") return false;
+     if (plain && e.code === "KeyC" && term.hasSelection()) {
+@@ -31,6 +36,17 @@ function clipboardKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string)
+   el.addEventListener("paste", (e) => !e.clipboardData?.getData("text/plain") && sendRaw("\x16"), true);
+ }
+ 
++const MAC = navigator.userAgent.includes("Mac");
++
++/** The platform's other undo/redo keys, sent as Ctrl+Z / Ctrl+Y: Cmd+Z / Cmd+Shift+Z on macOS,
++ *  Ctrl+Shift+Z elsewhere. The daemon turns those into the pane's agent's own undo and redo. */
++function undoRedoKey(e: KeyboardEvent): string | undefined {
++  if (e.code !== "KeyZ" || e.altKey) return undefined;
++  if (MAC && e.metaKey && !e.ctrlKey) return e.shiftKey ? "\x19" : "\x1a";
++  if (!MAC && e.ctrlKey && e.shiftKey && !e.metaKey) return "\x19";
++  return undefined;
++}
++
+ /** The daemon answers terminal queries; xterm must not answer them a second time. */
+ function swallowQueries(term: Terminal) {
+   const csi: { prefix?: string; intermediates?: string; final: string }[] = [
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 7b4a820..9145b23 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -17,7 +17,7 @@ a u32 LE pane id, then the bytes.
+ 
+ | Path | What |
+ |------|------|
+-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files. Built into the daemon. |
++| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, undo/redo keys. Built into the daemon. |
+ | `kaptn/src/main.rs` | CLI (`daemon`, `ensure`, `notify`, `statusline`), WebSocket server, request handling, spawning panes, kaptn settings |
+ | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+diff --git a/kaptn/src/agents.rs b/kaptn/src/agents.rs
+index 668b66a..2b5761d 100644
+--- a/kaptn/src/agents.rs
++++ b/kaptn/src/agents.rs
+@@ -54,6 +54,27 @@ pub struct Agent {
+     pub resume: Vec<String>,
+     #[serde(default)]
+     pub settings: Vec<SettingsFile>,
++    #[serde(default)]
++    pub keys: Keys,
++}
++
++/// The agent's own undo and redo keys (bytes); the window's Ctrl+Z / Ctrl+Y become these.
++#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
++pub struct Keys {
++    pub undo: Option<String>,
++    pub redo: Option<String>,
++}
++
++impl Keys {
++    /// Ctrl+Z / Ctrl+Y as this agent's undo / redo; anything else, or a key it lacks, as typed.
++    pub fn map<'a>(&'a self, data: &'a str) -> &'a str {
++        let key = match data {
++            "\x1a" => &self.undo,
++            "\x19" => &self.redo,
++            _ => return data,
++        };
++        key.as_deref().unwrap_or(data)
++    }
+ }
+ 
+ // ponytail: built-in only; read user overrides from <state dir>/agents/*.toml when someone needs a new agent.
+@@ -222,6 +243,13 @@ mod tests {
+         let claude = agent("claude").unwrap();
+         assert_eq!(claude.usage, UsageSource::ClaudeTranscripts);
+         assert!(expand(&claude.default_dir).ends_with(".claude"));
++        assert_eq!(claude.keys.map("\x1a"), "\x1f");
++        assert_eq!(claude.keys.map("\x19"), "\x19", "no redo: as typed");
++        assert_eq!(claude.resume, ["--resume", "{id}"], "top-level keys stay out of [keys]");
++        let opencode = agent("opencode").unwrap();
++        assert_eq!((opencode.keys.map("\x1a"), opencode.keys.map("\x19")), ("\x1b[45;5u", "\x1b[46;5u"));
++        assert_eq!(agent("codex").unwrap().keys, Keys::default());
++        assert_eq!(opencode.keys.map("\x1az"), "\x1az", "only the key alone");
+ 
+         let dir = std::env::temp_dir().join(format!("kaptn-test-{}", std::process::id()));
+         let accts = Accounts::new(&dir);
+diff --git a/kaptn/src/main.rs b/kaptn/src/main.rs
+index e874333..200ead1 100644
+--- a/kaptn/src/main.rs
++++ b/kaptn/src/main.rs
+@@ -469,7 +469,7 @@ fn handle(
+             }
+             None
+         }
+-        Req::Input { id, data } => pane(id).map(|p| p.input(data.as_bytes())).and(None),
++        Req::Input { id, data } => pane(id).map(|p| p.input(window_key(&p, &data).as_bytes())).and(None),
+         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
+         Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
+         Req::Agents => Some(accounts_msg(st)),
+@@ -535,6 +535,12 @@ struct LaunchSpec {
+     login: bool,
+ }
+ 
++/// What the window typed, with Ctrl+Z / Ctrl+Y turned into the pane's agent's own undo / redo.
++fn window_key(p: &Pane, data: &str) -> String {
++    let keys = p.agent.as_ref().and_then(|(id, _)| agents::agent(id)).map(|a| a.keys).unwrap_or_default();
++    keys.map(data).to_string()
++}
++
+ fn launch_spec(st: &St, cmd: Option<Vec<String>>, agent: Option<String>, account: Option<String>, login: bool) -> anyhow::Result<LaunchSpec> {
+     let Some(agent) = agent else {
+         let cmd = cmd.filter(|c| !c.is_empty()).unwrap_or_else(default_shell);

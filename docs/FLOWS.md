@@ -104,6 +104,8 @@ after = ["tests"]
   early (in `review`, an approval skips the fix). A loop always ends. A node run again without a
   `pane` of its own gets a new pane, and kaptn closes its last round's pane (that round's result
   stays in the run); the setting "Flows close a step's old pane when it runs again" turns that off.
+  A node that carries on in a pane waits while that pane is busy (its agent took a turn of its own,
+  or asks you something), then gets its task.
 - The run ends when nothing is running and nothing more can start. `kaptn flow stop` ends it at
 once; its panes stay open (close them yourself). After kaptn restarts, a run carries on: agents in
 their restored panes, told so; a check runs again; a checkpoint still waits. The time kaptn was

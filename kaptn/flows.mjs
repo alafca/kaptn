@@ -43,7 +43,8 @@ const reject = `{"verdict": "reject", "findings": [{"file": "work.txt", "line": 
 const approve = `{"verdict": "approve", "findings": []}`;
 
 // 1. The review template's shape: implement, two reviews, the fix in the implementer's own pane,
-// reviewed again; one reviewer rejects in round 1 only.
+// reviewed again; one reviewer rejects in round 1 only. The implementer takes a turn of its own
+// after its task, still going when the fix is due: the fix waits for it.
 const review = file(
   "review",
   `name = "fake-review"
@@ -52,7 +53,8 @@ id = "implement"
 agent = "fake"
 task = """{input}
 fake: write work.txt implemented
-fake: answer {"summary": "wrote work.txt", "files": ["work.txt"]}"""
+fake: answer {"summary": "wrote work.txt", "files": ["work.txt"]}
+fake: own 8000"""
 [[node]]
 id = "review-a"
 agent = "fake"
@@ -83,6 +85,8 @@ fake: answer {"summary": "fixed it", "files": ["work.txt"]}"""
 );
 const r1 = flow("run", review, "make", "work.txt").stdout.trim();
 assert.match(r1, /^\d{8}-\d{6}-[0-9a-f]{4}$/, "a run id");
+for (let i = 0; i < 40 && node(r1, "review-a").state !== "done"; i++) await sleep(250);
+assert.equal(node(r1, "fix").state, "waiting", "the fix waits while the implementer's pane is busy");
 wait(r1, 0, "the review run went well");
 assert.deepEqual([starts(r1, "implement"), starts(r1, "review-a"), starts(r1, "fix")], [1, 2, 1], "fixed once, reviewed twice");
 assert.equal(readFileSync(join(work, "work.txt"), "utf8").trim(), "implemented, and fixed", "the fix happened in the implementer's pane, on its work");

@@ -1,0 +1,55 @@
+{
+  "task": "t2-files",
+  "mode": "single",
+  "rep": 2,
+  "at": "2026-10-17T10:59:22.427Z",
+  "minutes": 6.41,
+  "pass": false,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "cargo test -q -p kaptn",
+      "pass": false,
+      "tail": "  left: 2\n right: 1\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    files::hidden_check::bad_files_are_kept_and_writes_are_whole\n\ntest result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s\n\nerror: test failed, to rerun pass `-p kaptn --bin kaptn`\n"
+    },
+    {
+      "cmd": "cargo clippy -q --workspace --all-targets -- -D warnings",
+      "pass": true,
+      "tail": ""
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 36,
+    "output": 20776,
+    "cache_read": 1701323,
+    "cache_write": 86776
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 32: claude"
+    },
+    {
+      "at": 385,
+      "what": "pane 32: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "32",
+      "answer": "# Done: kaptn writes files whole and never writes over one it couldn't read\n\n`cargo test -p kaptn`: 12 passed (KAPTN_PANE_* unset). `cargo clippy --workspace --all-targets -- -D warnings`: clean. Nothing committed.\n\n## New: `kaptn/src/files.rs`\n- `write_atomic(path, bytes)`: creates missing parent folders, writes `.<name>.<pid>-<n>.tmp` beside the file (`create_new`, unique per process and per call), `sync_all`, then renames it over the target. If anything fails it deletes the temp file. An existing file keeps its permissions. On Windows the rename is retried briefly when another program has the file open (PermissionDenied).\n- `write_private`: the same, but a new file is 0600 on Unix. It replaces the old non-atomic `write_private` in main.rs (used for daemon.json and settings.json).\n- `read_state<T>(path) -> anyhow::Result<Option<T>>`: a missing file gives Ok(None). A file that doesn't parse is renamed to `<name>.bad`, logged, and gives Ok(None). A file that can't be read gives Err, and so does a bad file that can't be renamed, so it never gets overwritten.\n- Test `whole_files_and_bad_ones_set_aside`: covers the round trip, that no temp file is left behind, the `.bad` rename, and the Err on an unreadable file.\n\n## Each problem from the task\n| Problem | Fix |\n|---|---|\n| Half-written layout.json / panes.json / accounts.json / settings.json / daemon.json / limits/*.json / agent settings / SKILL.md / claude-hooks.json | All go through `write_atomic` / `write_private`. The empty file `open_in_editor` creates does too. |\n| A state file that doesn't parse is treated as empty, then overwritten | layout, settings, panes, accounts, daemon.json and the limits files are read with `read_state`, so a bad one is kept as `.bad`. `daemon()` reads layout, settings and panes before it starts and stops on an unreadable one (`?`), because running on would write over it. `saved::load` now returns `Result`. |\n| config.rs starts an edit from empty when the read fails | Only NotFound starts empty. Any other read error fails the edit. |\n| accounts.json read-change-write without a lock | `Accounts::changing` mutex is held from `load()` to `save()` in `add` and `remove`. Both use `load()?`, so an unreadable file fails the change instead of being overwritten. `list()` logs the error and returns nothing. |\n| claude-hooks.json rewritten on every launch | Written only when its bytes changed; a failed write is logged instead of ignored. |\n| Partial conversation copy kept for good | `sessions::copy_new` writes each file with `write_atomic(to, &fs::read(from)?)`. |\n| The skill overwrites a SKILL.md the user edited | `.kaptn-installed` beside SKILL.md holds an FNV-1a hash of what kaptn last wrote. SKILL.md is only replaced if it is missing or still matches that hash. The record is fixed up whenever SKILL.md is already current, so a crash between the two writes can't block later updates. The test now covers updating kaptn's older copy and keeping a user edit. |\n\n`read_json` stays only for files kaptn doesn't own (Claude's `settings.json` in statusline.rs). A bad user file must never be renamed to `.bad`. Its doc comment now says this.\n\n`docs/ARCHITECTURE.md` changes: a `files.rs` row; a rule, \"Files are written whole\"; and the state dir list now names `claude-hooks.json` and `*.bad`.\n\n## Choices to check\n- **SKILL.md from before this change:** it has no `.kaptn-installed` record, so a copy that differs from the current skill counts as user-edited and is left alone. This is the safe choice, but anyone with an untouched old copy stays on it until they delete it. If you'd rather overwrite unrecorded copies once, it's a one-line change in `update_skill`.\n- **Left unchanged:**\n  - `daemon_copy`: `fs::copy` into a fresh `bin/<stamp>/` folder. A partial copy is never run and is removed by `remove_old_copies`, and `fs::copy` keeps the exec bit.\n  - `daemon.log` and `daemon.lock`: a log and a lock, not data.\n- **Large conversations:** `copy_new` now reads the whole file "
+    }
+  ],
+  "rescore": {
+    "pass": true,
+    "why": "the answer's tests next to the agent's own copy ran in parallel on the same temp files; one test thread: pass"
+  }
+}

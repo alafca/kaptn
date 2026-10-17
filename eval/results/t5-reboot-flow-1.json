@@ -1,0 +1,154 @@
+{
+  "task": "t5-reboot",
+  "mode": "flow",
+  "rep": 1,
+  "at": "2026-10-17T08:54:51.611Z",
+  "minutes": 14.97,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node check.mjs",
+      "pass": true,
+      "tail": "ok   rust lint (1s)\nok   rust tests (4s)\nok   types (3s)\nok   ui lint (4s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (5s)\nok   daemon smoke (31s)\n\nall checks passed\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 118,
+    "output": 47462,
+    "cache_read": 5413993,
+    "cache_write": 222151
+  },
+  "codex": {
+    "input": 129392,
+    "output": 38824,
+    "cached": 1275008
+  },
+  "flow": {
+    "t": "run",
+    "id": "20261017-085451-e2b4",
+    "flow": "review",
+    "cwd": "C:\\Users\\dev\\Code-projects\\agents-workspace\\kaptn-eval\\t5-reboot-flow-1",
+    "ended": [
+      true,
+      "every node done or skipped"
+    ],
+    "nodes": [
+      {
+        "id": "implement",
+        "after": [],
+        "agent": "claude",
+        "role": "coder",
+        "round": 1,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 5
+      },
+      {
+        "id": "tests",
+        "after": [
+          "implement"
+        ],
+        "agent": null,
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": null
+      },
+      {
+        "id": "review-codex",
+        "after": [
+          "implement"
+        ],
+        "agent": "codex",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "reject",
+        "why": null,
+        "pane": 8
+      },
+      {
+        "id": "review-claude",
+        "after": [
+          "implement"
+        ],
+        "agent": "claude",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": 9
+      },
+      {
+        "id": "fix",
+        "after": [
+          "tests",
+          "review-codex",
+          "review-claude"
+        ],
+        "agent": "claude",
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 5
+      }
+    ]
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "run 20261017-085451-e2b4"
+    },
+    {
+      "at": 898,
+      "what": "implement:done tests:done@2=approve review-codex:done@2=reject review-claude:done@2=approve fix:done@2"
+    }
+  ],
+  "answers": [
+    {
+      "node": "fix.1.json",
+      "answer": "{\"summary\": \"Fixed the three code findings. (1) Closing a pane now writes panes.json at once: Req::Kill marks the pane closed and asks the saver to write, and write_panes leaves out closed panes, so a daemon that dies before the program is gone no longer brings it back. (2) resume_last is now race-free: the conversation it picks is checked and reserved in one step, under a new St.resuming set, against running panes, kept panes and other reservations. The pane records it with set_session before it goes into St.panes, and the reservation is released after that, or when the start fails. This also covers review-claude's point that the picked session wasn't recorded on the pane. (3) restore_panes only removes the 'restoring' (no deadline) kept entry after a successful start, so a restored pane whose program ends at once keeps its grace entry. Not done: smoke checks for the 'can't start now' and 'no account keeps default config' cases. They need an agent whose command is missing from PATH, or an agent account set up in the isolated daemon, which the smoke environment doesn't have, so they'd be fragile. Those paths are small and visible in restore_panes and launch_spec. node check.mjs passes.\", \"files\": [\"kaptn/src/main.rs\"]}\n"
+    },
+    {
+      "node": "fix.2.json",
+      "answer": "{\"summary\": \"Closing a pane is now a blocking close_pane, run off the async runtime: it ends the program and drops any kept entry, so a pane in its grace period or one that failed to restore can also be closed. It then writes panes.json before the request is answered (and before the CLI's `close` returns). A daemon killed right after a close no longer brings the pane back. A program that ends before Pane::spawn returns can no longer leave a dead pane in `panes`: on_exit waits on a channel that spawn_pane signals once the pane is in `panes` and windows have heard of it. So every exit removes the pane and, when it ended on its own, records the grace entry. Locks: on_exit reads p.saved() before taking `kept`. resume_last_session reads the taken conversations before taking `resuming`, and holds that lock only to check and insert. To keep that race-free, a conversation it picks stays reserved until that pane exits (released in on_exit, or at once if the start fails), not just until the pane is inserted. Rejected: the layout re-placement point (a pane brought back after its grace period lands in a new tab). The window prunes it from the layout on exit, which is UI behaviour outside this task, and the reviewer also judged it acceptable. node check.mjs passes.\", \"files\": [\"kaptn/src/main.rs\"]}\n"
+    },
+    {
+      "node": "implement.1.json",
+      "answer": "{\"summary\": \"The daemon now keeps a `kept` map (St.kept) of panes that aren't running but stay in panes.json; write_panes writes running panes plus kept ones. A pane the user closes (Pane::kill sets a `closed` flag) leaves the file at once; one whose program ends on its own is kept for a 10 s GRACE, pruned by the 1 s tick, so a reboot (programs end before the daemon) no longer empties the file. restore_panes puts every saved pane in `kept` before starting any, so a daemon killed midway loses none; a pane whose folder or account is gone (launch_spec fails) is dropped, one that fails to start (agent not on PATH) stays kept for the next start. A restored pane with no account keeps the default config instead of taking the agent's only account. resume_last skips a conversation any running pane has or any kept pane (being restored, or in its grace) will resume. smoke.mjs gains the reboot case: a shell that exits on its own right before the daemon is killed comes back. node check.mjs passes.\", \"files\": [\"kaptn/src/main.rs\", \"kaptn/src/pane.rs\", \"kaptn/src/saved.rs\", \"kaptn/smoke.mjs\", \"docs/ARCHITECTURE.md\"]}\n"
+    },
+    {
+      "node": "review-claude.1.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/main.rs\", \"line\": 258, \"severity\": \"low\", \"problem\": \"Race in restore_panes: if a restored pane's program ends on its own right after it starts (e.g. the agent errors on --resume), on_exit can insert its grace entry before restore_panes runs `kept.remove(&id)`, which then deletes it, so the pane is dropped at once instead of kept for GRACE. If the program ends before spawn_pane has put it in `st.panes`, on_exit finds no pane and adds no grace entry; spawn_pane then inserts an already-dead pane (this last part was already there before the change).\", \"fix\": \"Remove the kept entry only if it is still the None (restoring) one, e.g. `if let Entry::Occupied(e) = kept.entry(id) { if e.get().1.is_none() { e.remove(); } }`. Or clear it inside spawn_pane when the pane goes into `st.panes`, under the same ordering as on_exit.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 1012, \"severity\": \"low\", \"problem\": \"`taken` only holds sessions the panes already know. A pane that resume_last just pointed at conversation S doesn't record S until its hooks or learn_session report it, so the exclusion relies on the `busy` check (same agent, config and folder). That's enough today, but it's implicit.\", \"fix\": \"Record the id resume_last_session picks on the pane (`p.set_session` after spawn, as done for `resumed`), so `taken` covers it directly.\"},\n{\"file\": \"kaptn/smoke.mjs\", \"line\": 120, \"severity\": \"low\", \"problem\": \"Only the reboot (grace) case is checked. Nothing checks that a pane that fails to start during restore stays in panes.json, that a pane with no account keeps the default config, or that resume_last skips conversations already taken.\", \"fix\": \"Add a saved.rs/main.rs unit test or smoke step for at least the 'can't start now stays for the next start' case (e.g. write a panes.json entry whose agent cmd isn't on PATH, start the daemon, assert it's still in panes.json).\"}\n]}\n"
+    },
+    {
+      "node": "review-claude.2.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/main.rs\", \"line\": 943, \"severity\": \"low\", \"problem\": \"on_exit locks St.kept and then calls p.saved() (which locks the pane's size/cwd/session) while holding it: the receiver `st2.kept.lock().unwrap()` is evaluated before the argument. That nests a pane's locks under a daemon lock, against ARCHITECTURE.md's 'Locks are short and never nested across owners', and it contradicts the new doc comment calling `kept` 'a leaf lock'. Nothing deadlocks today.\", \"fix\": \"Bind `let s = p.saved();` first, then `st2.kept.lock().unwrap().insert(id, (s, Some(Instant::now() + GRACE)));`.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 1036, \"severity\": \"low\", \"problem\": \"resume_last_session holds the `resuming` lock while it takes `kept`, then `panes` (all_panes) and every pane's own locks (p.saved()). That nests locks across owners, which the repo's lock rule forbids.\", \"fix\": \"Before taking `resuming`, copy out the conversations the panes and the kept entries hold into a set. Then lock `resuming` only to check that set plus the reservations and to insert. Spawns run one after another per daemon request, so a short window there is acceptable, or keep the reservation as the only part done under the lock.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 980, \"severity\": \"low\", \"problem\": \"This race was already there, but restore now depends on it: a pane whose program exits before spawn_pane inserts it into `panes` (a restored agent that crashes straight away at boot) runs on_exit while st.pane(id) is still None. So it gets no grace entry, and then spawn_pane inserts a pane that is already dead. The pane then stays in `panes` and in panes.json as a zombie, and no exit event is ever sent for it.\", \"fix\": \"Insert the pane into `panes` before its waiter can call on_exit (for example, let Pane::spawn insert it, or start the wait thread only after the insert). Or have on_exit record the exit so that spawn_pane sees it and doesn't insert the pane.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 727, \"severity\": \"low\", \"problem\": \"Req::Kill only acts on running panes. While a pane is kept (in its grace period, or after it failed to start during restore), `kaptn pane close <id>` does nothing and the pane still comes back at the next start, though the user asked to close it.\", \"fix\": \"In Req::Kill, also remove `id` from `st.kept` and call save_panes when it was there.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 943, \"severity\": \"low\", \"problem\": \"When a window is open as a pane's program ends, the window prunes that pane from the layout on the exit event (useDaemon.ts), and the layout is saved. So a pane kept through its grace period and brought back after a reboot lands in a new orphans tab, not in its old place.\", \"fix\": \"This is acceptable for the task. If it matters later, keep the leaf in the layout until the grace period ends, or have the daemon re-place a restored pane next to its old neighbour.\"}\n]}\n"
+    },
+    {
+      "node": "review-codex.1.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/main.rs\",\"line\":719,\"severity\":\"medium\",\"problem\":\"Closing a pane only marks it closed and sends the kill signal; panes.json is not rewritten until the child wait thread finishes and its 100 ms drain completes in the on_exit callback. If the daemon dies during that window, the stale entry can be restored even though the user already closed it, so the required immediate removal is not guaranteed.\",\"fix\":\"Persist the close at the kill handling point, and make the write omit closed panes (or remove the pane from the live map before writing), while retaining the exit callback only for cleanup/event delivery.\"},{\"file\":\"kaptn/src/main.rs\",\"line\":1012,\"severity\":\"medium\",\"problem\":\"The resume_last protection snapshots existing session ids but does not reserve the session selected by sessions::last. Spawn requests run in parallel, so two concurrent spawns can both observe no taken pane and choose the same folder conversation before either pane is inserted or reports its session, violating the requirement that resume_last never picks a conversation another pane has.\",\"fix\":\"Serialize the check-and-select operation or add a shared reservation for selected session ids (including pending panes), and release/update that reservation when the pane starts or exits.\"}]}\n"
+    },
+    {
+      "node": "review-codex.2.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/main.rs\",\"line\":730,\"severity\":\"medium\",\"problem\":\"Closing a pane only queues a best-effort asynchronous save via try_send. If the daemon is killed immediately after the close, before the saver thread writes, the closed pane can remain in panes.json and be restored, so the required immediate removal is not guaranteed.\",\"fix\":\"Make the close path wait for or perform a durable write after marking the pane closed, or add an acknowledged urgent-save path; keep the exit callback's cleanup from reintroducing the pane.\"},{\"file\":\"kaptn/src/main.rs\",\"line\":978,\"severity\":\"medium\",\"problem\":\"Pane::spawn starts the child-wait callback before returning, but the pane is inserted into st.panes only afterward. A child that exits very quickly can therefore run on_exit while pane(id) is absent: no grace entry is created, then the already-dead pane is inserted and saved as if it were running. This violates the 10-second grace behavior and can leave stale dead panes indefinitely.\",\"fix\":\"Register the pane before starting the wait callback, or record and reconcile an early exit after insertion so every autonomous exit creates the grace entry and removes the pane from the live map.\"}]}\n"
+    },
+    {
+      "node": "tests.1.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (1s)\\nok   rust tests (1s)\\nok   types (5s)\\nok   ui lint (5s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (1s)\\nok   daemon smoke (34s)\\n\\nall checks passed\"\n}"
+    },
+    {
+      "node": "tests.2.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (1s)\\nok   rust tests (5s)\\nok   types (4s)\\nok   ui lint (5s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (4s)\\nok   daemon smoke (36s)\\n\\nall checks passed\"\n}"
+    }
+  ]
+}

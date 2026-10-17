@@ -1,0 +1,154 @@
+{
+  "task": "t3-wait",
+  "mode": "flow",
+  "rep": 2,
+  "at": "2026-10-17T11:38:07.916Z",
+  "minutes": 18.27,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node check.mjs",
+      "pass": true,
+      "tail": "ok   rust lint (1s)\nok   rust tests (1s)\nok   types (4s)\nok   ui lint (4s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (1s)\nok   daemon smoke (32s)\n\nall checks passed\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 138,
+    "output": 61036,
+    "cache_read": 7369683,
+    "cache_write": 237791
+  },
+  "codex": {
+    "input": 128203,
+    "output": 37987,
+    "cached": 1244416
+  },
+  "flow": {
+    "t": "run",
+    "id": "20261017-113807-e376",
+    "flow": "review",
+    "cwd": "C:\\Users\\dev\\Code-projects\\agents-workspace\\kaptn-eval\\t3-wait-flow-2",
+    "ended": [
+      true,
+      "every node done or skipped"
+    ],
+    "nodes": [
+      {
+        "id": "implement",
+        "after": [],
+        "agent": "claude",
+        "role": "coder",
+        "round": 1,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 39
+      },
+      {
+        "id": "tests",
+        "after": [
+          "implement"
+        ],
+        "agent": null,
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": null
+      },
+      {
+        "id": "review-codex",
+        "after": [
+          "implement"
+        ],
+        "agent": "codex",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "reject",
+        "why": null,
+        "pane": 42
+      },
+      {
+        "id": "review-claude",
+        "after": [
+          "implement"
+        ],
+        "agent": "claude",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": 43
+      },
+      {
+        "id": "fix",
+        "after": [
+          "tests",
+          "review-codex",
+          "review-claude"
+        ],
+        "agent": "claude",
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 39
+      }
+    ]
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "run 20261017-113807-e376"
+    },
+    {
+      "at": 1096,
+      "what": "implement:done tests:done@2=approve review-codex:done@2=reject review-claude:done@2=approve fix:done@2"
+    }
+  ],
+  "answers": [
+    {
+      "node": "fix.1.json",
+      "answer": "{\"summary\": \"Fixed codex's finding: the echo of a send was dropped by a fixed row index, which broke when output scrolled, the command wrapped or the window was resized. It is now dropped by content (pane.rs `without_echo`): rows the terminal wrapped are joined into logical lines, and the first line showing each sent line is removed, since echoes come before output. That holds wherever the echo scrolled or reflowed to; a new unit test covers a command that both wraps and scrolls. This also fixes Claude's resize finding. Other fixes: `is_terminal_report` now accepts a frame made only of focus and SGR mouse reports (batched ones too) and rejects an empty frame, with unit tests. The help text and SKILL.md now say the spawn `--prompt` counts as a send. docs/PLAN.md now lists exit 4 and the after-send rule for `--text`. The smoke test gives the background wait 2 s instead of 500 ms to reach the daemon before the pane is closed; a fixed delay is still not fully deterministic, but no hook shows when a CLI wait has arrived. Rejected: replacing the blank after-send grid with a slice of the real terminal (Claude's first finding). A slice of the real grid has the same problem when ConPTY repaints or scrolls, and also loses track once the 10000-line scrollback is full. ConPTY repaints of older rows happen on resize or a full redraw, which is rare between a send and its wait, and the smoke test passes on Windows. node check.mjs passes.\", \"files\": [\"kaptn/src/pane.rs\", \"kaptn/src/cli.rs\", \"skill/SKILL.md\", \"docs/PLAN.md\", \"kaptn/smoke.mjs\"]}\n"
+    },
+    {
+      "node": "fix.2.json",
+      "answer": "{\"summary\": \"Fixed codex's finding: the echo is no longer found by content (which could remove real output, e.g. a multi-line send whose second line equals the first one's output). It is now pinned by position: from the cursor row at the send to the cursor row just before Enter goes out, since a paste is echoed before its Enter. Rows are counted from the top of the after-send grid's scrollback, so scrolling and wrapping don't move it. Until that end is recorded, the echo runs to the current cursor, which also fixes Claude's half-arrived-echo point. A send counter keeps a late end from an earlier send off a newer one. The after-send grid is no longer resized: a reflow would move the echo rows, and resizes during a wait are rare. That and the 10000-line scrollback cap are named in a ponytail comment. Unit tests cover a wrapped and scrolled echo, and a multi-line paste whose second line equals the first one's output. Claude's smoke flakiness: the closed-pane check now sends the window's own wait on the same connection before the close and expects state `exited`. The CLI's state-to-exit-code mapping moved to `exit_code` in cli.rs with a unit test. Rejected: copying modes (scroll region, alt screen) into the after-send grid; --text is documented for shells, which don't use them. Also rejected: capping the per-poll text scan or building the grid lazily; the after-send grid only holds output since the last send, so its scrollback is normally small, and it can be revisited if a chatty pane shows lock contention. node check.mjs passes.\", \"files\": [\"kaptn/src/pane.rs\", \"kaptn/src/cli.rs\", \"kaptn/smoke.mjs\"]}\n"
+    },
+    {
+      "node": "implement.1.json",
+      "answer": "{\"summary\": \"Focus and SGR mouse reports no longer count as user input: Pane::input skips last_input and arming for them, so they can't make a finished agent look unfinished. Each send_text now starts a blank VT grid of the pane's size, with the cursor where it was, and read_loop feeds it under the same term lock. wait --text searches that grid and skips the row that echoes what was sent; before any send it falls back to the whole screen. wait_pane always replies {\\\"t\\\":\\\"waited\\\",\\\"state\\\":done|text|needs|exited|timeout}, and the CLI exits 0 for done or text, 2 for needs, 3 for timeout and 4 for exited. A window's wait tasks are now kept in its connection's task list, so they are aborted when it closes. I updated the `kaptn pane help` text and skill/SKILL.md, and the smoke test now checks timeout over both the CLI and a window, that --text ignores earlier output and the echo line, and exit code 4 when a pane closes during a wait. node check.mjs passes.\", \"files\": [\"kaptn/src/pane.rs\", \"kaptn/src/main.rs\", \"kaptn/src/cli.rs\", \"skill/SKILL.md\", \"kaptn/smoke.mjs\"]}\n"
+    },
+    {
+      "node": "review-claude.1.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/pane.rs\", \"line\": 336, \"severity\": \"low\", \"problem\": \"The after-send grid starts blank with only the cursor copied. On Windows, ConPTY can repaint rows above the cursor (a scroll, a resize or a full redraw re-sends earlier lines). Those repainted rows land in the Since grid, so `--text` can match output from before the send. Nothing defends against this except the smoke test passing on the machine it runs on.\", \"fix\": \"If check.mjs shows it is flaky, keep the real grid's history_size and cursor row at send time and slice those rows out of the real term, instead of replaying into a blank grid.\"},\n{\"file\": \"kaptn/src/pane.rs\", \"line\": 400, \"severity\": \"low\", \"problem\": \"Resizing reflows the Since term, so `echo` (a fixed row index) can point at a different row after a window resize, and the echo of the command may start counting again. This adds to the known limits the ponytail comment already names (wrapped commands, scrollback past 10000 lines).\", \"fix\": \"Name the resize case in the existing ponytail comment, or recompute `echo` from how the cursor moves when the Since term is resized.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 883, \"severity\": \"low\", \"problem\": \"`deliver` types the spawn prompt through `send_text`, which now also resets the after-send grid, up to 5 times on retries. The task says `--text` counts from the last `kaptn pane send`, but here the spawn prompt counts as a send too. It's harmless for shells, which get no prompt, but the behaviour isn't documented.\", \"fix\": \"Leave it, or say in the help/SKILL text that the spawn prompt counts as a send.\"},\n{\"file\": \"docs/PLAN.md\", \"line\": 337, \"severity\": \"low\", \"problem\": \"The M5 status still lists wait's exit codes as 0/2/3 and says `--text` 'waits for text'. It doesn't mention exit 4 or the after-send rule.\", \"fix\": \"Add '4 when the pane closed' and 'text shown after the last send'.\"},\n{\"file\": \"kaptn/smoke.mjs\", \"line\": 111, \"severity\": \"low\", \"problem\": \"The test assumes the background `pane wait` has reached the daemon within a fixed 500 ms before the pane is closed. If the debug exe starts slowly, the wait gets 'no pane' and exits 1 instead of 4, so the test is flaky.\", \"fix\": \"Close the pane only once the waiting request is known to be in, for example by polling until the spawned process has printed nothing and is still running, or by giving it a longer delay.\"},\n{\"file\": \"kaptn/src/pane.rs\", \"line\": 548, \"severity\": \"low\", \"problem\": \"`is_terminal_report` only matches a frame that is exactly one focus report. A client that batches reports in one frame (for example ESC[O ESC[I) would still count as input.\", \"fix\": \"Accept a frame made only of focus and SGR mouse reports, for example by stripping known report sequences and checking that nothing is left.\"}\n]}\n"
+    },
+    {
+      "node": "review-claude.2.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/pane.rs\", \"line\": 338, \"severity\": \"low\", \"problem\": \"The `since` grid copies only the cursor position from the pane's term, not its modes (alternate screen, scroll region DECSTBM, origin mode, pending wrap). A program with a scroll region set, or a TUI in the alt screen, can make output land or scroll differently in the copy than on the real screen, so --text can miss text or keep stale rows.\", \"fix\": \"Acceptable for shells, which is what --text is for. If it matters later, also carry over the scroll region and alt-screen state, or document that --text is for shells (as SKILL.md already does).\"},\n{\"file\": \"kaptn/src/pane.rs\", \"line\": 493, \"severity\": \"low\", \"problem\": \"The echo is matched by content, using the first line that contains each whole sent line. While a shell is partway through echoing (the echo has only partly arrived when wait polls), the partial line contains no whole sent line, so it isn't removed, and a --text that is a prefix of the command (e.g. `--text \\\"npm\\\"` after sending `npm test`) can match the echo itself.\", \"fix\": \"Low odds, since bracketed paste echoes in one go. To close it, drop any line that is a prefix of a sent line until the full echo shows, or pin the echo's row from the cursor row at send time.\"},\n{\"file\": \"kaptn/src/main.rs\", \"line\": 494, \"severity\": \"low\", \"problem\": \"Every 250 ms, each pending `--text` wait rebuilds the whole `since` grid as text, scrollback included (up to 10k rows), while holding the `since` lock. read_loop takes that lock while holding the term lock, so a long wait on a chatty pane adds lock hold time on the pane's output path. The `since` grid is also kept and fed with every output byte forever after the first send, even when nobody ever waits with --text.\", \"fix\": \"Cap what is scanned (e.g. text_lines over the last N rows), or build `since` lazily, e.g. drop it after a while with no --text waits. Fine to defer with a ponytail note.\"},\n{\"file\": \"kaptn/smoke.mjs\", \"line\": 111, \"severity\": \"low\", \"problem\": \"The test that a pane closing ends a wait with exit 4 relies on a fixed 2 s sleep for the wait request to reach the daemon. On a slow machine the close can come first: wait then gets 'no pane' (exit 1), and the test flakes.\", \"fix\": \"Make the race harmless instead of sleeping: e.g. have the window send its own {t:'wait'} with a rid, close the pane, then expect state 'exited'. Or poll until the spawned wait process has connected before closing.\"}\n]}\n"
+    },
+    {
+      "node": "review-codex.1.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/pane.rs\",\"line\":375,\"severity\":\"medium\",\"problem\":\"--text removes only a fixed screen-row index, but text_lines includes scrollback and the terminal can wrap the echoed command. When output scrolls, the echo moves to a different enumerated row; when the command wraps, its continuation rows are never removed. Text from the echoed command can therefore satisfy --text, violating the required post-send matching semantics.\",\"fix\":\"Track the echoed command across scrolls and wrapped rows, or filter the echoed input from the post-send capture by content/terminal position before searching it.\"}]}\n"
+    },
+    {
+      "node": "review-codex.2.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/pane.rs\",\"line\":495,\"severity\":\"medium\",\"problem\":\"The --text echo filter removes the first screen line containing each non-empty line of a multiline send, rather than identifying the actual echoed input sequence. For a send such as `echo foo\\\\nfoo`, the shell can show the first command's output `foo` before echoing the second command; this code removes that real output and leaves the later `$ foo` echo line in the searchable text, so --text foo can match the echo or fail to match the output, violating the requirement that the echo not count and post-send output does count.\",\"fix\":\"Track the echoed input by terminal/input position or otherwise remove only the contiguous echo sequence before considering output; do not match and remove arbitrary later lines by substring content.\"}]}\n"
+    },
+    {
+      "node": "tests.1.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (1s)\\nok   rust tests (1s)\\nok   types (5s)\\nok   ui lint (6s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (1s)\\nok   daemon smoke (34s)\\n\\nall checks passed\"\n}"
+    },
+    {
+      "node": "tests.2.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (2s)\\nok   rust tests (1s)\\nok   types (6s)\\nok   ui lint (5s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (1s)\\nok   daemon smoke (37s)\\n\\nall checks passed\"\n}"
+    }
+  ]
+}

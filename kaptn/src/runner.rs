@@ -317,9 +317,16 @@ fn advance(st: &Arc<St>, a: &mut Active) {
         match flow::next(&a.flow, &a.run) {
             Next::Record(e) => a.record(e),
             Next::Start(nodes) => {
+                let mut held = false;
                 for node in nodes {
-                    let e = begin(st, a, &node);
-                    a.record(e);
+                    match begin(st, a, &node) {
+                        Some(e) => a.record(e),
+                        None => held = true,
+                    }
+                }
+                // A node held back starts on a later tick: asking again now would only hold it again.
+                if held {
+                    return;
                 }
             }
             Next::Wait => return,
@@ -341,12 +348,16 @@ pub fn stop(a: &mut Active, why: &str) {
     a.record(Event::Ended { ok: false, why: why.into() });
 }
 
-/// Starts a node; the event saying so (or that it couldn't).
-fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Event {
+/// Starts a node; the event saying so (or that it couldn't). None: not yet, the pane it carries on
+/// in is busy (its agent took a turn of its own after its last task, or asks the user something).
+fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
     let n = a.flow.node(node).unwrap().clone();
+    if n.kind() == Kind::Agent && carried_pane(st, a, &n).is_some_and(|p| matches!(p.state(), PaneState::Working | PaneState::Needs)) {
+        return None;
+    }
     let round = a.run.round[node];
     let failed = |why: String| Event::Failed { node: node.into(), round, why };
-    match n.kind() {
+    Some(match n.kind() {
         Kind::Checkpoint => Event::Started { node: node.into(), round, pane: None },
         // A check with no command (a var left empty: no tests given) has nothing to check.
         Kind::Check if fill(a, n.run.as_deref().unwrap_or_default()).trim().is_empty() => Event::Skipped { node: node.into(), round },
@@ -357,7 +368,7 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Event {
         Kind::Agent => {
             let task = format!("{}\n\n{}", render(a, &n), answer_instructions(&n, &a.result_rel(node)));
             if let Err(e) = crate::files::write_atomic(&a.file(node, "in.md"), task.as_bytes()) {
-                return failed(format!("writing its task: {e}"));
+                return Some(failed(format!("writing its task: {e}")));
             }
             let _ = std::fs::remove_file(a.file(node, "json"));
             if n.role != Role::Coder {
@@ -368,7 +379,12 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Event {
                 Err(e) => failed(e),
             }
         }
-    }
+    })
+}
+
+/// The open pane a node carries on in (`pane = …`), if it has one.
+fn carried_pane(st: &Arc<St>, a: &Active, n: &flow::Node) -> Option<Arc<crate::pane::Pane>> {
+    n.pane.as_ref().and_then(|p| a.panes.get(p)).and_then(|id| st.pane(*id))
 }
 
 /// Runs a check node's command on its own thread; `collect` picks up what it found.
@@ -385,10 +401,7 @@ fn start_check(a: &Active, node: &str) {
 /// none, or that pane was closed (the task file has everything; the conversation is what's lost).
 fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u32, String> {
     let rel = a.file(&n.id, "in.md").strip_prefix(&a.cwd).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-    if let Some(p) = n.pane.as_ref().and_then(|p| a.panes.get(p)).and_then(|id| st.pane(*id)) {
-        if matches!(p.state(), PaneState::Working | PaneState::Needs) {
-            return Err(format!("the pane it carries on in (pane {}) is busy: working, or asking you something", p.id));
-        }
+    if let Some(p) = carried_pane(st, a, n) {
         p.send_text(&format!("Your next task is in the file {rel} in this folder. Read it and do it."), true);
         return Ok(p.id);
     }

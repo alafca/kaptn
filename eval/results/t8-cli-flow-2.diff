@@ -1,0 +1,1026 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index f3c7eb4..8e2779e 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -66,6 +66,56 @@ dependencies = [
+  "libc",
+ ]
+ 
++[[package]]
++name = "anstream"
++version = "1.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d"
++dependencies = [
++ "anstyle",
++ "anstyle-parse",
++ "anstyle-query",
++ "anstyle-wincon",
++ "colorchoice",
++ "is_terminal_polyfill",
++ "utf8parse",
++]
++
++[[package]]
++name = "anstyle"
++version = "1.0.14"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
++
++[[package]]
++name = "anstyle-parse"
++version = "1.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e"
++dependencies = [
++ "utf8parse",
++]
++
++[[package]]
++name = "anstyle-query"
++version = "1.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
++dependencies = [
++ "windows-sys 0.61.2",
++]
++
++[[package]]
++name = "anstyle-wincon"
++version = "3.0.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
++dependencies = [
++ "anstyle",
++ "once_cell_polyfill",
++ "windows-sys 0.61.2",
++]
++
+ [[package]]
+ name = "anyhow"
+ version = "1.0.104"
+@@ -564,6 +614,52 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "clap"
++version = "4.6.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "aa8876b300ab35ba921adea3dfd70157a46249b33f95c9084ae5709785478946"
++dependencies = [
++ "clap_builder",
++ "clap_derive",
++]
++
++[[package]]
++name = "clap_builder"
++version = "4.6.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
++dependencies = [
++ "anstream",
++ "anstyle",
++ "clap_lex",
++ "strsim",
++]
++
++[[package]]
++name = "clap_derive"
++version = "4.6.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f9c751b79415d4e559e3d1fcf128e09e720eb673a06d26cf6f392d37d75b66e0"
++dependencies = [
++ "heck 0.5.0",
++ "proc-macro2",
++ "quote",
++ "syn 3.0.9",
++]
++
++[[package]]
++name = "clap_lex"
++version = "1.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
++
++[[package]]
++name = "colorchoice"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
++
+ [[package]]
+ name = "combine"
+ version = "4.6.8"
+@@ -1875,6 +1971,12 @@ version = "2.12.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+ 
++[[package]]
++name = "is_terminal_polyfill"
++version = "1.70.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
++
+ [[package]]
+ name = "itoa"
+ version = "1.0.18"
+@@ -2042,6 +2144,7 @@ dependencies = [
+  "alacritty_terminal",
+  "anyhow",
+  "axum",
++ "clap",
+  "dirs",
+  "futures-util",
+  "getrandom 0.4.3",
+@@ -2594,6 +2697,12 @@ version = "1.21.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+ 
++[[package]]
++name = "once_cell_polyfill"
++version = "1.70.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
++
+ [[package]]
+ name = "option-ext"
+ version = "0.2.0"
+@@ -4572,6 +4681,12 @@ version = "1.0.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
+ 
++[[package]]
++name = "utf8parse"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
++
+ [[package]]
+ name = "uuid"
+ version = "1.28.0"
+diff --git a/app/src/protocol.ts b/app/src/protocol.ts
+index 0366de6..4e62c9c 100644
+--- a/app/src/protocol.ts
++++ b/app/src/protocol.ts
+@@ -5,8 +5,8 @@ import type { Layout } from "./layout";
+ export type PaneState = "idle" | "working" | "needs" | "done";
+ export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
+ /** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the
+- *  pane whose agent started it (none: the user did). */
+-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null };
++ *  pane whose agent started it (none: the user did). `asking`: while it needs the user, what for. */
++export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null; asking: string | null };
+ /** `limits_help`: what the usage view says before the agent reported any limits. */
+ export type Agent = { id: string; name: string; limits_help: string };
+ /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
+@@ -26,7 +26,7 @@ export type AccountUsage = {
+ /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
+ export type Req =
+   | { t: "list" }
+-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean }
++  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean }
+   | { t: "send"; id: number; text: string; enter?: boolean }
+   | { t: "read"; id: number; lines?: number }
+   | { t: "wait"; id: number; text?: string; timeout?: number }
+@@ -61,7 +61,7 @@ export type Msg =
+   | { t: "cwd"; id: number; cwd: string }
+   | { t: "resume"; id: number; at: number | null }
+   | { t: "text"; text: string }
+-  | { t: "waited"; state: WaitEnd }
++  | { t: "waited"; id: number; state: WaitEnd; asking?: string }
+   | { t: "result"; text: string; path: string }
+   | { t: "account"; account: Account }
+   | { t: "agents"; agents: Agent[]; accounts: Account[] }
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 95ffee3..d42d5b4 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -24,7 +24,7 @@ a u32 LE pane id, then the bytes.
+ | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
+ | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+ | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
+-| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
++| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close, accounts, usage; parsed with clap, `--json` prints the reply) and `kaptn notify`: one HTTP request each to the daemon's `/cli` (`wait` on several panes: one each, in parallel); and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
+ | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+ | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+@@ -56,8 +56,10 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
+   carried it. A new action is one `Req` variant and one arm in `dispatch`, plus the same change in
+   `protocol.ts`. The engine knows no transport. The only request `server.rs` answers itself is
+   `attach`, because terminal bytes need the WebSocket.
+-- **`/cli` is for pane verbs only** (list, spawn, send, read, wait, result, close, notify). Settings,
+-  accounts, the layout and raw keystrokes belong to windows. Inside a pane, `kaptn` signs with the
++- **`/cli` is for pane verbs only** (list, spawn, send, read, wait, result, close, notify), plus reading
++  the accounts and their usage (`agents`, `usage`). Settings, changing accounts, the layout and raw
++  keystrokes belong to windows. `kaptn pane` exits 1 on a usage mistake, never 2: 2 means a pane needs
++  the user. Inside a pane, `kaptn` signs with the
+   pane's own token (`KAPTN_PANE_TOKEN`), so the engine knows which pane asks. A helper (a pane
+   another pane started, `parent`) may type into or close only its own panes. Helpers nest two
+   deep at most. Nobody can `send` into a pane that is asking the user something. This is a policy,
+diff --git a/kaptn/Cargo.toml b/kaptn/Cargo.toml
+index d80a8c8..04f01aa 100644
+--- a/kaptn/Cargo.toml
++++ b/kaptn/Cargo.toml
+@@ -7,6 +7,7 @@ edition = "2024"
+ alacritty_terminal = "0.26.0"
+ anyhow = "1.0.104"
+ axum = { version = "0.8.9", features = ["ws"] }
++clap = { version = "4.6.7", features = ["derive"] }
+ dirs = "7.0.0"
+ futures-util = "0.3.34"
+ getrandom = "0.4.3"
+diff --git a/kaptn/smoke.mjs b/kaptn/smoke.mjs
+index 8dcd541..b924c5a 100644
+--- a/kaptn/smoke.mjs
++++ b/kaptn/smoke.mjs
+@@ -103,6 +103,31 @@ assert.equal(noAnswer.status, 1);
+ assert.match(noAnswer.stderr, /no answer yet: .*[\\/]\.kaptn[\\/]out[\\/]\d+\.md doesn't exist/);
+ assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell never finishes: timeout");
+ assert.equal(cli("read", "99999").status, 1, "no such pane");
++// Ready for agents: clap's usage mistakes exit 1 (2 means "needs you"), help exits 0, --json is the reply.
++assert.equal(cli("help").status, 0);
++assert.equal(cli("read", String(sid), "--lines").status, 1, "a flag missing its value");
++assert.equal(cli("frobnicate").status, 1);
++const listed = JSON.parse(cli("list", "--json").stdout);
++assert(listed.t === "panes" && listed.panes.some((p) => p.id === sid && p.asking === null), "list --json is the daemon's reply");
++assert.equal(cli("accounts").status, 0, "accounts are readable over /cli");
++assert.equal(JSON.parse(cli("usage", "--json").stdout).t, "usage", "and their usage");
++// Several panes: a line each as it ends; the exit code is the most urgent (a timeout over an error).
++const both = cli("wait", String(sid), "99999", "--timeout", "1s");
++assert.equal(both.status, 3, both.stderr);
++assert.equal(both.stdout, `${sid}\ttimeout\n`);
++const anyOf = cli("wait", "99999", String(sid), "--any", "--timeout", "1s");
++assert.deepEqual([anyOf.status, anyOf.stdout], [3, `${sid}\ttimeout\n`], "--any: a pane that can't be waited on hasn't ended");
++// A name in the layout, and a tab of its own.
++const named = +cli("spawn", "--name", "smoke-named", "--tab").stdout.trim();
++await b.until(() => b.msgs.find((m) => m.t === "layout" && m.layout.names?.[named] === "smoke-named" && m.layout.workspaces.some((w) => w.tabs.some((t) => t.root?.pane === named))), 5000);
++assert.equal(cli("close", String(named)).status, 0);
++// A pane that needs the user says what for (Claude's hooks give a message on stdin), in list and wait.
++cli("send", String(sid), win ? `'{"message":"may I run tests?"}' | kaptn notify needs --hook` : `echo '{"message":"may I run tests?"}' | kaptn notify needs --hook`);
++await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === sid && m.state === "needs"));
++const asked = cli("wait", String(sid), "--any");
++assert.equal(asked.status, 2, asked.stderr);
++assert.equal(asked.stdout, `${sid}\tneeds\tmay I run tests?\n`);
++assert.equal(JSON.parse(cli("list", "--json").stdout).panes.find((p) => p.id === sid).asking, "may I run tests?");
+ assert.equal(cli("close", String(sid)).status, 0);
+ await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
+ await b.until(() => b.msgs.findLast((m) => m.t === "layout")?.layout && !JSON.stringify(b.msgs.findLast((m) => m.t === "layout").layout).includes(`{"pane":${sid}}`)); // and dropped it
+diff --git a/kaptn/src/cli.rs b/kaptn/src/cli.rs
+index ef00486..f9c52ab 100644
+--- a/kaptn/src/cli.rs
++++ b/kaptn/src/cli.rs
+@@ -1,38 +1,113 @@
+ //! `kaptn pane …`: drives the panes of the running kaptn from a terminal, or from an agent inside a
+ //! pane (the kaptn skill, skill/SKILL.md). Each command is one request to the daemon's `/cli` (the
+-//! same requests a window sends), and prints plain text an agent can read. `kaptn notify` (agents'
+-//! hooks) sends its request the same way.
++//! same requests a window sends), and prints plain text an agent can read, or with `--json` the
++//! reply. `kaptn notify` (agents' hooks) sends its request the same way.
+ use crate::files::read_json;
+ use crate::lifecycle::info_path;
+ use crate::DaemonInfo;
++use clap::{Args, Parser, Subcommand};
+ use serde_json::{json, Value};
+-use std::collections::HashMap;
+ use std::io::{Read, Write};
+ use std::time::Duration;
+ 
+-const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+-
+-  kaptn pane list                          every pane: id, state, agent, title, folder
+-  kaptn pane spawn [--agent <claude|codex|opencode>] [--account <name>] [--cwd <folder>]
+-                   [--prompt <task>] [--fresh]
+-                                           a new pane (a shell without --agent); prints its id.
+-                                           --prompt: the agent's task (handed over in
+-                                           .kaptn/in/<id>.md); its answer goes to .kaptn/out/<id>.md
+-  kaptn pane send <id> <text…> [--no-enter]
+-                                           types text into the pane, then Enter
+-  kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
+-  kaptn pane wait <id> [--timeout <20m>] [--text <text>]
+-                                           until its agent finished (exit 0), needs you (2), the
+-                                           time's up (3), or the pane closed (4); --text: until that
+-                                           text shows after what was last sent
+-  kaptn pane result <id>                   the answer it wrote to .kaptn/out/<id>.md
+-  kaptn pane close <id>                    ends the pane's program
+-";
+-
+-/// Runs one `kaptn pane` command; the process exit code. 1: error; `wait`: 2 the pane needs you,
+-/// 3 timeout, 4 the pane closed.
++/// kaptn pane: other agents and shells in kaptn panes.
++#[derive(Parser)]
++#[command(
++    name = "kaptn pane",
++    arg_required_else_help = true,
++    after_help = "Exit codes: 0 ok, 1 a mistake or an error; `wait`: 2 a pane needs you, 3 the time's up, 4 the pane closed."
++)]
++struct Cli {
++    /// Print the daemon's reply as JSON (`wait`: one line per pane)
++    #[arg(long, global = true)]
++    json: bool,
++    #[command(subcommand)]
++    cmd: Cmd,
++}
++
++#[derive(Subcommand)]
++enum Cmd {
++    /// Every pane: id, state, agent, title, folder (and, when it needs you, what for)
++    List,
++    /// A new pane (a shell without --agent); prints its id
++    Spawn(SpawnArgs),
++    /// Types text into the pane, then Enter
++    Send {
++        id: u32,
++        /// Text that starts with "-" goes after `--`: send 3 -- "- item"
++        #[arg(required = true)]
++        text: Vec<String>,
++        /// Don't press Enter after it
++        #[arg(long)]
++        no_enter: bool,
++    },
++    /// The pane's screen as text
++    Read {
++        id: u32,
++        /// How many lines, from the end [default: 200]
++        #[arg(long)]
++        lines: Option<usize>,
++    },
++    /// Until each pane's agent finished; a line per pane as it ends: <id> TAB <state> (needs: TAB what for)
++    Wait {
++        #[arg(required = true)]
++        ids: Vec<u32>,
++        /// Like 90s, 20m or 1h [default: 20m]
++        #[arg(long, value_parser = duration)]
++        timeout: Option<u64>,
++        /// Until that text shows after what was last sent
++        #[arg(long)]
++        text: Option<String>,
++        /// Only until the first pane ends
++        #[arg(long)]
++        any: bool,
++    },
++    /// The answer it wrote to .kaptn/out/<id>.md
++    Result { id: u32 },
++    /// Ends the pane's program
++    Close { id: u32 },
++    /// Each agent's accounts: agent, name, id
++    Accounts,
++    /// Each account's limits: agent, name, how much of each is used
++    Usage,
++}
++
++#[derive(Args)]
++struct SpawnArgs {
++    /// claude, codex or opencode
++    #[arg(long)]
++    agent: Option<String>,
++    /// The account, by name or id [default: the agent's only one]
++    #[arg(long)]
++    account: Option<String>,
++    /// Where it starts [default: here]
++    #[arg(long)]
++    cwd: Option<String>,
++    /// The agent's task (handed over in .kaptn/in/<id>.md); its answer goes to .kaptn/out/<id>.md
++    #[arg(long)]
++    prompt: Option<String>,
++    /// A new conversation, even where kaptn would continue the folder's last one
++    #[arg(long)]
++    fresh: bool,
++    /// Its name in the window's layout
++    #[arg(long)]
++    name: Option<String>,
++    /// In a tab of its own (in the workspace of the pane that asked), not beside it
++    #[arg(long)]
++    tab: bool,
++}
++
++/// Runs one `kaptn pane` command; the process exit code. 1: a usage mistake or an error (never 2:
++/// that means a pane needs you); `wait`: 2 a pane needs you, 3 timeout, 4 the pane closed.
+ pub fn run(args: &[String]) -> i32 {
+-    match command(args) {
++    let cli = match Cli::try_parse_from(std::iter::once("kaptn pane").chain(args.iter().map(String::as_str))) {
++        Ok(cli) => cli,
++        Err(e) => {
++            let _ = e.print();
++            return i32::from(e.use_stderr()); // help: 0
++        }
++    };
++    match command(cli) {
+         Ok(code) => code,
+         Err(e) => {
+             eprintln!("kaptn pane: {e}");
+@@ -41,92 +116,142 @@ pub fn run(args: &[String]) -> i32 {
+     }
+ }
+ 
+-fn command(args: &[String]) -> anyhow::Result<i32> {
+-    let (cmd, pos, flags) = parse(args);
+-    let id = || pos.first().and_then(|s| s.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("{cmd}: which pane? (an id from `kaptn pane list`)"));
+-    let flag = |k: &str| flags.get(k).cloned();
+-    match cmd.as_str() {
+-        "list" => list(),
+-        "spawn" => spawn(&flags),
+-        "send" => {
+-            let text = pos.get(1..).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("send: what text?"))?.join(" ");
+-            ask(json!({"t": "send", "id": id()?, "text": text, "enter": !flags.contains_key("no-enter")})).map(|_| 0)
+-        }
+-        "read" => print(ask(json!({"t": "read", "id": id()?, "lines": flag("lines").and_then(|n| n.parse::<usize>().ok())}))?, "text"),
+-        "wait" => wait(id()?, &flags),
+-        "result" => print(ask(json!({"t": "result", "id": id()?}))?, "text"),
+-        "close" => ask(json!({"t": "kill", "id": id()?})).map(|_| 0),
+-        "help" | "--help" | "-h" | "" => {
+-            print!("{HELP}");
+-            Ok(0)
++fn command(cli: Cli) -> anyhow::Result<i32> {
++    // The reply as JSON with --json, else as text.
++    let show = |reply: Value, text: &dyn Fn(&Value)| {
++        if cli.json {
++            println!("{reply}");
++        } else {
++            text(&reply);
+         }
+-        other => anyhow::bail!("unknown command `{other}`; see `kaptn pane help`"),
++        Ok(0)
++    };
++    match cli.cmd {
++        Cmd::List => show(ask(json!({"t": "list"}))?, &list),
++        Cmd::Spawn(a) => show(spawn(a)?, &|r| println!("{}", r["id"])),
++        Cmd::Send { id, text, no_enter } => show(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, &|_| {}),
++        Cmd::Read { id, lines } => show(ask(json!({"t": "read", "id": id, "lines": lines}))?, &|r| print(r, "text")),
++        Cmd::Wait { ids, timeout, text, any } => Ok(wait(&ids, timeout, text, any, cli.json)),
++        Cmd::Result { id } => show(ask(json!({"t": "result", "id": id}))?, &|r| print(r, "text")),
++        Cmd::Close { id } => show(ask(json!({"t": "kill", "id": id}))?, &|_| {}),
++        Cmd::Accounts => show(ask(json!({"t": "agents"}))?, &accounts),
++        Cmd::Usage => show(ask(json!({"t": "usage"}))?, &usage),
+     }
+ }
+ 
+-/// `[command, positionals…, --flag value | --switch]`.
+-fn parse(args: &[String]) -> (String, Vec<String>, HashMap<String, String>) {
+-    const SWITCHES: [&str; 2] = ["no-enter", "fresh"];
+-    let mut pos = vec![];
+-    let mut flags = HashMap::new();
+-    let mut it = args.iter().skip(1);
+-    while let Some(a) = it.next() {
+-        match a.strip_prefix("--") {
+-            Some(k) if SWITCHES.contains(&k) => drop(flags.insert(k.to_string(), String::new())),
+-            Some(k) => drop(flags.insert(k.to_string(), it.next().cloned().unwrap_or_default())),
+-            None => pos.push(a.clone()),
+-        }
++fn list(reply: &Value) {
++    for p in reply["panes"].as_array().into_iter().flatten().filter(|p| p["login"] != true) {
++        let agent = p["agent"].as_str().unwrap_or("shell");
++        let asking = p["asking"].as_str().map(|a| format!("\t{a}")).unwrap_or_default();
++        println!("{}\t{}\t{}\t{}\t{}{asking}", p["id"], p["state"].as_str().unwrap_or(""), agent, p["title"].as_str().unwrap_or(""), p["cwd"].as_str().unwrap_or(""));
+     }
+-    (args.first().cloned().unwrap_or_default(), pos, flags)
+ }
+ 
+-fn list() -> anyhow::Result<i32> {
+-    let reply = ask(json!({"t": "list"}))?;
+-    for p in reply["panes"].as_array().into_iter().flatten().filter(|p| p["login"] != true) {
+-        let agent = p["agent"].as_str().unwrap_or("shell");
+-        println!("{}\t{}\t{}\t{}\t{}", p["id"], p["state"].as_str().unwrap_or(""), agent, p["title"].as_str().unwrap_or(""), p["cwd"].as_str().unwrap_or(""));
++fn accounts(reply: &Value) {
++    for a in reply["accounts"].as_array().into_iter().flatten() {
++        println!("{}\t{}\t{}", a["agent"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""), a["id"].as_str().unwrap_or(""));
++    }
++}
++
++/// A line per account: agent, name, then its limits ("5h 42% (resets in 1h20m), …").
++fn usage(reply: &Value) {
++    for a in reply["accounts"].as_array().into_iter().flatten() {
++        let limits: Vec<String> = a["usage"]["limits"].as_array().into_iter().flatten().map(limit).collect();
++        let limits = if limits.is_empty() { "no limits reported yet".into() } else { limits.join(", ") };
++        println!("{}\t{}\t{limits}", a["agent"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""));
++    }
++}
++
++fn limit(l: &Value) -> String {
++    let used = format!("{} {:.0}%", l["label"].as_str().unwrap_or(""), l["used_percent"].as_f64().unwrap_or(0.0));
++    match l["resets_at"].as_i64() {
++        Some(at) => format!("{used} (resets in {})", until(at - crate::resume::now())),
++        None => used,
++    }
++}
++
++/// "3d4h", "1h20m", "5m": `secs` from now.
++fn until(secs: i64) -> String {
++    let (d, h, m) = (secs / 86400, secs % 86400 / 3600, (secs % 3600 / 60).max(0));
++    if d > 0 {
++        format!("{d}d{h}h")
++    } else if h > 0 {
++        format!("{h}h{m}m")
++    } else {
++        format!("{m}m")
+     }
+-    Ok(0)
+ }
+ 
+-fn spawn(flags: &HashMap<String, String>) -> anyhow::Result<i32> {
++fn spawn(a: SpawnArgs) -> anyhow::Result<Value> {
+     let here = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
+     let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
+-    let reply = ask(json!({
++    ask(json!({
+         "t": "spawn",
+-        "agent": flags.get("agent"),
+-        "account": flags.get("account"),
+-        "cwd": flags.get("cwd").cloned().or(here),
+-        "prompt": flags.get("prompt"),
++        "agent": a.agent,
++        "account": a.account,
++        "cwd": a.cwd.or(here),
++        "prompt": a.prompt,
+         "near": near,
+-        "fresh": flags.contains_key("fresh"),
+-    }))?;
+-    println!("{}", reply["id"]);
+-    Ok(0)
++        "fresh": a.fresh,
++        "name": a.name,
++        "tab": a.tab,
++    }))
+ }
+ 
+-fn wait(id: u32, flags: &HashMap<String, String>) -> anyhow::Result<i32> {
+-    let timeout = match flags.get("timeout") {
+-        Some(t) => Some(seconds(t).ok_or_else(|| anyhow::anyhow!("--timeout: like 90s, 20m or 1h"))?),
+-        None => None,
+-    };
++/// Waits on every pane at once, printing a line as each ends (with `any`, only the first). The exit
++/// code is the most urgent outcome: needs you (2), then timeout (3), then closed (4), an error (1).
++fn wait(ids: &[u32], timeout: Option<u64>, text: Option<String>, any: bool, json: bool) -> i32 {
+     // The daemon answers when the wait ends; give it that long, and a margin.
+     let patience = Duration::from_secs(timeout.unwrap_or(20 * 60) + 30);
+-    let reply = ask_within(json!({"t": "wait", "id": id, "text": flags.get("text"), "timeout": timeout}), patience)?;
+-    let state = reply["state"].as_str().unwrap_or_default();
+-    println!("{state}");
+-    Ok(match state {
++    let (tx, rx) = std::sync::mpsc::channel();
++    for &id in ids {
++        let (tx, req) = (tx.clone(), json!({"t": "wait", "id": id, "text": text, "timeout": timeout}));
++        std::thread::spawn(move || tx.send((id, ask_within(req, patience))));
++    }
++    drop(tx);
++    let mut codes = vec![];
++    for (id, reply) in rx.iter() {
++        match reply {
++            // The waits still going end with the process: `main` exits with this.
++            Ok(r) if any => return waited(&r, json),
++            Ok(r) => codes.push(waited(&r, json)),
++            // `--any`: a pane that can't be waited on hasn't ended; the others still may.
++            Err(e) => {
++                if json {
++                    println!("{}", json!({"t": "error", "id": id, "error": e.to_string()}));
++                }
++                eprintln!("kaptn pane: wait {id}: {e}");
++                codes.push(1);
++            }
++        }
++    }
++    codes.into_iter().max_by_key(|c| [0, 1, 4, 3, 2].iter().position(|x| x == c)).unwrap_or(0)
++}
++
++/// Prints one pane's `waited` reply; its exit code.
++fn waited(r: &Value, json: bool) -> i32 {
++    let state = r["state"].as_str().unwrap_or_default();
++    if json {
++        println!("{r}");
++    } else {
++        let asking = r["asking"].as_str().map(|a| format!("\t{a}")).unwrap_or_default();
++        println!("{}\t{state}{asking}", r["id"]);
++    }
++    // Now, not when the other waits end: std promises line buffering only on a terminal.
++    let _ = std::io::stdout().flush();
++    match state {
+         "needs" => 2,
+         "timeout" => 3,
+         "exited" => 4,
+         _ => 0,
+-    })
++    }
+ }
+ 
+ /// `kaptn notify <state> [--hook | <codex's JSON>]`: an agent's hook or notification reports its
+ /// pane's state (the pane: KAPTN_PANE_ID), and the conversation it's in: Claude's hooks give
+-/// `session_id` on stdin (`--hook`), Codex appends a JSON argument with `thread-id`. Never fails
+-/// loudly: a hook that errors shows up inside the agent's UI.
++/// `session_id` on stdin (`--hook`), and with "needs" a `message` or `tool_name`; Codex appends a
++/// JSON argument with `thread-id`. Never fails loudly: a hook that errors shows up inside the
++/// agent's UI.
+ pub fn notify(args: &[String]) -> anyhow::Result<()> {
+     let state = args.first().cloned().unwrap_or_default();
+     let input = if args.iter().any(|a| a == "--hook") {
+@@ -142,13 +267,19 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
+         return Ok(()); // the agent's own side work (naming the conversation), not the turn it was given
+     }
+     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
++    // What it needs the user for: its message, or the tool it wants to use.
++    let asking = ["message", "tool_name"].iter().find_map(|k| v[k].as_str()).filter(|_| state == "needs");
+     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
+     // One connection, no liveness probe first, and a short wait: hooks run on every tool call and
+     // block Claude meanwhile.
+-    let _ = ask_within(json!({"t": "notify", "pane": pane, "state": state, "session": session}), Duration::from_secs(3));
++    let _ = ask_within(json!({"t": "notify", "pane": pane, "state": state, "session": session, "asking": asking}), Duration::from_secs(3));
+     Ok(())
+ }
+ 
++fn duration(t: &str) -> Result<u64, String> {
++    seconds(t).ok_or_else(|| "like 90s, 20m or 1h".into())
++}
++
+ /// "90s", "20m", "1h", or plain seconds.
+ fn seconds(t: &str) -> Option<u64> {
+     let (n, unit) = t.find(|c: char| !c.is_ascii_digit()).map_or((t, ""), |i| t.split_at(i));
+@@ -161,9 +292,8 @@ fn seconds(t: &str) -> Option<u64> {
+     })
+ }
+ 
+-fn print(reply: Value, field: &str) -> anyhow::Result<i32> {
++fn print(reply: &Value, field: &str) {
+     println!("{}", reply[field].as_str().unwrap_or_default().trim_end());
+-    Ok(0)
+ }
+ 
+ /// How long to wait for most replies (a spawn, a usage scan): a daemon that's hung doesn't hang us.
+@@ -200,13 +330,26 @@ fn ask_within(req: Value, patience: Duration) -> anyhow::Result<Value> {
+ mod tests {
+     use super::*;
+ 
++    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
++        Cli::try_parse_from(std::iter::once("kaptn pane").chain(args.iter().copied()))
++    }
++
+     #[test]
+     fn args_and_durations() {
+-        let a: Vec<String> = ["send", "4", "hello there", "--no-enter"].map(String::from).to_vec();
+-        let (cmd, pos, flags) = parse(&a);
+-        assert_eq!((cmd.as_str(), pos, flags.contains_key("no-enter")), ("send", vec!["4".into(), "hello there".into()], true));
+-        let (_, _, f) = parse(&["spawn", "--agent", "codex", "--prompt", "review it"].map(String::from));
+-        assert_eq!((f["agent"].as_str(), f["prompt"].as_str()), ("codex", "review it"));
++        let Cmd::Send { id, text, no_enter } = parse(&["send", "4", "hello there", "--no-enter"]).unwrap().cmd else { panic!() };
++        assert_eq!((id, text.join(" "), no_enter), (4, "hello there".into(), true));
++        let Cmd::Send { text, no_enter, .. } = parse(&["send", "4", "--", "- item", "-x"]).unwrap().cmd else { panic!() };
++        assert_eq!((text.join(" "), no_enter), ("- item -x".into(), false), "text may start with a hyphen");
++        let Cmd::Spawn(a) = parse(&["spawn", "--agent", "codex", "--prompt", "review it", "--name", "rev", "--tab"]).unwrap().cmd else { panic!() };
++        assert_eq!((a.agent.as_deref(), a.prompt.as_deref(), a.name.as_deref(), a.tab), (Some("codex"), Some("review it"), Some("rev"), true));
++        let Cmd::Wait { ids, timeout, any, .. } = parse(&["wait", "3", "5", "--any", "--timeout", "2m"]).unwrap().cmd else { panic!() };
++        assert_eq!((ids, timeout, any), (vec![3, 5], Some(120), true));
++        assert!(parse(&["list", "--json"]).unwrap().json);
++        assert!(parse(&["read", "4", "--lines"]).is_err(), "a flag missing its value");
++        assert!(parse(&["wait", "4", "--timeout", "2d"]).is_err());
++        assert!(!parse(&["help"]).err().unwrap().use_stderr(), "help is not a mistake");
++        assert_eq!((run(&["help".into()]), run(&["nope".into()]), run(&["read".into(), "x".into()])), (0, 1, 1));
+         assert_eq!((seconds("90s"), seconds("20m"), seconds("1h"), seconds("45"), seconds("2d")), (Some(90), Some(1200), Some(3600), Some(45), None));
++        assert_eq!((until(90_000), until(4_800), until(59)), ("1d1h".into(), "1h20m".into(), "0m".into()));
+     }
+ }
+diff --git a/kaptn/src/engine.rs b/kaptn/src/engine.rs
+index cdb6703..c7e79d0 100644
+--- a/kaptn/src/engine.rs
++++ b/kaptn/src/engine.rs
+@@ -111,10 +111,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
+             Msg::Ok
+         }),
+         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
+-        Req::Notify { pane: id, state, session } => on_pane(id, &|p| {
++        Req::Notify { pane: id, state, session, asking } => on_pane(id, &|p| {
+             if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
+                 saved::save(st);
+             }
++            // Before the state: whoever sees "needs" sees what for.
++            if let Some(why) = asking.as_deref().filter(|_| state == PaneState::Needs) {
++                p.set_asking(why);
++            }
+             p.set_state(state);
+             Msg::Ok
+         }),
+@@ -202,7 +206,8 @@ async fn wait_pane(st: &St, id: u32, text: Option<String>, timeout: Option<u64>)
+             Ok(Ok(())) => {}
+         }
+     };
+-    Msg::Waited { state }
++    let asking = if state == WaitEnd::Needs { p.asking() } else { None };
++    Msg::Waited { id, state, asking }
+ }
+ 
+ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<WaitEnd> {
+@@ -364,16 +369,16 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+     }
+     st.panes.lock().unwrap().insert(id, p.clone());
+     saved::save(st);
+-    st.emit(from, &Msg::Pane(p.info()));
++    st.emit(from, &Msg::Pane(Box::new(p.info())));
+     // A window places the panes it starts itself (it knows where: a split, a tab).
+     if from == 0 && !p.login {
+-        crate::layout::place_new(st, id, s.near);
++        crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref());
+     }
+     if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
+         p.began();
+         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
+     }
+-    Msg::Spawned(p.info())
++    Msg::Spawned(Box::new(p.info()))
+ }
+ 
+ /// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
+diff --git a/kaptn/src/layout.rs b/kaptn/src/layout.rs
+index 71f0920..f614f70 100644
+--- a/kaptn/src/layout.rs
++++ b/kaptn/src/layout.rs
+@@ -51,7 +51,7 @@ pub struct Layout {
+     pub workspaces: Vec<Workspace>,
+     /// The active workspace.
+     pub workspace: String,
+-    /// Pane names the user gave, by pane id.
++    /// Pane names the user (or `kaptn pane spawn --name`) gave, by pane id.
+     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+     pub names: BTreeMap<String, String>,
+ }
+@@ -127,24 +127,28 @@ impl Layout {
+         self.workspaces.iter().flat_map(|w| w.tabs.iter().flat_map(Tab::leaves)).collect()
+     }
+ 
++    /// Keeps only the panes `keep` says, and their names (a later pane may get a gone one's id).
+     fn retain(&mut self, keep: &dyn Fn(u32) -> bool) {
+         self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).for_each(|t| t.retain(keep));
++        self.names.retain(|id, _| id.parse().is_ok_and(keep));
+     }
+ 
+     /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
+-    /// else in a new tab of the active workspace. Focus stays where it is.
+-    fn place_new(&mut self, id: u32, near: Option<u32>) {
++    /// else (or with `tab`) in a new tab of `near`'s workspace, or of the active one. Focus stays
++    /// where it is.
++    fn place_new(&mut self, id: u32, near: Option<u32>, tab: bool) {
+         if self.panes().contains(&id) {
+             return;
+         }
+-        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| near.is_some_and(|n| t.leaves().contains(&n))) {
++        let has_near = |t: &Tab| near.is_some_and(|n| t.leaves().contains(&n));
++        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| !tab && has_near(t)) {
+             t.root = t.root.take().map(|r| r.split(near.unwrap(), id));
+             return;
+         }
+-        let tab = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
+-        let active = self.workspace.clone();
+-        if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == active) {
+-            w.tabs.push(tab);
++        let new = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
++        let ws = self.workspaces.iter().find(|w| w.tabs.iter().any(has_near)).map_or_else(|| self.workspace.clone(), |w| w.id.clone());
++        if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == ws) {
++            w.tabs.push(new);
+         }
+     }
+ 
+@@ -181,7 +185,7 @@ impl Layout {
+             }
+         }
+         for &p in alive {
+-            l.place_new(p, None);
++            l.place_new(p, None, false);
+         }
+         l
+     }
+@@ -223,11 +227,13 @@ pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
+     Msg::Laid { rev: cur.rev }
+ }
+ 
+-pub fn place_new(st: &St, id: u32, near: Option<u32>) {
++/// Places a pane `kaptn pane spawn` started (`Layout::place_new`), named `name` if given.
++pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&str>) {
+     change(st, true, |l| {
+         let before = l.panes().len();
+-        l.place_new(id, near);
+-        l.panes().len() != before
++        l.place_new(id, near, tab);
++        let named = name.map(str::trim).filter(|n| !n.is_empty()).map(|n| l.names.insert(id.to_string(), n.into())).is_some();
++        l.panes().len() != before || named
+     });
+ }
+ 
+@@ -262,13 +268,18 @@ mod tests {
+     fn panes_come_and_go() {
+         let mut l = Layout::fit(None, &[]);
+         assert_eq!((l.workspaces.len(), l.panes()), (1, vec![]), "a fresh start: one empty workspace");
+-        l.place_new(1, None);
+-        l.place_new(2, Some(1));
+-        l.place_new(2, Some(1));
++        l.place_new(1, None, false);
++        l.place_new(2, Some(1), false);
++        l.place_new(2, Some(1), false);
+         assert_eq!(l.panes(), vec![1, 2], "beside the pane that asked, once");
++        let mut tabbed = l.clone();
++        tabbed.place_new(3, Some(1), true);
++        assert_eq!(tabbed.workspaces[0].tabs.iter().filter(|t| t.leaves() == vec![3]).count(), 1, "--tab: a tab of its own");
+         let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
+         assert_eq!(tab.root, Some(Node::Split { dir: Dir::Row, ratio: 0.5, a: Box::new(leaf(1)), b: Box::new(leaf(2)) }));
++        l.names.insert("1".into(), "gone".into());
+         l.retain(&|p| p != 1);
++        assert!(l.names.is_empty(), "a gone pane's name goes too");
+         let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
+         assert_eq!((tab.root.clone(), tab.focus), (Some(leaf(2)), Some(2)), "the sibling takes its place, and the focus");
+         let back = Layout::fit(Some(l.clone()), &[2, 5]);
+diff --git a/kaptn/src/pane.rs b/kaptn/src/pane.rs
+index fb18c2e..de7b891 100644
+--- a/kaptn/src/pane.rs
++++ b/kaptn/src/pane.rs
+@@ -97,6 +97,8 @@ pub struct Pane {
+     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
+     /// what came after.
+     sent: Mutex<Option<(String, String)>>,
++    /// While it needs the user: what for, as its agent said (`set_asking`).
++    asking: Mutex<Option<String>>,
+ }
+ 
+ /// A pane's state as `Pane::watch` sees it change.
+@@ -241,6 +243,7 @@ impl Pane {
+             parent,
+             token,
+             sent: Mutex::new(None),
++            asking: Mutex::new(None),
+         });
+         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
+         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+@@ -272,6 +275,20 @@ impl Pane {
+             login: self.login,
+             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
+             parent: self.parent,
++            asking: self.asking(),
++        }
++    }
++
++    /// What it needs the user for, while it does.
++    pub fn asking(&self) -> Option<String> {
++        self.asking.lock().unwrap().clone()
++    }
++
++    /// What it's asking the user (one line); kept until it no longer needs them (`set_state`).
++    pub fn set_asking(&self, why: &str) {
++        let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
++        if !why.is_empty() {
++            *self.asking.lock().unwrap() = Some(why);
+         }
+     }
+ 
+@@ -296,6 +313,9 @@ impl Pane {
+             // Redraws after a finished turn aren't new work; only the next input starts some.
+             self.armed.store(false, Ordering::Relaxed);
+         }
++        if s != PaneState::Needs {
++            self.asking.lock().unwrap().take();
++        }
+         let mut changed = false;
+         self.status.send_if_modified(|st| {
+             changed = st.state != s;
+diff --git a/kaptn/src/protocol.rs b/kaptn/src/protocol.rs
+index c51df12..fdfda4c 100644
+--- a/kaptn/src/protocol.rs
++++ b/kaptn/src/protocol.rs
+@@ -52,8 +52,15 @@ pub enum Req {
+     /// kaptn's own settings.
+     Settings,
+     SetSetting { key: String, value: serde_json::Value },
+-    /// An agent's hook or notification (`kaptn notify`): the pane's state, and the conversation it's in.
+-    Notify { pane: u32, state: PaneState, session: Option<String> },
++    /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
++    /// and (with "needs") what it's asking the user.
++    Notify {
++        pane: u32,
++        state: PaneState,
++        session: Option<String>,
++        #[serde(default)]
++        asking: Option<String>,
++    },
+ }
+ 
+ /// A new pane: `agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
+@@ -79,6 +86,11 @@ pub struct SpawnReq {
+     /// A new conversation even where `resume_last` would continue one.
+     #[serde(default)]
+     pub fresh: bool,
++    /// Its name in the layout (`kaptn pane spawn --name`).
++    pub name: Option<String>,
++    /// In a tab of its own (in the workspace of `near`), not beside `near`.
++    #[serde(default)]
++    pub tab: bool,
+     /// Bringing back a pane after a restart (saved.rs): its old id, its conversation, the pane that
+     /// started it.
+     #[serde(skip)]
+@@ -137,6 +149,8 @@ pub struct PaneInfo {
+     pub agent: Option<String>,
+     /// The pane whose agent started it (`kaptn pane spawn`); none: the user did.
+     pub parent: Option<u32>,
++    /// While it needs the user: what for (the agent's message, or the tool it wants to use).
++    pub asking: Option<String>,
+ }
+ 
+ #[derive(Serialize, Clone)]
+@@ -182,15 +196,21 @@ pub enum Msg {
+     Error { error: String },
+     Panes { panes: Vec<PaneInfo> },
+     /// The reply to a spawn.
+-    Spawned(PaneInfo),
++    Spawned(Box<PaneInfo>),
+     /// A pane started.
+-    Pane(PaneInfo),
++    Pane(Box<PaneInfo>),
+     Exit { id: u32, ok: bool },
+     State { id: u32, state: PaneState },
+     Cwd { id: u32, cwd: String },
+     Resume { id: u32, at: Option<i64> },
+     Text { text: String },
+-    Waited { state: WaitEnd },
++    /// How the wait on pane `id` ended; with "needs", what it's asking when the agent said.
++    Waited {
++        id: u32,
++        state: WaitEnd,
++        #[serde(skip_serializing_if = "Option::is_none")]
++        asking: Option<String>,
++    },
+     Result { text: String, path: PathBuf },
+     Account { account: crate::agents::Account },
+     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
+@@ -227,14 +247,14 @@ mod tests {
+ 
+     #[test]
+     fn the_wire_format() {
+-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None };
+-        let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
+-        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
+-        let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
++        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None, asking: None };
++        let v: serde_json::Value = serde_json::from_str(&Msg::Pane(Box::new(info.clone())).to_json(None)).unwrap();
++        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null, "asking": null}));
++        let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(Box::new(info)).to_json(Some(&7.into()))).unwrap();
+         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
+         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
+         let r: Req = serde_json::from_str(r#"{"t":"notify","pane":2,"state":"needs","session":"s1"}"#).unwrap();
+-        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_) }));
++        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_), asking: None }));
+         assert!(serde_json::from_str::<Req>(r#"{"t":"notify","pane":2,"state":"sleeping"}"#).is_err(), "only real states");
+         assert!(matches!(serde_json::from_str(r#"{"t":"send","id":1,"text":"x"}"#).unwrap(), Req::Send { enter: true, .. }));
+     }
+diff --git a/kaptn/src/server.rs b/kaptn/src/server.rs
+index bc84945..1c2dcea 100644
+--- a/kaptn/src/server.rs
++++ b/kaptn/src/server.rs
+@@ -42,10 +42,10 @@ fn same(a: &str, b: &str) -> bool {
+     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
+ }
+ 
+-/// What `kaptn pane` and agents' hooks may ask: the pane verbs. Settings, accounts, the layout and
+-/// raw keystrokes belong to windows.
++/// What `kaptn pane` and agents' hooks may ask: the pane verbs, and (read-only) the accounts and their
++/// usage. Settings, changing accounts, the layout and raw keystrokes belong to windows.
+ fn cli_may(req: &Req) -> bool {
+-    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. })
++    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage)
+ }
+ 
+ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {
+diff --git a/skill/SKILL.md b/skill/SKILL.md
+index 251e85c..0474302 100644
+--- a/skill/SKILL.md
++++ b/skill/SKILL.md
+@@ -12,11 +12,15 @@ back. The user sees every pane and can step in.
+ ## Commands
+ 
+ ```
+-kaptn pane list                                   # every pane: id, state, agent, title, folder
++kaptn pane list                                   # every pane: id, state, agent, title, folder (+ what it asks, if it needs the user)
+ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
+          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
++         [--name <name>] [--tab]                  #   its name in the layout; a tab of its own instead of beside you
+ kaptn pane spawn                                  # a shell pane
+-kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
++kaptn pane wait <id>… [--any] [--timeout 20m]     # until each finished; a line per pane as it ends: <id> TAB <state> (needs: TAB what for)
++                                                  #   exit: needs the user (2), timed out (3), closed (4), else 0; --any: the first only
++kaptn pane accounts                               # each agent's accounts: agent, name, id
++kaptn pane usage                                  # each account's limits
+ kaptn pane result <id>                            # its answer: .kaptn/out/<id>.md in its folder
+ kaptn pane send <id> "…"                          # a follow-up message (Enter included)
+ kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
+@@ -24,6 +28,10 @@ kaptn pane wait <id> --text "…"                   # (shells) until that text s
+ kaptn pane close <id>
+ ```
+ 
++`--json` on any command prints the daemon's reply as JSON instead. `kaptn pane help` (or
++`<command> --help`) shows every flag. A mistake in the command exits 1. Text that starts with `-`
++goes after `--`: `kaptn pane send <id> -- "- item"`.
++
+ Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you pass `--cwd`.
+ 
+ ## How to work with a helper
+@@ -40,7 +48,8 @@ Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you p
+    a question, or still working). A follow-up goes with `kaptn pane send`.
+ 5. Close the panes you started once you have what you need, unless the user wants to keep them.
+ 
+-For parallel work, spawn several helpers first, then wait for each. Helpers working in the same folder
++For parallel work, spawn several helpers first, then `kaptn pane wait <a> <b>` (or `--any` to act on
++whichever ends first). Helpers working in the same folder
+ can overwrite each other's edits: give parallel helpers read-only tasks (reviews, research), or
+ separate files.
+ 

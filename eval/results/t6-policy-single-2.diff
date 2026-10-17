@@ -1,0 +1,621 @@
+diff --git a/app/src/protocol.ts b/app/src/protocol.ts
+index 3022100..ab5949e 100644
+--- a/app/src/protocol.ts
++++ b/app/src/protocol.ts
+@@ -4,8 +4,8 @@ import type { Layout } from "./layout";
+ 
+ export type PaneState = "idle" | "working" | "needs" | "done";
+ export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
+-/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. */
+-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null };
++/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the pane that started it (`kaptn pane spawn` inside a pane). */
++export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null };
+ export type Agent = { id: string; name: string };
+ /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
+ export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
+diff --git a/check.mjs b/check.mjs
+index 3cabee8..01d4ce9 100644
+--- a/check.mjs
++++ b/check.mjs
+@@ -9,6 +9,8 @@ import { join } from "node:path";
+ 
+ const root = new URL(".", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
+ const env = { ...process.env, CARGO_TARGET_DIR: join(root, "target", "test") };
++// Run from inside a kaptn pane, the tests' own daemon wouldn't take that pane's token.
++for (const k of ["KAPTN_PANE_ID", "KAPTN_PANE_TOKEN", "KAPTN_PANE_DAEMON"]) delete env[k];
+ const smokeState = mkdtempSync(join(tmpdir(), "kaptn-smoke-"));
+ const steps = [
+   ["rust lint", "cargo clippy -q --workspace --all-targets -- -D warnings", root],
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 947a30e..8bfb41e 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -22,9 +22,10 @@ a u32 LE pane id, then the bytes.
+ | `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
+ | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
+ | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
++| `kaptn/src/policy.rs` | Who may ask what over `/cli`: who's calling (the daemon's token or a pane's), and the rules below |
+ | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+ | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
+-| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
++| `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`, signed with the pane's token inside a pane; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
+ | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+ | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+@@ -55,6 +56,23 @@ It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.
+   carried it. A new action is one `Req` variant and one arm in `dispatch`, plus the same change in
+   `protocol.ts`. The engine knows no transport. The only request `server.rs` answers itself is
+   `attach`, because terminal bytes need the WebSocket.
++- **`/cli` is for panes, and knows which one asks.** Windows sign with the daemon's token and may
++  send anything. `/cli` takes the daemon's token (the user, in a terminal outside kaptn) or a pane's
++  own (`KAPTN_PANE_TOKEN`, new each time the pane starts; `kaptn` inside a pane signs with it), and
++  only the pane verbs: list, spawn, send, read, wait, result, kill, notify. Settings, accounts,
++  sign-ins, the layout and raw input are windows' and get an error reply. `policy::check` runs before
++  `dispatch`:
++  - A pane started from inside a pane is its **helper**: `parent` on the pane, in list replies and in
++    the `pane` event, kept in `panes.json`. The server sets it from the token, never from the request.
++  - A helper sends to and closes only the panes it started, and theirs ("a helper drives only its
++    own panes"). Panes the user started drive any pane.
++  - Helpers nest two deep at most: a helper's helper can't start another.
++  - A pane reports (`notify`) only its own state.
++  - Nobody (`dispatch` itself, whoever asks) sends text into a pane that is asking the user something
++    (state `needs`): it would answer the question.
++
++  These are guardrails for cooperative agents, not a sandbox: a pane runs as the user and could
++  read `daemon.json`.
+ - **Every request with a `rid` gets exactly one reply.** Failures come back as `{"t":"error"}`, and
+   `client.request` rejects with them. Callers `.catch(report)` so the status toast shows them. Slow work
+   (usage scans, spawning, waits) comes back from `dispatch` as `Answer::Later`, so it never holds up the
+diff --git a/kaptn/smoke.mjs b/kaptn/smoke.mjs
+index ea4177a..c42e7ee 100644
+--- a/kaptn/smoke.mjs
++++ b/kaptn/smoke.mjs
+@@ -99,8 +99,45 @@ assert.equal(noAnswer.status, 1);
+ assert.match(noAnswer.stderr, /no answer yet: .*[\\/]\.kaptn[\\/]out[\\/]\d+\.md doesn't exist/);
+ assert.equal(cli("wait", String(sid), "--timeout", "1s").status, 3, "a shell never finishes: timeout");
+ assert.equal(cli("read", "99999").status, 1, "no such pane");
+-assert.equal(cli("close", String(sid)).status, 0);
+-await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === sid));
++
++// Who may ask what (policy.rs). /cli takes the pane verbs only.
++const post = async (body, token = info.token) => (await fetch(`http://127.0.0.1:${info.port}/cli?token=${token}`, { method: "POST", body: JSON.stringify(body) })).json();
++assert.match((await post({ t: "settings" })).error, /belongs to kaptn's windows/);
++assert.equal((await post({ t: "input", id: sid, data: "x" })).t, "error", "raw input is a window's");
++// `kaptn` in a pane signs with the pane's own token: what it starts is that pane's helper.
++const prompt = win ? ">" : "$";
++const tokenOf = async (id) => {
++  assert.equal(cli("wait", String(id), "--text", prompt, "--timeout", "30s").status, 0);
++  cli("send", String(id), win ? "echo $env:KAPTN_PANE_TOKEN" : 'echo "$KAPTN_PANE_TOKEN"');
++  return b.until(() => cli("read", String(id)).stdout.match(/^[0-9a-f]{64}$/m)?.[0]);
++};
++const as = (id, token) => (...args) => spawnSync(exe, ["pane", ...args], { encoding: "utf8", env: { ...process.env, KAPTN_PANE_ID: String(id), KAPTN_PANE_TOKEN: token } });
++cli("send", String(sid), "kaptn pane spawn");
++const h = (await b.until(() => b.msgs.find((m) => m.t === "pane" && m.parent === sid))).id;
++const hToken = await tokenOf(h);
++const helper = as(h, hToken);
++const refused = helper("close", String(sid));
++assert.equal(refused.status, 1);
++assert.match(refused.stderr, /a helper drives only its own panes/);
++const g = +helper("spawn").stdout.trim();
++assert.match(cli("list").stdout, new RegExp(`^${g}	.*	${h}$`, "m"), "list shows its parent");
++const tooDeep = as(g, await tokenOf(g))("spawn");
++assert.equal(tooDeep.status, 1);
++assert.match(tooDeep.stderr, /two deep at most/);
++assert.equal(helper("send", String(g), "echo hi").status, 0, "a helper drives its own helper");
++assert.equal(helper("close", String(g)).status, 0);
++await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === g));
++assert.match((await post({ t: "notify", pane: sid, state: "needs" }, hToken)).error, /only its own state/);
++// Nobody types into a pane that's asking the user something.
++assert.equal((await post({ t: "notify", pane: sid, state: "needs" })).t, "ok");
++const intoNeeds = cli("send", String(sid), "echo no");
++assert.equal(intoNeeds.status, 1);
++assert.match(intoNeeds.stderr, /asking the user something/);
++assert.equal((await post({ t: "notify", pane: sid, state: "idle" })).t, "ok");
++for (const id of [h, sid]) {
++  assert.equal(cli("close", String(id)).status, 0);
++  await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
++}
+ b.send({ t: "setlayout", layout: saved });
+ await new Promise((r) => setTimeout(r, 200));
+ 
+@@ -122,6 +159,10 @@ if (process.env.KAPTN_STATE_DIR) {
+   assert.equal(cli("wait", String(keep), "--text", "only-in-the-command", "--timeout", "3s").status, 3, "the echoed command isn't its output");
+   cli("send", String(keep), win ? "echo ('kaptn-said-' + 2)" : "echo kaptn-said-$((1+1))");
+   assert.equal(cli("wait", String(keep), "--text", "kaptn-said-2", "--timeout", "30s").status, 0, "its output is");
++  // A helper stays its parent's across the restart.
++  cli("send", String(keep), "kaptn pane spawn");
++  const kh = (await b.until(() => b.msgs.find((m) => m.t === "pane" && m.parent === keep))).id;
++  assert.equal(cli("wait", String(kh), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+   assert.equal(cli("close", String(gone)).status, 0);
+   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
+   cli("send", String(ended), "exit");
+@@ -139,9 +180,10 @@ if (process.env.KAPTN_STATE_DIR) {
+   if (win) assert.equal(k.cwd.toLowerCase(), process.env.SystemRoot.toLowerCase(), "in the folder it had moved to");
+   assert(!back.some((p) => p.id === gone), "a closed pane stays closed");
+   assert(back.some((p) => p.id === ended), "a pane that ended just before the daemon did comes back");
++  assert.equal(back.find((p) => p.id === kh)?.parent, keep, "a helper keeps its parent");
+   // The restored shell works: kaptn pane drives it like any other.
+   assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+-  for (const id of [keep, ended]) {
++  for (const id of [kh, keep, ended]) {
+     assert.equal(cli("close", String(id)).status, 0);
+     await c.until(() => c.msgs.find((m) => m.t === "exit" && m.id === id));
+   }
+diff --git a/kaptn/src/cli.rs b/kaptn/src/cli.rs
+index 98289b9..bf479e5 100644
+--- a/kaptn/src/cli.rs
++++ b/kaptn/src/cli.rs
+@@ -11,7 +11,7 @@ use std::io::{Read, Write};
+ 
+ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+ 
+-  kaptn pane list                          every pane: id, state, agent, title, folder
++  kaptn pane list                          every pane: id, state, agent, title, folder, parent
+   kaptn pane spawn [--agent <claude|codex|opencode>] [--account <name>] [--cwd <folder>]
+                    [--prompt <task>] [--fresh]
+                                            a new pane (a shell without --agent); prints its id.
+@@ -26,6 +26,10 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+                                            text shows after what was last sent
+   kaptn pane result <id>                   the answer it wrote to .kaptn/out/<id>.md
+   kaptn pane close <id>                    ends the pane's program
++
++A pane started from inside a pane is that pane's helper: it sends to and closes only the panes it
++started (and theirs). Helpers nest two deep at most. No pane can send text into one that is asking
++the user something (state needs).
+ ";
+ 
+ /// Runs one `kaptn pane` command; the process exit code. 1: error; `wait`: 2 the pane needs you,
+@@ -83,7 +87,8 @@ fn list() -> anyhow::Result<i32> {
+     let reply = ask(json!({"t": "list"}))?;
+     for p in reply["panes"].as_array().into_iter().flatten().filter(|p| p["login"] != true) {
+         let agent = p["agent"].as_str().unwrap_or("shell");
+-        println!("{}\t{}\t{}\t{}\t{}", p["id"], p["state"].as_str().unwrap_or(""), agent, p["title"].as_str().unwrap_or(""), p["cwd"].as_str().unwrap_or(""));
++        let parent = p["parent"].as_u64().map(|n| n.to_string()).unwrap_or_default();
++        println!("{}\t{}\t{}\t{}\t{}\t{parent}", p["id"], p["state"].as_str().unwrap_or(""), agent, p["title"].as_str().unwrap_or(""), p["cwd"].as_str().unwrap_or(""));
+     }
+     Ok(0)
+ }
+@@ -163,7 +168,9 @@ fn ask(req: Value) -> anyhow::Result<Value> {
+     let info: DaemonInfo = read_json(&info_path()).ok_or_else(|| anyhow::anyhow!("kaptn isn't running (no daemon.json)"))?;
+     let body = req.to_string();
+     let mut s = std::net::TcpStream::connect(("127.0.0.1", info.port)).map_err(|e| anyhow::anyhow!("kaptn isn't running: {e}"))?;
+-    write!(s, "POST /cli?token={} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", info.token, body.len())?;
++    // Inside a pane, its own token: the daemon knows which pane asks, and what it may do (policy.rs).
++    let token = std::env::var("KAPTN_PANE_TOKEN").unwrap_or(info.token);
++    write!(s, "POST /cli?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+     let mut raw = String::new();
+     s.read_to_string(&mut raw)?;
+     let (head, reply) = raw.split_once("\r\n\r\n").ok_or_else(|| anyhow::anyhow!("no reply from kaptn"))?;
+diff --git a/kaptn/src/engine.rs b/kaptn/src/engine.rs
+index 73ffeba..815b464 100644
+--- a/kaptn/src/engine.rs
++++ b/kaptn/src/engine.rs
+@@ -51,6 +51,14 @@ impl St {
+     pub fn all_panes(&self) -> Vec<Arc<Pane>> {
+         self.panes.lock().unwrap().values().cloned().collect()
+     }
++
++    /// The pane that started pane `id` (`kaptn pane spawn` from inside it), running or held.
++    pub fn parent_of(&self, id: u32) -> Option<u32> {
++        match self.pane(id) {
++            Some(p) => p.parent,
++            None => self.held.lock().unwrap().get(&id).and_then(|h| h.parent),
++        }
++    }
+ }
+ 
+ pub fn layout_path() -> PathBuf {
+@@ -82,6 +90,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, from: u64) -> Answer {
+         Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
+         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
+         Req::Kill { id } => on_pane(id, &|p| (p.kill(), Msg::Ok).1),
++        // Text typed into a question would answer it: that's the user's call.
++        Req::Send { id, .. } if st.pane(id).is_some_and(|p| p.state() == PaneState::Needs) => Msg::error(format!("pane {id} is asking the user something (needs): they answer it, not kaptn pane send")),
+         Req::Send { id, text, enter } => on_pane(id, &|p| (p.send_text(&text, enter), Msg::Ok).1),
+         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
+         Req::Result { id } => on_pane(id, &|p| prompt::read_result(p)),
+@@ -274,6 +284,9 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+     };
+     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
+     spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
++    // `kaptn` inside the pane signs with it, so the daemon knows which pane asks (policy.rs).
++    let token = crate::random_token();
++    spec.env.push(("KAPTN_PANE_TOKEN".into(), token.clone()));
+     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
+     let st2 = st.clone();
+     let on_exit = move |ok: bool| {
+@@ -307,7 +320,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+         }
+     }
+     let start = start_dir.to_string_lossy();
+-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account };
++    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token };
+     let p = match Pane::spawn(spawn, on_exit, emit) {
+         Ok(p) => p,
+         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
+diff --git a/kaptn/src/lifecycle.rs b/kaptn/src/lifecycle.rs
+index c362b25..3e5c810 100644
+--- a/kaptn/src/lifecycle.rs
++++ b/kaptn/src/lifecycle.rs
+@@ -118,9 +118,7 @@ pub async fn daemon() -> anyhow::Result<()> {
+         anyhow::bail!("a daemon is already running");
+     }
+     remove_old_copies();
+-    let mut raw = [0u8; 32];
+-    getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+-    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
++    let token = crate::random_token();
+ 
+     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+     let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };
+diff --git a/kaptn/src/main.rs b/kaptn/src/main.rs
+index 37ff30d..f9607a3 100644
+--- a/kaptn/src/main.rs
++++ b/kaptn/src/main.rs
+@@ -5,6 +5,7 @@ mod engine;
+ mod files;
+ mod lifecycle;
+ mod pane;
++mod policy;
+ mod prompt;
+ mod protocol;
+ mod resume;
+@@ -33,6 +34,13 @@ fn state_dir() -> PathBuf {
+         .unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join("kaptn"))
+ }
+ 
++/// 32 random bytes as hex: the daemon's token, and each pane's.
++fn random_token() -> String {
++    let mut raw = [0u8; 32];
++    getrandom::fill(&mut raw).expect("the OS's random numbers");
++    raw.iter().map(|b| format!("{b:02x}")).collect()
++}
++
+ fn main() -> anyhow::Result<()> {
+     let rest = || std::env::args().skip(2).collect::<Vec<_>>();
+     match std::env::args().nth(1).as_deref() {
+diff --git a/kaptn/src/pane.rs b/kaptn/src/pane.rs
+index aa0d696..2f3c7b5 100644
+--- a/kaptn/src/pane.rs
++++ b/kaptn/src/pane.rs
+@@ -92,6 +92,10 @@ pub struct Pane {
+     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
+     /// what came after.
+     sent: Mutex<Option<(String, String)>>,
++    /// The pane that started it (`kaptn pane spawn` from inside a pane): it's that pane's helper.
++    pub parent: Option<u32>,
++    /// Its `KAPTN_PANE_TOKEN`: `kaptn` inside it signs its requests with it (policy.rs).
++    pub token: String,
+ }
+ 
+ /// A pane's state as `Pane::watch` sees it change.
+@@ -122,6 +126,8 @@ pub struct Spawn<'a> {
+     /// A sign-in pane (settings → accounts), not part of any layout.
+     pub login: bool,
+     pub account: Option<String>,
++    pub parent: Option<u32>,
++    pub token: String,
+ }
+ 
+ /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
+@@ -190,7 +196,7 @@ impl Pane {
+         on_exit: impl FnOnce(bool) + Send + 'static,
+         emit: impl Fn(Msg) + Send + Sync + 'static,
+     ) -> anyhow::Result<Arc<Pane>> {
+-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account } = s;
++        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token } = s;
+         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+         let (cb, program) = command(id, cmd, &start_dir, env)?;
+@@ -229,6 +235,8 @@ impl Pane {
+             started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+             killed: AtomicBool::new(false),
+             sent: Mutex::new(None),
++            parent,
++            token,
+         });
+         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
+         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+@@ -259,6 +267,7 @@ impl Pane {
+             resume_at: *self.resume_at.lock().unwrap(),
+             login: self.login,
+             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
++            parent: self.parent,
+         }
+     }
+ 
+@@ -334,6 +343,7 @@ impl Pane {
+             account: self.account.clone(),
+             cwd: self.cwd.lock().unwrap().clone(),
+             session: self.session.lock().unwrap().clone(),
++            parent: self.parent,
+             cols,
+             rows,
+         }
+diff --git a/kaptn/src/policy.rs b/kaptn/src/policy.rs
+new file mode 100644
+index 0000000..e3fd2a1
+--- /dev/null
++++ b/kaptn/src/policy.rs
+@@ -0,0 +1,97 @@
++//! Who may ask what over `/cli` (`kaptn pane`, `kaptn notify`). Windows hold the daemon's token and
++//! may do anything; `/cli` takes only the pane verbs. A caller signing with the daemon's token is the
++//! user (a terminal outside kaptn); one signing with a pane's token (`KAPTN_PANE_TOKEN`) is that
++//! pane. A pane started from inside a pane is a helper of it (its `parent`): a helper sends to and
++//! closes only the panes it started, and theirs; panes the user started drive any pane. Helpers nest
++//! two deep at most, and a pane reports only its own state.
++// ponytail: guardrails for cooperative agents, not a sandbox: a pane runs as the user and could read
++// daemon.json. Hiding the daemon's token from panes would take another OS user.
++use crate::engine::St;
++use crate::protocol::Req;
++
++/// Who sent a `/cli` request.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Caller {
++    User,
++    Pane(u32),
++}
++
++/// How deep helpers go: a user's pane's helper (1) may start one more (2), that one none.
++const MAX_DEPTH: usize = 2;
++
++/// The caller behind a token: the daemon's, or a running pane's (compared in constant time).
++pub fn caller(st: &St, token: &str) -> Option<Caller> {
++    if same(token, &st.token) {
++        return Some(Caller::User);
++    }
++    st.all_panes().iter().find(|p| same(token, &p.token)).map(|p| Caller::Pane(p.id))
++}
++
++fn same(a: &str, b: &str) -> bool {
++    let (a, b) = (a.as_bytes(), b.as_bytes());
++    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
++}
++
++/// Who started each pane (`St::parent_of`).
++pub type Parents<'a> = &'a dyn Fn(u32) -> Option<u32>;
++
++/// Whether `caller` may make request `req` (`t` is its name); the refusal otherwise.
++pub fn check(parent_of: Parents, caller: Caller, t: &str, req: &Req) -> Result<(), String> {
++    let pane_verb = matches!(req, Req::List | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. })
++        || matches!(req, Req::Spawn(s) if !s.login);
++    if !pane_verb {
++        return Err(format!("`{t}` belongs to kaptn's windows; kaptn pane takes list, spawn, send, read, wait, result, close and notify"));
++    }
++    let Caller::Pane(me) = caller else { return Ok(()) };
++    match req {
++        Req::Send { id, .. } | Req::Kill { id } if parent_of(me).is_some() && !started_by(parent_of, *id, me) => Err(format!("pane {id}: a helper drives only its own panes (the ones it started, and theirs)")),
++        Req::Spawn(_) if depth(parent_of, me) >= MAX_DEPTH => Err(format!("helpers nest two deep at most: pane {me} is a helper's helper, so it can't start another")),
++        Req::Notify { pane, .. } if *pane != me => Err(format!("pane {me} can report only its own state, not pane {pane}'s")),
++        _ => Ok(()),
++    }
++}
++
++/// Whether `id` was started by `by`, or by one of the panes `by` started, and so on.
++fn started_by(parent_of: Parents, id: u32, by: u32) -> bool {
++    std::iter::successors(parent_of(id), |&p| parent_of(p)).take(MAX_DEPTH + 1).any(|p| p == by)
++}
++
++/// How many helpers deep a pane is: 0 for one the user started.
++// ponytail: walks the parents still known (running or held); a helper whose parent was closed
++// counts from there. A depth kept per pane if agents start exploiting that.
++fn depth(parent_of: Parents, id: u32) -> usize {
++    std::iter::successors(parent_of(id), |&p| parent_of(p)).take(MAX_DEPTH + 1).count()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn who_may_ask_what() {
++        // 1 the user started; 2 is its helper, 3 is 2's, 4 is 3's (too deep to exist), 5 another of 1's.
++        let parents = |id| match id {
++            2 | 5 => Some(1),
++            3 => Some(2),
++            4 => Some(3),
++            _ => None,
++        };
++        let req = |s: &str| serde_json::from_str::<Req>(s).unwrap();
++        let ask = |caller, s: &str| check(&parents, caller, "x", &req(s));
++        assert!(ask(Caller::User, r#"{"t":"settings"}"#).unwrap_err().contains("belongs to kaptn's windows"));
++        assert!(ask(Caller::User, r#"{"t":"input","id":1,"data":"x"}"#).is_err(), "raw input is a window's");
++        assert!(ask(Caller::Pane(1), r#"{"t":"spawn","login":true}"#).is_err(), "sign-ins are a window's");
++        assert!(ask(Caller::User, r#"{"t":"kill","id":3}"#).is_ok());
++        assert!(ask(Caller::Pane(1), r#"{"t":"kill","id":5}"#).is_ok(), "a pane the user started drives any pane");
++        assert!(ask(Caller::Pane(2), r#"{"t":"send","id":3,"text":"x"}"#).is_ok(), "its own helper");
++        assert!(ask(Caller::Pane(2), r#"{"t":"kill","id":4}"#).is_ok(), "its helper's helper");
++        assert!(ask(Caller::Pane(2), r#"{"t":"kill","id":1}"#).unwrap_err().contains("a helper drives only its own panes"));
++        assert!(ask(Caller::Pane(2), r#"{"t":"send","id":5,"text":"x"}"#).is_err(), "not a sibling");
++        assert!(ask(Caller::Pane(2), r#"{"t":"kill","id":2}"#).is_err(), "nor itself");
++        assert!(ask(Caller::Pane(2), r#"{"t":"read","id":1}"#).is_ok(), "reading is open");
++        assert!(ask(Caller::Pane(2), r#"{"t":"spawn"}"#).is_ok());
++        assert!(ask(Caller::Pane(3), r#"{"t":"spawn"}"#).unwrap_err().contains("two deep at most"));
++        assert!(ask(Caller::Pane(2), r#"{"t":"notify","pane":2,"state":"done"}"#).is_ok());
++        assert!(ask(Caller::Pane(2), r#"{"t":"notify","pane":1,"state":"done"}"#).is_err(), "only its own state");
++    }
++}
+diff --git a/kaptn/src/protocol.rs b/kaptn/src/protocol.rs
+index 6393800..99be538 100644
+--- a/kaptn/src/protocol.rs
++++ b/kaptn/src/protocol.rs
+@@ -83,6 +83,9 @@ pub struct SpawnReq {
+     pub id: Option<u32>,
+     #[serde(skip)]
+     pub session: Option<String>,
++    /// The pane that asked, known from its token (server.rs), never from the request.
++    #[serde(skip)]
++    pub parent: Option<u32>,
+ }
+ 
+ fn yes() -> bool {
+@@ -131,6 +134,8 @@ pub struct PaneInfo {
+     pub login: bool,
+     /// Which agent runs here (none: a shell); closing an agent pane asks first.
+     pub agent: Option<String>,
++    /// The pane that started it (`kaptn pane spawn` inside a pane): it's that pane's helper.
++    pub parent: Option<u32>,
+ }
+ 
+ #[derive(Serialize, Clone)]
+@@ -221,9 +226,9 @@ mod tests {
+ 
+     #[test]
+     fn the_wire_format() {
+-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None };
++        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: Some(1) };
+         let v: serde_json::Value = serde_json::from_str(&Msg::Pane { pane: info.clone(), near: Some(1), place: true }.to_json(None)).unwrap();
+-        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "near": 1, "place": true}));
++        assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": 1, "near": 1, "place": true}));
+         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();
+         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
+         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
+diff --git a/kaptn/src/saved.rs b/kaptn/src/saved.rs
+index 57f05f6..0f78f19 100644
+--- a/kaptn/src/saved.rs
++++ b/kaptn/src/saved.rs
+@@ -22,6 +22,9 @@ pub struct Saved {
+     pub cwd: String,
+     /// The agent's conversation, once kaptn has learned it (see `Pane::set_session`).
+     pub session: Option<String>,
++    /// The pane that started it (policy.rs); files from before parents have none.
++    #[serde(default)]
++    pub parent: Option<u32>,
+     pub cols: u16,
+     pub rows: u16,
+ }
+@@ -104,7 +107,8 @@ pub fn ended(st: &Arc<St>, id: u32) {
+ /// folder is gone) is dropped.
+ pub fn restore(st: &Arc<St>) {
+     let panes = load(&path());
+-    if let Some(max) = panes.iter().map(|p| p.id).max() {
++    // Past the parents too: a new pane mustn't take a closed parent's id, and its helpers with it.
++    if let Some(max) = panes.iter().flat_map(|p| [Some(p.id), p.parent]).flatten().max() {
+         st.next_id.store(max + 1, Ordering::Relaxed);
+     }
+     *st.held.lock().unwrap() = panes.iter().map(|p| (p.id, p.clone())).collect();
+@@ -115,7 +119,7 @@ pub fn restore(st: &Arc<St>) {
+             st.held.lock().unwrap().remove(&id);
+             continue;
+         }
+-        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, ..Default::default() };
++        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent, ..Default::default() };
+         match spawn_pane(st, req, 0) {
+             Msg::Error { error } => eprintln!("bringing back pane {id} next time: {error}"),
+             _ => drop(st.held.lock().unwrap().remove(&id)),
+@@ -140,7 +144,7 @@ mod tests {
+     fn roundtrip() {
+         let path = std::env::temp_dir().join(format!("kaptn-saved-{}.json", std::process::id()));
+         assert_eq!(load(&path), vec![], "no file yet: nothing to restore");
+-        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), cols: 120, rows: 32 }];
++        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), parent: Some(1), cols: 120, rows: 32 }];
+         store(&path, &panes);
+         assert_eq!(load(&path), panes);
+         std::fs::remove_file(&path).unwrap();
+diff --git a/kaptn/src/server.rs b/kaptn/src/server.rs
+index 6094c4a..a6c7247 100644
+--- a/kaptn/src/server.rs
++++ b/kaptn/src/server.rs
+@@ -1,7 +1,9 @@
+ //! How requests reach the engine: windows over a WebSocket (`/ws`), `kaptn pane` and `kaptn notify`
+-//! one request per HTTP POST (`/cli`). Both need the daemon's token.
++//! one request per HTTP POST (`/cli`). Windows need the daemon's token; `/cli` takes it or a pane's,
++//! and answers only what that caller may ask (policy.rs).
+ use crate::engine::{dispatch, Answer, St};
+ use crate::pane::Pane;
++use crate::policy::{self, Caller};
+ use crate::protocol::{Msg, Req};
+ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+ use axum::extract::{Query, State};
+@@ -22,10 +24,9 @@ pub fn router(st: Arc<St>) -> axum::Router {
+ 
+ type Params = Query<HashMap<String, String>>;
+ 
+-/// The request carries the daemon's token (compared in constant time).
+-fn authed(st: &St, q: &HashMap<String, String>) -> bool {
+-    let (a, b) = (q.get("token").map_or(&[][..], |t| t.as_bytes()), st.token.as_bytes());
+-    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
++/// Who signed the request: the daemon's token (the user) or a pane's.
++fn signed(st: &St, q: &HashMap<String, String>) -> Option<Caller> {
++    policy::caller(st, q.get("token").map_or("", String::as_str))
+ }
+ 
+ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {
+@@ -34,7 +35,7 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
+         // Debug builds also accept any localhost dev server (a second dev instance runs on another port).
+         ORIGINS.contains(&o) || (cfg!(debug_assertions) && o.starts_with("http://localhost:"))
+     });
+-    if !authed(&st, &q) || !origin_ok {
++    if signed(&st, &q) != Some(Caller::User) || !origin_ok {
+         return StatusCode::FORBIDDEN.into_response();
+     }
+     ws.on_upgrade(move |s| conn(s, st))
+@@ -42,19 +43,30 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
+ 
+ /// `kaptn pane …` (cli.rs) and `kaptn notify`: one request per HTTP call, one reply.
+ async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) -> Response {
+-    if !authed(&st, &q) {
+-        return StatusCode::FORBIDDEN.into_response();
+-    }
+-    let reply = match serde_json::from_str::<Req>(&body) {
++    let Some(caller) = signed(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
++    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
++    let t = v["t"].as_str().unwrap_or_default().to_string();
++    let reply = match serde_json::from_value::<Req>(v) {
+         Err(e) => Msg::error(e),
+-        Ok(req) => match dispatch(&st, req, 0) {
+-            Answer::Now(m) => m,
+-            Answer::Later(f) => f.await,
++        Ok(req) => match policy::check(&|id| st.parent_of(id), caller, &t, &req) {
++            Err(why) => Msg::error(why),
++            Ok(()) => match dispatch(&st, from_pane(req, caller), 0) {
++                Answer::Now(m) => m,
++                Answer::Later(f) => f.await,
++            },
+         },
+     };
+     reply.to_json(None).into_response()
+ }
+ 
++/// A pane started from inside a pane is its helper.
++fn from_pane(req: Req, caller: Caller) -> Req {
++    match (req, caller) {
++        (Req::Spawn(s), Caller::Pane(me)) => Req::Spawn(crate::protocol::SpawnReq { parent: Some(me), ..s }),
++        (req, _) => req,
++    }
++}
++
+ type Out = mpsc::Sender<Message>;
+ 
+ /// One window. Control is JSON text; terminal bytes are binary frames: u32 LE pane id + bytes.
+diff --git a/skill/SKILL.md b/skill/SKILL.md
+index 8a0b0bf..cdbe814 100644
+--- a/skill/SKILL.md
++++ b/skill/SKILL.md
+@@ -12,7 +12,7 @@ back. The user sees every pane and can step in.
+ ## Commands
+ 
+ ```
+-kaptn pane list                                   # every pane: id, state, agent, title, folder
++kaptn pane list                                   # every pane: id, state, agent, title, folder, parent
+ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
+          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
+ kaptn pane spawn                                  # a shell pane
+@@ -55,6 +55,17 @@ kaptn pane wait $b && kaptn pane result $b
+ Then check each point against the code, fix the real ones, and tell the user which you fixed and which
+ you rejected and why. (In PowerShell: `$a = kaptn pane spawn …`.)
+ 
++## What kaptn lets you do
++
++Every pane you spawn is your **helper** (`list` shows you as its `parent`). kaptn enforces:
++
++- A helper sends to and closes only the panes it started, and theirs. Anything else is refused with
++  "a helper drives only its own panes". Panes the user started can drive any pane.
++- Helpers nest two deep at most: a helper's helper can't spawn.
++- Nobody can `send` into a pane that is asking the user something (`wait` exit 2, state `needs`).
++  Tell the user instead.
++- `list`, `read`, `wait` and `result` work on any pane.
++
+ ## Don'ts
+ 
+ - Don't close or type into panes you didn't start, unless the user asks.

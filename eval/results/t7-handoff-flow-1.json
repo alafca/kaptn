@@ -1,0 +1,163 @@
+{
+  "task": "t7-handoff",
+  "mode": "flow",
+  "rep": 1,
+  "at": "2026-10-17T09:50:51.722Z",
+  "minutes": 13.96,
+  "pass": false,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "cargo test -q -p kaptn",
+      "pass": false,
+      "tail": "thread 'agents::tests::accounts_roundtrip' (4052) panicked at kaptn\\src\\agents.rs:344:32:\ncalled `Result::unwrap()` on an `Err` value: El sistema no puede encontrar el archivo especificado. (os error 2)\n\n\nfailures:\n    agents::tests::accounts_roundtrip\n    agents::tests::builtin_agents_say_what_they_mean\n\ntest result: FAILED. 16 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s\n\nerror: test failed, to rerun pass `-p kaptn --bin kaptn`\n"
+    },
+    {
+      "cmd": "cargo clippy -q --workspace --all-targets -- -D warnings",
+      "pass": true,
+      "tail": ""
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 104,
+    "output": 40142,
+    "cache_read": 4599573,
+    "cache_write": 208264
+  },
+  "codex": {
+    "input": 115105,
+    "output": 29797,
+    "cached": 937472
+  },
+  "flow": {
+    "t": "run",
+    "id": "20261017-095051-5450",
+    "flow": "review",
+    "cwd": "C:\\Users\\dev\\Code-projects\\agents-workspace\\kaptn-eval\\t7-handoff-flow-1",
+    "ended": [
+      true,
+      "every node done or skipped"
+    ],
+    "nodes": [
+      {
+        "id": "implement",
+        "after": [],
+        "agent": "claude",
+        "role": "coder",
+        "round": 1,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 17
+      },
+      {
+        "id": "tests",
+        "after": [
+          "implement"
+        ],
+        "agent": null,
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": null
+      },
+      {
+        "id": "review-codex",
+        "after": [
+          "implement"
+        ],
+        "agent": "codex",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "reject",
+        "why": null,
+        "pane": 20
+      },
+      {
+        "id": "review-claude",
+        "after": [
+          "implement"
+        ],
+        "agent": "claude",
+        "role": "reviewer",
+        "round": 2,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": 21
+      },
+      {
+        "id": "fix",
+        "after": [
+          "tests",
+          "review-codex",
+          "review-claude"
+        ],
+        "agent": "claude",
+        "role": "coder",
+        "round": 2,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 17
+      }
+    ]
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "run 20261017-095051-5450"
+    },
+    {
+      "at": 837,
+      "what": "implement:done tests:done@2=approve review-codex:done@2=reject review-claude:done@2=approve fix:done@2"
+    }
+  ],
+  "answers": [
+    {
+      "node": "fix.1.json",
+      "answer": "{\"summary\": \"Accepted every review finding and fixed each one. (1) The question check now uses a new Pane::screen() (visible rows only; text() and screen() share a rows() helper), so an answered question still in the scrollback doesn't keep the pane on 'needs you'. (2) Pane has an `asking` flag, set through Pane::set_asking. While it's set, read_loop doesn't count output as work, and watch_asks sets Needs again on every poll while the question shows. A redraw or resize can no longer turn the pane to Working and then Done, so `kaptn pane wait` no longer reports 'done' while the agent is still asking. (3) A pane started with a task is armed from the start (new Spawn::armed, read before the reader thread starts) instead of by p.arm() after spawning, so output that comes early isn't lost. (4) Once the question is answered, the pane goes back to Idle only if it's still Needs, so it no longer overwrites a Working that a hook or the agent's output already set. (5) watch_asks no longer gives up after 60 s. It watches until the question has come and gone, the agent finishes a turn with no question on screen, the pane exits, or 30 minutes pass. (6) hand_off refuses to write when `.kaptn`, `.kaptn/in` or `.kaptn/out` exists but isn't a real folder (a link, say). (7) The 'To decide' item in PLAN.md now notes that spawn --prompt hands over its task in a file. node check.mjs passes. No test was added for the link check: making links on Windows needs extra privileges.\", \"files\": [\"kaptn/src/pane.rs\", \"kaptn/src/engine.rs\", \"kaptn/src/prompt.rs\", \"docs/PLAN.md\"]}\n"
+    },
+    {
+      "node": "fix.2.json",
+      "answer": "{\"summary\": \"Fixed four of the five points; rejected one. (1) Pane::set_asking(true) now also clears Status::finished. Startup output that tick() had turned into 'done' before the question appeared no longer lets `kaptn pane wait` report done while the question is on screen. (2) When the question is answered, a pane watched by output activity (Codex, opencode) is set to Working with last_output reset. Output between the answer and the next poll was being dropped, which could leave the pane Idle forever; now 4 quiet seconds turn it Done. Claude still goes Idle until its hooks report, and neither change applies if something else has already changed the state from Needs. (3) watch_asks has no time limit any more, so `asking` can't be left set. It stops when the question has come and gone, when the agent finishes a turn with no question on screen, or when the pane exits. (4) LaunchSpec now carries the agent's `prompt` and `asks`, which removes the expect() and the second agent lookup in spawn_pane. Rejected: removing the task file when Pane::spawn fails. A leftover .kaptn/in/<id>.md is harmless: it's in a folder git ignores, no pane points to it, and the next pane with that id overwrites it. The deleted .kaptn/out/<id>.md was an earlier pane's answer, which the next pane with that id deletes anyway. node check.mjs passes.\", \"files\": [\"kaptn/src/pane.rs\", \"kaptn/src/prompt.rs\", \"kaptn/src/engine.rs\"]}\n"
+    },
+    {
+      "node": "implement.1.json",
+      "answer": "{\"summary\": \"spawn --prompt no longer types into the agent's TUI. New prompt::hand_off writes the task (prompt first, then the instruction to answer in .kaptn/out/<id>.md) to .kaptn/in/<id>.md, removes an old answer, creates .kaptn/.gitignore ('*') if missing, and returns a cmd.exe-safe pointer; spawn_pane appends the agent's new TOML `prompt` args (Claude/Codex positional, opencode --prompt) with {prompt} replaced by it. Agent gets `prompt: Vec<String>` (required, tested to contain {prompt} for every built-in). The typing/retry code (deliver, wait_until_ready, in_input_box, Pane::accepts_paste) is gone; prompt::watch_asks keeps the pane 'needs you' while an `asks` question is on screen, and Pane::arm makes activity-tracked agents count their output as work since no input arms them now. Docs (cli help, protocol comment, PLAN.md, TOML comments) updated; node check.mjs passes.\", \"files\": [\"agents/claude.toml\", \"agents/codex.toml\", \"agents/opencode.toml\", \"kaptn/src/prompt.rs\", \"kaptn/src/engine.rs\", \"kaptn/src/agents.rs\", \"kaptn/src/pane.rs\", \"kaptn/src/cli.rs\", \"kaptn/src/protocol.rs\", \"docs/PLAN.md\"]}\n"
+    },
+    {
+      "node": "review-claude.1.json",
+      "answer": "{\"verdict\": \"reject\", \"findings\": [\n{\"file\": \"kaptn/src/engine.rs\", \"line\": 379, \"severity\": \"medium\", \"problem\": \"p.arm() at spawn makes every output chunk over 16 bytes count as work for activity-watched agents (Codex, opencode), even while their pre-start question is on screen. watch_asks sets Needs only when the question appears or goes away. Any redraw after that (e.g. the resize when a window places the new pane beside its asker) puts the state back to Working through read_loop. Four quiet seconds later tick() marks it Done, so finished is set and `kaptn pane wait` exits 0 ('done') while Codex is still asking 'Trust this folder?'. This misses the requirement to keep the pane on 'needs you' while the question is up. Before this change the pane wasn't armed until input arrived, so this couldn't happen.\", \"fix\": \"Don't arm while a question is up: arm only once watch_asks finds no question, or after it is answered. Or have read_loop leave a Needs state alone. Or have watch_asks set Needs again on every poll while the question is on screen.\"},\n{\"file\": \"kaptn/src/prompt.rs\", \"line\": 71, \"severity\": \"low\", \"problem\": \"Once the question is answered, watch_asks sets Idle up to 250 ms late. By then the agent may already be working on its first prompt: Claude's hook can already have set Working, and Codex's output too. The Idle then overwrites Working, and the pane shows idle while it works until the next state event.\", \"fix\": \"Only set Idle if the state is still Needs, e.g. `if p.state() == PaneState::Needs { p.set_state(PaneState::Idle) }`.\"},\n{\"file\": \"kaptn/src/prompt.rs\", \"line\": 59, \"severity\": \"low\", \"problem\": \"watch_asks stops looking after 60 s if no question has shown. An agent that starts slowly (first run, a busy machine) and shows its trust question later is never marked Needs, so `kaptn pane wait` waits until its timeout. The old code waited up to 30 minutes. The ponytail comment names the ceiling.\", \"fix\": \"Keep watching until the pane's first Working/Done state or its exit, not for a fixed minute. Or raise the limit.\"},\n{\"file\": \"kaptn/src/prompt.rs\", \"line\": 45, \"severity\": \"low\", \"problem\": \"hand_off writes .kaptn/in/<id>.md and deletes .kaptn/out/<id>.md without checking for symlinks. read_result checks for links for the same reason. A repo that ships `.kaptn/out` or `.kaptn/in` as a link sends kaptn's delete or write to another folder: it deletes or writes a file named <id>.md there.\", \"fix\": \"Check with symlink_metadata that `.kaptn`, `.kaptn/in` and `.kaptn/out` are real folders and not links before writing or deleting, and return an error otherwise.\"},\n{\"file\": \"docs/PLAN.md\", \"line\": 174, \"severity\": \"low\", \"problem\": \"The 'To decide' item still lists 'kaptn types the prompt' as an option for how agents get their input. This change decided that for `spawn --prompt`: the task goes in a file the agent is pointed at.\", \"fix\": \"Note that `spawn --prompt` now hands the task over in a file (prompt.rs::hand_off), and that flows can reuse it.\"}\n]}\n"
+    },
+    {
+      "node": "review-claude.2.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [\n{\"file\": \"kaptn/src/prompt.rs\", \"line\": 72, \"severity\": \"low\", \"problem\": \"watch_asks gives up after 30 minutes without clearing the asking flag. If the trust question is still on screen at that point, Pane::asking stays true forever: read_loop never marks output as Working again, and the pane stays 'needs you' after the user answers, so `kaptn pane wait` keeps returning 2.\", \"fix\": \"Call p.set_asking(false) when the loop ends while asked is true, or drop the time limit and stop only on exit, finish or answer.\"},\n{\"file\": \"kaptn/src/engine.rs\", \"line\": 357, \"severity\": \"low\", \"problem\": \"hand_off runs before Pane::spawn. If the agent then fails to start, .kaptn/in/<id>.md has been written and any old .kaptn/out/<id>.md deleted for a pane that never existed.\", \"fix\": \"Acceptable as is. Otherwise remove the task file on the Pane::spawn error path.\"},\n{\"file\": \"kaptn/src/engine.rs\", \"line\": 357, \"severity\": \"low\", \"problem\": \"agents::agent(agent).expect(...) can panic the daemon thread. It is safe today only because launch_spec looked up the same id.\", \"fix\": \"Carry the Agent (or its prompt args) in LaunchSpec instead of looking it up again, or map None to Msg::error.\"}\n]}\n"
+    },
+    {
+      "node": "review-codex.1.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/prompt.rs\",\"line\":67,\"severity\":\"medium\",\"problem\":\"watch_asks searches p.text(60), but Pane::text includes terminal scrollback as well as the visible screen. After the user answers a startup question, its text can remain in scrollback, so asking stays true, the watcher keeps the pane in needs, and the task can remain reported as needing the user indefinitely.\",\"fix\":\"Add/use a screen-only text accessor for ask detection (or otherwise restrict the check to the visible rows), and clear the needs state when the question is no longer visible.\"},{\"file\":\"kaptn/src/engine.rs\",\"line\":379,\"severity\":\"medium\",\"problem\":\"p.arm() enables activity-driven state updates while the startup question watcher is still active. For Codex or opencode, any later redraw/output chunk larger than 16 bytes can call read_loop's set_state(Working) and overwrite Needs even though an asks string is still on screen, violating the requirement to keep the pane showing needs you until the question is answered.\",\"fix\":\"Make pending startup questions authoritative over activity state (for example, track the ask state in Pane and suppress Working transitions while it is pending, or have the watcher/state logic atomically preserve Needs until the ask disappears).\"},{\"file\":\"kaptn/src/engine.rs\",\"line\":379,\"severity\":\"medium\",\"problem\":\"The agent is already running and can emit task output before spawn_pane reaches p.arm(); read_loop ignores all activity while armed is false. A fast activity-based agent can therefore finish its prompt before arming and remain Idle instead of becoming Working/Done, causing waits and state reporting to miss the work.\",\"fix\":\"Initialize the pane as armed before the child can emit output, such as by passing the initial armed state into Pane::spawn and setting it before starting the reader thread, or otherwise capture activity that occurs during startup.\"}]}\n"
+    },
+    {
+      "node": "review-codex.2.json",
+      "answer": "{\"verdict\":\"reject\",\"findings\":[{\"file\":\"kaptn/src/pane.rs\",\"line\":398,\"severity\":\"medium\",\"problem\":\"Entering the ask state does not clear Status::finished. Because a prompted pane is armed immediately, startup output can be classified as work and tick() can mark it Done before watch_asks notices the pre-start question; set_asking(true) then changes only state to Needs while finished remains true, so wait_pane checks finished first and reports done even though the question is still visible.\",\"fix\":\"When entering the pre-start ask state, clear the finished flag as part of the state transition (or otherwise make Needs take precedence for this condition), so wait cannot report completion while the ask is on screen.\"},{\"file\":\"kaptn/src/pane.rs\",\"line\":193,\"severity\":\"medium\",\"problem\":\"Activity output is suppressed while asking, but watch_asks immediately clears asking and exits as soon as the question disappears. If an activity-based agent produces its first response between the user's answer and that next poll, read_loop drops the only working signal; the pane is left Idle with finished=false and a wait can time out despite the agent having processed the task.\",\"fix\":\"Do not lose output observed during the ask-to-active transition: re-evaluate/replay activity when clearing asking, or keep watching until post-answer output establishes Working (and then Done).\"}]}\n"
+    },
+    {
+      "node": "tests.1.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (1s)\\nok   rust tests (1s)\\nok   types (6s)\\nok   ui lint (5s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (1s)\\nok   daemon smoke (45s)\\n\\nall checks passed\"\n}"
+    },
+    {
+      "node": "tests.2.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"ok   rust lint (2s)\\nok   rust tests (1s)\\nok   types (5s)\\nok   ui lint (6s)\\nok   layout check (0s)\\nok   theme contrast (0s)\\nok   style tokens (0s)\\nok   build (1s)\\nok   daemon smoke (41s)\\n\\nall checks passed\"\n}"
+    }
+  ],
+  "rescore": {
+    "pass": true,
+    "why": "the answer's tests next to the agent's own copy ran in parallel on the same temp files; one test thread: pass"
+  }
+}

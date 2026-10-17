@@ -1,0 +1,139 @@
+{
+  "task": "t4-undo",
+  "mode": "flow",
+  "rep": 1,
+  "at": "2026-10-17T08:37:47.650Z",
+  "minutes": 5.66,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "cargo test -q -p kaptn",
+      "pass": true,
+      "tail": "\nrunning 9 tests\n.........\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s\n\n"
+    },
+    {
+      "cmd": "cargo clippy -q --workspace --all-targets -- -D warnings",
+      "pass": true,
+      "tail": ""
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 104,
+    "output": 21996,
+    "cache_read": 3635060,
+    "cache_write": 193341
+  },
+  "codex": {
+    "input": 57435,
+    "output": 9542,
+    "cached": 309120
+  },
+  "flow": {
+    "t": "run",
+    "id": "20261017-083747-2801",
+    "flow": "review",
+    "cwd": "C:\\Users\\dev\\Code-projects\\agents-workspace\\kaptn-eval\\t4-undo-flow-1",
+    "ended": [
+      true,
+      "every node done or skipped"
+    ],
+    "nodes": [
+      {
+        "id": "implement",
+        "after": [],
+        "agent": "claude",
+        "role": "coder",
+        "round": 1,
+        "state": "done",
+        "verdict": null,
+        "why": null,
+        "pane": 1
+      },
+      {
+        "id": "tests",
+        "after": [
+          "implement"
+        ],
+        "agent": null,
+        "role": "coder",
+        "round": 1,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": null
+      },
+      {
+        "id": "review-codex",
+        "after": [
+          "implement"
+        ],
+        "agent": "codex",
+        "role": "reviewer",
+        "round": 1,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": 2
+      },
+      {
+        "id": "review-claude",
+        "after": [
+          "implement"
+        ],
+        "agent": "claude",
+        "role": "reviewer",
+        "round": 1,
+        "state": "done",
+        "verdict": "approve",
+        "why": null,
+        "pane": 3
+      },
+      {
+        "id": "fix",
+        "after": [
+          "tests",
+          "review-codex",
+          "review-claude"
+        ],
+        "agent": "claude",
+        "role": "coder",
+        "round": 1,
+        "state": "skipped",
+        "verdict": null,
+        "why": null,
+        "pane": null
+      }
+    ]
+  },
+  "log": [
+    {
+      "at": 0,
+      "what": "run 20261017-083747-2801"
+    },
+    {
+      "at": 339,
+      "what": "implement:done tests:done=approve review-codex:done=approve review-claude:done=approve fix:skipped"
+    }
+  ],
+  "answers": [
+    {
+      "node": "implement.1.json",
+      "answer": "{\"summary\": \"Agents now declare their own undo/redo bytes in a [keys] table (Agent.keys: Keys, default when absent). Claude Code undoes with Ctrl+_ (\\u001f) and has no redo; opencode uses kitty Ctrl+- / Ctrl+. (\\u001b[45;5u / \\u001b[46;5u); Codex has none. The daemon's Input handler maps a window keystroke of exactly Ctrl+Z / Ctrl+Y to the pane's agent's keys (Keys::map); shells and agents without a key get it as typed, and pastes containing those bytes are left alone. In the window, Cmd+Z / Cmd+Shift+Z on macOS and Ctrl+Shift+Z elsewhere send Ctrl+Z / Ctrl+Y bytes. A unit test checks the parsed keys, the mapping and that top-level TOML keys stay out of [keys]; ARCHITECTURE.md's agents/*.toml row mentions the keys.\", \"files\": [\"kaptn/src/agents.rs\", \"kaptn/src/main.rs\", \"agents/claude.toml\", \"agents/opencode.toml\", \"app/src/client.ts\", \"docs/ARCHITECTURE.md\"]}\n"
+    },
+    {
+      "node": "review-claude.1.json",
+      "answer": "{\"verdict\": \"approve\", \"findings\": [{\"file\": \"kaptn/src/main.rs\", \"line\": 539, \"severity\": \"low\", \"problem\": \"window_key runs agents::agent() on every Input request, which re-parses all three built-in agent TOMLs and allocates a String for each keystroke or paste, even though only a lone Ctrl+Z (0x1a) or Ctrl+Y (0x19) can ever be mapped.\", \"fix\": \"Look up the agent only when data is Ctrl+Z (0x1a) or Ctrl+Y (0x19) (e.g. return data unchanged early, or return a Cow), so ordinary typing skips the TOML parse.\"}]}\n"
+    },
+    {
+      "node": "review-codex.1.json",
+      "answer": "{\"verdict\":\"approve\",\"findings\":[{\"file\":\"kaptn/src/main.rs\",\"line\":540,\"severity\":\"low\",\"problem\":\"window_key reparses and clones all built-in agent TOMLs for every input request, including ordinary typing, even though only an exact Ctrl+Z or Ctrl+Y needs mapping; this adds avoidable per-keystroke allocations and work.\",\"fix\":\"Skip the agent lookup unless data is exactly Ctrl+Z or Ctrl+Y, or cache the agent's Keys in the pane when it is spawned.\"}]}\n"
+    },
+    {
+      "node": "tests.1.json",
+      "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"\\nrunning 8 tests\\n........\\ntest result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s\\n\"\n}"
+    }
+  ]
+}

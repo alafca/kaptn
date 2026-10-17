@@ -1,0 +1,46 @@
+{
+  "task": "t3-wait",
+  "mode": "single",
+  "rep": 2,
+  "at": "2026-10-17T11:29:13.794Z",
+  "minutes": 7.98,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node check.mjs",
+      "pass": true,
+      "tail": "ok   rust lint (1s)\nok   rust tests (1s)\nok   types (4s)\nok   ui lint (4s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (1s)\nok   daemon smoke (31s)\n\nall checks passed\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 36,
+    "output": 21499,
+    "cache_read": 1701866,
+    "cache_write": 87171
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 38: claude"
+    },
+    {
+      "at": 479,
+      "what": "pane 38: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "38",
+      "answer": "# `kaptn pane wait`: fixed\n\n`node check.mjs` passes: lint, rust tests, types, ui lint, layout/theme/style checks, build, and the daemon smoke test. I ran it with KAPTN_PANE_ID, KAPTN_PANE_TOKEN and KAPTN_PANE_DAEMON unset. Nothing is committed.\n\n## What changed\n\n1. **Focus and mouse reports aren't input** (`kaptn/src/pane.rs`)\n   - `Pane::input` only updates `last_input` and `armed`, and only cancels a pending \"continue\", for real typing.\n   - A finished agent stays finished when someone clicks between panes, and a report no longer arms the \"working\" detection.\n   - `is_terminal_report` now accepts only bytes made up entirely of focus and SGR mouse reports, including several in one chunk (`ESC[O ESC[I`, or two mouse reports). Text or keys mixed in after a report still count as typing.\n   - Unit tests cover this.\n\n2. **`--text` only looks at what showed after the last send** (`pane.rs` and `waited` in `main.rs`)\n   - `send_text` sets a `Sent` mark:\n     - `Typing` right away, so a `wait` that starts immediately can't match the old screen.\n     - After 150 ms, just before the Enter goes in, it records the row after the cursor. That row is right below the echoed command.\n   - `shown_since_sent()` returns the rows from that row on. If nothing was sent yet, it returns the whole screen, scrollback included.\n   - `text()` and `shown_since_sent()` now share one `rows()` helper.\n\n3. **Outcomes are distinct**\n   - `wait_pane` always replies `{\"t\":\"waited\",\"state\":…}` with `done`, `text`, `needs`, `exited` (the pane closed) or `timeout`. There is no timeout error string any more.\n   - The CLI prints the state and exits with:\n     - 0 for done or text\n     - 2 when the pane needs the user\n     - 3 on timeout\n     - 4 when the pane closed\n     - 1 for errors, for example an unknown pane id\n   - An unexpected state is an error.\n\n4. **A window's waits end with its connection** (`conn` in `main.rs`)\n   - Wait tasks go into the connection's `tasks`, which are aborted when the socket closes.\n   - Finished tasks are removed from that list each time a new wait is added.\n\n5. **Docs:** `kaptn pane help`, `skill/SKILL.md` (exit codes 3 and 4 and the new meaning of `--text`) and the doc comment on `Req::Wait` are updated.\n\n6. **Smoke test** (`kaptn/smoke.mjs`). It now checks that:\n   - `--text` prints `text`.\n   - `--text \"40+2\"` after sending `echo (40+2)` times out, because the echoed command doesn't count.\n   - Output from before the last send doesn't count.\n   - A wait on a pane that gets closed exits with 4.\n\n## Limits\n- **The `--text` mark can drift.** Rows are counted from the top of the scrollback. After 10,000 scrollback lines, or after a `clear`/`cls` following a send, the mark is off. This is marked with a `ponytail:` comment.\n- **Slow echoes can count.** If a shell takes more than 150 ms to echo what was sent, a long command that wraps can leak its wrapped rows past the mark.\n- **The prompt kaptn types into a new agent sets the mark too.** That prompt goes through `send_text`, so it acts like a send.\n- **HTTP waits aren't cut short.** A `kaptn pane wait` over HTTP whose process is killed keeps polling until its timeout; only window connections were in scope."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "task": "t5-reboot",
+  "mode": "single",
+  "rep": 1,
+  "at": "2026-10-17T08:46:15.291Z",
+  "minutes": 7.69,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node check.mjs",
+      "pass": true,
+      "tail": "ok   rust lint (1s)\nok   rust tests (1s)\nok   types (3s)\nok   ui lint (4s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (1s)\nok   daemon smoke (29s)\n\nall checks passed\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 32,
+    "output": 18592,
+    "cache_read": 1392589,
+    "cache_write": 78183
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 4: claude"
+    },
+    {
+      "at": 462,
+      "what": "pane 4: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "4",
+      "answer": "# panes.json survives reboots and partial restores\n\nChanges are uncommitted in this worktree. `node check.mjs` passes: lint, tests, types, build and the daemon smoke test.\n\n## What changed\n\n**kaptn/src/main.rs**\n- New `St.kept`, a leaf lock like `St.panes`: `HashMap<id, (Saved, Option<Instant>)>`. It holds the panes that are in panes.json but not running. `write_panes` now writes the running panes plus the `kept` entries that haven't expired. If an id is in both, the running pane wins.\n- `on_exit`: if the user closed the pane (`Pane::closed()`), it leaves the file at once, as before. If its program ended on its own, it goes into `kept` for `GRACE` (10 s). So when a reboot kills the programs first and then the daemon, they all come back. `tick` removes entries whose grace has run out and has the file saved again.\n- `restore_panes`: before starting anything, all saved panes go into `kept` with no deadline, so every save during the restore writes the full list. Each pane leaves `kept` once it is running. Two kinds of failure:\n  - It fails to start (for example, its agent isn't on PATH yet): it stays in `kept` and is tried again on the next daemon start.\n  - Its folder, agent or account is gone (`gone()`): it is logged and dropped.\n- `Req::Kill` also removes a `kept` entry. Closing a pane that couldn't start therefore really closes it.\n- `pick_account` takes a new `only` flag, which is false when restoring. A restored pane with no account keeps the agent's default config instead of taking the agent's only account.\n- `resume_last_session` now skips the folder's newest conversation if a running pane has it, or a pane being brought back will resume it (`kept` entries with no deadline). The old \"same agent and account already in this folder\" check is still there.\n\n**kaptn/src/pane.rs**\n- A `closed` flag, set by `kill()`, with `closed()` to read it.\n- A `session()` getter.\n\n**kaptn/src/saved.rs**\n- The module doc now describes the new rules.\n\n**kaptn/smoke.mjs**\n- New reboot check. A shell pane runs `exit` on its own, then the daemon is killed within the grace period. After the restart that pane must be back, and the user-closed pane must still be gone.\n\n## Limits\n- A conversation that a pane is still in its 10 s grace for is not excluded from resume_last. Otherwise reopening an agent that just exited would start a new conversation instead of continuing.\n- No test covers a daemon killed partway through a restore, or an agent missing from PATH; both would need a real agent. The smoke test only covers the reboot case."
+    }
+  ]
+}

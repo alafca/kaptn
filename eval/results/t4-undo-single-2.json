@@ -1,0 +1,51 @@
+{
+  "task": "t4-undo",
+  "mode": "single",
+  "rep": 2,
+  "at": "2026-10-17T11:57:41.933Z",
+  "minutes": 10.41,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "cargo test -q -p kaptn",
+      "pass": true,
+      "tail": "\nrunning 9 tests\n.........\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s\n\n"
+    },
+    {
+      "cmd": "cargo clippy -q --workspace --all-targets -- -D warnings",
+      "pass": true,
+      "tail": ""
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 50,
+    "output": 9773,
+    "cache_read": 1768150,
+    "cache_write": 49981
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 1,
+      "what": "pane 44: claude"
+    },
+    {
+      "at": 625,
+      "what": "pane 44: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "44",
+      "answer": "# 44: Ctrl+Z / Ctrl+Y undo and redo in agent panes\n\nDone. The changes are uncommitted in the working tree.\n\n## Changes\n\n- **`kaptn/src/agents.rs`**: `Agent` has a new `pub keys: Keys` field (`#[serde(default)]`). The struct is `Keys { undo: Option<String>, redo: Option<String> }` with the requested derives. `Keys::map(data)` turns an input of exactly `\\x1a` into `undo` and exactly `\\x19` into `redo`. When the key isn't set, or the input is anything else, it returns the input unchanged. The existing test now checks every built-in agent's keys.\n- **`kaptn/src/main.rs`**: `Req::Input` now goes through a new `input(p, data)` function. For `\\x1a` and `\\x19` only, it looks up the pane's agent and applies `keys.map`. Shells and sign-in panes have no agent, so their input passes through as typed. All other input goes straight through, so the agent TOML is never parsed on ordinary keystrokes.\n- **`agents/*.toml`**: In each file the `[keys]` table comes after all top-level keys and after the `[[settings]]` tables.\n  - `claude.toml`: `undo = \"\\u001f\"` (Ctrl+_). There's no redo.\n  - `opencode.toml`: `undo = \"\\u001b[45;5u\"` and `redo = \"\\u001b[46;5u\"`, which are Ctrl+- and Ctrl+. in the kitty keyboard protocol, on every OS.\n  - `codex.toml`: no `[keys]`, with a comment saying why: Codex has no undo outside its Vim mode.\n- **`app/src/client.ts`**: A new `undoKey(e)` function sends `\\x1a` for Cmd+Z and `\\x19` for Cmd+Shift+Z on macOS, and `\\x19` for Ctrl+Shift+Z on other platforms. It runs in the existing custom key handler. Plain Ctrl+Z and Ctrl+Y already reach the daemon as `\\x1a` and `\\x19` through xterm.\n- **`docs/ARCHITECTURE.md`**: The `agents/*.toml` row now lists undo/redo keys.\n\n## Checks\n\nAll of these passed, run with `KAPTN_PANE_*` unset:\n- `cargo test -p kaptn`: 8 passed.\n- `cargo clippy --workspace --all-targets -- -D warnings`: clean.\n- `npx tsc --noEmit -p .` in `app/`: clean. ESLint on `client.ts` is clean too.\n\n## Not done\n\n- I did not run `node check.mjs` or the e2e tests.\n- The daemon remaps keys only when the input is exactly `\\x1a` or `\\x19`. A paste that happens to contain `\\x1a` is passed through unchanged."
+    }
+  ]
+}

@@ -159,7 +159,9 @@ for (const h of task.hidden) {
     writeFileSync(target, (existsSync(target) ? readFileSync(target, "utf8") : "") + "\n" + tests);
   } else writeFileSync(target, answer);
 }
-const testEnv = { ...process.env, CARGO_TARGET_DIR: join(work, "target", "eval") };
+// One test at a time: the answer's tests sit next to the agent's own copy of them, and the two copies
+// of a test share its temp files.
+const testEnv = { ...process.env, CARGO_TARGET_DIR: join(work, "target", "eval"), RUST_TEST_THREADS: "1" };
 for (const k of ["KAPTN_PANE_ID", "KAPTN_PANE_TOKEN", "KAPTN_PANE_DAEMON", "KAPTN_STATE_DIR"]) delete testEnv[k];
 const tests = task.test.map((cmd) => {
   const r = spawnSync(cmd, { cwd: work, shell: true, encoding: "utf8", env: testEnv });

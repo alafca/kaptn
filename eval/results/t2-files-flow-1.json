@@ -155,5 +155,9 @@
       "node": "tests.2.json",
       "answer": "{\n  \"verdict\": \"approve\",\n  \"note\": \"\\nrunning 12 tests\\n............\\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s\\n\"\n}"
     }
-  ]
+  ],
+  "rescore": {
+    "pass": true,
+    "why": "the answer's tests next to the agent's own copy ran in parallel on the same temp files; one test thread: pass"
+  }
 }

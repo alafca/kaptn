@@ -1,0 +1,322 @@
+diff --git a/agents/claude.toml b/agents/claude.toml
+index f05cb4f..d0c8fc6 100644
+--- a/agents/claude.toml
++++ b/agents/claude.toml
+@@ -15,7 +15,9 @@ usage = "claude-transcripts"
+ resume = ["--resume", "{id}"]
+ # Where it reads skills (relative to the account's config dir): kaptn puts its own there.
+ skills_dir = "skills"
+-# Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.
++# Questions it asks before its input box: while one is on screen, the pane needs you.
++# Starts it on a first prompt; {prompt} points at the task file kaptn wrote.
++prompt = ["{prompt}"]
+ asks = ["trust this folder"]
+ # Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
+ continues_itself = "autoContinueAtUsageLimit"
+diff --git a/agents/codex.toml b/agents/codex.toml
+index e2e7802..339ea78 100644
+--- a/agents/codex.toml
++++ b/agents/codex.toml
+@@ -9,7 +9,9 @@ default_dir = "~/.codex"
+ usage = "codex-rollouts"
+ # Where it reads skills (relative to CODEX_HOME): kaptn puts its own there.
+ skills_dir = "skills"
+-# Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.
++# Questions it asks before its input box: while one is on screen, the pane needs you.
++# Starts it on a first prompt; {prompt} points at the task file kaptn wrote.
++prompt = ["{prompt}"]
+ asks = ["Trust this folder?"]
+ # No [keys]: Codex's editor has no undo outside its Vim mode, so Ctrl+Z / Ctrl+Y reach it as typed.
+ # Opens a past conversation (kaptn picks the folder's newest one for new panes).
+diff --git a/agents/opencode.toml b/agents/opencode.toml
+index 62630f4..1bb6013 100644
+--- a/agents/opencode.toml
++++ b/agents/opencode.toml
+@@ -8,6 +8,8 @@ default_dir = "~/.local/share"
+ usage = "opencode-db"
+ # Opens a past conversation (kaptn picks the folder's newest one for new panes).
+ resume = ["--session", "{id}"]
++# Starts it on a first prompt; {prompt} points at the task file kaptn wrote.
++prompt = ["--prompt", "{prompt}"]
+ # Where it reads skills: its config dir, shared by every opencode account (accounts only split its data).
+ skills_dir = "~/.config/opencode/skills"
+ 
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 9b3443d..1b564ea 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -17,13 +17,13 @@ a u32 LE pane id, then the bytes.
+ 
+ | Path | What |
+ |------|------|
+-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation, and what undo / redo type (`[keys]`). Built into the daemon. |
++| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation, how to start it on a first prompt, and what undo / redo type (`[keys]`). Built into the daemon. |
+ | `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`) and the state dir |
+ | `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
+ | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
+ | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
+ | `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+-| `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
++| `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's task (handed over in `.kaptn/in/<id>.md`) and where its answer goes |
+ | `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
+ | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+diff --git a/kaptn/src/agents.rs b/kaptn/src/agents.rs
+index 2de64c3..d7e82da 100644
+--- a/kaptn/src/agents.rs
++++ b/kaptn/src/agents.rs
+@@ -61,9 +61,11 @@ pub struct Agent {
+     #[serde(default)]
+     pub skills_dir: Option<String>,
+     /// Screen text meaning the agent asks something before its input box (e.g. trust this folder?):
+-    /// kaptn never types a prompt into that; the pane needs you until it's answered.
++    /// the pane needs you until it's answered.
+     #[serde(default)]
+     pub asks: Vec<String>,
++    /// Arguments that start it on a first prompt; `{prompt}` is the pointer to its task file (prompt.rs).
++    pub prompt: Vec<String>,
+ }
+ 
+ /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
+@@ -304,6 +306,7 @@ mod tests {
+         assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
+         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
+         assert!(!claude.asks.is_empty(), "Claude's trust question");
++        assert!(agents().iter().all(|a| a.prompt.iter().any(|x| x.contains("{prompt}"))), "every agent takes a first prompt");
+         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
+         assert_eq!(agent("codex").unwrap().keys, Keys::default());
+         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
+diff --git a/kaptn/src/cli.rs b/kaptn/src/cli.rs
+index 6b50647..6c62b26 100644
+--- a/kaptn/src/cli.rs
++++ b/kaptn/src/cli.rs
+@@ -15,8 +15,8 @@ const HELP: &str = "kaptn pane: other agents and shells in kaptn panes
+   kaptn pane spawn [--agent <claude|codex|opencode>] [--account <name>] [--cwd <folder>]
+                    [--prompt <task>] [--fresh]
+                                            a new pane (a shell without --agent); prints its id.
+-                                           --prompt: typed in once the agent is ready, which is
+-                                           asked to write its answer to .kaptn/out/<id>.md
++                                           --prompt: the agent's task, handed over in
++                                           .kaptn/in/<id>.md; it writes its answer to .kaptn/out/<id>.md
+   kaptn pane send <id> <text…> [--no-enter]
+                                            types text into the pane, then Enter
+   kaptn pane read <id> [--lines <n>]       the pane's screen as text (default: last 200 lines)
+diff --git a/kaptn/src/engine.rs b/kaptn/src/engine.rs
+index b1e4d44..ab53ded 100644
+--- a/kaptn/src/engine.rs
++++ b/kaptn/src/engine.rs
+@@ -322,6 +322,14 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
+     spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
+     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
++    let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
++    if let (Some(text), Some((agent, _))) = (&s.prompt, &spec.agent) {
++        let a = agents::agent(agent).expect("launch_spec found it");
++        match prompt::hand_off(&start_dir, id, text) {
++            Ok(pointer) => spec.cmd.extend(a.prompt.iter().map(|x| x.replace("{prompt}", &pointer))),
++            Err(e) => return Msg::error(format!("writing the task into {}: {e}", start_dir.join(".kaptn").display())),
++        }
++    }
+     let st2 = st.clone();
+     let on_exit = move |ok: bool| {
+         saved::ended(&st2, id);
+@@ -342,7 +350,6 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+         }
+         st3.emit(0, &m)
+     };
+-    let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+     let mut resumed = None;
+     if let Some((agent, config)) = &spec.agent {
+         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
+@@ -367,9 +374,12 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+     // Other windows (and every window, for `kaptn pane spawn`) put it in their layout; a window's
+     // own panes reach the layout through that window.
+     st.emit(from, &Msg::Pane { pane: p.info(), near: s.near, place: from == 0 });
+-    if let (Some(text), Some((agent, _))) = (s.prompt, &p.agent) {
+-        let asks = agents::agent(agent).map(|a| a.asks).unwrap_or_default();
+-        prompt::deliver(p.clone(), text, asks);
++    if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
++        // It starts on the task by itself: that output is work, unlike startup redraws.
++        // ponytail: a startup quiet for over 4 s would read as done (activity agents); watch for the
++        // task's first output if that bites.
++        p.arm();
++        prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks).unwrap_or_default());
+     }
+     Msg::Spawned(p.info())
+ }
+diff --git a/kaptn/src/pane.rs b/kaptn/src/pane.rs
+index d7fcb4c..9b15fbf 100644
+--- a/kaptn/src/pane.rs
++++ b/kaptn/src/pane.rs
+@@ -386,6 +386,11 @@ impl Pane {
+         count(&self.text(SHOWN_LINES)) > sent.as_ref().map_or(0, |(_, before)| count(before))
+     }
+ 
++    /// Counts its output as work from now on, as typing into it would (an agent started on a task).
++    pub fn arm(&self) {
++        self.armed.store(true, Ordering::Relaxed);
++    }
++
+     /// The program turned on bracketed paste: its input is up and ready for typed text.
+     pub fn accepts_paste(&self) -> bool {
+         self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE)
+diff --git a/kaptn/src/prompt.rs b/kaptn/src/prompt.rs
+index 2bb28d5..ed60a5f 100644
+--- a/kaptn/src/prompt.rs
++++ b/kaptn/src/prompt.rs
+@@ -1,7 +1,8 @@
+-//! A helper agent's first instructions (`kaptn pane spawn --prompt`), and where its answer goes.
++//! A helper agent's task (`kaptn pane spawn --prompt`), handed over in a file, and where its answer goes.
++use crate::files::write_atomic;
+ use crate::pane::Pane;
+ use crate::protocol::{Msg, PaneState};
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ use std::time::Duration;
+ 
+@@ -29,62 +30,79 @@ pub fn read_result(p: &Pane) -> Msg {
+     }
+ }
+ 
+-/// Types the first instructions into a new agent pane. Typed rather than passed on the command line,
+-/// which mangles quotes, newlines and `&` through Windows' `.cmd` shims.
+-pub fn deliver(p: Arc<Pane>, prompt: String, asks: Vec<String>) {
++/// Hands a helper its task in a file: writes the prompt (as given) and where the answer goes to
++/// `.kaptn/in/<id>.md` in `cwd`, and returns the short pointer to it the agent starts with. Passed in
++/// a file because a command line through Windows' `.cmd` shims mangles quotes, newlines and `&`:
++/// the pointer has none of what cmd.exe treats specially.
++pub fn hand_off(cwd: &Path, id: u32, prompt: &str) -> std::io::Result<String> {
++    let dir = cwd.join(".kaptn");
+     // An answer from an earlier pane with this id (after a restart) mustn't pass for this one's.
+-    let _ = std::fs::remove_file(result_file(&p));
+-    let text = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{}.md in this folder (create the folder if needed).", p.id);
++    match std::fs::remove_file(dir.join("out").join(format!("{id}.md"))) {
++        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
++        _ => {}
++    }
++    let task = format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n");
++    write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
++    if !dir.join(".gitignore").exists() {
++        write_atomic(&dir.join(".gitignore"), b"*\n")?;
++    }
++    Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
++}
++
++/// Keeps the pane at "needs you" while the agent's own question before its input box (`asks` in its
++/// TOML, e.g. trust this folder?) is on screen. Stops once the agent's input is up (bracketed paste
++/// on, no question, screen still for a second), the pane exits, or 30 minutes pass.
++pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
++    if asks.is_empty() {
++        return;
++    }
+     std::thread::spawn(move || {
+-        for attempt in 1..=5 {
+-            if !wait_until_ready(&p, &asks) {
+-                return eprintln!("pane {}: gave up waiting for the agent's input", p.id);
++        let (mut last, mut steady, mut asked) = (String::new(), 0, false);
++        for _ in 0..(30 * 60 * 4) {
++            std::thread::sleep(Duration::from_millis(250));
++            if p.watch().borrow().exited {
++                return;
++            }
++            let screen = p.text(60);
++            let asking = asks.iter().any(|a| screen.contains(a.as_str()));
++            if asking != asked {
++                asked = asking;
++                // Answered: back to idle, unless the agent already moved on.
++                if asking {
++                    p.set_state(PaneState::Needs);
++                } else if p.state() == PaneState::Needs {
++                    p.set_state(PaneState::Idle);
++                }
+             }
+-            eprintln!("pane {}: typing its prompt (try {attempt})", p.id);
+-            p.send_text(&text, false);
+-            if in_input_box(&p, &prompt) {
+-                std::thread::sleep(Duration::from_millis(150));
+-                return p.input(b"\r");
++            steady = if screen == last { steady + 1 } else { 0 };
++            last = screen;
++            if !asking && steady >= 4 && p.accepts_paste() {
++                return;
+             }
+         }
+-        eprintln!("pane {}: the agent didn't take its prompt after 5 tries", p.id);
+     });
+ }
+ 
+-/// Until the agent can take a prompt: bracketed paste is on (its input is up), none of its own
+-/// questions is on screen (`asks` in its TOML; while one is, the pane needs you), and the screen has
+-/// been still for a second. False if the pane is gone or 30 minutes pass.
+-fn wait_until_ready(p: &Pane, asks: &[String]) -> bool {
+-    let (mut last, mut steady, mut asked) = (String::new(), 0, false);
+-    for i in 0..(30 * 60 * 4) {
+-        if i % 40 == 0 {
+-            eprintln!("pane {}: waiting for its input (paste {}, still {steady}, asking {asked})", p.id, p.accepts_paste());
+-        }
+-        std::thread::sleep(Duration::from_millis(250));
+-        let screen = p.text(60);
+-        let asking = asks.iter().any(|a| screen.contains(a.as_str()));
+-        if asking != asked {
+-            asked = asking;
+-            p.set_state(if asking { PaneState::Needs } else { PaneState::Idle });
+-        }
+-        steady = if screen == last { steady + 1 } else { 0 };
+-        last = screen;
+-        if !asking && steady >= 4 && p.accepts_paste() {
+-            return true;
+-        }
+-    }
+-    false
+-}
++#[cfg(test)]
++mod tests {
++    use super::*;
+ 
+-/// Whether the prompt just typed (without Enter) shows in the agent's input box within 3 seconds.
+-/// An agent still starting up can drop what's typed even with its input box drawn; then the caller
+-/// types it again. Checked on the box rather than on states: startup animations look like work.
+-fn in_input_box(p: &Pane, prompt: &str) -> bool {
+-    // Long pastes show as a "[Pasted …]" marker in all three agents' input boxes, short ones as text.
+-    let head: String = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(30).collect();
+-    (0..12).any(|_| {
+-        std::thread::sleep(Duration::from_millis(250));
+-        let screen = p.text(60);
+-        screen.contains("[Pasted") || screen.contains(head.trim())
+-    })
++    #[test]
++    fn hand_off_writes_the_task_and_a_plain_pointer() {
++        let cwd = std::env::temp_dir().join(format!("kaptn-handoff-{}", std::process::id()));
++        let out = cwd.join(".kaptn/out/7.md");
++        write_atomic(&out, b"an old answer").unwrap();
++        let task = "Review \"this\" & that\n100% (really) <now> | ^done";
++        let pointer = hand_off(&cwd, 7, task).unwrap();
++        assert!(!pointer.contains(['"', '&', '\n', '\r', '%', '^', '<', '>', '|', '(', ')']), "survives cmd.exe: {pointer}");
++        assert!(pointer.contains(".kaptn/in/7.md"));
++        let written = std::fs::read_to_string(cwd.join(".kaptn/in/7.md")).unwrap();
++        assert!(written.starts_with(task) && written.contains(".kaptn/out/7.md"), "{written}");
++        assert!(!out.exists(), "an earlier pane's answer is gone");
++        assert_eq!(std::fs::read_to_string(cwd.join(".kaptn/.gitignore")).unwrap(), "*\n");
++        std::fs::write(cwd.join(".kaptn/.gitignore"), "mine").unwrap();
++        hand_off(&cwd, 8, "again").unwrap();
++        assert_eq!(std::fs::read_to_string(cwd.join(".kaptn/.gitignore")).unwrap(), "mine", "left alone");
++        std::fs::remove_dir_all(&cwd).unwrap();
++    }
+ }
+diff --git a/kaptn/src/protocol.rs b/kaptn/src/protocol.rs
+index 9e7ad9d..fced8b5 100644
+--- a/kaptn/src/protocol.rs
++++ b/kaptn/src/protocol.rs
+@@ -70,8 +70,9 @@ pub struct SpawnReq {
+     pub cols: u16,
+     #[serde(default = "default_rows")]
+     pub rows: u16,
+-    /// The agent's first instructions. kaptn types them in once the agent is ready (prompt.rs), and
+-    /// asks for the answer in `.kaptn/out/<pane>.md`. Implies a fresh conversation.
++    /// The agent's first instructions. kaptn writes them to `.kaptn/in/<pane>.md`, starts the agent
++    /// pointed at that file (prompt.rs), and asks for the answer in `.kaptn/out/<pane>.md`. Implies a
++    /// fresh conversation.
+     pub prompt: Option<String>,
+     /// The pane that asked (`kaptn pane spawn` inside a pane): windows put the new pane beside it.
+     pub near: Option<u32>,

@@ -1,0 +1,385 @@
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index eb3298f..d228f25 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -24,7 +24,7 @@ a u32 LE pane id, then the bytes.
+ | `kaptn/src/agents.rs` | Agent definitions and accounts (one config dir each) |
+ | `kaptn/src/config.rs` | Reading and editing each agent's own settings files, key by key |
+ | `kaptn/src/files.rs` | Writing files whole or not at all (`write_atomic`), and reading kaptn's own (`read_state`: one that doesn't parse is kept as `.bad`, never overwritten) |
+-| `kaptn/src/saved.rs` | The open panes (`panes.json`): what comes back after the daemon stops — agents resuming their own conversation, shells in their folder, same ids |
++| `kaptn/src/saved.rs` | The open panes (`panes.json`): what comes back after the daemon stops — agents resuming their own conversation, shells in their folder, same ids. A pane whose program ended on its own stays 10 s (a reboot), panes being brought back stay until they run |
+ | `kaptn/src/sessions.rs` | Each agent's newest conversation for a folder (new panes continue it) |
+ | `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
+ | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
+diff --git a/kaptn/smoke.mjs b/kaptn/smoke.mjs
+index 89f8ecf..f1f77b4 100644
+--- a/kaptn/smoke.mjs
++++ b/kaptn/smoke.mjs
+@@ -117,6 +117,12 @@ if (process.env.KAPTN_STATE_DIR) {
+   }
+   assert.equal(cli("close", String(gone)).status, 0);
+   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === gone));
++  // A reboot ends the panes' programs before the daemon: a pane whose program ended on its own just
++  // before comes back too.
++  const ended = +cli("spawn").stdout.trim();
++  assert.equal(cli("wait", String(ended), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
++  cli("send", String(ended), "exit");
++  await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === ended));
+   b.ws.close();
+   process.kill(info.pid); // as abrupt as a reboot: nothing gets to save on the way out
+   await new Promise((r) => setTimeout(r, 1000));
+@@ -129,6 +135,9 @@ if (process.env.KAPTN_STATE_DIR) {
+   assert(k, `pane ${keep} came back: ${JSON.stringify(back)}`);
+   if (win) assert.equal(k.cwd.toLowerCase(), process.env.SystemRoot.toLowerCase(), "in the folder it had moved to");
+   assert(!back.some((p) => p.id === gone), "a closed pane stays closed");
++  assert(back.some((p) => p.id === ended), "a pane that ended right before the daemon did came back");
++  assert.equal(cli("close", String(ended)).status, 0);
++  await c.until(() => c.msgs.find((m) => m.t === "exit" && m.id === ended));
+   // The restored shell works: kaptn pane drives it like any other.
+   assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+   assert.equal(cli("close", String(keep)).status, 0);
+diff --git a/kaptn/src/main.rs b/kaptn/src/main.rs
+index 4f7a0f9..708a1c3 100644
+--- a/kaptn/src/main.rs
++++ b/kaptn/src/main.rs
+@@ -21,7 +21,7 @@ use std::collections::HashMap;
+ use std::path::PathBuf;
+ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ use tokio::sync::{broadcast, mpsc};
+ 
+ /// Origins allowed to open the WebSocket. A missing Origin means a non-browser client (the CLI).
+@@ -188,8 +188,19 @@ struct St {
+     save: std::sync::mpsc::SyncSender<()>,
+     /// One writer at a time for `panes.json`.
+     writing: Mutex<()>,
++    /// Panes that aren't running but stay in `panes.json` (see `write_panes`): one whose program
++    /// ended on its own, until the given time (`GRACE`); one being brought back or that couldn't
++    /// start, with no time (until the next start). A leaf lock, like `panes`.
++    kept: Mutex<HashMap<u32, (saved::Saved, Option<Instant>)>>,
++    /// Conversations `resume_last_session` picked: no other spawn picks them. Held until the pane
++    /// exits (or fails to start), so a spawn never misses one between reading the panes and this.
++    resuming: Mutex<std::collections::HashSet<String>>,
+ }
+ 
++/// How long a pane whose program ended on its own stays in `panes.json`. A reboot ends the panes'
++/// programs before the daemon: within this, they come back.
++const GRACE: Duration = Duration::from_secs(10);
++
+ fn panes_path() -> PathBuf {
+     state_dir().join("panes.json")
+ }
+@@ -208,26 +219,65 @@ fn saver(st: Arc<St>, asks: std::sync::mpsc::Receiver<()>) {
+     }
+ }
+ 
+-/// Writes `panes.json` now. Blocks: only from threads of our own (the saver, a pane's exit).
++/// Writes `panes.json` now: the running panes and the kept ones. Blocks: only from threads of our
++/// own (the saver, a pane's exit).
+ fn write_panes(st: &St) {
+     let _one = st.writing.lock().unwrap();
+-    let mut panes: Vec<_> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.saved()).collect();
++    // A closed pane leaves now, not once its program is gone.
++    let mut panes: Vec<_> = st.all_panes().iter().filter(|p| !p.login && !p.closed()).map(|p| p.saved()).collect();
++    let kept: Vec<_> = st.kept.lock().unwrap().values().map(|(s, _)| s.clone()).collect();
++    for k in kept {
++        if !panes.iter().any(|p| p.id == k.id) {
++            panes.push(k);
++        }
++    }
+     panes.sort_by_key(|p| p.id);
+     saved::store(&panes_path(), &panes);
+ }
+ 
++/// Closes a pane for good: ends its program, and it's out of `panes.json` before this returns, so a
++/// daemon that dies right after doesn't bring it back. A kept pane (ended a moment ago, or couldn't
++/// start) is dropped too. Blocks: off the async runtime.
++fn close_pane(st: &St, id: u32) -> serde_json::Value {
++    let p = st.pane(id);
++    if let Some(p) = &p {
++        p.kill();
++    }
++    let kept = st.kept.lock().unwrap().remove(&id).is_some();
++    if p.is_some() || kept {
++        write_panes(st);
++    }
++    serde_json::json!({"t": "ok"})
++}
++
+ /// Brings back the panes that were open when the last daemon stopped, with their old ids (the layout
+-/// refers to them). One that can't come back (its account is gone) is logged and dropped.
++/// refers to them). All of them stay kept meanwhile, so a daemon stopped halfway loses none. One whose
++/// account or folder is gone is logged and dropped; one that can't start now (its agent not on PATH
++/// yet) stays for the next start.
+ fn restore_panes(st: &Arc<St>) {
+     let panes = saved::load(&panes_path());
+     if let Some(max) = panes.iter().map(|p| p.id).max() {
+         st.next_id.store(max + 1, Ordering::Relaxed);
+     }
++    st.kept.lock().unwrap().extend(panes.iter().map(|p| (p.id, (p.clone(), None))));
+     for p in panes {
+-        let req = SpawnReq { cmd: None, agent: p.agent, account: p.account, login: false, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, prompt: None, near: None, fresh: false, id: Some(p.id), session: p.session };
++        let id = p.id;
++        let folder = std::path::Path::new(&p.cwd).is_dir();
++        let req = SpawnReq { cmd: None, agent: p.agent, account: p.account, login: false, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, prompt: None, near: None, fresh: false, id: Some(id), session: p.session };
++        let gone = if folder { launch_spec(st, &req).err().map(|e| e.to_string()) } else { Some("its folder is gone".into()) };
++        if let Some(e) = gone {
++            eprintln!("not bringing back pane {id}: {e}");
++            st.kept.lock().unwrap().remove(&id);
++            continue;
++        }
+         let r = spawn_pane(st, req, 0);
+         if r["t"] == "error" {
+-            eprintln!("bringing back pane {}: {}", p.id, r["error"]);
++            eprintln!("bringing back pane {id}: {}; kept for the next start", r["error"]);
++        } else if let std::collections::hash_map::Entry::Occupied(e) = st.kept.lock().unwrap().entry(id) {
++            // Only the restoring entry: if it already ended on its own, its grace entry stays.
++            if e.get().1.is_none() {
++                e.remove();
++            }
+         }
+     }
+     save_panes(st);
+@@ -325,6 +375,8 @@ async fn daemon() -> anyhow::Result<()> {
+         settings: Mutex::new(startup_state(&settings_path()).unwrap_or_default()),
+         save,
+         writing: Mutex::new(()),
++        kept: Default::default(),
++        resuming: Default::default(),
+     });
+     let s = st.clone();
+     std::thread::spawn(move || saver(s, asks));
+@@ -349,8 +401,19 @@ async fn daemon() -> anyhow::Result<()> {
+     Ok(())
+ }
+ 
+-/// Every second: activity timeouts, and automatic "continue"s that are due.
++/// Every second: activity timeouts, kept panes whose grace is over, and automatic "continue"s that
++/// are due.
+ fn tick(st: &St) {
++    let now = Instant::now();
++    let over = {
++        let mut kept = st.kept.lock().unwrap();
++        let n = kept.len();
++        kept.retain(|_, (_, until)| until.is_none_or(|u| u > now));
++        kept.len() != n
++    };
++    if over {
++        save_panes(st);
++    }
+     let panes = st.all_panes();
+     panes.iter().for_each(|p| p.tick());
+     for p in panes.into_iter().filter(|p| p.resume_at.lock().unwrap().is_some_and(|at| at <= resume::now())) {
+@@ -413,6 +476,7 @@ async fn answer(st: Arc<St>, req: Req) -> serde_json::Value {
+         Req::Spawn(s) => tokio::task::spawn_blocking(move || spawn_pane(&st, s, 0)).await.unwrap_or_else(err),
+         Req::Wait { id, text, timeout } => wait_pane(&st, id, text, timeout).await,
+         Req::Usage => tokio::task::spawn_blocking(move || usage_msg(&st)).await.unwrap_or_else(err),
++        Req::Kill { id } => tokio::task::spawn_blocking(move || close_pane(&st, id)).await.unwrap_or_else(err),
+         req => {
+             let (out, _rx) = mpsc::channel(1);
+             handle(req, 0, &st, &out, &mut HashMap::new()).unwrap_or_else(|| serde_json::json!({"t": "ok"}))
+@@ -634,6 +698,16 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
+                 answer_in_background(&out, rid, move || spawn_pane(&st, s, me));
+                 continue;
+             }
++            Ok(Req::Kill { id }) => {
++                let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
++                tokio::spawn(async move {
++                    let r = tokio::task::spawn_blocking(move || close_pane(&st, id)).await.unwrap_or_else(err);
++                    if rid.is_some() {
++                        reply_to(&out, r, rid).await;
++                    }
++                });
++                continue;
++            }
+             Ok(Req::Wait { id, text, timeout }) => {
+                 let (st, out, rid) = (st.clone(), out.clone(), rid.clone());
+                 tokio::spawn(async move { reply_to(&out, wait_pane(&st, id, text, timeout).await, rid).await });
+@@ -676,7 +750,6 @@ fn handle(
+         }
+         Req::Input { id, data } => pane(id).map(|p| p.input(agent_key(&p, &data).as_deref().unwrap_or(&data).as_bytes())).and(None),
+         Req::Resize { id, cols, rows } => pane(id).map(|p| p.resize(cols, rows)).and(None),
+-        Req::Kill { id } => pane(id).map(|p| p.kill()).and(None),
+         Req::Agents => Some(accounts_msg(st)),
+         Req::Config { account } => Some(config_msg(st, &account)),
+         Req::Settings => Some(serde_json::json!({"t": "settings", "settings": *st.settings.lock().unwrap()})),
+@@ -691,7 +764,7 @@ fn handle(
+             Ok(()) => None,
+             Err(e) => Some(err(e)),
+         },
+-        Req::Usage | Req::Spawn(_) | Req::Wait { .. } => unreachable!("answered in conn and in `answer`"),
++        Req::Usage | Req::Spawn(_) | Req::Wait { .. } | Req::Kill { .. } => unreachable!("answered in conn and in `answer`"),
+         Req::Send { id, text, enter } => match pane(id) {
+             Some(p) => (p.send_text(&text, enter), None).1,
+             None => Some(err(format!("no pane {id}"))),
+@@ -782,7 +855,8 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
+     };
+     let login = s.login;
+     let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
+-    let acct = pick_account(st, &a.id, s.account.as_deref())?;
++    // A pane brought back with no account had the agent's default config: it keeps it.
++    let acct = if s.id.is_some() && s.account.is_none() { None } else { pick_account(st, &a.id, s.account.as_deref())? };
+     // "Claude Code · work": the agent and the name the user gave the account.
+     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
+     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
+@@ -881,7 +955,19 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+     spec.env.push(("KAPTN_STATE_DIR".into(), state_dir().to_string_lossy().into()));
+     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
+     let st2 = st.clone();
++    // A program can end before `Pane::spawn` returns: its exit waits until the pane is in `panes`.
++    // It also hands over the conversation `resume_last_session` reserved, released on exit.
++    let (registered, wait_registered) = std::sync::mpsc::channel::<Option<String>>();
+     let on_exit = move |ok: bool| {
++        if let Ok(Some(sess)) = wait_registered.recv() {
++            st2.resuming.lock().unwrap().remove(&sess);
++        }
++        // Ended on its own (a reboot ends programs before the daemon): kept a while. Kept before it
++        // leaves `panes`, so no write in between misses it.
++        if let Some(p) = st2.pane(id).filter(|p| !p.closed() && !p.login) {
++            let saved = p.saved();
++            st2.kept.lock().unwrap().insert(id, (saved, Some(Instant::now() + GRACE)));
++        }
+         st2.panes.lock().unwrap().remove(&id);
+         // Written before anyone hears of the exit: a pane closed stays closed.
+         write_panes(&st2);
+@@ -903,10 +989,11 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+     };
+     let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+     let mut resumed = None;
++    let mut picked = None;
+     if let Some((agent, config)) = &spec.agent {
+         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
+         if resumed.is_none() && !s.fresh && s.prompt.is_none() {
+-            resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
++            picked = resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
+         }
+         if st.settings.lock().unwrap().kaptn_skill {
+             agents::install_skill(agent, config);
+@@ -916,7 +1003,7 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+     let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account };
+     match Pane::spawn(spawn, on_exit, emit) {
+         Ok(p) => {
+-            if let Some(sess) = &resumed {
++            if let Some(sess) = resumed.as_ref().or(picked.as_ref()) {
+                 p.set_session(sess);
+             }
+             let mut reply = p.info();
+@@ -927,6 +1014,7 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+             reply["near"] = s.near.into();
+             reply["place"] = (from == 0).into(); // a window's own panes reach the layout through that window
+             st.emit(from, reply.clone());
++            let _ = registered.send(picked); // its exit can be handled now, after windows heard of it
+             if let (Some(prompt), Some((agent, _))) = (s.prompt, &p.agent) {
+                 let asks = agents::agent(agent).map(|a| a.asks).unwrap_or_default();
+                 deliver(p.clone(), prompt, asks);
+@@ -934,7 +1022,12 @@ fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> serde_json::Value {
+             reply["t"] = "spawned".into();
+             reply
+         }
+-        Err(e) => err(format!("Couldn't start {}: {e}", spec.cmd[0])),
++        Err(e) => {
++            if let Some(sess) = &picked {
++                st.resuming.lock().unwrap().remove(sess);
++            }
++            err(format!("Couldn't start {}: {e}", spec.cmd[0]))
++        }
+     }
+ }
+ 
+@@ -950,21 +1043,32 @@ fn resume_session(agent: &str, config: &std::path::Path, cwd: &std::path::Path,
+ }
+ 
+ /// Picks up the folder's newest conversation (kaptn setting `resume_last`; from before kaptn too, see
+-/// sessions.rs), unless a pane of the same
+-/// agent and account already runs in that folder: two panes on one conversation would both write it.
+-fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) {
+-    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return };
++/// sessions.rs), unless a pane of the same agent and account already runs in that folder, or another
++/// pane has that conversation or will resume it (a kept one): two panes on one conversation would
++/// both write it. Returns the conversation picked, reserved in `St.resuming` (the caller releases it).
++fn resume_last_session(st: &St, agent: &str, config: &std::path::Path, cwd: &std::path::Path, cmd: &mut Vec<String>) -> Option<String> {
++    let a = agents::agent(agent).filter(|a| !a.resume.is_empty())?;
+     if !st.settings.lock().unwrap().resume_last {
+-        return;
++        return None;
+     }
+     let same = |p: &Pane| p.agent.as_ref().is_some_and(|(id, dir)| id == agent && dir == config);
+     let busy = st.all_panes().iter().any(|p| same(p) && sessions::same_dir(std::path::Path::new(&*p.cwd.lock().unwrap()), cwd));
+     if busy {
+-        return;
++        return None;
+     }
+-    if let Some(id) = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd) {
+-        cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
++    let id = sessions::last(a.usage, config, &agents::expand(&a.default_dir), cwd)?;
++    let mut taken: Vec<_> = st.all_panes().iter().filter_map(|p| p.saved().session).collect();
++    taken.extend(st.kept.lock().unwrap().values().filter_map(|(s, _)| s.session.clone()));
++    // Reserved in one go, so two spawns at once can't both pick it (`taken` is read outside the lock:
++    // a pick stays reserved while its pane runs, see `St.resuming`).
++    let mut resuming = st.resuming.lock().unwrap();
++    if taken.contains(&id) || resuming.contains(&id) {
++        return None;
+     }
++    resuming.insert(id.clone());
++    drop(resuming);
++    cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
++    Some(id)
+ }
+ 
+ /// An agent that just finished may have stopped on a usage limit: if so, schedule its "continue".
+diff --git a/kaptn/src/pane.rs b/kaptn/src/pane.rs
+index 9c6f39f..2176d88 100644
+--- a/kaptn/src/pane.rs
++++ b/kaptn/src/pane.rs
+@@ -57,6 +57,8 @@ pub struct Pane {
+     /// Taken on exit: dropping it closes the pseudoconsole, which ends the reader on Windows.
+     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
++    /// The user closed it (`kill`), rather than its program ending on its own.
++    closed: AtomicBool,
+     size: Arc<Mutex<(u16, u16)>>,
+     /// Dropped when the child exits, which ends every attached stream.
+     tx: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
+@@ -188,6 +190,7 @@ impl Pane {
+             term: Mutex::new(term),
+             writer,
+             killer: Mutex::new(child.clone_killer()),
++            closed: AtomicBool::new(false),
+             master: Mutex::new(Some(pair.master)),
+             size,
+             tx: Mutex::new(Some(tx)),
+@@ -371,10 +374,16 @@ impl Pane {
+         }
+     }
+ 
++    /// Closes the pane: ends its program, and it won't come back after a restart.
+     pub fn kill(&self) {
++        self.closed.store(true, Ordering::Relaxed);
+         let _ = self.killer.lock().unwrap().kill();
+     }
+ 
++    pub fn closed(&self) -> bool {
++        self.closed.load(Ordering::Relaxed)
++    }
++
+     /// Screen snapshot as escape sequences plus a receiver for everything after it.
+     pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Arc<[u8]>>) {
+         let term = self.term.lock().unwrap();
+diff --git a/kaptn/src/saved.rs b/kaptn/src/saved.rs
+index c0dd87a..1fa7ee3 100644
+--- a/kaptn/src/saved.rs
++++ b/kaptn/src/saved.rs
+@@ -1,7 +1,9 @@
+ //! The open panes, kept in `<state>/panes.json`, so a daemon that stops (a restart, a reboot, a
+ //! crash) brings them back when it starts: agents resume their own conversation, shells reopen in
+-//! their folder, each with its old id so it lands back in its place in the layout. A pane that's
+-//! closed or exits leaves the file; sign-in panes are never in it.
++//! their folder, each with its old id so it lands back in its place in the layout. A pane the user
++//! closes leaves the file at once; one whose program ends on its own stays a while (a reboot ends the
++//! programs before the daemon), and panes being brought back stay until they're running (see
++//! `restore_panes` in main.rs). Sign-in panes are never in it.
+ use serde::{Deserialize, Serialize};
+ use std::path::Path;
+ 

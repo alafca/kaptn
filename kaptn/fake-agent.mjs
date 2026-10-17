@@ -14,6 +14,8 @@
 //   fake: write <path> <text>  writes a file in its folder
 //   fake: crash                exits with an error
 //   fake: stall                never finishes
+//   fake: own <ms>             once done, takes a turn of its own a second later, this long (as an
+//                              agent does when a background task of its own finishes)
 //   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -89,6 +91,13 @@ async function handle(message) {
   }
   console.log(`fake agent: done with round ${round}`);
   notify("done");
+  for (const [what, arg] of directives.filter(([what]) => what === "own")) {
+    await sleep(1000);
+    notify("working");
+    console.log("fake agent: a turn of its own");
+    await sleep(+arg);
+    notify("done");
+  }
 }
 
 console.log(`fake agent in ${process.cwd()}`);

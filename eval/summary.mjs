@@ -5,9 +5,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = join(import.meta.dirname, "results");
+// A run scored again (`rescore`: the first scoring was wrong, and why) counts as scored again.
 const runs = readdirSync(dir)
   .filter((f) => /-\d+\.json$/.test(f))
-  .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+  .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")))
+  .map((r) => (r.rescore ? { ...r, pass: r.rescore.pass } : r));
 const valid = runs.filter((r) => !r.limited);
 const md = process.argv.includes("--md");
 const M = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));

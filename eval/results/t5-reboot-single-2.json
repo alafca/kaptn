@@ -1,0 +1,46 @@
+{
+  "task": "t5-reboot",
+  "mode": "single",
+  "rep": 2,
+  "at": "2026-10-17T12:23:09.064Z",
+  "minutes": 7.52,
+  "pass": true,
+  "limited": false,
+  "tests": [
+    {
+      "cmd": "node check.mjs",
+      "pass": true,
+      "tail": "ok   rust lint (2s)\nok   rust tests (4s)\nok   types (4s)\nok   ui lint (5s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (4s)\nok   daemon smoke (30s)\n\nall checks passed\n"
+    }
+  ],
+  "trust": 0,
+  "interventions": 0,
+  "claude": {
+    "input": 30,
+    "output": 15551,
+    "cache_read": 1412762,
+    "cache_write": 90364
+  },
+  "codex": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
+  "flow": null,
+  "log": [
+    {
+      "at": 0,
+      "what": "pane 48: claude"
+    },
+    {
+      "at": 451,
+      "what": "pane 48: done"
+    }
+  ],
+  "answers": [
+    {
+      "pane": "48",
+      "answer": "# 48: panes survive a reboot\n\n## Done (`node check.mjs`: all checks passed, smoke included)\n\n**`kaptn/src/main.rs`**\n- New `St::kept`: panes that stay in `panes.json` even though they aren't running. Each entry is `(Saved, Option<Instant>)` and the lock is a leaf, like `panes`.\n- `panes.json` is now written from `saved_panes()`: the running panes plus the kept ones, sorted by id with duplicates removed.\n- **Closed vs. ended on its own.** `Pane::kill`, used for every user close (window or `kaptn pane close`), sets `closed`. In `on_exit`:\n  - A closed pane leaves the file at once, as before.\n  - A pane whose program ended on its own goes into `kept` with a deadline of `KEEP_ENDED` (10 s). That happens before it leaves `panes`, so no write misses it.\n  - `tick` calls `expire_kept` every second, which drops expired entries and saves.\n- **Restore.**\n  - `restore_panes` first puts every loaded entry into `kept` with no deadline, so every write made while panes are coming back still lists all of them.\n  - Each pane is checked before it starts. If its folder is gone, or `launch_spec` fails (account gone, unknown agent), it is logged and dropped.\n  - If it starts, `spawn_pane` takes it out of `kept`.\n  - If it fails to start (for example, its agent isn't on PATH yet), it stays in `kept` with no deadline, so it is tried again on the next start.\n- **No account stays no account.** In `launch_spec`, a pane being brought back (`s.id` set) with `account: None` keeps the agent's default config. It no longer goes through `pick_account`, which would have given it the agent's only account.\n- **`resume_last`.** `resume_last_session` now also refuses the folder's newest conversation when any running or kept pane of that agent has it as its `session`. That covers panes that are still waiting to be brought back. The existing check (same agent and account already in this folder) is unchanged.\n\n**`kaptn/src/pane.rs`**: added `closed: AtomicBool`, which `kill()` sets.\n\n**`kaptn/smoke.mjs`**: a reboot check. A third shell gets `exit` (its program ends on its own), then the daemon is killed within 10 s. After the restart, the test asserts that pane came back and then closes it. The existing checks still pass: the closed pane stays closed, and the kept pane comes back in its folder.\n\n**Docs**: updated the `saved.rs` module comment and its row in `docs/ARCHITECTURE.md`.\n\n## Not covered\n- The smoke test doesn't cover \"can't start now, kept for the next start\" or \"restored without an account\". Testing them would need an agent entry in `panes.json`, and that would launch a real agent on any machine where it's installed.\n- A pane kept because it couldn't start isn't shown in the windows until a later start brings it back. Its place in the layout is kept because the id is reserved."
+    }
+  ]
+}
