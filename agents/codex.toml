@@ -35,3 +35,7 @@ args = ["-c", "default_permissions=\"kaptn-read-only\"", "-c", "permissions.kapt
 id = "config"
 paths = ["config.toml"]
 format = "toml"
+
+# Its models for the flow editor: its own cache in the account's dir, each model with its effort levels.
+[models]
+cache = "models_cache.json"

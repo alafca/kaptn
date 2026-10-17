@@ -102,6 +102,79 @@ pub struct Agent {
     /// How it's made read-only (a flow node's `access = "read-only"`). None: it can't be.
     #[serde(default)]
     pub read_only: Option<ReadOnly>,
+    /// Where its models come from (`[models]`), for the flow editor.
+    #[serde(default)]
+    pub models: Models,
+}
+
+/// Where an agent's models come from: its own list, never kaptn's.
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Models {
+    /// Names it takes (Claude's aliases); with these, a full name can be typed too.
+    #[serde(default)]
+    pub list: Vec<String>,
+    /// The effort levels every model takes.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// Its own model cache in the account's config dir (Codex's `models_cache.json`): each model it
+    /// lists, with that model's effort levels.
+    pub cache: Option<String>,
+    /// A command that prints one model per line (`opencode models`), run with the account's env.
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+/// An agent's models for an account (`config`: its config dir), and whether other names are taken.
+pub fn models(agent: &Agent, config: &Path, env: &[(String, String)]) -> (Vec<crate::protocol::ModelInfo>, bool) {
+    use crate::protocol::ModelInfo;
+    let m = &agent.models;
+    let plain = |id: &str| ModelInfo { id: id.into(), efforts: m.efforts.clone(), default_effort: None };
+    let mut out: Vec<ModelInfo> = m.list.iter().map(|id| plain(id)).collect();
+    if let Some(file) = &m.cache {
+        out.extend(cached_models(&config.join(file)));
+    }
+    if let Some((cmd, args)) = m.command.split_first() {
+        out.extend(listed_models(cmd, args, env).iter().map(|id| plain(id)));
+    }
+    (out, !m.list.is_empty())
+}
+
+/// Codex's model cache: the models it lists (not hidden ones), with their reasoning levels.
+fn cached_models(path: &Path) -> Vec<crate::protocol::ModelInfo> {
+    let Ok(v) = std::fs::read_to_string(path).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else { return vec![] };
+    let models = v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list");
+    models
+        .filter_map(|m| {
+            Some(crate::protocol::ModelInfo {
+                id: m["slug"].as_str()?.into(),
+                efforts: m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|l| l["effort"].as_str().map(String::from)).collect(),
+                default_effort: m["default_reasoning_level"].as_str().map(String::from),
+            })
+        })
+        .collect()
+}
+
+/// A command's output, one model per line (10 seconds at most).
+fn listed_models(cmd: &str, args: &[String], env: &[(String, String)]) -> Vec<String> {
+    let Ok(program) = which::which(cmd) else { return vec![] };
+    let Ok(mut child) = std::process::Command::new(program).args(args).envs(env.iter().cloned()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
+    let out = child.stdout.take();
+    let reader = std::thread::spawn(move || out.map(|mut o| {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut o, &mut s);
+        s
+    }));
+    let start = std::time::Instant::now();
+    while child.try_wait().ok().flatten().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let text = reader.join().ok().flatten().unwrap_or_default();
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains(' ')).map(String::from).collect()
 }
 
 /// How an agent is made read-only by its own sandbox or permission rules, leaving one folder
@@ -465,6 +538,22 @@ mod tests {
         assert_eq!(opencode.env, [("OPENCODE_CONFIG_CONTENT".to_string(), r#"{"permission":{"edit":{"*":"deny",".kaptn/runs/r1/**":"allow"}}}"#.to_string())]);
         assert!(opts_launch(agent("opencode").unwrap(), &o(None, Some("high"), None), folder).is_err(), "opencode takes no effort");
         assert!(opts_launch(agent("claude").unwrap(), &AgentOpts::default(), folder).unwrap().args.is_empty());
+    }
+
+    #[test]
+    fn models_come_from_each_agents_own_list() {
+        let (claude, free) = models(agent("claude").unwrap(), Path::new("."), &[]);
+        assert!(free && claude.iter().any(|m| m.id == "opus" && m.efforts.contains(&"max".to_string())), "aliases, any full name too: {claude:?}");
+        let dir = std::env::temp_dir().join(format!("kaptn-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = r#"{"models": [
+            {"slug": "gpt-a", "visibility": "list", "default_reasoning_level": "medium", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
+            {"slug": "gpt-hidden", "visibility": "hide", "supported_reasoning_levels": []}]}"#;
+        std::fs::write(dir.join("models_cache.json"), cache).unwrap();
+        let (codex, free) = models(agent("codex").unwrap(), &dir, &[]);
+        assert_eq!(codex, [crate::protocol::ModelInfo { id: "gpt-a".into(), efforts: vec!["low".into(), "medium".into()], default_effort: Some("medium".into()) }], "listed ones, with their levels");
+        assert!(!free);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

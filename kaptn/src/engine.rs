@@ -92,6 +92,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             return blocking(move || spawn_pane(&st2, s, from));
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
+        Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
         Req::Wait { id, text, timeout } => {
             return Answer::Later(Box::pin(async move {
                 let reply = wait_pane(&st2, id, text, timeout).await;
@@ -334,6 +335,19 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     // Agents that don't report work starting are watched for it in their output.
     let activity = matches!(a.state, agents::StateSource::CodexNotify | agents::StateSource::Activity);
     Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id.clone(), config)), login: false, account: acct.map(|x| x.id), tail })
+}
+
+/// An agent's models, for an account (by id or name; none: its only one, or its default config).
+fn models_msg(st: &St, agent: &str, account: Option<&str>) -> Msg {
+    let Some(a) = agents::agent(agent) else { return Msg::error(format!("unknown agent {agent}")) };
+    let acct = match pick_account(st, agent, account) {
+        Ok(x) => x,
+        Err(e) => return Msg::error(e),
+    };
+    let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
+    let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
+    let (models, free) = agents::models(a, &config, &agents::account_env(a, dir));
+    Msg::Models { agent: agent.into(), models, free }
 }
 
 /// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only

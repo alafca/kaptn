@@ -47,3 +47,8 @@ results_outside = true
 id = "settings"
 paths = ["settings.json"]
 format = "json"
+
+# Its models for the flow editor: its aliases (a full model name can be typed too), and its effort levels.
+[models]
+list = ["opus", "sonnet", "haiku", "fable"]
+efforts = ["low", "medium", "high", "xhigh", "max"]

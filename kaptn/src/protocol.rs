@@ -43,6 +43,12 @@ pub enum Req {
     Seen { id: u32 },
     /// Token use and limits per account, from the agents' own local files.
     Usage,
+    /// The models an agent offers (for an account: its own list), with their effort levels.
+    Models {
+        agent: String,
+        #[serde(default)]
+        account: Option<String>,
+    },
     /// An account's settings files and their current values.
     Config { account: String },
     /// Sets (or with a null value, removes) one setting in one of the account's files.
@@ -129,6 +135,15 @@ pub struct SpawnReq {
     /// A flow node's settings for its agent (runner.rs).
     #[serde(skip)]
     pub opts: AgentOpts,
+}
+
+/// One of an agent's models, and the effort levels it takes (empty: none can be set).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub efforts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
 }
 
 /// A flow node's settings for its agent, given through the agent's own arguments (agents/*.toml).
@@ -267,6 +282,8 @@ pub enum Msg {
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },
     Usage { days: u64, accounts: Vec<AccountUsage> },
+    /// `free`: other names are taken too (Claude's full model names).
+    Models { agent: String, models: Vec<ModelInfo>, free: bool },
     /// The layout as of revision `rev`: an event when it changes, the reply to `layout`, and the reply
     /// to an edit made on an older revision (redo it on this one).
     Layout { layout: crate::layout::Layout, rev: u64 },

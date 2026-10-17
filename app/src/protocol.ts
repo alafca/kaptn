@@ -16,6 +16,10 @@ export type KaptnSettings = { auto_continue: boolean; notifications: boolean; re
 export type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
 export type Limit = { label: string; used_percent: number; resets_at?: number };
+/** One of an agent's models (from its own list) and the effort levels it takes. `free` on the
+ * reply: other names are taken too. */
+export type ModelInfo = { id: string; efforts: string[]; default_effort?: string };
+
 export type AccountUsage = {
   id: string;
   agent: string;
@@ -49,6 +53,7 @@ export type Req =
   | { t: "removeaccount"; id: string }
   | { t: "seen"; id: number }
   | { t: "usage" }
+  | { t: "models"; agent: string; account?: string }
   | { t: "config"; account: string }
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
@@ -77,6 +82,7 @@ export type Msg =
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
+  | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   /** The layout as of revision `rev`; also the answer to an edit made on an older one (redo it). */
   | { t: "layout"; layout: Layout; rev: number }
   /** The edit was taken: the layout is at `rev` now. */

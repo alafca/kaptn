@@ -41,3 +41,7 @@ format = "json"
 # kaptn still reports any change it makes.
 [read_only]
 env = { OPENCODE_CONFIG_CONTENT = '{"permission":{"edit":{"*":"deny","{results}/**":"allow"}}}' }
+
+# Its models for the flow editor: what `opencode models` lists for the account's providers.
+[models]
+command = ["opencode", "models"]
