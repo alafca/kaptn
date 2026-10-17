@@ -88,6 +88,9 @@ pub enum Req {
         node: Option<String>,
         tokens: u64,
     },
+    /// The user's answer to a merge conflict: resolved in its merge folder (`merged`), or left on
+    /// the node's branch.
+    FlowMerge { run: String, merged: bool },
     /// The user's answer at a checkpoint.
     FlowDecide {
         run: String,
@@ -308,7 +311,7 @@ pub enum Msg {
     /// The window fell behind the events and missed some: it fetches everything again.
     Resync,
     /// A flow run, as it is now: the reply to `flowrun` and `flowshow`, and an event as it moves on.
-    Run(crate::runner::RunInfo),
+    Run(Box<crate::runner::RunInfo>),
     Runs { runs: Vec<crate::runner::RunInfo> },
 }
 

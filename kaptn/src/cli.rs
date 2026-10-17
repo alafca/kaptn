@@ -263,6 +263,13 @@ enum FlowCmd {
     },
     /// Ends a run now.
     Stop { run: String },
+    /// Answers a merge conflict: you resolved it in its merge folder; or, with --leave, the node's
+    /// work stays on its branch and isn't brought in.
+    Merge {
+        run: String,
+        #[arg(long)]
+        leave: bool,
+    },
     /// Raises the run's token budget (or a node's, with --node) to TOKENS: a run paused on it goes on.
     Budget {
         run: String,
@@ -322,7 +329,7 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
             let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(2 * 3600));
             loop {
                 let reply = ask(json!({"t": "flowshow", "run": run, "cwd": here()}))?;
-                let needs = reply["nodes"].as_array().into_iter().flatten().any(|n| n["state"] == "needs") || !reply["paused"].is_null();
+                let needs = reply["nodes"].as_array().into_iter().flatten().any(|n| n["state"] == "needs") || !reply["paused"].is_null() || !reply["conflict"].is_null();
                 if !reply["ended"].is_null() || needs || std::time::Instant::now() >= deadline {
                     out(&reply);
                     return Ok(match (reply["ended"][0].as_bool(), needs) {
@@ -338,6 +345,7 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
         FlowCmd::Approve { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": true, "note": note}))?, as_json),
         FlowCmd::Reject { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": false, "note": note}))?, as_json),
         FlowCmd::Stop { run } => quiet(ask(json!({"t": "flowstop", "run": run}))?, as_json),
+        FlowCmd::Merge { run, leave } => quiet(ask(json!({"t": "flowmerge", "run": run, "merged": !leave}))?, as_json),
         FlowCmd::Budget { run, tokens, node } => quiet(ask(json!({"t": "flowbudget", "run": run, "node": node, "tokens": tokens}))?, as_json),
     }
     Ok(0)
@@ -351,6 +359,16 @@ fn run_text(r: &Value) -> String {
             Some(why) => format!("{} paused: {why} (raise it: kaptn flow budget {} <tokens>, or stop it)", r["id"].as_str().unwrap_or_default(), r["id"].as_str().unwrap_or_default()),
             None => format!("{} going", r["id"].as_str().unwrap_or_default()),
         },
+    };
+    let c = &r["conflict"];
+    let head = match c["node"].as_str() {
+        Some(node) => format!(
+            "{head}\nconflict: {node}'s work and the folder changed the same lines in {}. Resolve them in {}, then: kaptn flow merge {} (or --leave)",
+            c["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).collect::<Vec<_>>().join(", "),
+            c["folder"].as_str().unwrap_or_default(),
+            r["id"].as_str().unwrap_or_default()
+        ),
+        None => head,
     };
     let used = crate::runner::tokens(r["spent"].as_u64().unwrap_or(0));
     let head = match r["budget"].as_u64() {

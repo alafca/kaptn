@@ -54,6 +54,29 @@ function Paused({ run }: { run: RunInfo }) {
   );
 }
 
+/** A node's work conflicts with the folder: resolve it in the merge folder, or leave it on its branch. */
+function Conflicted({ run }: { run: RunInfo }) {
+  const c = run.conflict!;
+  const [error, setError] = useState("");
+  const answer = (merged: boolean) =>
+    client
+      .request({ t: "flowmerge", run: run.id, merged })
+      .then(() => setError(""))
+      .catch((e: Error) => setError(e.message));
+  return (
+    <div className="run-paused" role="status">
+      <span>
+        {c.node}'s work and the folder changed the same lines in {c.files.join(", ")}. Resolve them in <code>{c.folder}</code>, then:
+      </span>
+      <button className="btn" onClick={() => answer(true)}>
+        Bring it in
+      </button>
+      <button onClick={() => answer(false)}>Leave it on {c.branch}</button>
+      {error && <span className="run-node-why failed">{error}</span>}
+    </div>
+  );
+}
+
 /** A node in words: for its button's title, and its second line (who does it, what it is now). */
 function describe(n: NodeInfo, checkpoint: boolean) {
   const decided = n.state === "done" && n.verdict ? `${n.verdict}d` : n.state;
@@ -127,6 +150,7 @@ function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void
         )}
       </div>
       {run.paused && !run.ended && <Paused run={run} />}
+      {run.conflict && !run.ended && <Conflicted run={run} />}
       <div className="run-graph">
         {columns(run.nodes).map((col, i) => (
           <div className="run-col" key={i}>

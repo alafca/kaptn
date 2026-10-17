@@ -28,6 +28,7 @@ a u32 LE pane id, then the bytes.
 | `kaptn/fake-agent.mjs`, `kaptn/flows.mjs` | A scripted fake agent, and the flows tested end to end on it (in `check.mjs`) |
 | `eval/` | M6's evaluation: real past tasks with hidden tests, one agent vs a flow (`node eval/run.mjs <task> <single\|flow>`) |
 | `kaptn/src/wake.rs` | A helper's news (finished, needs the user, ended) typed into the agent that started it, once that agent is idle |
+| `kaptn/src/roles.rs`, `worktrees.rs` | Flow nodes' roles of the user's own; worktrees for nodes that edit at the same time, merged back with git plumbing (never the user's index or branch) |
 | `kaptn/src/settings.rs`, `prompt.rs` | kaptn's own settings; a helper's first prompt and where its answer goes |
 | `kaptn/src/cli.rs`, `skill/SKILL.md` | `kaptn pane …` (list, spawn, send, read, wait, result, close, accounts, usage; `--json`; parsed with clap) and `kaptn notify`: one HTTP request each to the daemon's `/cli`; and the skill that teaches agents to use `kaptn pane` (installed into each agent's skills folder) |
 | `kaptn/src/pane.rs` | One PTY child mirrored into a VT grid (late attach gets the exact screen), its state and cwd |

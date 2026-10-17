@@ -37,9 +37,7 @@ pub fn read_result(p: &Pane) -> Msg {
 pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool) -> std::io::Result<String> {
     let dir = cwd.join(".kaptn");
     let _ = std::fs::remove_file(dir.join("out").join(format!("{id}.md")));
-    if !dir.join(".gitignore").exists() {
-        crate::files::write_atomic(&dir.join(".gitignore"), b"# kaptn's hand-offs between agents\n*\n")?;
-    }
+    ignore_kaptn(cwd)?;
     let task = if own_answer { format!("{prompt}\n") } else { format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n") };
     crate::files::write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
     Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
@@ -79,6 +77,15 @@ pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
             }
         }
     });
+}
+
+/// `<cwd>/.kaptn/` stays out of git: its own `.gitignore`, ignoring everything in it.
+pub fn ignore_kaptn(cwd: &Path) -> std::io::Result<()> {
+    let dir = cwd.join(".kaptn");
+    if !dir.join(".gitignore").exists() {
+        crate::files::write_atomic(&dir.join(".gitignore"), b"# kaptn's hand-offs between agents\n*\n")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -354,6 +354,52 @@ assert.ok(saw, "it shows it waits for the limit, with the reset time");
 wait(r11, 0, "after the reset it carried on");
 assert.match(readFileSync(join(work, ".kaptn", "runs", r11, "worker.1.json"), "utf8"), /carried on after the reset/);
 
+// 11. Two nodes edit at the same time: each in a worktree of its own, their work brought back into
+// the folder uncommitted. Both write shared.txt: the second to finish conflicts, the run waits, the
+// conflict is resolved in its merge folder, and the run goes on. No commit, branch or worktree stays.
+const parallel = file(
+  "parallel",
+  `name = "fake-parallel"
+[[node]]
+id = "left"
+agent = "fake"
+task = """left
+fake: write left.txt L
+fake: write shared.txt from the left
+fake: answer {"summary": "left", "files": ["left.txt", "shared.txt"]}"""
+[[node]]
+id = "right"
+agent = "fake"
+task = """right
+fake: write right.txt R
+fake: write shared.txt from the right
+fake: answer {"summary": "right", "files": ["right.txt", "shared.txt"]}"""
+[[node]]
+id = "after"
+agent = "fake"
+role = "planner"
+after = ["left", "right"]
+task = """then
+fake: answer {"summary": "after both"}"""
+`,
+);
+const git = (...a) => spawnSync("git", a, { cwd: work, encoding: "utf8" });
+const r12 = flow("run", parallel, "go").stdout.trim();
+assert.match(wait(r12, 2, "a conflict waits for the user"), /conflict: (left|right)'s work and the folder changed the same lines in shared\.txt/);
+const c = show(r12).conflict;
+assert.equal(show(r12).nodes.find((n) => n.id === "after").state, "waiting", "nothing after them starts meanwhile");
+assert.match(readFileSync(join(c.folder, "shared.txt"), "utf8"), /<<<<<<< /, "the merge folder shows the conflict");
+assert.equal(flow("merge", r12).status, 1, "not resolved yet: refused");
+writeFileSync(join(c.folder, "shared.txt"), "from both\n");
+assert.equal(flow("merge", r12).status, 0);
+wait(r12, 0, "resolved, it goes on");
+for (const f of ["left.txt", "right.txt"]) assert.ok(existsSync(join(work, f)), `${f}: both nodes' work is in the folder`);
+assert.equal(readFileSync(join(work, "shared.txt"), "utf8").replace(/\r/g, ""), "from both\n");
+assert.equal(git("worktree", "list").stdout.trim().split("\n").length, 1, "the worktrees are gone");
+assert.equal(git("branch", "--list", "kaptn/*").stdout.trim(), "", "and kaptn's branches");
+assert.equal(git("diff", "--cached", "--name-only").stdout.trim(), "", "the index untouched");
+assert.notEqual(git("rev-parse", "--verify", "-q", "HEAD").status, 0, "nothing committed");
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

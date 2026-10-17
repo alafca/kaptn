@@ -41,6 +41,38 @@ pub struct Active {
     spend: Spend,
     /// Nodes waiting for their account's usage limit to reset.
     waits: Waits,
+    /// Nodes working in worktrees of their own (they edit beside another), and a merge conflict.
+    trees: Trees,
+}
+
+/// The worktrees of a run's nodes that edit at the same time (worktrees.rs), kept in its folder
+/// (`trees.json`): a run brought back after a restart still knows them.
+#[derive(Default, Serialize, Deserialize)]
+struct Trees {
+    nodes: BTreeMap<String, Tree>,
+    /// A node's work that conflicts with the folder: the run waits for the user to resolve it.
+    conflict: Option<Conflict>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Tree {
+    path: PathBuf,
+    branch: String,
+    /// The folder as it was when the node started there.
+    base: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Conflict {
+    pub node: String,
+    /// Where the user resolves it: the folder's files merged with the node's, conflicts marked.
+    pub folder: PathBuf,
+    pub files: Vec<String>,
+    /// Where the node's work is kept meanwhile.
+    pub branch: String,
+    /// The folder's state the merge was made on.
+    #[serde(default)]
+    ours: String,
 }
 
 /// Nodes waiting for a usage limit: until when (unix seconds), when that was last checked (ms), and
@@ -156,13 +188,79 @@ impl Active {
         (n.read_only() && ro.results_outside).then(|| crate::state_dir().join("runs").join(&self.id))
     }
 
-    /// A result written outside the folder, moved into the run where everything else reads it.
+    /// A result written outside the folder (a read-only Claude's, or in a node's worktree), moved
+    /// into the run where everything else reads it.
     fn take_result(&self, node: &str) {
-        let Some(dir) = self.outside(node) else { return };
+        let tree = self.trees.nodes.get(node).map(|t| t.path.join(".kaptn").join("runs").join(&self.id));
+        let Some(dir) = self.outside(node).or(tree) else { return };
         let from = dir.join(format!("{node}.{}.json", self.run.round[node]));
         if from.exists() && std::fs::copy(&from, self.file(node, "json")).is_ok() {
             let _ = std::fs::remove_file(from);
         }
+    }
+
+    fn save_trees(&self) {
+        let _ = crate::files::write_atomic(&self.dir().join("trees.json"), &serde_json::to_vec_pretty(&self.trees).unwrap_or_default());
+    }
+
+    /// A node that edits beside another works in a worktree of its own, from the folder as it is now.
+    /// (A round after the first starts from the folder again: its last round's work is merged in.)
+    fn make_tree(&mut self, node: &str) -> anyhow::Result<()> {
+        use crate::worktrees as wt;
+        if !self.flow.edits_beside(node) || !wt::is_repo(&self.cwd) {
+            return Ok(());
+        }
+        crate::prompt::ignore_kaptn(&self.cwd)?;
+        let path = wt::path_for(&self.cwd, &self.id, node);
+        if path.exists() {
+            wt::remove(&self.cwd, &path);
+        }
+        let base = wt::snapshot(&self.cwd, None, &format!("kaptn: the folder as {node} of run {} starts", self.id))?;
+        let branch = format!("kaptn/{}/{node}", self.id);
+        wt::add(&self.cwd, &path, &branch, &base)?;
+        std::fs::create_dir_all(path.join(".kaptn").join("runs").join(&self.id))?;
+        crate::prompt::ignore_kaptn(&path)?;
+        self.trees.nodes.insert(node.into(), Tree { path, branch, base });
+        self.save_trees();
+        Ok(())
+    }
+
+    /// A node done in its worktree: its work, merged with the folder as it is now (another node's
+    /// may be in it already), goes into the folder, uncommitted. On a conflict nothing changes there:
+    /// the run waits for the user to resolve it in a merge folder.
+    fn merge_tree(&mut self, node: &str) -> anyhow::Result<()> {
+        use crate::worktrees as wt;
+        let Some(t) = self.trees.nodes.get(node).cloned() else { return Ok(()) };
+        let work = wt::snapshot(&t.path, Some(&t.base), &format!("kaptn: {node}'s work in run {}", self.id))?;
+        wt::set_branch(&self.cwd, &t.branch, &work)?;
+        let now = wt::snapshot(&self.cwd, Some(&t.base), "kaptn: the folder before the merge")?;
+        let (merged, files) = wt::merge(&self.cwd, &t.base, &now, &work)?;
+        wt::remove(&self.cwd, &t.path);
+        self.trees.nodes.remove(node);
+        if files.is_empty() {
+            wt::materialize(&self.cwd, &now, &merged)?;
+            wt::delete_branch(&self.cwd, &t.branch);
+        } else {
+            let folder = wt::path_for(&self.cwd, &self.id, &format!("{node}-merge"));
+            wt::add_detached(&self.cwd, &folder, &now)?;
+            wt::materialize(&folder, &now, &merged)?;
+            eprintln!("run {}: {node}'s work conflicts with the folder in {}", self.id, files.join(", "));
+            self.trees.conflict = Some(Conflict { node: node.into(), folder, files, branch: t.branch, ours: now });
+        }
+        self.save_trees();
+        Ok(())
+    }
+
+    /// The run ended: the worktrees go; work that wasn't merged stays on its branch, and is said so.
+    fn clear_trees(&mut self) {
+        for (node, t) in std::mem::take(&mut self.trees.nodes) {
+            crate::worktrees::remove(&self.cwd, &t.path);
+            eprintln!("run {}: {node}'s work wasn't brought back; it's on branch {}", self.id, t.branch);
+        }
+        if let Some(c) = self.trees.conflict.take() {
+            crate::worktrees::remove(&self.cwd, &c.folder);
+        }
+        self.save_trees();
     }
 
     /// What a node's agent is started with: its model, effort, and (read-only) the one folder it may write in.
@@ -236,7 +334,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
     let run = flow::replay(&flow, &[]);
-    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default() };
+    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default(), trees: Default::default() };
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -346,7 +444,7 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
             Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.trim_end_matches('.').to_string()))
         })
         .collect();
-    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(), waits: Default::default() })
+    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(), waits: Default::default(), trees: crate::files::read_json(&dir.join("trees.json")).unwrap_or_default() })
 }
 
 /// Every second, on the runner's own thread: each run moves on as far as it can, and windows hear
@@ -361,11 +459,14 @@ pub fn tick(st: &Arc<St>) {
         let now = serde_json::to_string(&info).unwrap_or_default();
         if now != a.told {
             a.told = now;
-            st.emit(0, &Msg::Run(info));
+            st.emit(0, &Msg::Run(Box::new(info)));
         }
         if let Some((_, why)) = &a.run.ended {
             eprintln!("run {id}: {why}");
             ended.push(id.clone());
+            if !a.trees.nodes.is_empty() || a.trees.conflict.is_some() {
+                a.clear_trees();
+            }
         }
     }
     ended.iter().for_each(|id| drop(runs.remove(id)));
@@ -385,14 +486,16 @@ fn advance(st: &Arc<St>, a: &mut Active) {
     }
     for _ in 0..100 {
         match flow::next(&a.flow, &a.run) {
+            // A conflict to resolve is the run's still: it doesn't end before it's resolved.
+            Next::Record(Event::Ended { .. }) if a.trees.conflict.is_some() => return,
             Next::Record(e) => {
                 if matches!(e, Event::Ended { .. }) {
                     note_unchecked(a);
                 }
                 a.record(e)
             }
-            // Paused on a budget: nothing new starts until the user raises it (or stops the run).
-            Next::Start(_) if a.spend.paused.is_some() => return,
+            // Paused on a budget or a conflict: nothing new starts until the user answers (or stops it).
+            Next::Start(_) if a.spend.paused.is_some() || a.trees.conflict.is_some() => return,
             Next::Start(nodes) => {
                 let mut held = false;
                 for node in nodes {
@@ -499,6 +602,30 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
+/// The user's answer to a merge conflict: `merged`, they resolved it in the merge folder and the
+/// result goes into the folder; else the node's work stays on its branch only.
+pub fn resolve(st: &Arc<St>, run: &str, merged: bool) -> anyhow::Result<()> {
+    use crate::worktrees as wt;
+    let mut runs = st.runs.lock().unwrap();
+    let a = runs.get_mut(run).ok_or_else(|| anyhow::anyhow!("no run {run} going"))?;
+    let c = a.trees.conflict.clone().ok_or_else(|| anyhow::anyhow!("run {run} has no conflict to resolve"))?;
+    if merged {
+        let left = wt::unresolved(&c.folder, &c.files);
+        anyhow::ensure!(left.is_empty(), "these still have conflict markers: {} (in {})", left.join(", "), c.folder.display());
+        let resolved = wt::snapshot(&c.folder, Some(&c.ours), "kaptn: the conflict, resolved")?;
+        wt::materialize(&a.cwd, &c.ours, &resolved)?;
+        wt::delete_branch(&a.cwd, &c.branch);
+    } else {
+        let note = format!("its work conflicted with the folder and wasn't brought in: it's on branch {}", c.branch);
+        note_result(&a.file(&c.node, "json"), &note);
+        a.notes.insert(c.node.clone(), note);
+    }
+    wt::remove(&a.cwd, &c.folder);
+    a.trees.conflict = None;
+    a.save_trees();
+    Ok(())
+}
+
 /// The user raises the run's budget (no `node`) or a node's: the run goes on, until it's past one again.
 pub fn raise(st: &Arc<St>, run: &str, node: Option<String>, to: u64) -> anyhow::Result<()> {
     let mut runs = st.runs.lock().unwrap();
@@ -562,6 +689,11 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
     if n.kind() == Kind::Agent && carried_pane(st, a, &n).is_some_and(|p| matches!(p.state(), PaneState::Working | PaneState::Needs)) {
         return None;
     }
+    // Not a git repository: no worktrees, so nodes that edit take turns.
+    let editing = |id: &String| a.flow.node(id).is_some_and(|o| o.edits()) && matches!(a.run.status[id], Status::Running { .. });
+    if a.flow.edits_beside(node) && !crate::worktrees::is_repo(&a.cwd) && a.run.status.keys().any(editing) {
+        return None;
+    }
     let round = a.run.round[node];
     let failed = |why: String| Event::Failed { node: node.into(), round, why };
     Some(match n.kind() {
@@ -580,6 +712,9 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
             Event::Started { node: node.into(), round, pane: None }
         }
         Kind::Agent => {
+            if let Err(e) = a.make_tree(node) {
+                return Some(failed(format!("making its worktree: {e}")));
+            }
             let task = format!("{}\n\n{}", render(a, &n), answer_instructions(&n, &a.result_rel(node)));
             if let Err(e) = crate::files::write_atomic(&a.file(node, "in.md"), task.as_bytes()) {
                 return Some(failed(format!("writing its task: {e}")));
@@ -628,7 +763,7 @@ fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u3
     let req = SpawnReq {
         agent: n.agent.clone(),
         account: n.account.clone(),
-        cwd: Some(a.cwd.to_string_lossy().into()),
+        cwd: Some(a.trees.nodes.get(&n.id).map_or(&a.cwd, |t| &t.path).to_string_lossy().into()),
         cols: 120,
         rows: 32,
         prompt: Some(task.into()),
@@ -766,7 +901,10 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                                 note_result(&a.file(&node, "json"), &format!("{note}. Check whether to keep those changes"));
                                 a.notes.insert(node.clone(), note);
                             }
-                            done(verdict)
+                            match a.merge_tree(&node) {
+                                Ok(()) => done(verdict),
+                                Err(e) => failed(format!("bringing its work back from its worktree: {e}")),
+                            }
                         }
                         Err(why) if a.retried.get(&node).copied().unwrap_or(0) < round => {
                             a.retried.insert(node.clone(), round);
@@ -946,6 +1084,8 @@ pub struct RunInfo {
     pub budget: Option<u64>,
     pub spent: u64,
     pub paused: Option<String>,
+    /// A node's work that conflicts with the folder, for the user to resolve.
+    pub conflict: Option<Conflict>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -965,6 +1105,8 @@ pub struct NodeInfo {
     pub spent: u64,
     /// Waiting for its account's usage limit to reset, until then (unix seconds).
     pub limited: Option<i64>,
+    /// The worktree it works in (it edits beside another node).
+    pub worktree: Option<PathBuf>,
 }
 
 pub fn summary(a: &Active) -> RunInfo {
@@ -983,10 +1125,10 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied() }
+            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(|t| t.path.clone()) }
         })
         .collect();
-    RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone() }
+    RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone(), conflict: a.trees.conflict.clone() }
 }
 
 /// A run, going or ended (read from its folder).

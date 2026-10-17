@@ -129,6 +129,16 @@ that node may use, from when it started. Past one, the run pauses: what's runnin
 nothing new starts, and the run view (or `kaptn flow wait`, which exits 2) asks you to raise it or
 stop the run: `kaptn flow budget <run> <tokens> [--node <id>]`. A raised budget is in the run's log.
 
+**Nodes that edit at the same time** (neither comes after the other) each work in a worktree of
+their own, `.kaptn/worktrees/<run>-<node>`, made from the folder as it is, uncommitted changes
+included. When one is done, its work is merged with the folder as it is then (another's may be in it
+already) and written into it, uncommitted, as one node's edits are. Your index, branch and hooks are
+never touched; kaptn's own commits live on `kaptn/<run>/<node>` and go once merged, with the
+worktree. If two of them changed the same lines, the run waits (nothing new starts, and it doesn't
+end): resolve the conflict in the merge folder the run view shows, then bring it in, or leave that
+node's work on its branch (`kaptn flow merge <run> [--leave]`). In a folder that isn't a git
+repository, they take turns instead.
+
 **Usage limits.** When a node's account runs out of usage (by the agent's own numbers), the node
 waits for the reset, shown with its time in the run view, and that time doesn't count towards its
 limit or the run's. After the reset, an agent that doesn't continue by itself is told to (Claude
@@ -175,8 +185,7 @@ down counts towards the limits.
 - loops that share nodes;
 - unknown agents;
 - `pane` naming a node that doesn't come first;
-- two nodes that would edit files at the same time. Make one come after the other; worktrees for
-  parallel edits come later.
+- a node carrying on in the pane of one that edits beside another (that one works in a worktree).
 
 ## Results
 

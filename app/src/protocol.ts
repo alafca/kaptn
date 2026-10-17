@@ -33,9 +33,11 @@ export type AccountUsage = {
 
 /** A flow run's node (runner.rs). `state`: waiting, running, needs (its pane asks you, or a
  *  checkpoint waits), done, skipped, failed; `why` says what it asks, or why it failed. */
-export type NodeInfo = { id: string; after: string[]; agent: string | null; role: string; round: number; state: string; verdict: "approve" | "reject" | null; why: string | null; pane: number | null; kind: "agent" | "check" | "checkpoint" | "exit"; budget: number | null; spent: number; limited: number | null };
+export type NodeInfo = { id: string; after: string[]; agent: string | null; role: string; round: number; state: string; verdict: "approve" | "reject" | null; why: string | null; pane: number | null; kind: "agent" | "check" | "checkpoint" | "exit"; budget: number | null; spent: number; limited: number | null; worktree: string | null };
 /** `ended`: null while it's going, then [it went well, why it ended]. */
-export type RunInfo = { id: string; flow: string; cwd: string; ended: [boolean, string] | null; nodes: NodeInfo[]; budget: number | null; spent: number; paused: string | null };
+export type RunInfo = { id: string; flow: string; cwd: string; ended: [boolean, string] | null; nodes: NodeInfo[]; budget: number | null; spent: number; paused: string | null; conflict: Conflict | null };
+/** A node's work that conflicts with the folder: resolve `files` in `folder`, or leave it on `branch`. */
+export type Conflict = { node: string; folder: string; files: string[]; branch: string };
 
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
@@ -67,6 +69,7 @@ export type Req =
   | { t: "flowruns" }
   | { t: "flowdecide"; run: string; node: string; approve: boolean; note?: string }
   | { t: "flowbudget"; run: string; node?: string; tokens: number }
+  | { t: "flowmerge"; run: string; merged: boolean }
   | { t: "flowstop"; run: string };
 
 export type Msg =
@@ -105,7 +108,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
-  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok";
+  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok";
   models: "models"; roles: "roles";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;

@@ -162,6 +162,14 @@ impl Flow {
         self.nodes.iter().find(|n| n.id == id)
     }
 
+    /// It edits while another node that edits may run (neither comes after the other): it works in a
+    /// worktree of its own, merged back when it's done.
+    pub fn edits_beside(&self, id: &str) -> bool {
+        let Some(n) = self.node(id).filter(|n| n.edits()) else { return false };
+        let up = self.ancestors(id);
+        self.nodes.iter().any(|o| o.id != n.id && o.edits() && !up.contains(&o.id) && !self.ancestors(&o.id).contains(id))
+    }
+
     /// The nodes `id` comes after, directly or not.
     pub fn ancestors(&self, id: &str) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
@@ -333,12 +341,11 @@ fn check_graph(flow: &Flow, bad: &mut Vec<String>) {
             }
         }
     }
-    // ponytail: two nodes that edit at the same time need a worktree each, merged after: not yet.
-    for (i, a) in flow.nodes.iter().enumerate().filter(|(_, n)| n.edits()) {
-        for b in flow.nodes[i + 1..].iter().filter(|n| n.edits()) {
-            if !flow.ancestors(&a.id).contains(&b.id) && !flow.ancestors(&b.id).contains(&a.id) {
-                bad.push(format!("{} and {} could edit files at the same time; make one come after the other", a.id, b.id));
-            }
+    // Nodes that edit at the same time work in worktrees of their own (runner.rs): a pane can't be
+    // shared with one of them, since its conversation's folder is that worktree.
+    for n in &flow.nodes {
+        if let Some(p) = n.pane.as_ref().filter(|p| flow.edits_beside(&n.id) || flow.edits_beside(p)) {
+            bad.push(format!("{}: it can't carry on in {p}'s pane: one of them edits beside another node, in a worktree of its own", n.id));
         }
     }
 }
@@ -554,8 +561,8 @@ mod tests {
         refused("run = \"true\"\nafter = [\"a\"]\neffort = \"high\"", "for agent nodes");
         refused("agent = \"claude\"\nafter = [\"a\"]\ntask = \"t\"\nmodel = \"opus & del\"", "letters, digits");
         refused("agent = \"claude\"\npane = \"a\"\nafter = [\"a\"]\ntask = \"t\"\neffort = \"max\"", "set them on a");
-        // An editing reviewer runs beside the coder only if it comes after it.
-        refused("agent = \"claude\"\nrole = \"reviewer\"\ntask = \"t\"\naccess = \"edit\"", "at the same time");
+        // A node can't carry on in the pane of one that edits beside another (its worktree).
+        refused("agent = \"claude\"\npane = \"a\"\nafter = [\"a\"]\ntask = \"t\"\n[[node]]\nid = \"c\"\nagent = \"claude\"\ntask = \"t\"", "in a worktree of its own");
     }
 
     #[test]
@@ -581,7 +588,7 @@ mod tests {
         let endless = parse("name='x'\n[[node]]\nid='a'\nrun='true'\n[[node]]\nid='b'\nrun='true'\nafter=['a']\nagain=['a']\nrounds=0");
         assert!(check(&endless, AGENTS).iter().any(|p| p.contains("rounds must be")));
         let both = parse("name='x'\n[[node]]\nid='a'\nagent='claude'\ntask='t'\n[[node]]\nid='b'\nagent='codex'\ntask='t'");
-        assert!(check(&both, AGENTS).iter().any(|p| p.contains("at the same time")), "two coders at once");
+        assert!(check(&both, AGENTS).is_empty() && both.edits_beside("a"), "two coders at once: each in a worktree");
         let nobody = parse("name='x'\n[[node]]\nid='a'\nagent='gpt'\ntask='t'");
         assert!(check(&nobody, AGENTS).iter().any(|p| p.contains("no agent")));
     }
