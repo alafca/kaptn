@@ -85,6 +85,9 @@ pub struct Node {
     /// pauses and asks, as for the run's budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<u64>,
+    /// Where the editor draws it: x, y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 fn run_minutes() -> u64 {
@@ -696,6 +699,7 @@ mod tests {
                     pane: None,
                     minutes: 30,
                     budget: None,
+                    at: None,
                 })
                 .collect();
             let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, budget: None, vars: BTreeMap::new(), input_file: None, nodes };

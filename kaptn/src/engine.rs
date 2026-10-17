@@ -111,7 +111,13 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
+        Req::Kill { id } if st.pane(id).is_none() && crate::layout::remove_view(st, id) => Msg::Ok,
         Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (p.kill(), Msg::Ok).1)),
+        Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(Path::new(&cwd)) }),
+        Req::FlowGet { name, cwd } => return blocking(move || crate::flowfile::get(&name, Path::new(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
+        Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, Path::new(&cwd)) }),
+        Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, Path::new(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
+        Req::NewView { state, near, tab } => Msg::Viewed { id: crate::layout::add_view(st, state, near, tab) },
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
             Err(e) => Msg::error(e),
             // Text typed into a question would answer it (a permission prompt takes Enter as "yes").

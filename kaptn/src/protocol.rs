@@ -88,6 +88,20 @@ pub enum Req {
         node: Option<String>,
         tokens: u64,
     },
+    /// A view of the window's own in the layout, as a pane is (an orchestrator: the flow editor).
+    NewView {
+        state: serde_json::Value,
+        #[serde(default)]
+        near: Option<u32>,
+        #[serde(default)]
+        tab: bool,
+    },
+    /// The flows there are for a folder (flowfile.rs), one as the editor edits it, the checker's
+    /// problems with a draft, and saving one (in the folder's .kaptn/flows, or the user's own).
+    FlowFiles { cwd: String },
+    FlowGet { name: String, cwd: String },
+    FlowCheck { flow: serde_json::Value, cwd: String },
+    FlowSave { name: String, to_folder: bool, flow: serde_json::Value, cwd: String },
     /// The user's answer to a merge conflict: resolved in its merge folder (`merged`), or left on
     /// the node's branch.
     FlowMerge { run: String, merged: bool },
@@ -303,6 +317,12 @@ pub enum Msg {
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
     Roles { roles: Vec<crate::roles::RoleDef> },
+    /// The new view's id.
+    Viewed { id: u32 },
+    FlowFiles { flows: Vec<crate::flowfile::FlowFile> },
+    FlowSource { file: crate::flowfile::FlowFile, flow: serde_json::Value },
+    Checked { problems: Vec<String> },
+    FlowSaved { path: PathBuf, problems: Vec<String> },
     /// The layout as of revision `rev`: an event when it changes, the reply to `layout`, and the reply
     /// to an edit made on an older revision (redo it on this one).
     Layout { layout: crate::layout::Layout, rev: u64 },

@@ -117,7 +117,7 @@ pub fn ended(st: &Arc<St>, id: u32) {
 /// folder is gone) is dropped.
 pub fn restore(st: &Arc<St>) {
     let panes = load(&path());
-    if let Some(max) = panes.iter().map(|p| p.id).max() {
+    if let Some(max) = panes.iter().map(|p| p.id).chain(crate::layout::max_view(st)).max() {
         st.next_id.store(max + 1, Ordering::Relaxed);
     }
     *st.held.lock().unwrap() = panes.iter().map(|p| (p.id, p.clone())).collect();

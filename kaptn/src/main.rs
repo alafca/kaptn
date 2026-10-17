@@ -4,6 +4,7 @@ mod config;
 mod engine;
 mod files;
 mod flow;
+mod flowfile;
 mod layout;
 mod lifecycle;
 mod pane;

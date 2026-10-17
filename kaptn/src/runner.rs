@@ -296,7 +296,7 @@ pub fn run_dir(cwd: &Path, id: &str) -> PathBuf {
 /// Where a flow named `name` is: a path, else `.kaptn/flows/<name>.toml` in the folder, else the
 /// user's own (`<state>/flows/`), else a built-in one.
 pub fn find(name: &str, cwd: &Path) -> anyhow::Result<Flow> {
-    const BUILTIN: &[(&str, &str)] = &[("review", include_str!("../../flows/review.toml")), ("review-one", include_str!("../../flows/review-one.toml"))];
+    use crate::flowfile::BUILTIN;
     let candidates = [PathBuf::from(name), cwd.join(".kaptn").join("flows").join(format!("{name}.toml")), crate::state_dir().join("flows").join(format!("{name}.toml"))];
     let src = match candidates.iter().find(|p| p.is_file()) {
         Some(p) => std::fs::read_to_string(p)?,

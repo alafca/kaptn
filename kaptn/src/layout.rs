@@ -54,6 +54,10 @@ pub struct Layout {
     /// Pane names the user gave, by pane id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
+    /// Leaves that are the window's own views, not panes (an orchestrator: the flow editor), by id
+    /// (from the panes' counter, so a leaf is a leaf): what each shows, the window's to say.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub views: BTreeMap<String, serde_json::Value>,
 }
 
 /// The layout and its revision: each change makes a new one, and a window's edit counts only if it
@@ -168,9 +172,12 @@ impl Layout {
     pub fn fit(raw: Option<Layout>, alive: &[u32]) -> Layout {
         let mut l = raw.filter(|l| !l.workspaces.is_empty()).unwrap_or_else(|| {
             let w = new_workspace("");
-            Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new() }
+            Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new(), views: BTreeMap::new() }
         });
-        l.retain(&|p| alive.contains(&p));
+        let views: Vec<u32> = l.views.keys().filter_map(|k| k.parse().ok()).collect();
+        l.retain(&|p| alive.contains(&p) || views.contains(&p));
+        let leaves = l.panes();
+        l.views.retain(|k, _| k.parse().is_ok_and(|v| leaves.contains(&v)));
         if !l.workspaces.iter().any(|w| w.id == l.workspace) {
             l.workspace = l.workspaces[0].id.clone();
         }
@@ -237,6 +244,35 @@ pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&s
     });
 }
 
+/// A new view (`state`: what it shows), placed as a new pane would be; its id.
+pub fn add_view(st: &St, state: serde_json::Value, near: Option<u32>, tab: bool) -> u32 {
+    let id = st.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    change(st, true, |l| {
+        l.views.insert(id.to_string(), state);
+        l.place_new(id, near, tab);
+        true
+    });
+    id
+}
+
+/// Closes view `id`, if it is one.
+pub fn remove_view(st: &St, id: u32) -> bool {
+    let mut gone = false;
+    change(st, true, |l| {
+        gone = l.views.remove(&id.to_string()).is_some();
+        if gone {
+            l.retain(&|p| p != id);
+        }
+        gone
+    });
+    gone
+}
+
+/// The highest view id, so ids handed out after a restart don't repeat it.
+pub fn max_view(st: &St) -> Option<u32> {
+    st.layout.lock().unwrap().layout.views.keys().filter_map(|k| k.parse().ok()).max()
+}
+
 /// A pane ended. `keep`: written to disk now (the user closed it); otherwise only in memory until
 /// `persist` (it ended on its own, maybe because the machine is shutting down: then the saved layout
 /// still has it when the panes come back).
@@ -282,7 +318,14 @@ mod tests {
         assert_eq!((tab.root.clone(), tab.focus), (Some(leaf(2)), Some(2)), "the sibling takes its place, and the focus");
         let back = Layout::fit(Some(l.clone()), &[2, 5]);
         assert_eq!(back.panes(), vec![2, 5], "a pane the layout lacked gets a tab");
-        assert!(Layout::fit(Some(l), &[]).panes().is_empty());
+        assert!(Layout::fit(Some(l.clone()), &[]).panes().is_empty());
+        // A view is a leaf the daemon keeps, pane or not; one no tab holds goes.
+        let mut v = l.clone();
+        v.place_new(9, None, true);
+        v.views.insert("9".into(), serde_json::json!({"kind": "flow"}));
+        v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
+        let kept = Layout::fit(Some(v), &[2]);
+        assert_eq!((kept.panes(), kept.views.keys().cloned().collect::<Vec<_>>()), (vec![2, 9], vec!["9".to_string()]));
     }
 
     #[test]
