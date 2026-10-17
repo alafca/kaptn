@@ -94,6 +94,73 @@ pub struct Agent {
     /// What the usage view says when the agent hasn't reported any limits.
     #[serde(default)]
     pub limits_help: String,
+    /// A flow node's model and effort: arguments with `{model}` / `{effort}`. Empty: it can't be set.
+    #[serde(default)]
+    pub model: Vec<String>,
+    #[serde(default)]
+    pub effort: Vec<String>,
+    /// How it's made read-only (a flow node's `access = "read-only"`). None: it can't be.
+    #[serde(default)]
+    pub read_only: Option<ReadOnly>,
+}
+
+/// How an agent is made read-only by its own sandbox or permission rules, leaving one folder
+/// writable for its result. Placeholders: `{folder}`, the pane's folder as an absolute glob from the
+/// filesystem root (`//c/work/repo` on Windows); `{results}`, the result's folder (relative to the
+/// pane's folder when it's inside, else absolute).
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReadOnly {
+    /// Added after its other arguments (its prompt included).
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Merged into the settings it gets with `--settings` (claude-hooks agents), as JSON.
+    pub settings: Option<String>,
+    /// Its rules can't leave a folder inside the pane's writable: its result goes in one outside.
+    #[serde(default)]
+    pub results_outside: bool,
+}
+
+/// `C:\work\repo` → `//c/work/repo`; `/home/me` → `//home/me`.
+fn root_glob(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    match s.split_once(":/") {
+        Some((drive, rest)) if drive.len() == 1 => format!("//{}/{rest}", drive.to_lowercase()),
+        _ => format!("/{s}"),
+    }
+}
+
+/// What a flow node's settings add to its agent's launch.
+#[derive(Default, Debug)]
+pub struct Extra {
+    /// After all its other arguments (its prompt included).
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Merged into its `--settings`.
+    pub settings: Option<serde_json::Value>,
+}
+
+/// What a flow node's settings add to its agent's launch. An error when the agent can't take one.
+pub fn opts_launch(agent: &Agent, o: &crate::protocol::AgentOpts, folder: &Path) -> anyhow::Result<Extra> {
+    let mut args = vec![];
+    for (value, with, key, what) in [(&o.model, &agent.model, "{model}", "a model"), (&o.effort, &agent.effort, "{effort}", "an effort")] {
+        let Some(v) = value else { continue };
+        if with.is_empty() {
+            anyhow::bail!("{} can't be given {what}", agent.name);
+        }
+        args.extend(with.iter().map(|a| a.replace(key, v)));
+    }
+    let Some(results) = &o.read_only else { return Ok(Extra { args, ..Default::default() }) };
+    let ro = agent.read_only.as_ref().ok_or_else(|| anyhow::anyhow!("{} can't be made read-only", agent.name))?;
+    let results = Path::new(results);
+    let rel = results.strip_prefix(folder).map_or_else(|_| results.to_string_lossy().into_owned(), |r| r.to_string_lossy().replace('\\', "/"));
+    let fill = |s: &str| s.replace("{folder}", &root_glob(folder)).replace("{results}", &rel);
+    args.extend(ro.args.iter().map(|a| fill(a)));
+    let env = ro.env.iter().map(|(k, v)| (k.clone(), fill(v))).collect();
+    let settings = ro.settings.as_deref().map(|s| serde_json::from_str(&fill(s))).transpose()?;
+    Ok(Extra { args, env, settings })
 }
 
 /// The agent's own key sequences for the window's Ctrl+Z (undo) and Ctrl+Y (redo).
@@ -278,13 +345,15 @@ fn agent_skills_dir(agent: &str, config: &Path) -> Option<PathBuf> {
     Some(if d.starts_with("~/") { expand(&d) } else { config.join(d) })
 }
 
-pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> (Vec<String>, Vec<(String, String)>) {
+/// The agent's command and env for an account. `extra`: settings merged into its `--settings`
+/// (a read-only flow node's permission rules).
+pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path, extra: Option<&serde_json::Value>) -> (Vec<String>, Vec<(String, String)>) {
     let mut cmd = agent.cmd.clone();
     let env = account_env(agent, account_dir);
     match agent.state {
         StateSource::ClaudeHooks => {
             cmd.push("--settings".into());
-            cmd.push(claude_hooks_file(state_dir).to_string_lossy().into());
+            cmd.push(claude_hooks_file(state_dir, extra).to_string_lossy().into());
         }
         StateSource::CodexNotify => {
             // TOML inside a command-line argument: a quote-free, forward-slash path.
@@ -298,13 +367,13 @@ pub fn launch(agent: &Agent, account_dir: Option<PathBuf>, state_dir: &Path) -> 
 
 /// Extra settings passed with `claude --settings`: hooks that report state. Claude adds them to the
 /// user's own hooks; nothing in the account's config dir is modified.
-fn claude_hooks_file(state_dir: &Path) -> PathBuf {
+fn claude_hooks_file(state_dir: &Path, extra: Option<&serde_json::Value>) -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_else(|_| "kaptn".into());
     // Exec form (command + args, no shell): nothing to quote, and Windows needs a real .exe here anyway.
     // `--hook`: `kaptn notify` reads the hook's input (stdin) for the session id.
     let run = |state: &str| serde_json::json!([{ "type": "command", "command": exe, "args": ["notify", state, "--hook"] }]);
     let on = |state: &str| serde_json::json!([{ "hooks": run(state) }]);
-    let settings = serde_json::json!({
+    let mut settings = serde_json::json!({
         "hooks": {
             "UserPromptSubmit": on("working"),
             // No event fires when a permission prompt is answered; the next tool event means "working again".
@@ -321,7 +390,15 @@ fn claude_hooks_file(state_dir: &Path) -> PathBuf {
         // Records the account's 5-hour/weekly limits, then shows the user's own status line unchanged.
         "statusLine": { "type": "command", "command": format!("{} statusline", crate::statusline::shell_safe_exe()) },
     });
-    let path = state_dir.join("claude-hooks.json");
+    // With extra settings, a file of their own (named by them): a Claude already running reads its file.
+    // ponytail: one small file per distinct read-only folder, never removed; prune if they pile up.
+    let path = match extra.and_then(|e| e.as_object()) {
+        Some(e) => {
+            settings.as_object_mut().unwrap().extend(e.clone());
+            state_dir.join(format!("claude-hooks-{}.json", fnv(serde_json::to_string(e).unwrap_or_default().as_bytes())))
+        }
+        None => state_dir.join("claude-hooks.json"),
+    };
     // Rewritten only when it changes (Claudes already running read it), and whole.
     let bytes = serde_json::to_vec_pretty(&settings).unwrap();
     if std::fs::read(&path).ok().as_deref() != Some(&bytes[..])
@@ -365,6 +442,29 @@ mod tests {
         install_skill("claude", &cfg);
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), "my edits", "the user's edits stay");
         std::fs::remove_dir_all(&cfg).unwrap();
+    }
+
+    #[test]
+    fn a_flow_nodes_settings_become_its_agents_own_arguments() {
+        use crate::protocol::AgentOpts;
+        let folder = Path::new(if cfg!(windows) { r"C:\work\repo" } else { "/work/repo" });
+        let glob = if cfg!(windows) { "//c/work/repo" } else { "//work/repo" };
+        let inside = folder.join(".kaptn").join("runs").join("r1");
+        let outside = std::env::temp_dir().join("kaptn-results-r1");
+        let o = |model: Option<&str>, effort: Option<&str>, ro: Option<&Path>| AgentOpts { model: model.map(String::from), effort: effort.map(String::from), read_only: ro.map(|p| p.to_string_lossy().into()) };
+
+        let claude = opts_launch(agent("claude").unwrap(), &o(Some("opus"), Some("max"), Some(&outside)), folder).unwrap();
+        assert_eq!(claude.args, ["--model", "opus", "--effort", "max", "--add-dir", &*outside.to_string_lossy()]);
+        assert_eq!(claude.settings.unwrap(), serde_json::json!({"permissions": {"deny": [format!("Edit({glob}/**)")]}}), "its file tools can't touch the folder");
+
+        let codex = opts_launch(agent("codex").unwrap(), &o(None, Some("high"), Some(&inside)), folder).unwrap();
+        assert!(codex.args.contains(&"model_reasoning_effort=high".to_string()));
+        assert!(codex.args.iter().any(|a| a.contains(r#""."="read",".kaptn/runs/r1"="write""#)), "the folder read-only, the run's results folder writable: {:?}", codex.args);
+
+        let opencode = opts_launch(agent("opencode").unwrap(), &o(None, None, Some(&inside)), folder).unwrap();
+        assert_eq!(opencode.env, [("OPENCODE_CONFIG_CONTENT".to_string(), r#"{"permission":{"edit":{"*":"deny",".kaptn/runs/r1/**":"allow"}}}"#.to_string())]);
+        assert!(opts_launch(agent("opencode").unwrap(), &o(None, Some("high"), None), folder).is_err(), "opencode takes no effort");
+        assert!(opts_launch(agent("claude").unwrap(), &AgentOpts::default(), folder).unwrap().args.is_empty());
     }
 
     #[test]

@@ -105,9 +105,36 @@ impl Active {
         self.dir().join(format!("{node}.{}.{ext}", self.run.round[node]))
     }
 
-    /// The result file's path as the agent sees it (relative to its folder).
+    /// The result file's path as the agent sees it (relative to its folder, or absolute outside it).
     fn result_rel(&self, node: &str) -> String {
-        format!(".kaptn/runs/{}/{node}.{}.json", self.id, self.run.round[node])
+        match self.outside(node) {
+            Some(dir) => dir.join(format!("{node}.{}.json", self.run.round[node])).to_string_lossy().into(),
+            None => format!(".kaptn/runs/{}/{node}.{}.json", self.id, self.run.round[node]),
+        }
+    }
+
+    /// Where a read-only node whose agent's rules close the whole folder (Claude's) writes its
+    /// result instead: a folder of the run's in kaptn's state dir. The runner moves it in (`take_result`).
+    fn outside(&self, node: &str) -> Option<PathBuf> {
+        let n = self.flow.node(node)?;
+        let ro = crate::agents::agent(n.agent.as_deref()?)?.read_only.as_ref()?;
+        (n.read_only() && ro.results_outside).then(|| crate::state_dir().join("runs").join(&self.id))
+    }
+
+    /// A result written outside the folder, moved into the run where everything else reads it.
+    fn take_result(&self, node: &str) {
+        let Some(dir) = self.outside(node) else { return };
+        let from = dir.join(format!("{node}.{}.json", self.run.round[node]));
+        if from.exists() && std::fs::copy(&from, self.file(node, "json")).is_ok() {
+            let _ = std::fs::remove_file(from);
+        }
+    }
+
+    /// What a node's agent is started with: its model, effort, and (read-only) the one folder it may write in.
+    fn opts(&self, n: &flow::Node) -> crate::protocol::AgentOpts {
+        let ro = n.agent.as_deref().and_then(crate::agents::agent).is_some_and(|a| a.read_only.is_some()) && n.read_only();
+        let results = self.outside(&n.id).unwrap_or_else(|| self.dir());
+        crate::protocol::AgentOpts { model: n.model.clone(), effort: n.effort.clone(), read_only: ro.then(|| results.to_string_lossy().into()) }
     }
 
     fn record(&mut self, event: Event) {
@@ -145,7 +172,7 @@ pub fn find(name: &str, cwd: &Path) -> anyhow::Result<Flow> {
 /// A flow from its TOML, checked.
 pub fn parse(src: &str) -> anyhow::Result<Flow> {
     let f: Flow = toml::from_str(src)?;
-    let agents: Vec<&str> = crate::agents::agents().iter().map(|a| a.id.as_str()).collect();
+    let agents: Vec<flow::Can> = crate::agents::agents().iter().map(|a| flow::Can { id: &a.id, model: !a.model.is_empty(), effort: !a.effort.is_empty(), read_only: a.read_only.is_some() }).collect();
     let bad = flow::check(&f, &agents);
     anyhow::ensure!(bad.is_empty(), "{}", bad.join("\n"));
     Ok(f)
@@ -216,6 +243,7 @@ pub fn resume(st: &Arc<St>) {
                 for (node, pane) in running {
                     match pane.and_then(|p| st.pane(p)) {
                         Some(p) if a.flow.node(&node).is_some_and(|n| n.kind() == Kind::Agent) => {
+                            a.take_result(&node);
                             if !a.file(&node, "json").exists() {
                                 p.send_text(&format!("kaptn restarted while you were on this task. Carry on with it (it's in {}), and write your result as it says.", a.file(&node, "in.md").strip_prefix(&a.cwd).unwrap_or(Path::new("")).display()), true);
                             }
@@ -400,7 +428,11 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
                 return Some(failed(format!("writing its task: {e}")));
             }
             let _ = std::fs::remove_file(a.file(node, "json"));
-            if n.role != Role::Coder {
+            if let Some(dir) = a.outside(node) {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::remove_file(dir.join(format!("{node}.{}.json", a.run.round[node])));
+            }
+            if n.read_only() {
                 a.before.insert(node.into(), changed_files(&a.cwd));
             }
             match agent_pane(st, a, &n, &task) {
@@ -448,6 +480,7 @@ fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u3
         tab: first.is_none(),
         near: first,
         fresh: true,
+        opts: a.opts(n),
         ..Default::default()
     };
     match spawn_pane(st, req, 0) {
@@ -537,6 +570,7 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                 None => continue,
             },
             Kind::Agent => {
+                a.take_result(&node);
                 let p = pane.and_then(|id| st.pane(id));
                 // Done means its turn ended (or it asked) with the result written.
                 let finished = p.as_ref().is_none_or(|p| matches!(p.state(), PaneState::Done | PaneState::Idle));

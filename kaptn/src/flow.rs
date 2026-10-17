@@ -32,6 +32,13 @@ pub struct Node {
     pub account: Option<String>,
     #[serde(default)]
     pub role: Role,
+    /// An agent node's model (from its agent's own list) and effort. None: the agent's own default.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// What it may change: `read-only` (enforced by its agent's own sandbox; its result can still be
+    /// written) or `edit`. None: coders edit; reviewers and planners are read-only where their agent
+    /// can be made so, else they may edit and kaptn reports what they changed.
+    pub access: Option<Access>,
     /// What an agent node is asked to do. `{input}`: the run's input; `{results}`: what the nodes
     /// it comes after reported; `{round}`: its round (1, then more in a loop).
     #[serde(default)]
@@ -86,6 +93,13 @@ pub enum Role {
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Access {
+    ReadOnly,
+    Edit,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum When {
     Rejected,
@@ -110,7 +124,12 @@ impl Node {
 
     /// It changes files in the flow's folder.
     pub fn edits(&self) -> bool {
-        self.kind() == Kind::Agent && self.role == Role::Coder
+        self.kind() == Kind::Agent && self.access.unwrap_or(if self.role == Role::Coder { Access::Edit } else { Access::ReadOnly }) == Access::Edit
+    }
+
+    /// It's to be read-only: asked to be, or a reviewer or planner left at its default.
+    pub fn read_only(&self) -> bool {
+        self.kind() == Kind::Agent && !self.edits()
     }
 }
 
@@ -141,8 +160,17 @@ impl Flow {
     }
 }
 
+/// What the checker knows of an agent: whether it takes a model, an effort, and can be made read-only.
+#[derive(Clone, Copy, Debug)]
+pub struct Can<'a> {
+    pub id: &'a str,
+    pub model: bool,
+    pub effort: bool,
+    pub read_only: bool,
+}
+
 /// Everything wrong with a flow; empty when it's fine to run. `agents`: the agents kaptn knows.
-pub fn check(flow: &Flow, agents: &[&str]) -> Vec<String> {
+pub fn check(flow: &Flow, agents: &[Can]) -> Vec<String> {
     let mut bad = vec![];
     if flow.nodes.is_empty() {
         bad.push("the flow has no nodes".to_string());
@@ -165,15 +193,16 @@ pub fn check(flow: &Flow, agents: &[&str]) -> Vec<String> {
     bad
 }
 
-fn check_node(flow: &Flow, n: &Node, agents: &[&str], bad: &mut Vec<String>) {
+fn check_node(flow: &Flow, n: &Node, agents: &[Can], bad: &mut Vec<String>) {
     let id = &n.id;
     let kinds = [n.agent.is_some(), n.run.is_some(), n.ask.is_some()].iter().filter(|k| **k).count();
     if kinds != 1 {
         bad.push(format!("{id}: give it exactly one of agent (an agent node), run (a check) or ask (a checkpoint)"));
     }
-    if let Some(a) = n.agent.as_deref().filter(|a| !agents.contains(a)) {
-        bad.push(format!("{id}: no agent {a:?} (there are: {})", agents.join(", ")));
+    if let Some(a) = n.agent.as_deref().filter(|a| !agents.iter().any(|c| c.id == *a)) {
+        bad.push(format!("{id}: no agent {a:?} (there are: {})", agents.iter().map(|c| c.id).collect::<Vec<_>>().join(", ")));
     }
+    check_settings(n, agents, bad);
     if n.kind() == Kind::Agent && n.task.trim().is_empty() && n.pane.is_none() {
         bad.push(format!("{id}: an agent node needs a task"));
     }
@@ -199,6 +228,35 @@ fn check_node(flow: &Flow, n: &Node, agents: &[&str], bad: &mut Vec<String>) {
             }
             Some(_) => {}
         }
+    }
+}
+
+/// An agent node's model, effort and access: what its agent can take.
+fn check_settings(n: &Node, agents: &[Can], bad: &mut Vec<String>) {
+    let id = &n.id;
+    if n.kind() != Kind::Agent {
+        if n.model.is_some() || n.effort.is_some() || n.access.is_some() {
+            bad.push(format!("{id}: model, effort and access are for agent nodes"));
+        }
+        return;
+    }
+    if let Some(p) = n.pane.as_ref().filter(|_| n.model.is_some() || n.effort.is_some() || n.access.is_some()) {
+        bad.push(format!("{id}: it carries on in {p}'s pane, with its model, effort and access: set them on {p}"));
+    }
+    for v in [&n.model, &n.effort].into_iter().flatten() {
+        // They go on the agent's command line (through cmd.exe on Windows): plain names only.
+        if v.is_empty() || !v.chars().all(|c| c.is_ascii_alphanumeric() || "._:/-".contains(c)) {
+            bad.push(format!("{id}: {v:?}: letters, digits and . _ : / - only"));
+        }
+    }
+    let Some(c) = agents.iter().find(|c| Some(c.id) == n.agent.as_deref()) else { return };
+    for (asked, can, what) in [(n.model.is_some(), c.model, "a model"), (n.effort.is_some(), c.effort, "an effort")] {
+        if asked && !can {
+            bad.push(format!("{id}: {} can't be given {what}", c.id));
+        }
+    }
+    if n.access == Some(Access::ReadOnly) && !c.read_only {
+        bad.push(format!("{id}: {} can't be made read-only (its agent TOML has no [read_only])", c.id));
     }
 }
 
@@ -398,7 +456,11 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    const AGENTS: &[&str] = &["claude", "codex", "fake"];
+    const AGENTS: &[Can] = &[
+        Can { id: "claude", model: true, effort: true, read_only: true },
+        Can { id: "codex", model: true, effort: true, read_only: true },
+        Can { id: "fake", model: false, effort: false, read_only: false },
+    ];
 
     fn parse(src: &str) -> Flow {
         toml::from_str(src).unwrap()
@@ -414,6 +476,25 @@ mod tests {
         assert_eq!(f.body("fix"), ["fix", "review-claude", "review-codex", "tests"].map(String::from).into());
         let one = parse(include_str!("../../flows/review-one.toml"));
         assert_eq!(check(&one, AGENTS), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_nodes_model_effort_and_access_are_what_its_agent_takes() {
+        let flow = |extra: &str| parse(&format!("name = \"x\"\n[[node]]\nid = \"a\"\nagent = \"claude\"\ntask = \"t\"\n[[node]]\nid = \"b\"\n{extra}\n"));
+        let ok = flow("agent = \"codex\"\nrole = \"reviewer\"\nafter = [\"a\"]\ntask = \"t\"\nmodel = \"gpt-5.6-luna\"\neffort = \"high\"\naccess = \"read-only\"");
+        assert_eq!(check(&ok, AGENTS), Vec::<String>::new());
+        assert!(ok.nodes[1].read_only() && !ok.nodes[0].read_only(), "a reviewer reads, a coder edits");
+        let refused = |extra: &str, says: &str| {
+            let bad = check(&flow(extra), AGENTS);
+            assert!(bad.iter().any(|b| b.contains(says)), "{extra}: {bad:?}");
+        };
+        refused("agent = \"fake\"\nafter = [\"a\"]\ntask = \"t\"\naccess = \"read-only\"", "can't be made read-only");
+        refused("agent = \"fake\"\nafter = [\"a\"]\ntask = \"t\"\nmodel = \"m\"", "can't be given a model");
+        refused("run = \"true\"\nafter = [\"a\"]\neffort = \"high\"", "for agent nodes");
+        refused("agent = \"claude\"\nafter = [\"a\"]\ntask = \"t\"\nmodel = \"opus & del\"", "letters, digits");
+        refused("agent = \"claude\"\npane = \"a\"\nafter = [\"a\"]\ntask = \"t\"\neffort = \"max\"", "set them on a");
+        // An editing reviewer runs beside the coder only if it comes after it.
+        refused("agent = \"claude\"\nrole = \"reviewer\"\ntask = \"t\"\naccess = \"edit\"", "at the same time");
     }
 
     #[test]
@@ -517,6 +598,9 @@ mod tests {
                     agent: (*kind != 0).then(|| "fake".into()),
                     account: None,
                     role: if *kind == 1 { Role::Reviewer } else { Role::Planner },
+                    model: None,
+                    effort: None,
+                    access: None,
                     task: "t".into(),
                     run: (*kind == 0).then(|| "true".into()),
                     ask: None,

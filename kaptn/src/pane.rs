@@ -101,6 +101,8 @@ pub struct Pane {
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
+    /// A flow node's model, effort and read-only access: it comes back with them.
+    pub opts: crate::protocol::AgentOpts,
 }
 
 /// A pane's state as `Pane::watch` sees it change.
@@ -133,6 +135,7 @@ pub struct Spawn<'a> {
     pub account: Option<String>,
     pub parent: Option<u32>,
     pub token: String,
+    pub opts: crate::protocol::AgentOpts,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
@@ -207,7 +210,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
@@ -250,6 +253,7 @@ impl Pane {
             seq: Default::default(),
             asking: Mutex::new(None),
             sent: Mutex::new(None),
+            opts,
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -382,6 +386,7 @@ impl Pane {
             cols,
             rows,
             parent: self.parent,
+            opts: self.opts.clone(),
         }
     }
 

@@ -126,6 +126,29 @@ pub struct SpawnReq {
     pub answer: Option<String>,
     #[serde(skip)]
     pub parent: Option<u32>,
+    /// A flow node's settings for its agent (runner.rs).
+    #[serde(skip)]
+    pub opts: AgentOpts,
+}
+
+/// A flow node's settings for its agent, given through the agent's own arguments (agents/*.toml).
+/// Kept with the pane, so it comes back with them after a restart.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct AgentOpts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Read-only, enforced by the agent's own sandbox: the one folder it may still write in (its
+    /// result's), inside or outside the pane's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<String>,
+}
+
+impl AgentOpts {
+    pub fn is_default(&self) -> bool {
+        *self == AgentOpts::default()
+    }
 }
 
 fn yes() -> bool {

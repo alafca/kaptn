@@ -47,6 +47,9 @@ task = "{input}"                    # what it's asked to do
 id = "review-codex"
 agent = "codex"
 role = "reviewer"
+model = "gpt-5.6-luna"              # optional: from the agent's own list; default: its own default
+effort = "high"                     # optional: the agent's effort levels (Claude, Codex)
+access = "read-only"                # read-only or edit; default: coders edit, the others read only
 after = ["implement"]               # it starts when all of these are done
 task = "Review the change for: {input}"
 
@@ -64,6 +67,17 @@ minutes = 30                        # this node's limit (default 30)
 
 In a task, `{input}` is what the run was given, `{results}` is what the nodes it comes after
 reported, and `{round}` is the node's round (1, then 2… in a loop).
+
+**Read-only** is enforced by each agent's own rules, and the node can still write its result:
+- Codex: a permission profile of its sandbox; the folder is readable, only the run's folder writable.
+- Claude: a deny rule on the folder for its file tools; its result goes in a folder outside, which
+  kaptn moves into the run. Its shell isn't sandboxed on Windows (Claude's sandbox is macOS/Linux).
+- opencode: permission rules that deny every edit but the run's folder; its shell isn't sandboxed.
+
+Where a shell could still write, kaptn reports any change a read-only node made. A reviewer or
+planner on an agent that can't be made read-only (one of your own without `[read_only]` in its
+TOML) may edit, and kaptn reports it; asking such a node for `access = "read-only"` is refused. A
+node that carries on in another's pane (`pane`) has that pane's model, effort and access.
 
 **Vars:** values a flow's tasks and checks use as `{name}`, with defaults. A run sets them with
 `--set name=value`. A check whose command comes out empty is skipped.

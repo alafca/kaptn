@@ -22,6 +22,15 @@ prompt = ["{prompt}"]
 
 env_prefixes = ["CODEX_"]
 limits_help = "Codex reports its limits after this account's first session."
+# A flow node's model (from its model list) and reasoning effort.
+model = ["-m", "{model}"]
+effort = ["-c", "model_reasoning_effort={effort}"]
+
+# Read-only (a flow node's `access`): a permission profile of its own sandbox, the folder readable
+# and only the result's folder (which exists already) writable; it doesn't ask to go further.
+[read_only]
+args = ["-c", "default_permissions=\"kaptn-read-only\"", "-c", "permissions.kaptn-read-only.filesystem={\":root\"=\"read\",\":workspace_roots\"={\".\"=\"read\",\"{results}\"=\"write\"}}", "-c", "approval_policy=\"never\""]
+
 [[settings]]
 id = "config"
 paths = ["config.toml"]

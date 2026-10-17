@@ -18,6 +18,8 @@ skills_dir = "~/.config/opencode/skills"
 # It doesn't say which conversation it's in: kaptn takes the folder's newest after each turn.
 session = "newest"
 limits_help = "opencode has no limits of its own; they're its providers'."
+# A flow node's model, as provider/model (`opencode models` lists them). Its effort isn't a launch option.
+model = ["-m", "{model}"]
 [keys]
 undo = "\u001b[45;5u"
 redo = "\u001b[46;5u"
@@ -33,3 +35,9 @@ format = "json"
 id = "tui"
 paths = ["~/.config/opencode/tui.jsonc", "~/.config/opencode/tui.json"]
 format = "json"
+
+# Read-only (a flow node's `access`): its permission rules deny every edit but the result's folder
+# (patterns are relative to the folder; the last that matches wins). Its shell isn't sandboxed:
+# kaptn still reports any change it makes.
+[read_only]
+env = { OPENCODE_CONFIG_CONTENT = '{"permission":{"edit":{"*":"deny","{results}/**":"allow"}}}' }

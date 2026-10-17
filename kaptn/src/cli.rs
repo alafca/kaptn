@@ -297,6 +297,8 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
                 .iter()
                 .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), Value::from(v))).ok_or_else(|| anyhow::anyhow!("--set {kv}: like name=value")))
                 .collect::<anyhow::Result<_>>()?;
+            // A file given relative to here: the daemon runs elsewhere, so it gets the whole path.
+            let flow = std::path::absolute(&flow).ok().filter(|p| p.is_file()).map_or(flow, |p| p.to_string_lossy().into());
             let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "cwd": here(), "set": set}))?;
             println!("{}", if as_json { reply.to_string() } else { reply["id"].as_str().unwrap_or_default().to_string() });
         }

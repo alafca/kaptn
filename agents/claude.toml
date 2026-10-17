@@ -28,8 +28,19 @@ continues_itself = "autoContinueAtUsageLimit"
 # turns off transcript saving).
 env_prefixes = ["CLAUDE"]
 limits_help = "Claude reports its limits only inside a running session: open a Claude pane for this account in kaptn and send it one message."
+# A flow node's model (an alias like opus or sonnet, or a full model name) and effort.
+model = ["--model", "{model}"]
+effort = ["--effort", "{effort}"]
 [keys]
 undo = "\u001f"
+
+# Read-only (a flow node's `access`): its file tools may change nothing in the folder (a deny rule,
+# which nothing can reopen, so its result goes in a folder outside). Its shell isn't sandboxed on
+# Windows (Claude's sandbox is macOS/Linux only): kaptn still reports any change it makes.
+[read_only]
+settings = '{"permissions": {"deny": ["Edit({folder}/**)"]}}'
+args = ["--add-dir", "{results}"]
+results_outside = true
 
 # Settings kaptn can edit; paths are relative to the account's config dir (or start with ~/).
 [[settings]]

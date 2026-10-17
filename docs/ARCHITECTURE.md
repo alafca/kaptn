@@ -17,7 +17,7 @@ a u32 LE pane id, then the bytes.
 
 | Path | What |
 |------|------|
-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation or start one with a prompt, the questions it asks before starting, its own background turns, how kaptn learns its conversation, its own env vars, what the usage view says about its limits, and what undo / redo type (`[keys]`). Parsed once. Built into the daemon. |
+| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation or start one with a prompt, the questions it asks before starting, its own background turns, how kaptn learns its conversation, its own env vars, what the usage view says about its limits, what undo / redo type (`[keys]`), and how a flow node's model, effort and read-only access are given to it (`model`, `effort`, `[read_only]`). Parsed once. Built into the daemon. |
 | `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`) and the state dir |
 | `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
 | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |

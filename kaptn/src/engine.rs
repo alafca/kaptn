@@ -305,12 +305,14 @@ struct LaunchSpec {
     agent: Option<(String, PathBuf)>,
     login: bool,
     account: Option<String>,
+    /// A flow node's own arguments (agents.rs `opts_launch`), after all the others.
+    tail: Vec<String>,
 }
 
 fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     let Some(agent) = &s.agent else {
         let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
-        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None });
+        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None, tail: vec![] });
     };
     let login = s.login;
     let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
@@ -321,13 +323,17 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     let title = acct.as_ref().map_or_else(|| a.name.clone(), |x| format!("{} · {}", a.name, x.name));
     let dir = acct.as_ref().and_then(|x| st.accounts.config_dir(x));
     if login {
-        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None });
+        return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None, tail: vec![] });
     }
     let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
-    let (cmd, env) = agents::launch(a, dir, &crate::state_dir());
+    let folder = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let extra = agents::opts_launch(a, &s.opts, &folder)?;
+    let (cmd, mut env) = agents::launch(a, dir, &crate::state_dir(), extra.settings.as_ref());
+    env.extend(extra.env);
+    let tail = extra.args;
     // Agents that don't report work starting are watched for it in their output.
     let activity = matches!(a.state, agents::StateSource::CodexNotify | agents::StateSource::Activity);
-    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id.clone(), config)), login: false, account: acct.map(|x| x.id) })
+    Ok(LaunchSpec { cmd, env, title: Some(title), activity, agent: Some((a.id.clone(), config)), login: false, account: acct.map(|x| x.id), tail })
 }
 
 /// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
@@ -407,8 +413,10 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
             }
         }
     }
+    let tail = std::mem::take(&mut spec.tail);
+    spec.cmd.extend(tail);
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret() };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone() };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
