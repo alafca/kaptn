@@ -435,4 +435,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .run-node-decide input { font: inherit; font-size: var(--text-xs); color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); }
 .run-node-decide input:focus { border-color: var(--focus); }
 .run-node-decide-buttons { display: flex; gap: var(--sp-4); }
+.run-paused { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin: var(--sp-3) 0; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warning); border-radius: 4px; }
+.run-paused input { width: 7em; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); margin-left: var(--sp-2); }
+.run-paused input:focus { border-color: var(--focus); }
 .runs .muted { color: var(--muted); font-size: var(--text-xs); }

@@ -37,6 +37,30 @@ pub struct Active {
     needing: std::collections::BTreeSet<String>,
     /// What windows last heard of it, so they hear again only when it changed.
     told: String,
+    /// Tokens it has used, against its budgets.
+    spend: Spend,
+}
+
+/// A run's token use, measured every few seconds from its panes' conversations (usage.rs), and kept
+/// in its folder (`spend.json`): an ended run, or one brought back after a restart, still has it.
+#[derive(Default, Serialize, Deserialize)]
+struct Spend {
+    /// Each of its panes' conversation, so far (a pane closed keeps its last count).
+    panes: BTreeMap<u32, u64>,
+    /// What a node's pane had used when the node started there (a fix carries on in the coder's).
+    base: BTreeMap<String, u64>,
+    /// When it was last measured (unix ms).
+    #[serde(skip)]
+    at: i64,
+    /// Why it's paused, waiting for the user to raise a budget or stop it.
+    #[serde(skip)]
+    paused: Option<String>,
+}
+
+impl Spend {
+    fn run(&self) -> u64 {
+        self.panes.values().sum()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +167,9 @@ impl Active {
         if let Err(e) = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes())) {
             eprintln!("run {}: writing {}: {e}", self.id, path.display());
         }
+        if let Event::Started { node, pane: Some(p), .. } = &event {
+            self.spend.base.insert(node.clone(), self.spend.panes.get(p).copied().unwrap_or(0));
+        }
         if let Event::Started { node, pane, .. } = &event {
             self.started.insert(node.clone(), now_ms());
             if let Some(p) = pane {
@@ -198,7 +225,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
     let run = flow::replay(&flow, &[]);
-    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new() };
+    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default() };
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -308,7 +335,7 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
             Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.trim_end_matches('.').to_string()))
         })
         .collect();
-    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new() })
+    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default() })
 }
 
 /// Every second, on the runner's own thread: each run moves on as far as it can, and windows hear
@@ -340,6 +367,7 @@ pub fn tick(st: &Arc<St>) {
 /// Collects what the running nodes reported, then does what comes next, until it has to wait.
 fn advance(st: &Arc<St>, a: &mut Active) {
     collect(st, a);
+    measure(st, a);
     if a.run.ended.is_none() && now_ms() - a.since > a.flow.minutes as i64 * 60_000 {
         stop(a, &format!("the run took longer than its {} minutes", a.flow.minutes));
     }
@@ -351,6 +379,8 @@ fn advance(st: &Arc<St>, a: &mut Active) {
                 }
                 a.record(e)
             }
+            // Paused on a budget: nothing new starts until the user raises it (or stops the run).
+            Next::Start(_) if a.spend.paused.is_some() => return,
             Next::Start(nodes) => {
                 let mut held = false;
                 for node in nodes {
@@ -367,6 +397,72 @@ fn advance(st: &Arc<St>, a: &mut Active) {
             Next::Wait => return,
         }
     }
+}
+
+/// Every 10 seconds: what the run's panes' conversations have used. Past a budget, the run pauses.
+fn measure(st: &Arc<St>, a: &mut Active) {
+    if now_ms() - a.spend.at < 10_000 {
+        return;
+    }
+    a.spend.at = now_ms();
+    let before = a.spend.panes.clone();
+    for id in a.panes.values().copied().collect::<std::collections::BTreeSet<_>>() {
+        let Some(p) = st.pane(id) else { continue };
+        let (Some((agent, config)), Some(session)) = (p.agent.clone(), p.session()) else { continue };
+        if let Some(ag) = crate::agents::agent(&agent) {
+            a.spend.panes.insert(id, crate::usage::session_tokens(ag.store, &config, &session));
+        }
+    }
+    if a.spend.panes != before {
+        let _ = crate::files::write_atomic(&a.dir().join("spend.json"), &serde_json::to_vec(&a.spend).unwrap_or_default());
+    }
+    if a.spend.paused.is_none() {
+        a.spend.paused = over_budget(a);
+    }
+}
+
+/// What a node has used: its pane's conversation since the node started there.
+fn node_spent(a: &Active, node: &str) -> u64 {
+    let Some(p) = a.panes.get(node) else { return 0 };
+    a.spend.panes.get(p).copied().unwrap_or(0).saturating_sub(a.spend.base.get(node).copied().unwrap_or(0))
+}
+
+fn over_budget(a: &Active) -> Option<String> {
+    let run = a.spend.run();
+    if let Some(b) = a.run.budget.filter(|b| run >= *b) {
+        return Some(format!("the run used {} tokens; its budget is {}", tokens(run), tokens(b)));
+    }
+    a.run.budgets.iter().filter(|(n, _)| matches!(a.run.status[*n], Status::Running { .. })).find_map(|(n, b)| {
+        let used = node_spent(a, n);
+        (used >= *b).then(|| format!("{n} used {} tokens; its budget is {}", tokens(used), tokens(*b)))
+    })
+}
+
+/// 1234567 → "1.2M", 45600 → "46k".
+pub fn tokens(n: u64) -> String {
+    match n {
+        n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
+        n if n >= 1_000 => format!("{}k", (n + 500) / 1000),
+        n => n.to_string(),
+    }
+}
+
+/// The user raises the run's budget (no `node`) or a node's: the run goes on, until it's past one again.
+pub fn raise(st: &Arc<St>, run: &str, node: Option<String>, to: u64) -> anyhow::Result<()> {
+    let mut runs = st.runs.lock().unwrap();
+    let a = runs.get_mut(run).ok_or_else(|| anyhow::anyhow!("no run {run} going"))?;
+    let used = match &node {
+        None => a.spend.run(),
+        Some(n) => {
+            anyhow::ensure!(a.flow.node(n).is_some(), "no node {n}");
+            node_spent(a, n)
+        }
+    };
+    anyhow::ensure!(to > used, "it has used {} tokens already: raise it above that", tokens(used));
+    a.record(Event::Budget { node, tokens: to });
+    a.spend.paused = None;
+    a.spend.at = 0;
+    Ok(())
 }
 
 /// What a run that ends leaves open, said on the nodes: a loop's node that did its last round's
@@ -792,6 +888,10 @@ pub struct RunInfo {
     /// None while it's going; then whether it went well, and why it ended.
     pub ended: Option<(bool, String)>,
     pub nodes: Vec<NodeInfo>,
+    /// Tokens: its budget, what it has used, and why it's paused (past a budget).
+    pub budget: Option<u64>,
+    pub spent: u64,
+    pub paused: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -807,6 +907,8 @@ pub struct NodeInfo {
     pub why: Option<String>,
     pub pane: Option<u32>,
     pub kind: Kind,
+    pub budget: Option<u64>,
+    pub spent: u64,
 }
 
 pub fn summary(a: &Active) -> RunInfo {
@@ -825,10 +927,10 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind() }
+            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id) }
         })
         .collect();
-    RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes }
+    RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone() }
 }
 
 /// A run, going or ended (read from its folder).

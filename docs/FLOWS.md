@@ -123,6 +123,12 @@ exit = "The change, tested"         # the exit: what the flow delivers (one at m
 after = ["ship-it"]
 ```
 
+**Budgets.** `budget = 5000000` at the top of a flow is the tokens the run may use, all its
+conversations together, cache reads included, as the usage view counts them. On a node, it's what
+that node may use, from when it started. Past one, the run pauses: what's running finishes its turn,
+nothing new starts, and the run view (or `kaptn flow wait`, which exits 2) asks you to raise it or
+stop the run: `kaptn flow budget <run> <tokens> [--node <id>]`. A raised budget is in the run's log.
+
 **A checkpoint's note.** Approving or rejecting, you can add a note (in the run view, or
 `kaptn flow approve <run> <node> --note "also handle X"`). Every node after the checkpoint,
 directly or not, gets it after its task, as yours: unlike other agents' words, it's an instruction.

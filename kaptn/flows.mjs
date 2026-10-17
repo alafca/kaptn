@@ -13,7 +13,7 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
 mkdirSync(join(state, "agents"), { recursive: true });
 const script = resolve(repo, "kaptn", "fake-agent.mjs").replace(/\\/g, "/");
-writeFileSync(join(state, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script));
+writeFileSync(join(state, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script).replaceAll("{home}", join(state, "fake-home").replace(/\\/g, "/")));
 
 const work = mkdtempSync(join(tmpdir(), "kaptn-flows-"));
 execFileSync("git", ["init", "-q"], { cwd: work });
@@ -297,6 +297,39 @@ assert.match(readFileSync(join(work, ".kaptn", "runs", r9, "input.md"), "utf8"),
 const summary = readFileSync(join(work, ".kaptn", "runs", r9, "summary.md"), "utf8");
 assert.match(summary, /Not met: tests rejected/);
 assert.match(summary, /\*\*build\*\* \(fake, coder\): done\. built it/);
+
+// 9. A token budget: past it, the run pauses (what's running finishes; nothing new starts) and asks;
+// raised, it goes on.
+const budgeted = file(
+  "budgeted",
+  `name = "fake-budgeted"
+budget = 5000
+[[node]]
+id = "spender"
+agent = "fake"
+role = "planner"
+task = """spend
+fake: spend 8000
+fake: sleep 12000
+fake: answer {"summary": "spent"}"""
+[[node]]
+id = "after"
+agent = "fake"
+role = "planner"
+after = ["spender"]
+task = """then this
+fake: answer {"summary": "and this"}"""
+`,
+);
+const r10 = flow("run", budgeted, "go").stdout.trim();
+assert.match(wait(r10, 2, "it pauses on its budget"), /paused: the run used 8k tokens; its budget is 5k/);
+for (let i = 0; i < 40 && node(r10, "spender").state !== "done"; i++) await sleep(500);
+await sleep(2500);
+assert.deepEqual([node(r10, "spender").state, node(r10, "after").state], ["done", "waiting"], "the running node finished; the next one waits");
+assert.equal(flow("budget", r10, "6000").status, 1, "below what it used: refused");
+assert.equal(flow("budget", r10, "20000").status, 0);
+wait(r10, 0, "raised, it goes on");
+assert.equal(show(r10).spent, 8000);
 
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.

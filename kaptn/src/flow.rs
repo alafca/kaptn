@@ -15,6 +15,10 @@ pub struct Flow {
     /// The whole run's limit.
     #[serde(default = "run_minutes")]
     pub minutes: u64,
+    /// Tokens the run may use (all its conversations, cache reads included). Reached, it pauses and
+    /// asks the user: raise it, or stop. None: no budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u64>,
     /// Values its tasks and checks use as `{name}`, with their defaults; a run can set them
     /// (`kaptn flow run … --set name=value`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -77,6 +81,10 @@ pub struct Node {
     /// This node's limit.
     #[serde(default = "node_minutes")]
     pub minutes: u64,
+    /// Tokens this node may use (from when it started, in its pane's conversation); reached, the run
+    /// pauses and asks, as for the run's budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u64>,
 }
 
 fn run_minutes() -> u64 {
@@ -359,6 +367,12 @@ pub enum Event {
     Again { node: String, round: u32 },
     /// The run is over: every node done or skipped (`ok`), or something failed or ran out of time.
     Ended { ok: bool, why: String },
+    /// The user raised the run's budget (no `node`), or a node's, to `tokens`.
+    Budget {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+        tokens: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -383,12 +397,21 @@ pub struct Run {
     /// Each node's round: 1, then one more each time its loop goes round.
     pub round: BTreeMap<String, u32>,
     pub ended: Option<(bool, String)>,
+    /// The run's budget, and the nodes' (the flow's, as raised since).
+    pub budget: Option<u64>,
+    pub budgets: BTreeMap<String, u64>,
 }
 
 /// The state the events leave a run of `flow` in. The same function serves a live run (each new
 /// event) and one brought back after a restart (its whole log), so both end in the same place.
 pub fn replay(flow: &Flow, events: &[Event]) -> Run {
-    let mut run = Run { status: flow.nodes.iter().map(|n| (n.id.clone(), Status::Waiting)).collect(), round: flow.nodes.iter().map(|n| (n.id.clone(), 1)).collect(), ended: None };
+    let mut run = Run {
+        status: flow.nodes.iter().map(|n| (n.id.clone(), Status::Waiting)).collect(),
+        round: flow.nodes.iter().map(|n| (n.id.clone(), 1)).collect(),
+        ended: None,
+        budget: flow.budget,
+        budgets: flow.nodes.iter().filter_map(|n| Some((n.id.clone(), n.budget?))).collect(),
+    };
     for e in events {
         apply(flow, &mut run, e);
     }
@@ -409,6 +432,8 @@ pub fn apply(flow: &Flow, run: &mut Run, e: &Event) {
             }
         }
         Event::Ended { ok, why } => run.ended = Some((*ok, why.clone())),
+        Event::Budget { node: None, tokens } => run.budget = Some(*tokens),
+        Event::Budget { node: Some(n), tokens } => drop(run.budgets.insert(n.clone(), *tokens)),
     }
 }
 
@@ -663,9 +688,10 @@ mod tests {
                     rounds,
                     pane: None,
                     minutes: 30,
+                    budget: None,
                 })
                 .collect();
-            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, vars: BTreeMap::new(), input_file: None, nodes };
+            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, budget: None, vars: BTreeMap::new(), input_file: None, nodes };
             if back < end && f.ancestors(&ids[end]).contains(&ids[back]) {
                 f.nodes[end].again = vec![ids[back].clone()];
             }

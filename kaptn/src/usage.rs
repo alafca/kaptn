@@ -74,6 +74,48 @@ pub fn limits(source: Store, dir: &Path, state_dir: &Path) -> Vec<Limit> {
     }
 }
 
+/// Tokens one conversation has used so far (all of them, cache reads included, as the usage view
+/// counts them): a flow's budget. 0 while it can't be found.
+pub fn session_tokens(source: Store, dir: &Path, session: &str) -> u64 {
+    let file = |root: PathBuf, files: &mut Vec<Seen>| jsonl_files(&root, files);
+    let mut files = vec![];
+    let read: fn(&Path) -> Summary = match source {
+        Store::ClaudeTranscripts => {
+            // `<config>/projects/<folder slug>/<session>.jsonl`
+            for e in std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten() {
+                let p = e.path().join(format!("{session}.jsonl"));
+                if let Ok(m) = p.metadata() {
+                    files.push((p, m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+                }
+            }
+            claude_file
+        }
+        Store::CodexRollouts => {
+            // `sessions/YYYY/MM/DD/rollout-<time>-<session>.jsonl`, of today or yesterday (a run is short).
+            for t in [SystemTime::now(), SystemTime::now() - Duration::from_secs(86400)] {
+                let d = chrono_day(t);
+                file(dir.join("sessions").join(&d[0..4]).join(&d[5..7]).join(&d[8..10]), &mut files);
+            }
+            files.retain(|(p, ..)| p.file_name().is_some_and(|n| n.to_string_lossy().contains(session)));
+            codex_file
+        }
+        Store::OpencodeDb => return opencode_session(&dir.join("opencode").join("opencode.db"), session),
+    };
+    let mut seen = HashSet::new();
+    cached_summaries(&files, read).iter().flat_map(|s| s.entries.iter()).filter(|e| e.id.as_ref().is_none_or(|id| seen.insert(id.clone()))).map(|e| e.tokens.total()).sum()
+}
+
+/// One opencode conversation's totals, from the same per-session table (nothing else is read).
+fn opencode_session(db: &Path, session: &str) -> u64 {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return 0 };
+    conn.query_row(
+        "SELECT COALESCE(tokens_input, 0) + COALESCE(tokens_output, 0) + COALESCE(tokens_reasoning, 0) + COALESCE(tokens_cache_read, 0) + COALESCE(tokens_cache_write, 0) FROM session WHERE id = ?1",
+        [session],
+        |r| r.get::<_, i64>(0),
+    )
+    .map_or(0, |t| t.max(0) as u64)
+}
+
 /// A transcript file as last seen: where, when it was modified, how big.
 type Seen = (PathBuf, SystemTime, u64);
 
@@ -114,11 +156,18 @@ static SUMMARIES: LazyLock<Mutex<Summaries>> = LazyLock::new(Default::default);
 /// The files' summaries: from the cache when a file is unchanged (same modified time and size), else
 /// read with `read`. Files under `root` that are gone (or older than DAYS) leave the cache.
 fn summaries(root: &Path, files: &[Seen], read: fn(&Path) -> Summary) -> Vec<Arc<Summary>> {
+    let out = cached_summaries(files, read);
+    SUMMARIES.lock().unwrap().retain(|p, _| !p.starts_with(root) || files.iter().any(|(f, ..)| f == p));
+    out
+}
+
+/// The files' summaries, from the cache when a file is unchanged; nothing leaves the cache.
+fn cached_summaries(files: &[Seen], read: fn(&Path) -> Summary) -> Vec<Arc<Summary>> {
     let cached = |p: &Path, t: SystemTime, len: u64| {
         let c = SUMMARIES.lock().unwrap();
         c.get(p).filter(|(ct, clen, _)| (*ct, *clen) == (t, len)).map(|(_, _, s)| s.clone())
     };
-    let out = files
+    files
         .iter()
         .map(|(p, t, len)| {
             cached(p, *t, *len).unwrap_or_else(|| {
@@ -127,9 +176,7 @@ fn summaries(root: &Path, files: &[Seen], read: fn(&Path) -> Summary) -> Vec<Arc
                 s
             })
         })
-        .collect();
-    SUMMARIES.lock().unwrap().retain(|p, _| !p.starts_with(root) || files.iter().any(|(f, ..)| f == p));
-    out
+        .collect()
 }
 
 /// Lines of a JSONL file that contain one of `needles`, parsed. Transcripts are mostly huge tool

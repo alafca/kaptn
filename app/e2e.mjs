@@ -21,7 +21,7 @@ const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
 // The fake agent (kaptn/fake-agent.mjs) among this instance's agents, for a flow run without usage.
 const fakeScript = new URL("../kaptn/fake-agent.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
 mkdirSync(join(state, "agents"));
-writeFileSync(join(state, "agents", "fake.toml"), readFileSync(new URL("../kaptn/fake-agent.toml", import.meta.url), "utf8").replaceAll("{script}", fakeScript));
+writeFileSync(join(state, "agents", "fake.toml"), readFileSync(new URL("../kaptn/fake-agent.toml", import.meta.url), "utf8").replaceAll("{script}", fakeScript).replaceAll("{home}", join(state, "fake-home").replace(/\\/g, "/")));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- start the isolated instance ----

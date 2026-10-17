@@ -81,6 +81,13 @@ pub enum Req {
     FlowRuns,
     /// One run, going or ended (it's read from its folder).
     FlowShow { run: String, cwd: String },
+    /// The user raises the run's budget (no `node`) or a node's, to `tokens`: a paused run goes on.
+    FlowBudget {
+        run: String,
+        #[serde(default)]
+        node: Option<String>,
+        tokens: u64,
+    },
     /// The user's answer at a checkpoint.
     FlowDecide {
         run: String,

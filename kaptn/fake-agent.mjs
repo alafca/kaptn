@@ -16,15 +16,26 @@
 //   fake: stall                never finishes
 //   fake: own <ms>             once done, takes a turn of its own a second later, this long (as an
 //                              agent does when a background task of its own finishes)
+//   fake: spend <tokens>       uses this many tokens: recorded as Claude records them, in a transcript
+//                              of its conversation (fake-<pane>) in its home, which kaptn reads
 //   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const notify = (state) => spawnSync("kaptn", ["notify", state], { stdio: "ignore" });
 const pointer = process.argv.slice(2).join(" ");
 const id = pointer.match(/\.kaptn\/in\/(\d+)\.md/)?.[1];
+// Its conversation, as an agent reports it: the transcript kaptn reads token use from.
+const session = `fake-${process.env.KAPTN_PANE_ID ?? id ?? 0}`;
+const home = process.env.KAPTN_FAKE_HOME ?? join(process.env.KAPTN_STATE_DIR ?? ".", "fake-home");
+const notify = (state) => spawnSync("kaptn", ["notify", state, JSON.stringify({ session_id: session })], { stdio: "ignore" });
+let spent = 0;
+function spend(tokens) {
+  const file = join(home, "projects", "fake", `${session}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), message: { id: `${session}-${++spent}`, usage: { input_tokens: tokens, output_tokens: 0 } } }) + "\n");
+}
 let round = 0;
 /** The task's directives for later messages: [round, what, arg]. */
 let planned = [];
@@ -75,6 +86,7 @@ async function handle(message) {
   console.log(`fake agent: working on round ${round}`);
   for (const [what, arg] of directives) {
     if (what === "sleep") await sleep(+arg);
+    if (what === "spend") spend(+arg);
     if (what === "crash") process.exit(3);
     if (what === "stall") await new Promise(() => {});
     if (what === "answer") answer = arg;

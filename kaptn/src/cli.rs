@@ -263,6 +263,13 @@ enum FlowCmd {
     },
     /// Ends a run now.
     Stop { run: String },
+    /// Raises the run's token budget (or a node's, with --node) to TOKENS: a run paused on it goes on.
+    Budget {
+        run: String,
+        tokens: u64,
+        #[arg(long)]
+        node: Option<String>,
+    },
 }
 
 /// Runs one `kaptn flow` command; the exit code.
@@ -315,7 +322,7 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
             let deadline = std::time::Instant::now() + Duration::from_secs(timeout.unwrap_or(2 * 3600));
             loop {
                 let reply = ask(json!({"t": "flowshow", "run": run, "cwd": here()}))?;
-                let needs = reply["nodes"].as_array().into_iter().flatten().any(|n| n["state"] == "needs");
+                let needs = reply["nodes"].as_array().into_iter().flatten().any(|n| n["state"] == "needs") || !reply["paused"].is_null();
                 if !reply["ended"].is_null() || needs || std::time::Instant::now() >= deadline {
                     out(&reply);
                     return Ok(match (reply["ended"][0].as_bool(), needs) {
@@ -331,6 +338,7 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
         FlowCmd::Approve { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": true, "note": note}))?, as_json),
         FlowCmd::Reject { run, node, note } => quiet(ask(json!({"t": "flowdecide", "run": run, "node": node, "approve": false, "note": note}))?, as_json),
         FlowCmd::Stop { run } => quiet(ask(json!({"t": "flowstop", "run": run}))?, as_json),
+        FlowCmd::Budget { run, tokens, node } => quiet(ask(json!({"t": "flowbudget", "run": run, "node": node, "tokens": tokens}))?, as_json),
     }
     Ok(0)
 }
@@ -339,7 +347,15 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
 fn run_text(r: &Value) -> String {
     let head = match r["ended"].as_array() {
         Some(e) => format!("{} {}: {}", r["id"].as_str().unwrap_or_default(), if e[0] == true { "done" } else { "failed" }, e[1].as_str().unwrap_or_default()),
-        None => format!("{} going", r["id"].as_str().unwrap_or_default()),
+        None => match r["paused"].as_str() {
+            Some(why) => format!("{} paused: {why} (raise it: kaptn flow budget {} <tokens>, or stop it)", r["id"].as_str().unwrap_or_default(), r["id"].as_str().unwrap_or_default()),
+            None => format!("{} going", r["id"].as_str().unwrap_or_default()),
+        },
+    };
+    let used = crate::runner::tokens(r["spent"].as_u64().unwrap_or(0));
+    let head = match r["budget"].as_u64() {
+        Some(b) => format!("{head}\ntokens: {used} of {}", crate::runner::tokens(b)),
+        None => format!("{head}\ntokens: {used}"),
     };
     let s = |v: &Value| v.as_str().unwrap_or("-").to_string();
     let rows = r["nodes"].as_array().into_iter().flatten().map(|n| {

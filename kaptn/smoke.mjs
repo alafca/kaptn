@@ -12,7 +12,7 @@ const exe = resolve(repo, process.env.CARGO_TARGET_DIR ?? "target", "debug", `ka
 if (process.env.KAPTN_STATE_DIR) {
   const script = resolve(repo, "kaptn", "fake-agent.mjs").replace(/\\/g, "/");
   mkdirSync(join(process.env.KAPTN_STATE_DIR, "agents"), { recursive: true });
-  writeFileSync(join(process.env.KAPTN_STATE_DIR, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script));
+  writeFileSync(join(process.env.KAPTN_STATE_DIR, "agents", "fake.toml"), readFileSync(resolve(repo, "kaptn", "fake-agent.toml"), "utf8").replaceAll("{script}", script).replaceAll("{home}", join(process.env.KAPTN_STATE_DIR, "fake-home").replace(/\\/g, "/")));
 }
 const info = JSON.parse(execFileSync(exe, ["ensure"]).toString());
 

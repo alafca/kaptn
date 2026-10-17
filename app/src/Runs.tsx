@@ -24,6 +24,36 @@ export function columns(nodes: NodeInfo[]): NodeInfo[][] {
 /** What a node's state dot shows: the panes' own marks where they mean the same. */
 const DOT: Record<string, string> = { running: "working", needs: "needs", done: "done" };
 
+/** 1234567 → "1.2M", 45600 → "46k" (as the daemon writes them). */
+export function tokens(n: number) {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+}
+
+/** "5M", "500k", "2.5m" or a plain number → tokens; NaN when it's none of those. */
+export function parseTokens(s: string) {
+  const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
+  return m ? Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1)) : NaN;
+}
+
+/** A run paused on a budget: raise it (the run goes on) or stop the run. */
+function Paused({ run }: { run: RunInfo }) {
+  const [to, setTo] = useState(tokens(Math.max(run.spent * 2, (run.budget ?? 0) * 2)));
+  const value = parseTokens(to);
+  const raise = () => client.request({ t: "flowbudget", run: run.id, tokens: value }).catch(() => {});
+  return (
+    <div className="run-paused" role="status">
+      <span>Paused: {run.paused}.</span>
+      <label>
+        New budget <input value={to} onChange={(e) => setTo(e.target.value)} aria-label="New budget, in tokens" />
+      </label>
+      <button className="btn" disabled={!(value > run.spent)} onClick={raise}>
+        Raise and go on
+      </button>
+      <button onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>Stop the run</button>
+    </div>
+  );
+}
+
 /** A node in words: for its button's title, and its second line (who does it, what it is now). */
 function describe(n: NodeInfo, checkpoint: boolean) {
   const decided = n.state === "done" && n.verdict ? `${n.verdict}d` : n.state;
@@ -60,7 +90,10 @@ function NodeCard({ run, n, onPane }: { run: RunInfo; n: NodeInfo; onPane: (pane
           <b>{n.id}</b>
           {n.round > 1 && <span className="muted">round {n.round}</span>}
         </span>
-        <span className="muted">{line}</span>
+        <span className="muted">
+          {line}
+          {n.spent > 0 && ` · ${tokens(n.spent)}${n.budget !== null ? ` of ${tokens(n.budget)}` : ""} tokens`}
+        </span>
         {n.why && <span className={n.state === "failed" ? "run-node-why failed" : "run-node-why"}>{n.why}</span>}
       </button>
       {checkpoint && <Decide run={run.id} node={n.id} />}
@@ -78,12 +111,17 @@ function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void
           {run.id}
         </span>
         <span className={"run-status" + (run.ended && !run.ended[0] ? " failed" : "")}>{status}</span>
+        <span className="muted">
+          {tokens(run.spent)}
+          {run.budget !== null && ` of ${tokens(run.budget)}`} tokens
+        </span>
         {!run.ended && (
           <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>
             Stop
           </button>
         )}
       </div>
+      {run.paused && !run.ended && <Paused run={run} />}
       <div className="run-graph">
         {columns(run.nodes).map((col, i) => (
           <div className="run-col" key={i}>
