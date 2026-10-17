@@ -135,11 +135,14 @@ fake: answer ${approve}"""
 const r2 = flow("run", gates, "ship").stdout.trim();
 assert.match(wait(r2, 2, "it waits at the checkpoint"), /gate\tneeds/);
 assert.equal(node(r2, "check").verdict, "approve", "the check passed");
-assert.equal(flow("approve", r2, "gate").status, 0);
+assert.equal(flow("approve", r2, "gate", "--note", "MIND-THE-GAP").status, 0);
 assert.match(wait(r2, 0, "a meddling reviewer is reported, not fatal"), /meddler\tdone.*changed files while it should only read: meddled\.txt/);
 assert.match(readFileSync(join(work, ".kaptn", "runs", r2, "meddler.1.json"), "utf8"), /kaptn noticed: .*meddled\.txt/, "in its result, for the nodes after it");
 assert.equal(node(r2, "sloppy").state, "done", "asked again, it wrote a valid result");
 assert.equal(starts(r2, "sloppy"), 1, "in the same pane, not a new one");
+for (const after of ["sloppy", "meddler"]) {
+  assert.match(readFileSync(join(work, ".kaptn", "runs", r2, `${after}.1.in.md`), "utf8"), /From the user, at the checkpoint "Ship it\?" \(approved\): MIND-THE-GAP/, `${after} got the user's note, as theirs`);
+}
 
 // 3. A node that crashes: what comes after it is skipped, and the run fails.
 const crash = file(

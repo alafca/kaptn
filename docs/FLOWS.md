@@ -123,6 +123,10 @@ exit = "The change, tested"         # the exit: what the flow delivers (one at m
 after = ["ship-it"]
 ```
 
+**A checkpoint's note.** Approving or rejecting, you can add a note (in the run view, or
+`kaptn flow approve <run> <node> --note "also handle X"`). Every node after the checkpoint,
+directly or not, gets it after its task, as yours: unlike other agents' words, it's an instruction.
+
 **Entry and exit.** A flow's input is what the run is given, or a file: `input_file = "spec.md"` at
 the top of the flow, or `kaptn flow run my-flow --file spec.md`. The file's text is the input,
 with anything typed added before it. The exit's done rule: none of the nodes it comes after

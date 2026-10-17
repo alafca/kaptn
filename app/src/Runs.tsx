@@ -32,15 +32,19 @@ function describe(n: NodeInfo, checkpoint: boolean) {
   return { title: n.pane === null ? title : `${title}. Show its pane`, line: `${who} · ${decided}` };
 }
 
-/** A checkpoint's answer, given here. */
+/** A checkpoint's answer, given here, with a note of yours the steps after it get as yours. */
 function Decide({ run, node }: { run: string; node: string }) {
-  const decide = (approve: boolean) => client.request({ t: "flowdecide", run, node, approve }).catch(() => {});
+  const [note, setNote] = useState("");
+  const decide = (approve: boolean) => client.request({ t: "flowdecide", run, node, approve, note }).catch(() => {});
   return (
     <span className="run-node-decide">
-      <button className="btn" onClick={() => decide(true)}>
-        Approve
-      </button>
-      <button onClick={() => decide(false)}>Reject</button>
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the next steps (optional)" aria-label={`Note for the steps after ${node}`} />
+      <span className="run-node-decide-buttons">
+        <button className="btn" onClick={() => decide(true)}>
+          Approve
+        </button>
+        <button onClick={() => decide(false)}>Reject</button>
+      </span>
     </span>
   );
 }
