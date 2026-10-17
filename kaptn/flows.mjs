@@ -197,6 +197,44 @@ wait(r6, 0, "no check given");
 assert.deepEqual([node(r6, "tests").state, node(r6, "fix").state], ["skipped", "skipped"]);
 assert.equal(flow("run", checked, "go", "--set", "nope=1").status, 1, "a var the flow doesn't have");
 
+// 6. What a run leaves open is said on its nodes: a reviewer that never approves, so the last fix
+// runs when the rounds are out (no review sees it), and a final check that fails with nothing after.
+const stubborn = file(
+  "stubborn",
+  `name = "fake-stubborn"
+[[node]]
+id = "implement"
+agent = "fake"
+task = """{input}
+fake: answer {"summary": "did it"}"""
+[[node]]
+id = "review"
+agent = "fake"
+role = "reviewer"
+after = ["implement"]
+task = """review
+fake: answer ${reject}"""
+[[node]]
+id = "fix"
+agent = "fake"
+pane = "implement"
+after = ["review"]
+when = "rejected"
+again = ["review"]
+rounds = 2
+task = """fix: {results}
+fake: answer {"summary": "fixed"}"""
+[[node]]
+id = "final"
+run = "node -e process.exit(1)"
+after = ["fix"]
+`,
+);
+const r7 = flow("run", stubborn, "go").stdout.trim();
+wait(r7, 0, "it ends");
+assert.match(node(r7, "fix").why ?? "", /round 2 wasn't looked at again by review/, "the unreviewed last fix is said");
+assert.deepEqual([node(r7, "final").verdict, node(r7, "final").why], ["reject", "it rejected, and nothing after it acted on that"], "so is the failing final check");
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

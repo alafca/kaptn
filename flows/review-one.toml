@@ -1,5 +1,6 @@
 # Built in, the cheaper one: implement the task; run the repo's tests while Codex reviews the change;
-# fix what it found (or what failed); test and review again, two rounds at most.
+# fix what it found (or what failed); test and review again, two rounds at most. The tests run once
+# more at the end, so the last fix (which no review sees) is checked too.
 #   kaptn flow run review-one "<task>" --set check="cargo test"
 name = "review-one"
 description = "Implement; tests and a Codex review in parallel; fix; again."
@@ -49,3 +50,10 @@ Fix the real problems (and the tests, if they failed). For any finding you rejec
 summary."""
 again = ["tests", "review"]
 rounds = 2
+
+# After the loop's last round: the last fix ran after the last tests. (When that round approved and
+# no fix ran, this runs the tests again on the same code: a run never ends unchecked.)
+[[node]]
+id = "final-tests"
+run = "{check}"
+after = ["fix"]

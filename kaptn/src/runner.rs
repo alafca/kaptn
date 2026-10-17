@@ -275,7 +275,7 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
         .filter_map(|(node, r)| {
             let text = std::fs::read_to_string(dir.join(format!("{node}.{r}.json"))).ok()?;
             let v: serde_json::Value = serde_json::from_str(strip_fence(&text)).ok()?;
-            Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.to_string()))
+            Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.trim_end_matches('.').to_string()))
         })
         .collect();
     Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new() })
@@ -315,7 +315,12 @@ fn advance(st: &Arc<St>, a: &mut Active) {
     }
     for _ in 0..100 {
         match flow::next(&a.flow, &a.run) {
-            Next::Record(e) => a.record(e),
+            Next::Record(e) => {
+                if matches!(e, Event::Ended { .. }) {
+                    note_unchecked(a);
+                }
+                a.record(e)
+            }
             Next::Start(nodes) => {
                 let mut held = false;
                 for node in nodes {
@@ -331,6 +336,30 @@ fn advance(st: &Arc<St>, a: &mut Active) {
             }
             Next::Wait => return,
         }
+    }
+}
+
+/// What a run that ends leaves open, said on the nodes: a loop's node that did its last round's
+/// work when the rounds ran out (what it loops back to didn't look at it again; a check after it may
+/// have), and a rejection nothing after it acted on (a reviewer or a check, as the last word).
+fn note_unchecked(a: &mut Active) {
+    let done = |id: &str| matches!(a.run.status[id], Status::Done(_));
+    let open: Vec<(String, String)> = a
+        .flow
+        .nodes
+        .iter()
+        .filter_map(|n| {
+            if !n.again.is_empty() && a.run.round[&n.id] >= n.rounds && done(&n.id) {
+                return Some((n.id.clone(), format!("its round {} wasn't looked at again by {}: the loop's rounds ran out", a.run.round[&n.id], n.again.join(", "))));
+            }
+            let acted = a.flow.nodes.iter().any(|m| m.after.contains(&n.id) && done(&m.id));
+            (a.run.status[&n.id] == Status::Done(Some(Verdict::Reject)) && !acted).then(|| (n.id.clone(), "it rejected, and nothing after it acted on that".to_string()))
+        })
+        .collect();
+    for (node, note) in open {
+        note_result(&a.file(&node, "json"), &note);
+        eprintln!("run {}: {node}: {note}", a.id);
+        a.notes.insert(node, note);
     }
 }
 
@@ -519,7 +548,7 @@ fn collect(st: &Arc<St>, a: &mut Active) {
                             if let Some(files) = edited(a, &node) {
                                 let note = format!("it changed files while it should only read: {}", files.join(", "));
                                 eprintln!("run {}: {node}: {note}", a.id);
-                                note_result(&a.file(&node, "json"), &note);
+                                note_result(&a.file(&node, "json"), &format!("{note}. Check whether to keep those changes"));
                                 a.notes.insert(node.clone(), note);
                             }
                             done(verdict)
@@ -553,7 +582,7 @@ fn collect(st: &Arc<St>, a: &mut Active) {
 /// Adds kaptn's note to a node's result file (`kaptn_note`), so the nodes after it read it too.
 fn note_result(path: &Path, note: &str) {
     let Ok(mut v) = std::fs::read_to_string(path).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(strip_fence(&t)).map_err(|_| ())) else { return };
-    v["kaptn_note"] = format!("kaptn noticed: {note}. Check whether to keep those changes.").into();
+    v["kaptn_note"] = format!("kaptn noticed: {note}.").into();
     let _ = crate::files::write_atomic(path, &serde_json::to_vec_pretty(&v).unwrap());
 }
 

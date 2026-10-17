@@ -20,6 +20,9 @@ task, one agent is faster and as good. Two templates are built in:
 - `review`: tests, plus Codex and Claude reviewing in parallel.
 - `review-one`: tests and one Codex review, the cheaper one.
 
+Both fix what was found and review again, two rounds at most, then run the tests once more: the
+last fix comes after the last review, so the tests are what checks it, and the run says so.
+
 In the window: **Flow runs…** in the command palette shows each run's graph live. Clicking a node
 shows its pane, and checkpoints are answered there.
 
@@ -106,7 +109,10 @@ after = ["tests"]
   stays in the run); the setting "Flows close a step's old pane when it runs again" turns that off.
   A node that carries on in a pane waits while that pane is busy (its agent took a turn of its own,
   or asks you something), then gets its task.
-- The run ends when nothing is running and nothing more can start. `kaptn flow stop` ends it at
+- The run ends when nothing is running and nothing more can start. What it leaves open shows on
+  the nodes (`why`, in the run view and `flow wait`): a loop's last-round work that the nodes it loops
+  back to never saw, and a rejection nothing after it acted on (a reviewer's, or a failing check).
+  `kaptn flow stop` ends it at
 once; its panes stay open (close them yourself). After kaptn restarts, a run carries on: agents in
 their restored panes, told so; a check runs again; a checkpoint still waits. The time kaptn was
 down counts towards the limits.
