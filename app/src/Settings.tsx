@@ -320,6 +320,17 @@ function KaptnSettings() {
         </span>
       </label>
       <label className="check">
+        <input type="checkbox" checked={!!values.flow_close_old_panes} onChange={(e) => set("flow_close_old_panes", e.target.checked)} />
+        <span>
+          <b>Flows close a step's old pane when it runs again</b>
+          <span className="vs-help">
+            When a flow runs a step again (a second review round) in a new pane, kaptn closes the pane of its last round,
+            so a long flow doesn't pile up agents. What that round found stays in the run (Flow runs…). Turn this off to
+            keep those panes open and look back at them.
+          </span>
+        </span>
+      </label>
+      <label className="check">
         <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
         <span>
           <b>Desktop notifications</b>

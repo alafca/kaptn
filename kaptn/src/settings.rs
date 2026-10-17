@@ -15,11 +15,13 @@ pub struct Settings {
     pub resume_last: bool,
     /// Agents get the kaptn skill (skill/SKILL.md) in their skills folder, so they can drive panes.
     pub kaptn_skill: bool,
+    /// A flow node run again in a new pane (a second review round) closes its last round's pane.
+    pub flow_close_old_panes: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_continue: false, notifications: true, resume_last: true, kaptn_skill: true }
+        Settings { auto_continue: false, notifications: true, resume_last: true, kaptn_skill: true, flow_close_old_panes: true }
     }
 }
 

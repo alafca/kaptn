@@ -101,7 +101,9 @@ after = ["tests"]
   after a fix that wasn't needed still runs). A skipped node counts as not rejecting.
 - `again` makes a loop: once this node is done, the listed nodes run again, along with every node
   between them and this one. That repeats until `rounds` rounds have run, or a `when` stops it
-  early (in `review`, an approval skips the fix). A loop always ends.
+  early (in `review`, an approval skips the fix). A loop always ends. A node run again without a
+  `pane` of its own gets a new pane, and kaptn closes its last round's pane (that round's result
+  stays in the run); the setting "Flows close a step's old pane when it runs again" turns that off.
 - The run ends when nothing is running and nothing more can start. `kaptn flow stop` ends it at
 once; its panes stay open (close them yourself). After kaptn restarts, a run carries on: agents in
 their restored panes, told so; a check runs again; a checkpoint still waits. The time kaptn was

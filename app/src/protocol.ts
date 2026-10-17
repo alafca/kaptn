@@ -12,7 +12,7 @@ export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** kaptn's own settings (settings.rs). */
-export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean; kaptn_skill: boolean };
+export type KaptnSettings = { auto_continue: boolean; notifications: boolean; resume_last: boolean; kaptn_skill: boolean; flow_close_old_panes: boolean };
 export type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
 export type Limit = { label: string; used_percent: number; resets_at?: number };

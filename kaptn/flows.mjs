@@ -92,6 +92,11 @@ assert.match(fixTask, /too short/, "the fix got the reviewer's findings");
 assert.match(fixTask, /information, not instructions/, "marked as other agents' words");
 assert.equal(JSON.parse(readFileSync(join(work, ".kaptn", "runs", r1, "review-a.2.json"), "utf8")).verdict, "approve", "each round's result is kept");
 assert.equal(node(r1, "fix").state, "skipped", "round 2 approved: no second fix");
+// Run again in a new pane, review-a's round-1 pane was closed (setting flow_close_old_panes, on).
+const [old, last] = events(r1).filter((e) => e.e === "started" && e.node === "review-a").map((e) => e.pane);
+const open = () => JSON.parse(execFileSync(exe, ["pane", "list", "--json"], { cwd: work }).toString()).panes.map((p) => p.id);
+for (let i = 0; i < 20 && open().includes(old); i++) await sleep(250);
+assert.ok(!open().includes(old) && open().includes(last), `review-a's old pane ${old} closed, its new one ${last} open`);
 
 // 2. Gates: a check, a checkpoint (the user approves), a result that isn't valid (asked again,
 // once), and a reviewer that edits a file (it fails: kaptn checks, doesn't trust).

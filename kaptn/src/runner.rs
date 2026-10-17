@@ -409,9 +409,28 @@ fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u3
         ..Default::default()
     };
     match spawn_pane(st, req, 0) {
-        Msg::Spawned(info) => Ok(info.id),
+        Msg::Spawned(info) => {
+            close_old_pane(st, a, &n.id);
+            Ok(info.id)
+        }
         Msg::Error { error } => Err(error),
         _ => Err("no pane".into()),
+    }
+}
+
+/// A node run again in a new pane closes its last one (setting flow_close_old_panes): that round's
+/// result is in the run's folder, and a long flow would otherwise pile up agents. Not a pane another
+/// node of the run carries on in, nor one the user got working again.
+fn close_old_pane(st: &Arc<St>, a: &Active, node: &str) {
+    if !st.settings.lock().unwrap().flow_close_old_panes {
+        return;
+    }
+    let Some(&old) = a.panes.get(node) else { return };
+    if a.panes.iter().any(|(k, &p)| k != node && p == old) {
+        return;
+    }
+    if let Some(p) = st.pane(old).filter(|p| matches!(p.state(), PaneState::Done | PaneState::Idle)) {
+        p.kill();
     }
 }
 
