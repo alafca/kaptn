@@ -116,7 +116,18 @@ after = ["implement"]
 id = "ship-it"
 ask = "Merge this?"                 # a checkpoint: the run waits for you to approve or reject
 after = ["tests"]
+
+[[node]]
+id = "done"
+exit = "The change, tested"         # the exit: what the flow delivers (one at most, last)
+after = ["ship-it"]
 ```
+
+**Entry and exit.** A flow's input is what the run is given, or a file: `input_file = "spec.md"` at
+the top of the flow, or `kaptn flow run my-flow --file spec.md`. The file's text is the input,
+with anything typed added before it. The exit's done rule: none of the nodes it comes after
+rejected. Reached, kaptn writes the run's `summary.md` (what it delivers, whether the rule was met,
+each node's last word, the files changed), and a run whose exit's rule isn't met ends as failed.
 
 ## What runs when
 

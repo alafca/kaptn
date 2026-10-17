@@ -57,3 +57,9 @@ rounds = 2
 id = "final-tests"
 run = "{check}"
 after = ["fix"]
+
+# What the run delivers, and its done rule: the final tests passed (or there were none to run).
+[[node]]
+id = "done"
+exit = "The change, with its tests passing and reviewed"
+after = ["final-tests"]

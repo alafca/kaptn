@@ -227,9 +227,12 @@ enum FlowCmd {
     /// Starts a run of a flow (a file, a name in .kaptn/flows/, or built in: review) here; prints its id.
     Run {
         flow: String,
-        /// What it's for: the task its nodes get as {input}.
-        #[arg(required = true, num_args = 1..)]
+        /// What it's for: the task its nodes get as {input} (with --file, or a flow that names an
+        /// input file, it's added to that file's text).
         input: Vec<String>,
+        /// A file whose text is the input (a spec, an issue saved as a file).
+        #[arg(long)]
+        file: Option<String>,
         /// A value for one of the flow's vars, like --set check="cargo test" (repeat for more).
         #[arg(long = "set", value_name = "NAME=VALUE")]
         set: Vec<String>,
@@ -292,14 +295,14 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
             crate::runner::parse(&std::fs::read_to_string(&file)?, &std::env::current_dir()?)?;
             println!("ok");
         }
-        FlowCmd::Run { flow, input, set } => {
+        FlowCmd::Run { flow, input, file, set } => {
             let set: serde_json::Map<String, Value> = set
                 .iter()
                 .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), Value::from(v))).ok_or_else(|| anyhow::anyhow!("--set {kv}: like name=value")))
                 .collect::<anyhow::Result<_>>()?;
             // A file given relative to here: the daemon runs elsewhere, so it gets the whole path.
             let flow = std::path::absolute(&flow).ok().filter(|p| p.is_file()).map_or(flow, |p| p.to_string_lossy().into());
-            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "cwd": here(), "set": set}))?;
+            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "input_file": file, "cwd": here(), "set": set}))?;
             println!("{}", if as_json { reply.to_string() } else { reply["id"].as_str().unwrap_or_default().to_string() });
         }
         FlowCmd::List => {

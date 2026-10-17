@@ -19,6 +19,10 @@ pub struct Flow {
     /// (`kaptn flow run … --set name=value`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
+    /// Its entry: a file (relative to the folder) whose text is the run's input, with whatever the
+    /// run is given added. None: the input is what the run is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_file: Option<String>,
     #[serde(rename = "node")]
     pub nodes: Vec<Node>,
 }
@@ -53,6 +57,9 @@ pub struct Node {
     pub run: Option<String>,
     /// A checkpoint: the run waits for the user to approve or reject, asking this.
     pub ask: Option<String>,
+    /// The exit: what the flow delivers. Reached, kaptn writes the run's summary; it passes (its
+    /// done rule) when none of the nodes it comes after rejected, and a run whose exit doesn't fails.
+    pub exit: Option<String>,
     /// The nodes it waits for, all of them. None: it starts with the run.
     #[serde(default)]
     pub after: Vec<String>,
@@ -112,18 +119,21 @@ pub enum When {
     Approved,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Agent,
     Check,
     Checkpoint,
+    Exit,
 }
 
 impl Node {
     pub fn kind(&self) -> Kind {
-        match (&self.run, &self.ask) {
-            (Some(_), _) => Kind::Check,
-            (_, Some(_)) => Kind::Checkpoint,
+        match (&self.run, &self.ask, &self.exit) {
+            (Some(_), _, _) => Kind::Check,
+            (_, Some(_), _) => Kind::Checkpoint,
+            (_, _, Some(_)) => Kind::Exit,
             _ => Kind::Agent,
         }
     }
@@ -201,9 +211,12 @@ pub fn check(flow: &Flow, agents: &[Can]) -> Vec<String> {
 
 fn check_node(flow: &Flow, n: &Node, agents: &[Can], bad: &mut Vec<String>) {
     let id = &n.id;
-    let kinds = [n.agent.is_some(), n.run.is_some(), n.ask.is_some()].iter().filter(|k| **k).count();
+    let kinds = [n.agent.is_some(), n.run.is_some(), n.ask.is_some(), n.exit.is_some()].iter().filter(|k| **k).count();
     if kinds != 1 {
-        bad.push(format!("{id}: give it exactly one of agent (an agent node), run (a check) or ask (a checkpoint)"));
+        bad.push(format!("{id}: give it exactly one of agent (an agent node), run (a check), ask (a checkpoint) or exit"));
+    }
+    if n.kind() == Kind::Exit && (n.after.is_empty() || n.when.is_some() || !n.again.is_empty() || n.pane.is_some()) {
+        bad.push(format!("{id}: an exit comes after the nodes whose work it delivers (`after`), with no when, again or pane"));
     }
     if let Some(a) = n.agent.as_deref().filter(|a| !agents.iter().any(|c| c.id == *a)) {
         bad.push(format!("{id}: no agent {a:?} (there are: {})", agents.iter().map(|c| c.id).collect::<Vec<_>>().join(", ")));
@@ -266,7 +279,18 @@ fn check_settings(n: &Node, agents: &[Can], bad: &mut Vec<String>) {
     }
 }
 
+fn check_exit(flow: &Flow, bad: &mut Vec<String>) {
+    let exits: Vec<&str> = flow.nodes.iter().filter(|n| n.kind() == Kind::Exit).map(|n| n.id.as_str()).collect();
+    if exits.len() > 1 {
+        bad.push(format!("a flow has one exit at most ({} are)", exits.join(", ")));
+    }
+    for n in flow.nodes.iter().filter(|n| n.after.iter().any(|a| exits.contains(&a.as_str()))) {
+        bad.push(format!("{}: nothing comes after the exit", n.id));
+    }
+}
+
 fn check_graph(flow: &Flow, bad: &mut Vec<String>) {
+    check_exit(flow, bad);
     // `after` must not go round in circles: loops are `again`, which have a round limit.
     let mut done: BTreeSet<&str> = BTreeSet::new();
     while done.len() < flow.nodes.len() {
@@ -453,6 +477,12 @@ pub fn next(flow: &Flow, run: &Run) -> Next {
     // The run's failure, by the nodes that failed themselves (not the ones they kept from running).
     let failed: Vec<_> = run.status.iter().filter_map(|(id, s)| matches!(s, Status::Failed(w) if w != BLOCKED).then_some(id.as_str())).collect();
     let blocked = run.status.values().any(|s| matches!(s, Status::Failed(_)));
+    // The exit's done rule: none of the nodes it comes after rejected.
+    let exit = flow.nodes.iter().find(|n| n.kind() == Kind::Exit && run.status[&n.id] == Status::Done(Some(Verdict::Reject)));
+    if let (Some(x), true) = (exit, failed.is_empty()) {
+        let by: Vec<&str> = x.after.iter().filter(|a| run.status[*a] == Status::Done(Some(Verdict::Reject))).map(String::as_str).collect();
+        return Next::Record(Event::Ended { ok: false, why: format!("the exit's rule wasn't met: {} rejected", by.join(", ")) });
+    }
     let why = if failed.is_empty() { "every node done or skipped".to_string() } else { format!("failed: {}", failed.join(", ")) };
     Next::Record(Event::Ended { ok: !blocked, why })
 }
@@ -501,6 +531,20 @@ mod tests {
         refused("agent = \"claude\"\npane = \"a\"\nafter = [\"a\"]\ntask = \"t\"\neffort = \"max\"", "set them on a");
         // An editing reviewer runs beside the coder only if it comes after it.
         refused("agent = \"claude\"\nrole = \"reviewer\"\ntask = \"t\"\naccess = \"edit\"", "at the same time");
+    }
+
+    #[test]
+    fn an_exit_comes_last_and_its_rule_decides_the_run() {
+        let src = "name = \"x\"\n[[node]]\nid = \"t\"\nrun = \"true\"\n[[node]]\nid = \"done\"\nexit = \"it\"\nafter = [\"t\"]\n";
+        let f = parse(src);
+        assert_eq!(check(&f, AGENTS), Vec::<String>::new());
+        let after_exit = parse(&format!("{src}[[node]]\nid = \"more\"\nrun = \"true\"\nafter = [\"done\"]\n"));
+        assert!(check(&after_exit, AGENTS).iter().any(|b| b.contains("nothing comes after the exit")));
+        let alone = parse("name = \"x\"\n[[node]]\nid = \"done\"\nexit = \"it\"\n");
+        assert!(check(&alone, AGENTS).iter().any(|b| b.contains("an exit comes after")));
+        let run = |verdict| replay(&f, &[Event::Done { node: "t".into(), round: 1, verdict: Some(verdict) }, Event::Done { node: "done".into(), round: 1, verdict: Some(verdict) }]);
+        assert_eq!(next(&f, &run(Verdict::Reject)), Next::Record(Event::Ended { ok: false, why: "the exit's rule wasn't met: t rejected".into() }));
+        assert!(matches!(next(&f, &run(Verdict::Approve)), Next::Record(Event::Ended { ok: true, .. })));
     }
 
     #[test]
@@ -612,6 +656,7 @@ mod tests {
                     task: "t".into(),
                     run: (*kind == 0).then(|| "true".into()),
                     ask: None,
+                    exit: None,
                     after: (0..i).filter(|j| mask & (1 << j) != 0).map(|j| ids[j].clone()).collect(),
                     when: [None, Some(When::Rejected), Some(When::Approved)][*when as usize].filter(|_| mask & ((1 << i) - 1) != 0),
                     again: vec![],
@@ -620,7 +665,7 @@ mod tests {
                     minutes: 30,
                 })
                 .collect();
-            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, vars: BTreeMap::new(), nodes };
+            let mut f = Flow { name: "random".into(), description: String::new(), minutes: 60, vars: BTreeMap::new(), input_file: None, nodes };
             if back < end && f.ancestors(&ids[end]).contains(&ids[back]) {
                 f.nodes[end].again = vec![ids[back].clone()];
             }

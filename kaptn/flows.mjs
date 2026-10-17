@@ -264,6 +264,37 @@ wait(r8, 0, "a run with a role of the user's own");
 assert.deepEqual([node(r8, "judge").verdict, node(r8, "appeal").state], ["reject", "done"], "the role's instructions reached the agent; its verdict counted");
 assert.match(readFileSync(join(work, ".kaptn", "runs", r8, "appeal.1.in.md"), "utf8"), /From judge \(fake, stern\)/, "the next node hears who said it");
 
+// 8. The entry is a file (with the typed task added), and the exit's done rule decides the run: a
+// failing check before it fails the run, and the run's summary says so.
+writeFileSync(join(work, "spec.md"), "SPEC-TEXT: make it so\n");
+const exited = file(
+  "exited",
+  `name = "fake-exited"
+input_file = "spec.md"
+[[node]]
+id = "build"
+agent = "fake"
+task = """{input}
+fake: answer {"summary": "built it"}
+fake: if SPEC-TEXT then write saw-spec.txt yes"""
+[[node]]
+id = "tests"
+run = "node -e process.exit(1)"
+after = ["build"]
+[[node]]
+id = "done"
+exit = "the built thing"
+after = ["tests"]
+`,
+);
+const r9 = flow("run", exited, "and", "quickly").stdout.trim();
+assert.match(wait(r9, 1, "the exit's rule not met fails the run"), /the exit's rule wasn't met: tests rejected/);
+assert.ok(existsSync(join(work, "saw-spec.txt")), "the node got the file's text as its input");
+assert.match(readFileSync(join(work, ".kaptn", "runs", r9, "input.md"), "utf8"), /^and quickly[\s\S]*SPEC-TEXT/, "the typed task, then the file");
+const summary = readFileSync(join(work, ".kaptn", "runs", r9, "summary.md"), "utf8");
+assert.match(summary, /Not met: tests rejected/);
+assert.match(summary, /\*\*build\*\* \(fake, coder\): done\. built it/);
+
 // 4. The daemon stops in the middle of a run (as a reboot would): it starts again, and the run
 // carries on from its log, the node in its restored pane.
 const slow = file(

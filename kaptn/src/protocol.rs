@@ -66,7 +66,12 @@ pub enum Req {
     /// Starts a run of a flow (a name or a path, see runner::find) in `cwd`, on `input`.
     FlowRun {
         flow: String,
+        #[serde(default)]
         input: String,
+        /// A file (relative to `cwd`) whose text is the input, with `input` added; else the flow's own
+        /// `input_file`, if it has one.
+        #[serde(default)]
+        input_file: Option<String>,
         cwd: String,
         /// Values for the flow's vars.
         #[serde(default)]

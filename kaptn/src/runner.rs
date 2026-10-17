@@ -418,6 +418,13 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
     let failed = |why: String| Event::Failed { node: node.into(), round, why };
     Some(match n.kind() {
         Kind::Checkpoint => Event::Started { node: node.into(), round, pane: None },
+        Kind::Exit => {
+            let rejected: Vec<String> = n.after.iter().filter(|b| a.run.status[*b] == Status::Done(Some(Verdict::Reject))).cloned().collect();
+            if let Err(e) = write_summary(a, &n, &rejected) {
+                return Some(failed(format!("writing the run's summary: {e}")));
+            }
+            Event::Done { node: node.into(), round, verdict: Some(if rejected.is_empty() { Verdict::Approve } else { Verdict::Reject }) }
+        }
         // A check with no command (a var left empty: no tests given) has nothing to check.
         Kind::Check if fill(a, n.run.as_deref().unwrap_or_default()).trim().is_empty() => Event::Skipped { node: node.into(), round },
         Kind::Check => {
@@ -563,7 +570,7 @@ fn collect(st: &Arc<St>, a: &mut Active) {
         let done = |verdict| Event::Done { node: node.clone(), round, verdict };
         let failed = |why: String| Event::Failed { node: node.clone(), round, why };
         let e = match n.kind() {
-            Kind::Checkpoint => continue,
+            Kind::Checkpoint | Kind::Exit => continue,
             Kind::Check => match a.checks.lock().unwrap().remove(&node) {
                 Some((pass, output)) => {
                     let d = Decision { verdict: if pass { Verdict::Approve } else { Verdict::Reject }, note: output };
@@ -653,6 +660,56 @@ fn edited(a: &Active, node: &str) -> Option<Vec<String>> {
 
 /// The files `git status` says are changed in `cwd` (none if it isn't a repo), each with a hash of
 /// its contents ("path\thash"): an edit to a file that was already changed shows too.
+/// The run's summary (`summary.md` in its folder), written when it reaches its exit: what it
+/// delivers, its done rule, each node's last word, and the files changed.
+fn write_summary(a: &Active, exit: &flow::Node, rejected: &[String]) -> std::io::Result<()> {
+    let mut md = format!("# {}: {}\n\nRun {} in {}.\n\n## Input\n\n{}\n\n## Done rule\n\n", a.flow.name, exit.exit.as_deref().unwrap_or_default(), a.id, a.cwd.display(), a.input.trim());
+    md += &if rejected.is_empty() { format!("Met: none of {} rejected.\n", exit.after.join(", ")) } else { format!("Not met: {} rejected.\n", rejected.join(", ")) };
+    md += "\n## Steps\n\n";
+    for n in a.flow.nodes.iter().filter(|n| n.kind() != Kind::Exit) {
+        md += &format!("- **{}** ({}): {}\n", n.id, node_label(n), node_word(a, n));
+    }
+    let files = changed_files(&a.cwd);
+    md += &format!("\n## Files changed\n\n{}\n", if files.is_empty() { "None.".to_string() } else { files.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n") });
+    crate::files::write_atomic(&a.dir().join("summary.md"), md.as_bytes())
+}
+
+/// "claude, reviewer", "check", "checkpoint".
+fn node_label(n: &flow::Node) -> String {
+    match n.kind() {
+        Kind::Agent => format!("{}, {}", n.agent.as_deref().unwrap_or_default(), n.role_name.clone().unwrap_or_else(|| format!("{:?}", n.role).to_lowercase())),
+        k => format!("{k:?}").to_lowercase(),
+    }
+}
+
+/// A node's last word for the summary: its state, verdict, and what its result says in short.
+fn node_word(a: &Active, n: &flow::Node) -> String {
+    let state = match &a.run.status[&n.id] {
+        Status::Done(Some(Verdict::Approve)) => "approved".to_string(),
+        Status::Done(Some(Verdict::Reject)) => "rejected".to_string(),
+        Status::Done(None) => "done".into(),
+        Status::Skipped => return "skipped".into(),
+        Status::Failed(w) => return format!("failed: {w}"),
+        _ => return "didn't finish".into(),
+    };
+    let v: serde_json::Value = std::fs::read_to_string(a.file(&n.id, "json")).ok().and_then(|t| serde_json::from_str(strip_fence(&t)).ok()).unwrap_or_default();
+    let mut said = v["summary"].as_str().map(|s| s.trim().to_string()).unwrap_or_default();
+    if let Some(f) = v["findings"].as_array().filter(|f| !f.is_empty()) {
+        said = format!("{} finding(s): {}", f.len(), f.iter().filter_map(|x| x["problem"].as_str()).collect::<Vec<_>>().join("; "));
+    }
+    let round = a.run.round[&n.id];
+    let round = if round > 1 { format!(", round {round}") } else { String::new() };
+    let note = a.notes.get(&n.id).map(|w| format!(" (kaptn: {w})")).unwrap_or_default();
+    format!("{state}{round}{}{note}", if said.is_empty() { String::new() } else { format!(". {said}") })
+}
+
+/// The run's input: the flow's (or the run's) input file's text, with what it was given added.
+pub fn input_for(flow: &Flow, typed: &str, file: Option<&str>, cwd: &Path) -> anyhow::Result<String> {
+    let Some(file) = file.or(flow.input_file.as_deref()) else { return Ok(typed.to_string()) };
+    let text = std::fs::read_to_string(cwd.join(file)).map_err(|e| anyhow::anyhow!("the input file {file}: {e}"))?;
+    Ok(if typed.trim().is_empty() { text } else { format!("{}\n\n(From {file}:)\n\n{text}", typed.trim()) })
+}
+
 fn changed_files(cwd: &Path) -> Vec<String> {
     let out = std::process::Command::new("git").args(["status", "--porcelain", "--untracked-files=all"]).current_dir(cwd).output();
     let paths: Vec<String> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.get(3..).unwrap_or_default().trim_matches('"').to_string()).collect()).unwrap_or_default();
@@ -726,6 +783,7 @@ pub struct NodeInfo {
     pub verdict: Option<Verdict>,
     pub why: Option<String>,
     pub pane: Option<u32>,
+    pub kind: Kind,
 }
 
 pub fn summary(a: &Active) -> RunInfo {
@@ -744,7 +802,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied() }
+            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind() }
         })
         .collect();
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes }
