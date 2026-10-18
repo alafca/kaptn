@@ -22,16 +22,13 @@ pub fn limited_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
     if continues_itself(agent, dir) {
         return None; // sending "continue" as well would send it twice
     }
-    // A window whose reset time has passed is stale (the limit already reset), however full it says
-    // it is: counting it would re-send "continue" every time the agent stops. With several
-    // exhausted windows, wait for the last reset.
-    let limits = crate::usage::limits(agent.store, dir, state_dir);
-    let exhausted = limits.iter().filter(|l| l.used_percent >= 99.5).filter_map(|l| l.resets_at).filter(|at| *at > now()).max();
-    exhausted.map(|at| at + margin())
+    exhausted_until(pane, state_dir)
 }
 
 /// When `pane`'s account's usage is used up (a window at 99.5% or more that hasn't reset), until when,
-/// by the agent's own numbers: whether or not it continues by itself after.
+/// by the agent's own numbers: whether or not it continues by itself after. A window whose reset
+/// time has passed is stale (the limit already reset), however full it says it is: counting it would
+/// re-send "continue" every time the agent stops. With several exhausted windows, the last reset.
 pub fn exhausted_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
     let (id, dir) = pane.agent.as_ref()?;
     let agent = crate::agents::agent(id)?;

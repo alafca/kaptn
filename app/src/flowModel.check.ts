@@ -30,6 +30,8 @@ assert.ok(without.node!.every((n) => !n.after?.includes("implement") && n.pane !
 assert.equal(freshId(f, "check"), "tests-2");
 assert.deepEqual(firsts(f).map((n) => n.id), ["implement"]);
 assert.deepEqual(disconnect(f, "tests", "fix").node!.find((n) => n.id === "fix")!.after, ["review-codex"]);
+const lone = disconnect(connect({ node: [{ id: "a" }, { id: "b", when: "rejected" }] }, "a", "b"), "a", "b").node![1];
+assert.deepEqual([lone.after, lone.when], [undefined, undefined], "coming after nothing, it has no condition left");
 assert.equal(unloop(f, "fix", "review-codex").node!.find((n) => n.id === "fix")!.rounds, undefined, "no loop, no rounds");
 
 const at = positions(f);

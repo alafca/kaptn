@@ -43,6 +43,9 @@ pub struct Active {
     waits: Waits,
     /// Nodes working in worktrees of their own (they edit beside another), and a merge conflict.
     trees: Trees,
+    /// The folder is in a git repository: nodes that edit at the same time get worktrees (else they
+    /// take turns).
+    repo: bool,
 }
 
 /// The worktrees of a run's nodes that edit at the same time (worktrees.rs), kept in its folder
@@ -56,10 +59,21 @@ struct Trees {
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Tree {
+    /// The worktree (its root: the repository's).
     path: PathBuf,
     branch: String,
     /// The folder as it was when the node started there.
     base: String,
+    /// Where the flow's folder is in the repository ("" at its root, else like "app/").
+    #[serde(default)]
+    prefix: String,
+}
+
+impl Tree {
+    /// The flow's folder, in the worktree: where the node works.
+    fn work(&self) -> PathBuf {
+        self.path.join(&self.prefix)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -164,6 +178,11 @@ fn runs_list() -> PathBuf {
 }
 
 impl Active {
+    fn new(id: String, cwd: PathBuf, flow: Flow, input: String, run: flow::Run) -> Active {
+        let repo = crate::worktrees::is_repo(&cwd);
+        Active { id, cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default(), trees: Default::default(), repo }
+    }
+
     fn dir(&self) -> PathBuf {
         run_dir(&self.cwd, &self.id)
     }
@@ -172,11 +191,16 @@ impl Active {
         self.dir().join(format!("{node}.{}.{ext}", self.run.round[node]))
     }
 
+    /// A node's result file's name: "review.2.json".
+    fn result_name(&self, node: &str) -> String {
+        format!("{node}.{}.json", self.run.round[node])
+    }
+
     /// The result file's path as the agent sees it (relative to its folder, or absolute outside it).
     fn result_rel(&self, node: &str) -> String {
         match self.outside(node) {
-            Some(dir) => dir.join(format!("{node}.{}.json", self.run.round[node])).to_string_lossy().into(),
-            None => format!(".kaptn/runs/{}/{node}.{}.json", self.id, self.run.round[node]),
+            Some(dir) => dir.join(self.result_name(node)).to_string_lossy().into(),
+            None => format!(".kaptn/runs/{}/{}", self.id, self.result_name(node)),
         }
     }
 
@@ -191,12 +215,26 @@ impl Active {
     /// A result written outside the folder (a read-only Claude's, or in a node's worktree), moved
     /// into the run where everything else reads it.
     fn take_result(&self, node: &str) {
-        let tree = self.trees.nodes.get(node).map(|t| t.path.join(".kaptn").join("runs").join(&self.id));
+        let tree = self.trees.nodes.get(node).map(|t| t.work().join(".kaptn").join("runs").join(&self.id));
         let Some(dir) = self.outside(node).or(tree) else { return };
-        let from = dir.join(format!("{node}.{}.json", self.run.round[node]));
+        let from = dir.join(self.result_name(node));
         if from.exists() && std::fs::copy(&from, self.file(node, "json")).is_ok() {
             let _ = std::fs::remove_file(from);
         }
+    }
+
+    /// kaptn noticed something about a node's work: said on the node, in its result file (`advice`
+    /// added there, for the nodes after it), and in the log.
+    fn note(&mut self, node: &str, note: String, advice: &str) {
+        note_result(&self.file(node, "json"), &format!("{note}{advice}"));
+        eprintln!("run {}: {node}: {note}", self.id);
+        self.notes.insert(node.into(), note);
+        let _ = crate::files::write_atomic(&self.dir().join("notes.json"), &serde_json::to_vec_pretty(&self.notes).unwrap_or_default());
+    }
+
+    /// Waiting for the user: to raise a budget, or to resolve a conflict.
+    fn on_user(&self) -> bool {
+        self.spend.paused.is_some() || self.trees.conflict.is_some()
     }
 
     fn save_trees(&self) {
@@ -207,7 +245,7 @@ impl Active {
     /// (A round after the first starts from the folder again: its last round's work is merged in.)
     fn make_tree(&mut self, node: &str) -> anyhow::Result<()> {
         use crate::worktrees as wt;
-        if !self.flow.edits_beside(node) || !wt::is_repo(&self.cwd) {
+        if !self.flow.edits_beside(node) || !self.repo {
             return Ok(());
         }
         crate::prompt::ignore_kaptn(&self.cwd)?;
@@ -217,10 +255,11 @@ impl Active {
         }
         let base = wt::snapshot(&self.cwd, None, &format!("kaptn: the folder as {node} of run {} starts", self.id))?;
         let branch = format!("kaptn/{}/{node}", self.id);
-        wt::add(&self.cwd, &path, &branch, &base)?;
-        std::fs::create_dir_all(path.join(".kaptn").join("runs").join(&self.id))?;
-        crate::prompt::ignore_kaptn(&path)?;
-        self.trees.nodes.insert(node.into(), Tree { path, branch, base });
+        wt::add(&self.cwd, &path, &base, Some(&branch))?;
+        let t = Tree { path, branch, base, prefix: wt::prefix(&self.cwd)? };
+        std::fs::create_dir_all(t.work().join(".kaptn").join("runs").join(&self.id))?;
+        crate::prompt::ignore_kaptn(&t.work())?;
+        self.trees.nodes.insert(node.into(), t);
         self.save_trees();
         Ok(())
     }
@@ -228,6 +267,8 @@ impl Active {
     /// A node done in its worktree: its work, merged with the folder as it is now (another node's
     /// may be in it already), goes into the folder, uncommitted. On a conflict nothing changes there:
     /// the run waits for the user to resolve it in a merge folder.
+    // ponytail: git runs under the runs lock (a few seconds on a big repo, flow requests wait); do
+    // it outside the lock if that shows.
     fn merge_tree(&mut self, node: &str) -> anyhow::Result<()> {
         use crate::worktrees as wt;
         let Some(t) = self.trees.nodes.get(node).cloned() else { return Ok(()) };
@@ -242,7 +283,7 @@ impl Active {
             wt::delete_branch(&self.cwd, &t.branch);
         } else {
             let folder = wt::path_for(&self.cwd, &self.id, &format!("{node}-merge"));
-            wt::add_detached(&self.cwd, &folder, &now)?;
+            wt::add(&self.cwd, &folder, &now, None)?;
             wt::materialize(&folder, &now, &merged)?;
             eprintln!("run {}: {node}'s work conflicts with the folder in {}", self.id, files.join(", "));
             self.trees.conflict = Some(Conflict { node: node.into(), folder, files, branch: t.branch, ours: now });
@@ -276,13 +317,11 @@ impl Active {
         if let Err(e) = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes())) {
             eprintln!("run {}: writing {}: {e}", self.id, path.display());
         }
-        if let Event::Started { node, pane: Some(p), .. } = &event {
-            self.spend.base.insert(node.clone(), self.spend.panes.get(p).copied().unwrap_or(0));
-        }
         if let Event::Started { node, pane, .. } = &event {
             self.started.insert(node.clone(), now_ms());
             if let Some(p) = pane {
                 self.panes.insert(node.clone(), *p);
+                self.spend.base.insert(node.clone(), self.spend.panes.get(p).copied().unwrap_or(0));
             }
         }
         flow::apply(&self.flow, &mut self.run, &event);
@@ -293,14 +332,12 @@ pub fn run_dir(cwd: &Path, id: &str) -> PathBuf {
     cwd.join(".kaptn").join("runs").join(id)
 }
 
-/// Where a flow named `name` is: a path, else `.kaptn/flows/<name>.toml` in the folder, else the
-/// user's own (`<state>/flows/`), else a built-in one.
-pub fn find(name: &str, cwd: &Path) -> anyhow::Result<Flow> {
-    use crate::flowfile::BUILTIN;
-    let candidates = [PathBuf::from(name), cwd.join(".kaptn").join("flows").join(format!("{name}.toml")), crate::state_dir().join("flows").join(format!("{name}.toml"))];
-    let src = match candidates.iter().find(|p| p.is_file()) {
-        Some(p) => std::fs::read_to_string(p)?,
-        None => BUILTIN.iter().find(|(n, _)| *n == name).map(|(_, s)| s.to_string()).ok_or_else(|| anyhow::anyhow!("no flow {name:?} (in .kaptn/flows/, kaptn's flows, or built in: review, review-one)"))?,
+/// The flow `name`: a path, else the one of that name (flowfile.rs) from `from` ("folder", "kaptn",
+/// "builtin"), or the first: the folder's, the user's own, a built-in one.
+pub fn find(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<Flow> {
+    let src = match Path::new(name).is_file() {
+        true => std::fs::read_to_string(name)?,
+        false => crate::flowfile::source(name, from, cwd)?.1,
     };
     parse(&src, cwd)
 }
@@ -334,7 +371,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
     let run = flow::replay(&flow, &[]);
-    let a = Active { id: id.clone(), cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default(), trees: Default::default() };
+    let a = Active::new(id.clone(), cwd, flow, input, run);
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -434,17 +471,15 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
         }
     }
     let since = lines.first().map_or_else(now_ms, |l| l.at);
-    // kaptn's notes on nodes' work live in their result files.
-    let notes = run
-        .round
-        .iter()
-        .filter_map(|(node, r)| {
-            let text = std::fs::read_to_string(dir.join(format!("{node}.{r}.json"))).ok()?;
-            let v: serde_json::Value = serde_json::from_str(strip_fence(&text)).ok()?;
-            Some((node.clone(), v["kaptn_note"].as_str()?.trim_start_matches("kaptn noticed: ").split(". Check whether").next()?.trim_end_matches('.').to_string()))
-        })
-        .collect();
-    Ok(Active { id: id.into(), cwd: cwd.into(), flow, input, run, panes, started, since, retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes, needing: Default::default(), told: String::new(), spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(), waits: Default::default(), trees: crate::files::read_json(&dir.join("trees.json")).unwrap_or_default() })
+    Ok(Active {
+        panes,
+        started,
+        since,
+        notes: crate::files::read_json(&dir.join("notes.json")).unwrap_or_default(),
+        spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(),
+        trees: crate::files::read_json(&dir.join("trees.json")).unwrap_or_default(),
+        ..Active::new(id.into(), cwd.into(), flow, input, run)
+    })
 }
 
 /// Every second, on the runner's own thread: each run moves on as far as it can, and windows hear
@@ -485,32 +520,40 @@ fn advance(st: &Arc<St>, a: &mut Active) {
         stop(a, &format!("the run took longer than its {} minutes", a.flow.minutes));
     }
     for _ in 0..100 {
-        match flow::next(&a.flow, &a.run) {
-            // A conflict to resolve is the run's still: it doesn't end before it's resolved.
-            Next::Record(Event::Ended { .. }) if a.trees.conflict.is_some() => return,
-            Next::Record(e) => {
-                if matches!(e, Event::Ended { .. }) {
-                    note_unchecked(a);
-                }
-                a.record(e)
-            }
-            // Paused on a budget or a conflict: nothing new starts until the user answers (or stops it).
-            Next::Start(_) if a.spend.paused.is_some() || a.trees.conflict.is_some() => return,
-            Next::Start(nodes) => {
-                let mut held = false;
-                for node in nodes {
-                    match begin(st, a, &node) {
-                        Some(e) => a.record(e),
-                        None => held = true,
-                    }
-                }
-                // A node held back starts on a later tick: asking again now would only hold it again.
-                if held {
-                    return;
-                }
-            }
-            Next::Wait => return,
+        if !step(st, a) {
+            return;
         }
+    }
+}
+
+/// Does the one thing flow.rs says comes next; false: the run waits (for its nodes, or the user).
+fn step(st: &Arc<St>, a: &mut Active) -> bool {
+    match flow::next(&a.flow, &a.run) {
+        // A conflict to resolve is the run's still: it doesn't end before it's resolved.
+        Next::Record(Event::Ended { .. }) if a.trees.conflict.is_some() => false,
+        Next::Record(e @ Event::Ended { .. }) => {
+            note_unchecked(a);
+            a.record(e);
+            true
+        }
+        Next::Record(e) => {
+            a.record(e);
+            true
+        }
+        // Paused on a budget or a conflict: nothing new starts until the user answers (or stops it).
+        Next::Start(_) if a.on_user() => false,
+        Next::Start(nodes) => {
+            let mut held = false;
+            for node in nodes {
+                match begin(st, a, &node) {
+                    Some(e) => a.record(e),
+                    None => held = true,
+                }
+            }
+            // A node held back starts on a later tick: asking again now would only hold it again.
+            !held
+        }
+        Next::Wait => false,
     }
 }
 
@@ -538,17 +581,19 @@ fn limit_wait(a: &mut Active, node: &str, p: Option<&Arc<crate::pane::Pane>>) ->
     a.waits.until.contains_key(node)
 }
 
-/// While a node waits for a usage limit, the run's clock and that node's stand still.
+/// While a node waits for a usage limit, the run's clock and that node's stand still; while the
+/// run waits for the user (a budget to raise, a conflict to resolve), every running node's does.
 fn hold_the_clock(a: &mut Active) {
     let now = now_ms();
     let held = now - a.waits.tick.max(now - 5_000);
     a.waits.tick = now;
-    if a.waits.until.is_empty() || a.run.ended.is_some() {
+    let on_user = a.on_user();
+    if a.run.ended.is_some() || (a.waits.until.is_empty() && !on_user) {
         return;
     }
     a.since += held;
-    for node in a.waits.until.keys() {
-        if let Some(t) = a.started.get_mut(node) {
+    for (node, t) in a.started.iter_mut() {
+        if a.waits.until.contains_key(node) || (on_user && matches!(a.run.status[node], Status::Running { .. })) {
             *t += held;
         }
     }
@@ -561,7 +606,10 @@ fn measure(st: &Arc<St>, a: &mut Active) {
     }
     a.spend.at = now_ms();
     let before = a.spend.panes.clone();
-    for id in a.panes.values().copied().collect::<std::collections::BTreeSet<_>>() {
+    // Running nodes' panes only: a done one's count is kept.
+    // ponytail: a whole transcript re-read each time; read on from where it was if they grow large.
+    let running = a.panes.iter().filter(|(n, _)| matches!(a.run.status[*n], Status::Running { .. })).map(|(_, p)| *p);
+    for id in running.collect::<std::collections::BTreeSet<_>>() {
         let Some(p) = st.pane(id) else { continue };
         let (Some((agent, config)), Some(session)) = (p.agent.clone(), p.session()) else { continue };
         if let Some(ag) = crate::agents::agent(&agent) {
@@ -616,9 +664,7 @@ pub fn resolve(st: &Arc<St>, run: &str, merged: bool) -> anyhow::Result<()> {
         wt::materialize(&a.cwd, &c.ours, &resolved)?;
         wt::delete_branch(&a.cwd, &c.branch);
     } else {
-        let note = format!("its work conflicted with the folder and wasn't brought in: it's on branch {}", c.branch);
-        note_result(&a.file(&c.node, "json"), &note);
-        a.notes.insert(c.node.clone(), note);
+        a.note(&c.node, format!("its work conflicted with the folder and wasn't brought in: it's on branch {}", c.branch), "");
     }
     wt::remove(&a.cwd, &c.folder);
     a.trees.conflict = None;
@@ -662,9 +708,7 @@ fn note_unchecked(a: &mut Active) {
         })
         .collect();
     for (node, note) in open {
-        note_result(&a.file(&node, "json"), &note);
-        eprintln!("run {}: {node}: {note}", a.id);
-        a.notes.insert(node, note);
+        a.note(&node, note, "");
     }
 }
 
@@ -682,57 +726,62 @@ pub fn stop(a: &mut Active, why: &str) {
     a.record(Event::Ended { ok: false, why: why.into() });
 }
 
-/// Starts a node; the event saying so (or that it couldn't). None: not yet, the pane it carries on
-/// in is busy (its agent took a turn of its own after its last task, or asks the user something).
+/// Starts a node; the event saying so (or that it couldn't). None: not yet (`held_back`).
 fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
     let n = a.flow.node(node).unwrap().clone();
-    if n.kind() == Kind::Agent && carried_pane(st, a, &n).is_some_and(|p| matches!(p.state(), PaneState::Working | PaneState::Needs)) {
-        return None;
-    }
-    // Not a git repository: no worktrees, so nodes that edit take turns.
-    let editing = |id: &String| a.flow.node(id).is_some_and(|o| o.edits()) && matches!(a.run.status[id], Status::Running { .. });
-    if a.flow.edits_beside(node) && !crate::worktrees::is_repo(&a.cwd) && a.run.status.keys().any(editing) {
+    if held_back(st, a, &n) {
         return None;
     }
     let round = a.run.round[node];
-    let failed = |why: String| Event::Failed { node: node.into(), round, why };
-    Some(match n.kind() {
-        Kind::Checkpoint => Event::Started { node: node.into(), round, pane: None },
-        Kind::Exit => {
-            let rejected: Vec<String> = n.after.iter().filter(|b| a.run.status[*b] == Status::Done(Some(Verdict::Reject))).cloned().collect();
-            if let Err(e) = write_summary(a, &n, &rejected) {
-                return Some(failed(format!("writing the run's summary: {e}")));
-            }
-            Event::Done { node: node.into(), round, verdict: Some(if rejected.is_empty() { Verdict::Approve } else { Verdict::Reject }) }
-        }
+    let started = match n.kind() {
+        Kind::Checkpoint => Ok(Event::Started { node: node.into(), round, pane: None }),
+        Kind::Exit => deliver(a, &n),
         // A check with no command (a var left empty: no tests given) has nothing to check.
-        Kind::Check if fill(a, n.run.as_deref().unwrap_or_default()).trim().is_empty() => Event::Skipped { node: node.into(), round },
+        Kind::Check if fill(a, n.run.as_deref().unwrap_or_default()).trim().is_empty() => Ok(Event::Skipped { node: node.into(), round }),
         Kind::Check => {
             start_check(a, node);
-            Event::Started { node: node.into(), round, pane: None }
+            Ok(Event::Started { node: node.into(), round, pane: None })
         }
-        Kind::Agent => {
-            if let Err(e) = a.make_tree(node) {
-                return Some(failed(format!("making its worktree: {e}")));
-            }
-            let task = format!("{}\n\n{}", render(a, &n), answer_instructions(&n, &a.result_rel(node)));
-            if let Err(e) = crate::files::write_atomic(&a.file(node, "in.md"), task.as_bytes()) {
-                return Some(failed(format!("writing its task: {e}")));
-            }
-            let _ = std::fs::remove_file(a.file(node, "json"));
-            if let Some(dir) = a.outside(node) {
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = std::fs::remove_file(dir.join(format!("{node}.{}.json", a.run.round[node])));
-            }
-            if n.read_only() {
-                a.before.insert(node.into(), changed_files(&a.cwd));
-            }
-            match agent_pane(st, a, &n, &task) {
-                Ok(pane) => Event::Started { node: node.into(), round, pane: Some(pane) },
-                Err(e) => failed(e),
-            }
-        }
-    })
+        Kind::Agent => start_agent(st, a, &n),
+    };
+    Some(started.unwrap_or_else(|why| Event::Failed { node: node.into(), round, why }))
+}
+
+/// A node that can't start yet: the pane it carries on in is busy (its agent took a turn of its own
+/// after its last task, or asks the user something); or, outside a git repository (no worktrees),
+/// it edits and another node that edits is running.
+fn held_back(st: &Arc<St>, a: &Active, n: &flow::Node) -> bool {
+    if n.kind() == Kind::Agent && carried_pane(st, a, n).is_some_and(|p| matches!(p.state(), PaneState::Working | PaneState::Needs)) {
+        return true;
+    }
+    let editing = |id: &String| a.flow.node(id).is_some_and(|o| o.edits()) && matches!(a.run.status[id], Status::Running { .. });
+    !a.repo && a.flow.edits_beside(&n.id) && a.run.status.keys().any(editing)
+}
+
+/// The exit: the run's summary written, and its done rule applied (none of the nodes before it rejected).
+fn deliver(a: &Active, n: &flow::Node) -> Result<Event, String> {
+    let rejected: Vec<String> = n.after.iter().filter(|b| a.run.status[*b] == Status::Done(Some(Verdict::Reject))).cloned().collect();
+    write_summary(a, n, &rejected).map_err(|e| format!("writing the run's summary: {e}"))?;
+    Ok(Event::Done { node: n.id.clone(), round: a.run.round[&n.id], verdict: Some(if rejected.is_empty() { Verdict::Approve } else { Verdict::Reject }) })
+}
+
+/// An agent node's start: its worktree (if it edits beside another), its task file, no result left
+/// from before, and its pane told.
+fn start_agent(st: &Arc<St>, a: &mut Active, n: &flow::Node) -> Result<Event, String> {
+    let node = n.id.as_str();
+    a.make_tree(node).map_err(|e| format!("making its worktree: {e}"))?;
+    let task = format!("{}\n\n{}", render(a, n), answer_instructions(n, &a.result_rel(node)));
+    crate::files::write_atomic(&a.file(node, "in.md"), task.as_bytes()).map_err(|e| format!("writing its task: {e}"))?;
+    let _ = std::fs::remove_file(a.file(node, "json"));
+    if let Some(dir) = a.outside(node) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::remove_file(dir.join(a.result_name(node)));
+    }
+    if n.read_only() {
+        a.before.insert(node.into(), changed_files(&a.cwd));
+    }
+    let pane = agent_pane(st, a, n, &task)?;
+    Ok(Event::Started { node: node.into(), round: a.run.round[node], pane: Some(pane) })
 }
 
 /// The open pane a node carries on in (`pane = …`), if it has one.
@@ -763,7 +812,7 @@ fn agent_pane(st: &Arc<St>, a: &Active, n: &flow::Node, task: &str) -> Result<u3
     let req = SpawnReq {
         agent: n.agent.clone(),
         account: n.account.clone(),
-        cwd: Some(a.trees.nodes.get(&n.id).map_or(&a.cwd, |t| &t.path).to_string_lossy().into()),
+        cwd: Some(a.trees.nodes.get(&n.id).map_or_else(|| a.cwd.clone(), Tree::work).to_string_lossy().into()),
         cols: 120,
         rows: 32,
         prompt: Some(task.into()),
@@ -811,7 +860,7 @@ fn render(a: &Active, n: &flow::Node) -> String {
         .filter(|b| a.flow.node(b).is_some_and(|x| x.kind() != Kind::Checkpoint))
         .filter_map(|b| {
             let text = std::fs::read_to_string(a.file(b, "json")).ok()?;
-            let who = a.flow.node(b).map_or(String::new(), |x| format!("{} ({}, {})", x.id, x.agent.as_deref().unwrap_or("kaptn"), x.role_name.clone().unwrap_or_else(|| format!("{:?}", x.role).to_lowercase())));
+            let who = a.flow.node(b).map_or(String::new(), |x| format!("{} ({}, {})", x.id, x.agent.as_deref().unwrap_or("kaptn"), x.role_label()));
             Some(format!("From {who}:\n{text}"))
         })
         .collect();
@@ -872,65 +921,72 @@ fn collect(st: &Arc<St>, a: &mut Active) {
     let running: Vec<(String, Option<u32>)> = a.run.status.iter().filter_map(|(n, s)| if let Status::Running { pane } = s { Some((n.clone(), *pane)) } else { None }).collect();
     for (node, pane) in running {
         let n = a.flow.node(&node).unwrap().clone();
-        let round = a.run.round[&node];
-        let done = |verdict| Event::Done { node: node.clone(), round, verdict };
-        let failed = |why: String| Event::Failed { node: node.clone(), round, why };
         let e = match n.kind() {
-            Kind::Checkpoint | Kind::Exit => continue,
-            Kind::Check => match a.checks.lock().unwrap().remove(&node) {
-                Some((pass, output)) => {
-                    let d = Decision { verdict: if pass { Verdict::Approve } else { Verdict::Reject }, note: output };
-                    let _ = crate::files::write_atomic(&a.file(&node, "json"), &serde_json::to_vec_pretty(&d).unwrap());
-                    done(Some(d.verdict))
-                }
-                None => continue,
-            },
-            Kind::Agent => {
-                a.take_result(&node);
-                let p = pane.and_then(|id| st.pane(id));
-                // Done means its turn ended (or it asked) with the result written.
-                let finished = p.as_ref().is_none_or(|p| matches!(p.state(), PaneState::Done | PaneState::Idle));
-                match (std::fs::read_to_string(a.file(&node, "json")), finished) {
-                    (Ok(text), true) => match judge(&n, &text) {
-                        Ok(verdict) => {
-                            // Reported, not fatal: running tests can rewrite tracked files. The
-                            // next node is told, to keep or undo it.
-                            if let Some(files) = edited(a, &node) {
-                                let note = format!("it changed files while it should only read: {}", files.join(", "));
-                                eprintln!("run {}: {node}: {note}", a.id);
-                                note_result(&a.file(&node, "json"), &format!("{note}. Check whether to keep those changes"));
-                                a.notes.insert(node.clone(), note);
-                            }
-                            match a.merge_tree(&node) {
-                                Ok(()) => done(verdict),
-                                Err(e) => failed(format!("bringing its work back from its worktree: {e}")),
-                            }
-                        }
-                        Err(why) if a.retried.get(&node).copied().unwrap_or(0) < round => {
-                            a.retried.insert(node.clone(), round);
-                            // Gone, so the node waits for the one written again (not this one, next second).
-                            let _ = std::fs::remove_file(a.file(&node, "json"));
-                            if let Some(p) = &p {
-                                p.send_text(&format!("Your result in {} isn't valid ({why}). Write it again: JSON only, in the shape your task gives.", a.result_rel(&node)), true);
-                            }
-                            continue;
-                        }
-                        Err(why) => failed(format!("its result isn't valid: {why}")),
-                    },
-                    (Err(_), _) if p.is_none() => failed("its pane closed before it wrote its result".into()),
-                    // Its account is out of usage: it waits for the reset, and its time doesn't count.
-                    _ if limit_wait(a, &node, p.as_ref()) => continue,
-                    _ => {
-                        let took = now_ms() - a.started.get(&node).copied().unwrap_or_else(now_ms);
-                        if took <= n.minutes as i64 * 60_000 {
-                            continue;
-                        }
-                        failed(format!("it took longer than its {} minutes", n.minutes))
-                    }
-                }
-            }
+            Kind::Checkpoint | Kind::Exit => None,
+            Kind::Check => check_done(a, &node),
+            Kind::Agent => agent_done(st, a, &n, pane),
         };
-        a.record(e);
+        if let Some(e) = e {
+            a.record(e);
+        }
+    }
+}
+
+/// A check that finished: its verdict, with its output as its result. None: still going.
+fn check_done(a: &Active, node: &str) -> Option<Event> {
+    let (pass, output) = a.checks.lock().unwrap().remove(node)?;
+    let d = Decision { verdict: if pass { Verdict::Approve } else { Verdict::Reject }, note: output };
+    let _ = crate::files::write_atomic(&a.file(node, "json"), &serde_json::to_vec_pretty(&d).unwrap());
+    Some(Event::Done { node: node.into(), round: a.run.round[node], verdict: Some(d.verdict) })
+}
+
+/// An agent node that's done (its turn ended, or it asked, with its result written), or failed.
+/// None: still going.
+fn agent_done(st: &Arc<St>, a: &mut Active, n: &flow::Node, pane: Option<u32>) -> Option<Event> {
+    let node = n.id.as_str();
+    a.take_result(node);
+    let p = pane.and_then(|id| st.pane(id));
+    let finished = p.as_ref().is_none_or(|p| matches!(p.state(), PaneState::Done | PaneState::Idle));
+    let round = a.run.round[node];
+    let failed = |why: String| Some(Event::Failed { node: node.into(), round, why });
+    match std::fs::read_to_string(a.file(node, "json")).ok() {
+        Some(text) if finished => judged(a, n, &text, p.as_ref()),
+        None if p.is_none() => failed("its pane closed before it wrote its result".into()),
+        // Its account is out of usage: it waits for the reset, and its time doesn't count.
+        _ if limit_wait(a, node, p.as_ref()) => None,
+        _ if now_ms() - a.started.get(node).copied().unwrap_or_else(now_ms) > n.minutes as i64 * 60_000 => failed(format!("it took longer than its {} minutes", n.minutes)),
+        _ => None,
+    }
+}
+
+/// A finished agent node's result, judged: done (its work brought back from its worktree), or
+/// failed. None: told once to write it again, or its work waits for a conflict to be resolved.
+fn judged(a: &mut Active, n: &flow::Node, text: &str, p: Option<&Arc<crate::pane::Pane>>) -> Option<Event> {
+    let (node, round) = (n.id.as_str(), a.run.round[&n.id]);
+    match judge(n, text) {
+        // One conflict at a time: another node's work comes back once the user resolved it.
+        Ok(_) if a.trees.conflict.is_some() && a.trees.nodes.contains_key(node) => None,
+        Ok(verdict) => {
+            // Reported, not fatal: running tests can rewrite tracked files. The next node is told,
+            // to keep or undo it.
+            if let Some(files) = edited(a, node) {
+                a.note(node, format!("it changed files while it should only read: {}", files.join(", ")), ". Check whether to keep those changes");
+            }
+            Some(match a.merge_tree(node) {
+                Ok(()) => Event::Done { node: node.into(), round, verdict },
+                Err(e) => Event::Failed { node: node.into(), round, why: format!("bringing its work back from its worktree: {e}") },
+            })
+        }
+        Err(why) if a.retried.get(node).copied().unwrap_or(0) < round => {
+            a.retried.insert(node.into(), round);
+            // Gone, so the node waits for the one written again (not this one, next second).
+            let _ = std::fs::remove_file(a.file(node, "json"));
+            if let Some(p) = p {
+                p.send_text(&format!("Your result in {} isn't valid ({why}). Write it again: JSON only, in the shape your task gives.", a.result_rel(node)), true);
+            }
+            None
+        }
+        Err(why) => Some(Event::Failed { node: node.into(), round, why: format!("its result isn't valid: {why}") }),
     }
 }
 
@@ -969,8 +1025,6 @@ fn edited(a: &Active, node: &str) -> Option<Vec<String>> {
     (!new.is_empty()).then_some(new)
 }
 
-/// The files `git status` says are changed in `cwd` (none if it isn't a repo), each with a hash of
-/// its contents ("path\thash"): an edit to a file that was already changed shows too.
 /// The run's summary (`summary.md` in its folder), written when it reaches its exit: what it
 /// delivers, its done rule, each node's last word, and the files changed.
 fn write_summary(a: &Active, exit: &flow::Node, rejected: &[String]) -> std::io::Result<()> {
@@ -988,7 +1042,7 @@ fn write_summary(a: &Active, exit: &flow::Node, rejected: &[String]) -> std::io:
 /// "claude, reviewer", "check", "checkpoint".
 fn node_label(n: &flow::Node) -> String {
     match n.kind() {
-        Kind::Agent => format!("{}, {}", n.agent.as_deref().unwrap_or_default(), n.role_name.clone().unwrap_or_else(|| format!("{:?}", n.role).to_lowercase())),
+        Kind::Agent => format!("{}, {}", n.agent.as_deref().unwrap_or_default(), n.role_label()),
         k => format!("{k:?}").to_lowercase(),
     }
 }
@@ -1021,6 +1075,8 @@ pub fn input_for(flow: &Flow, typed: &str, file: Option<&str>, cwd: &Path) -> an
     Ok(if typed.trim().is_empty() { text } else { format!("{}\n\n(From {file}:)\n\n{text}", typed.trim()) })
 }
 
+/// The files `git status` says are changed in `cwd` (none if it isn't a repo), each with a hash of
+/// its contents ("path\thash"): an edit to a file that was already changed shows too.
 fn changed_files(cwd: &Path) -> Vec<String> {
     let out = std::process::Command::new("git").args(["status", "--porcelain", "--untracked-files=all"]).current_dir(cwd).output();
     let paths: Vec<String> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.get(3..).unwrap_or_default().trim_matches('"').to_string()).collect()).unwrap_or_default();
@@ -1034,28 +1090,11 @@ fn changed_files(cwd: &Path) -> Vec<String> {
 /// last lines it printed.
 fn run_check(cmd: &str, cwd: &Path, minutes: u64) -> (bool, String) {
     let mut c = if cfg!(windows) { std::process::Command::new("cmd") } else { std::process::Command::new("sh") };
-    c.arg(if cfg!(windows) { "/C" } else { "-c" }).arg(cmd).current_dir(cwd).stdin(std::process::Stdio::null());
-    let child = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
-    let Ok(mut child) = child else { return (false, format!("couldn't run {cmd}")) };
-    let deadline = std::time::Instant::now() + Duration::from_secs(minutes * 60);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(250)),
-            _ => {
-                let _ = child.kill();
-                return (false, format!("{cmd} took longer than {minutes} minutes"));
-            }
-        }
-    }
-    match child.wait_with_output() {
-        Ok(o) => {
-            let text = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
-            let tail: Vec<&str> = text.lines().rev().take(40).collect();
-            (o.status.success(), tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
-        }
-        Err(e) => (false, e.to_string()),
-    }
+    c.arg(if cfg!(windows) { "/C" } else { "-c" }).arg(cmd).current_dir(cwd);
+    let Some((ok, out, err)) = crate::output_within(&mut c, Duration::from_secs(minutes * 60)) else { return (false, format!("{cmd} didn't run, or took longer than {minutes} minutes")) };
+    let text = out + &err;
+    let tail: Vec<&str> = text.lines().rev().take(40).collect();
+    (ok, tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
 }
 
 /// The user's answer at a checkpoint.
@@ -1125,7 +1164,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(|t| t.path.clone()) }
+            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(Tree::work) }
         })
         .collect();
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone(), conflict: a.trees.conflict.clone() }

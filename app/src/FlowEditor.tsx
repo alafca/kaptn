@@ -8,11 +8,12 @@ import "@xyflow/react/dist/style.css";
 import { Bot, Flag, FlaskConical, LogIn, UserCheck } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { client } from "./client";
-import { addNode, blank, COL, connect, disconnect, find, firsts, kindOf, loop, newNode, nodes, patch, positions, removeNode, unloop, type Flow, type FlowNode, type FlowView, type Kind } from "./flowModel";
+import { addNode, blank, COL, connect, disconnect, find, firsts, isDirty, kindOf, loop, newNode, nodes, patch, positions, removeNode, toId, unloop, type Flow, type FlowNode, type FlowView, type Kind } from "./flowModel";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
 import { ContextMenu, Dot, Modal, useEscape, type MenuItem } from "./Palette";
 import type { FlowFile, NodeInfo, RunInfo } from "./protocol";
-import { Conflicted, DOT, Paused, tokens } from "./Runs";
+import { DOT, RunHead } from "./Runs";
+import { tokens } from "./util";
 
 const ENTRY = "__entry";
 type StepData = { n?: FlowNode; sub: string; run?: NodeInfo };
@@ -105,22 +106,26 @@ function graph(flow: Flow, agents: Choices["agents"], run: RunInfo | undefined, 
  *  and a restart have it), loaded from its file or started blank when it has none. */
 function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: string) {
   const [flow, setLocal] = useState<Flow | null>(view.draft ?? null);
-  const latest = useRef(view);
+  const latest = useRef({ view, onView });
   const mine = useRef(flow);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
-    latest.current = view;
+    latest.current = { view, onView };
   });
-  // Another window's edit: the view's draft wins.
+  const stopTimer = () => (clearTimeout(timer.current), (timer.current = undefined));
+  const keep = (more: Partial<FlowView> = {}) => (stopTimer(), latest.current.onView({ ...latest.current.view, draft: mine.current ?? undefined, ...more }));
+  // Gone from the window (closed, or moved in the layout): a change not kept yet is kept now.
+  useEffect(() => () => void (timer.current !== undefined && keep()), []);
+  // Another window's edit: the view's draft wins, unless this one has a change still to keep.
   useEffect(() => {
-    if (view.draft && JSON.stringify(view.draft) !== JSON.stringify(mine.current)) setLocal((mine.current = view.draft));
+    if (timer.current === undefined && view.draft && JSON.stringify(view.draft) !== JSON.stringify(mine.current)) setLocal((mine.current = view.draft));
   }, [view.draft]);
   const empty = view.draft === undefined;
   useEffect(() => {
     if (!empty) return;
-    const start = (draft: Flow, more: Partial<FlowView> = {}) => (setLocal((mine.current = draft)), onView({ ...latest.current, draft, ...more }));
+    const start = (draft: Flow, more: Partial<FlowView> = {}) => (setLocal((mine.current = draft)), keep(more));
     if (!view.file) return start(blank(firstAgent), { saved: undefined, from: undefined });
-    client.request({ t: "flowget", name: view.file, cwd: view.cwd }).then(
+    client.request({ t: "flowget", name: view.file, from: view.from, cwd: view.cwd }).then(
       (r) => start(r.flow, { from: r.file.from, saved: JSON.stringify(r.flow) }),
       () => start(blank(firstAgent)),
     );
@@ -128,20 +133,22 @@ function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: str
   const setFlow = (f: Flow) => {
     setLocal((mine.current = f));
     clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => onView({ ...latest.current, draft: f }), 500);
+    timer.current = window.setTimeout(() => keep(), 500);
   };
-  const viewNow = (v: Partial<FlowView>) => (clearTimeout(timer.current), onView({ ...latest.current, draft: mine.current ?? undefined, ...v }));
-  return { flow, setFlow, viewNow };
+  /** Another flow in the view: this one's change not kept yet is dropped (the user was asked). */
+  const replace = (v: FlowView) => (stopTimer(), latest.current.onView(v));
+  return { flow, setFlow, viewNow: keep, replace };
 }
 
-/** What the checker says of the draft, as it changes. */
+/** What the checker says of the draft, as it changes (where its steps are drawn changes nothing). */
 function useProblems(flow: Flow | null, cwd: string) {
   const [problems, setProblems] = useState<string[]>([]);
+  const checked = flow && JSON.stringify({ ...flow, node: nodes(flow).map((n) => ({ ...n, at: undefined })) });
   useEffect(() => {
-    if (!flow) return;
-    const t = setTimeout(() => client.request({ t: "flowcheck", flow, cwd }).then((r) => setProblems(r.problems), () => {}), 400);
+    if (!checked) return;
+    const t = setTimeout(() => client.request({ t: "flowcheck", flow: JSON.parse(checked), cwd }).then((r) => setProblems(r.problems), () => {}), 400);
     return () => clearTimeout(t);
-  }, [flow, cwd]);
+  }, [checked, cwd]);
   return problems;
 }
 
@@ -196,28 +203,17 @@ function RunDialog({ flow, onRun, onClose }: { flow: Flow; onRun: (input: string
 
 /** The run started from here: how it's going, its tokens, its pauses. */
 function RunBar({ run, onClose }: { run: RunInfo; onClose: () => void }) {
-  const status = run.ended ? (run.ended[0] ? `Done: ${run.ended[1]}` : `Failed: ${run.ended[1]}`) : "Going";
+  const hide = (
+    <>
+      <span className="fe-spacer" />
+      <button className="link" onClick={onClose}>
+        {run.ended ? "Clear" : "Hide"}
+      </button>
+    </>
+  );
   return (
     <div className="fe-runbar">
-      <div className="fe-runbar-head">
-        <b>Run {run.id}</b>
-        <span className={"run-status" + (run.ended && !run.ended[0] ? " failed" : "")}>{status}</span>
-        <span className="muted">
-          {tokens(run.spent)}
-          {run.budget !== null && ` of ${tokens(run.budget)}`} tokens · double-click a step for its pane
-        </span>
-        <span className="fe-spacer" />
-        {!run.ended && (
-          <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>
-            Stop
-          </button>
-        )}
-        <button className="link" onClick={onClose}>
-          {run.ended ? "Clear" : "Hide"}
-        </button>
-      </div>
-      {run.paused && !run.ended && <Paused run={run} />}
-      {run.conflict && !run.ended && <Conflicted run={run} />}
+      <RunHead run={run} className="fe-runbar-head" title={<b>Run {run.id}</b>} more=" · double-click a step for its pane" end={hide} />
     </div>
   );
 }
@@ -269,11 +265,9 @@ type Props = {
   runs: Record<string, RunInfo>;
   onPane: (pane: number) => void;
   report: (e: Error) => null;
+  /** Asks the user before something that loses their work. */
+  confirm: (c: { title: string; body: string; action: string; run: () => void }) => void;
 };
-
-/** The flow file a run starts from: the folder's by its path (a same-named one of the user's would
- *  win by name), else by its name. */
-const runTarget = (v: FlowView) => (v.from === "folder" ? `${v.cwd}/.kaptn/flows/${v.file}.toml` : v.file!);
 
 /** The agent a new step gets: the first one with an account set up. */
 const firstAgentOf = (c: Props["choices"]) => c.agents.find((a) => c.accounts.some((x) => x.agent === a.id))?.id ?? c.agents[0]?.id ?? "claude";
@@ -281,21 +275,10 @@ const firstAgentOf = (c: Props["choices"]) => c.agents.find((a) => c.accounts.so
 /** Saved to a file of the user's (the folder's or theirs), under the name it has now. */
 const savedAs = (v: FlowView, name?: string) => (v.from === "folder" || v.from === "kaptn") && v.file === name;
 
-type SideProps = { flow: Flow; selected: string | null; setFlow: (f: Flow) => void; choices: Choices; folder: string; onFolder: () => void };
-
-function Side({ flow, selected, setFlow, choices, folder, onFolder }: SideProps) {
-  const node = selected ? find(flow, selected) : undefined;
-  return (
-    <aside className="fe-inspector" aria-label={node ? `Step ${node.id}` : "The flow"}>
-      {node ? <NodeInspector flow={flow} n={node} onFlow={setFlow} choices={choices} /> : <FlowInspector flow={flow} onFlow={setFlow} folder={folder} onFolder={onFolder} />}
-    </aside>
-  );
-}
-
 export function FlowEditor(props: Props) {
   const { view, choices, runs, report } = props;
   const firstAgent = firstAgentOf(choices);
-  const { flow, setFlow, viewNow } = useDraft(view, props.onView, firstAgent);
+  const { flow, setFlow, viewNow, replace } = useDraft(view, props.onView, firstAgent);
   const problems = useProblems(flow, view.cwd);
   const { roles, saveRole } = useRoles(view.cwd, report);
   const [selected, setSelected] = useState<string | null>(null);
@@ -305,6 +288,7 @@ export function FlowEditor(props: Props) {
   const run = runs[view.run ?? ""];
   const g = useMemo(() => flow && graph(flow, choices.agents, run, selected), [flow, choices.agents, run, selected]);
   if (!flow || !g) return <div className="fe-loading">Loading the flow…</div>;
+  const dirty = isDirty({ ...view, draft: flow });
 
   const save = (toFolder: boolean) => {
     if (!flow.name) return report(new Error("Name the flow first (top left)."));
@@ -316,9 +300,14 @@ export function FlowEditor(props: Props) {
   const files = (e: React.MouseEvent) => {
     const at = { x: e.clientX, y: e.clientY };
     const where: Record<FlowFile["from"], string> = { builtin: "built in", folder: "this folder", kaptn: "my flows" };
+    // Another flow in this view: this one's unsaved changes go, so the user is asked first.
+    const open = (file?: string, from?: string) => {
+      const go = () => (setSelected(null), replace({ kind: "flow", cwd: view.cwd, file, from }));
+      if (!dirty) return go();
+      props.confirm({ title: "Open another flow?", body: "This one has unsaved changes, and they'll be lost.", action: "Open", run: go });
+    };
     client.request({ t: "flowfiles", cwd: view.cwd }).then((r) => {
-      const open = (file?: string) => (setSelected(null), props.onView({ kind: "flow", cwd: view.cwd, file }));
-      const items = r.flows.map((f) => ({ label: `${f.name} · ${where[f.from]}${f.description ? ` · ${f.description}` : ""}`, run: () => open(f.name) }));
+      const items = r.flows.map((f) => ({ label: `${f.name} · ${where[f.from]}${f.description ? ` · ${f.description}` : ""}`, run: () => open(f.name, f.from) }));
       setMenu({ ...at, items: [{ label: "New flow", run: () => open() }, ...items] });
     }, report);
   };
@@ -345,11 +334,11 @@ export function FlowEditor(props: Props) {
   };
   const start = (input: string, file: string, set: Record<string, string>) => {
     setRunning(false);
-    client.request({ t: "flowrun", flow: runTarget(view), input, input_file: file || undefined, cwd: view.cwd, set }).then((r) => viewNow({ run: r.id }), report);
+    client.request({ t: "flowrun", flow: view.file!, from: view.from, input, input_file: file || undefined, cwd: view.cwd, set }).then((r) => viewNow({ run: r.id }), report);
   };
-  const dirty = JSON.stringify(flow) !== view.saved;
   const onSave = (e: React.MouseEvent) => (savedAs(view, flow.name) ? save(view.from === "folder") : saveMenu(e));
   const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen: files, onSave, onAdd: add, onRun: () => setRunning(true) };
+  const node = selected ? find(flow, selected) : undefined;
   return (
     <div className="flow-editor">
       <Toolbar {...toolbar} />
@@ -376,7 +365,13 @@ export function FlowEditor(props: Props) {
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
-        <Side flow={flow} selected={selected} setFlow={setFlow} choices={{ ...choices, roles, saveRole }} folder={view.cwd} onFolder={changeFolder} />
+        <aside className="fe-inspector" aria-label={node ? `Step ${node.id}` : "The flow"}>
+          {node ? (
+            <NodeInspector flow={flow} n={node} onFlow={setFlow} onRename={setSelected} choices={{ ...choices, roles, saveRole }} />
+          ) : (
+            <FlowInspector flow={flow} onFlow={setFlow} folder={view.cwd} onFolder={changeFolder} />
+          )}
+        </aside>
       </div>
       {running && <RunDialog flow={flow} onRun={start} onClose={() => setRunning(false)} />}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
@@ -440,7 +435,7 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
   return (
     <div className="fe-toolbar-wrap">
       <div className="fe-toolbar">
-        <input className="fe-name" value={flow.name ?? ""} onChange={(e) => setFlow({ ...flow, name: e.target.value.replace(/[^\w-]/g, "") })} placeholder="name-it" aria-label="Flow name" />
+        <input className="fe-name" value={flow.name ?? ""} onChange={(e) => setFlow({ ...flow, name: toId(e.target.value) })} placeholder="name-it" aria-label="Flow name" />
         <button className="btn" onClick={onOpen}>
           Open…
         </button>

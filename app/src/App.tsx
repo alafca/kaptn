@@ -19,7 +19,7 @@ import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Runs } from "./Runs";
 import { FlowEditor } from "./FlowEditor";
-import type { FlowView } from "./flowModel";
+import { isDirty, type FlowView } from "./flowModel";
 import { store, stored, useLatest } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
@@ -150,10 +150,10 @@ export default function App() {
   };
   // A view's state goes into the same edit that places it (spawnPane's), not one of its own.
   const viewsMade = useRef(new Map<number, FlowView>());
-  const setView = (id: number, v: FlowView) => update((l) => ({ ...l, views: { ...l.views, [id]: v } }));
+  const setView = (id: number, v: FlowView) => update((l) => (l.views?.[id] ? { ...l, views: { ...l.views, [id]: v } } : l));
+  // Kept, not taken: an edit the daemon refuses (another came first) is made again, with it again.
   const withView = (l: Layout, id: number) => {
     const v = viewsMade.current.get(id);
-    viewsMade.current.delete(id);
     return v ? { ...l, views: { ...l.views, [id]: v } } : l;
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
@@ -183,7 +183,7 @@ export default function App() {
   const closePane = (id?: number) => {
     if (id === undefined) return;
     const view = ref.current?.views?.[id];
-    if (view?.draft && JSON.stringify(view.draft) !== view.saved)
+    if (view && isDirty(view))
       return setModal({ confirm: { title: "Close this orchestrator?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
     askClose([id], "Close this pane?", "Close pane", () => killPane(id));
   };
@@ -456,7 +456,7 @@ export default function App() {
           onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
           renderView={(id) => {
             const v = layout.views?.[id];
-            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} /> : null;
+            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} confirm={(c) => setModal({ confirm: c })} /> : null;
           }}
         />
       ) : (

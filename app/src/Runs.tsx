@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { client } from "./client";
 import { Dot, Modal, useEscape } from "./Palette";
 import type { NodeInfo, RunInfo } from "./protocol";
+import { parseTokens, tokens } from "./util";
 
 /** Columns by step: a node goes one column after the last of the nodes it comes after. */
 export function columns(nodes: NodeInfo[]): NodeInfo[][] {
@@ -24,16 +25,6 @@ export function columns(nodes: NodeInfo[]): NodeInfo[][] {
 /** What a node's state dot shows: the panes' own marks where they mean the same. */
 export const DOT: Record<string, string> = { running: "working", needs: "needs", done: "done" };
 
-/** 1234567 → "1.2M", 45600 → "46k" (as the daemon writes them). */
-export function tokens(n: number) {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
-}
-
-/** "5M", "500k", "2.5m" or a plain number → tokens; NaN when it's none of those. */
-export function parseTokens(s: string) {
-  const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
-  return m ? Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1)) : NaN;
-}
 
 /** A run paused on a budget: raise it (the run goes on) or stop the run. */
 export function Paused({ run }: { run: RunInfo }) {
@@ -129,28 +120,44 @@ function NodeCard({ run, n, onPane }: { run: RunInfo; n: NodeInfo; onPane: (pane
   );
 }
 
-function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void }) {
+/** A run's head: how it's going, its tokens, Stop; then its pause or conflict, if it waits on one.
+ *  `title`: what it's called there; `more`: after its tokens; `end`: after Stop. */
+export function RunHead({ run, className, title, more, end }: { run: RunInfo; className: string; title: React.ReactNode; more?: string; end?: React.ReactNode }) {
   const status = run.ended ? (run.ended[0] ? `Done: ${run.ended[1]}` : `Failed: ${run.ended[1]}`) : "Going";
   return (
-    <section className="run" aria-label={`Run ${run.id} of ${run.flow}`}>
-      <div className="run-head">
-        <b>{run.flow}</b>
-        <span className="muted" title={run.cwd}>
-          {run.id}
-        </span>
+    <>
+      <div className={className}>
+        {title}
         <span className={"run-status" + (run.ended && !run.ended[0] ? " failed" : "")}>{status}</span>
         <span className="muted">
           {tokens(run.spent)}
-          {run.budget !== null && ` of ${tokens(run.budget)}`} tokens
+          {run.budget !== null && ` of ${tokens(run.budget)}`} tokens{more}
         </span>
         {!run.ended && (
           <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>
             Stop
           </button>
         )}
+        {end}
       </div>
       {run.paused && !run.ended && <Paused run={run} />}
       {run.conflict && !run.ended && <Conflicted run={run} />}
+    </>
+  );
+}
+
+function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void }) {
+  const title = (
+    <>
+      <b>{run.flow}</b>
+      <span className="muted" title={run.cwd}>
+        {run.id}
+      </span>
+    </>
+  );
+  return (
+    <section className="run" aria-label={`Run ${run.id} of ${run.flow}`}>
+      <RunHead run={run} className="run-head" title={title} />
       <div className="run-graph">
         {columns(run.nodes).map((col, i) => (
           <div className="run-col" key={i}>

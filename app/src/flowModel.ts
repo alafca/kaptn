@@ -86,18 +86,24 @@ export function newNode(f: Flow, kind: Kind, at: [number, number], agent?: strin
 
 const withNodes = (f: Flow, node: FlowNode[]): Flow => ({ ...f, node });
 
+/** `o` without its undefined fields and empty lists (the file leaves them out). */
+export function clean<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length))) as T;
+}
+
+/** A name typed in as an id: what the format takes of it. */
+export const toId = (s: string) => s.replace(/[^\w-]/g, "");
+
+/** The view's draft isn't as it was last saved. */
+export const isDirty = (v: FlowView) => !!v.draft && JSON.stringify(v.draft) !== v.saved;
+
 export const addNode = (f: Flow, n: FlowNode) => withNodes(f, [...nodes(f), n]);
 
 /** Changes node `id`'s fields; `undefined` removes one. */
 export function patch(f: Flow, id: string, p: Partial<FlowNode>): Flow {
   return withNodes(
     f,
-    nodes(f).map((n) => {
-      if (n.id !== id) return n;
-      const out: Record<string, unknown> = { ...n, ...p };
-      for (const k of Object.keys(out)) if (out[k] === undefined || (Array.isArray(out[k]) && !(out[k] as unknown[]).length)) delete out[k];
-      return out as FlowNode;
-    }),
+    nodes(f).map((n) => (n.id === id ? clean({ ...n, ...p }) : n)),
   );
 }
 
@@ -108,9 +114,12 @@ export function connect(f: Flow, from: string, to: string): Flow {
   return patch(f, to, { after: [...(target.after ?? []), from] });
 }
 
+/** `to` no longer comes after `from`; coming after nothing, it has no condition left either. */
 export function disconnect(f: Flow, from: string, to: string): Flow {
   const target = find(f, to);
-  return target ? patch(f, to, { after: (target.after ?? []).filter((a) => a !== from) }) : f;
+  if (!target) return f;
+  const after = (target.after ?? []).filter((a) => a !== from);
+  return patch(f, to, { after, when: after.length ? target.when : undefined });
 }
 
 /** A loop: once `end` is done, `start` (a node it comes after) and those between run again. */
@@ -134,15 +143,8 @@ export function removeNode(f: Flow, id: string): Flow {
   return withNodes(
     f,
     rest.map((n) => {
-      const out: FlowNode = { ...n, after: drop(n.after), again: drop(n.again) };
-      if (n.pane === id) delete out.pane;
-      if (!out.after?.length) delete out.after;
-      if (!out.again?.length) {
-        delete out.again;
-        delete out.rounds;
-      }
-      if (!out.after && out.when) delete out.when;
-      return out;
+      const [after, again] = [drop(n.after), drop(n.again)];
+      return clean({ ...n, after, again, pane: n.pane === id ? undefined : n.pane, rounds: again.length ? n.rounds : undefined, when: after.length ? n.when : undefined });
     }),
   );
 }

@@ -119,7 +119,7 @@ type SplitProps = {
 
 export function SplitView(props: SplitProps) {
   const { node, path } = props;
-  if ("pane" in node) return props.renderView(node.pane) ? <ViewLeaf id={node.pane} {...props} /> : <Leaf id={node.pane} {...props} />;
+  if ("pane" in node) return <Leaf id={node.pane} view={props.renderView(node.pane)} {...props} />;
   const drag = (e: React.PointerEvent) => {
     const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
     let r = node.ratio;
@@ -146,7 +146,8 @@ export function SplitView(props: SplitProps) {
   );
 }
 
-function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onStartRename, onFocus, onClose, onMenu, drag, onDragStart }: SplitProps & { id: number }) {
+/** A pane's terminal, attached while it's shown. */
+function Terminal({ id }: { id: number }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
@@ -160,62 +161,46 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onStartRen
       client.hide(id);
     };
   }, [id]);
+  return <div className="leaf-body" ref={body} />;
+}
+
+/** A leaf's header: its name (renamed in place), close; a pane's number, state and resume time too. */
+function LeafHead({ id, pane, name, state, resumeAt, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
-      className={"leaf" + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
-      data-pane={id}
-      onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
-      onContextMenu={(e) => onMenu(e, id)}
+      className="leaf-head"
+      onPointerDown={(e) => onDragStart(e, id)}
+      onContextMenu={onHeadMenu}
+      // On the header, not the title: the drag gesture captures the pointer on the header.
+      onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
+      title="Double-click to rename · Drag to move"
     >
-      {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
-      <div
-        className="leaf-head"
-        onPointerDown={(e) => onDragStart(e, id)}
-        // On the header, not the title: the drag gesture captures the pointer on the header.
-        onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
-        title="Double-click to rename · Drag to move"
-      >
-        <span className="num">#{id}</span>
-        <Dot state={state(id)} />
-        {renaming === id ? (
-          <Rename value={name(id)} onDone={onRename} />
-        ) : (
-          <span className="leaf-title">
-            {name(id)}
-          </span>
-        )}
-        <ResumeBadge at={resumeAt(id)} />
-        <button className="x" tabIndex={-1} aria-label="Close pane" title="Close pane" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
-          <X size={13} aria-hidden />
-        </button>
-      </div>
-      <div className="leaf-body" ref={body} />
+      {pane && <span className="num">#{id}</span>}
+      {pane && <Dot state={state(id)} />}
+      {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+      {pane && <ResumeBadge at={resumeAt(id)} />}
+      <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
+        <X size={13} aria-hidden />
+      </button>
     </div>
   );
 }
 
-/** A leaf that's a view of the window's own (the orchestrator): a pane's header, its own body. */
-function ViewLeaf({ id, focus, name, renaming, onRename, onStartRename, onFocus, onClose, onMenu, drag, onDragStart, renderView }: SplitProps & { id: number }) {
+/** A leaf: a pane (its terminal), or a view of the window's own (`view`: the orchestrator), which
+ *  has its own right-click menus (only its header has the pane's). */
+function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) {
+  const { id, view, focus, onFocus, onMenu, drag } = props;
+  const menu = (e: React.MouseEvent) => onMenu(e, id);
   return (
     <div
-      className={"leaf view" + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
+      className={"leaf" + (view ? " view" : "") + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
       data-pane={id}
       onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
+      onContextMenu={view ? undefined : menu}
     >
       {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
-      <div
-        className="leaf-head"
-        onPointerDown={(e) => onDragStart(e, id)}
-        onContextMenu={(e) => onMenu(e, id)}
-        onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
-        title="Double-click to rename · Drag to move"
-      >
-        {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
-        <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
-          <X size={13} aria-hidden />
-        </button>
-      </div>
-      <div className="leaf-body view-body">{renderView(id)}</div>
+      <LeafHead {...props} pane={!view} onHeadMenu={view ? menu : undefined} />
+      {view ? <div className="leaf-body view-body">{view}</div> : <Terminal id={id} />}
     </div>
   );
 }

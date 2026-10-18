@@ -24,3 +24,14 @@ export const store = (k: string, v: string) => {
     // private mode etc.
   }
 };
+
+/** 1234567 → "1.2M", 45600 → "46k" (as the daemon writes them). */
+export function tokens(n: number) {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+}
+
+/** "5M", "500k", "2.5m" or a plain number → tokens; NaN when it's none of those. */
+export function parseTokens(s: string) {
+  const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
+  return m ? Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1)) : NaN;
+}

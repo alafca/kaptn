@@ -40,6 +40,35 @@ fn state_dir() -> PathBuf {
         .unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join("kaptn"))
 }
 
+/// Runs `cmd` (stdin closed) for at most `limit`: whether it exited well, what it printed on stdout
+/// and stderr. None: it couldn't start, or it took longer (it's killed). Both outputs are read as
+/// it goes, so one that prints a lot never blocks on a full pipe.
+fn output_within(cmd: &mut std::process::Command, limit: std::time::Duration) -> Option<(bool, String, String)> {
+    use std::process::Stdio;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = pipe.map(|mut p| p.read_to_end(&mut bytes));
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+    };
+    let (out, err) = (read(child.stdout.take().map(|p| Box::new(p) as _)), read(child.stderr.take().map(|p| Box::new(p) as _)));
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    Some((status.success(), out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+}
+
 fn main() -> anyhow::Result<()> {
     let rest = || std::env::args().skip(2).collect::<Vec<_>>();
     match std::env::args().nth(1).as_deref() {

@@ -3,6 +3,7 @@
 //! verdicts still work. A flow names a role; when it's read, the role's shape and instructions go
 //! into the node, so a run keeps the role as it was when it started.
 use crate::flow::Role;
+use crate::flowfile::{own, valid};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -30,23 +31,10 @@ pub struct RoleDef {
 
 pub const BUILTIN: [&str; 3] = ["coder", "reviewer", "planner"];
 
-fn dirs(cwd: &Path) -> [(PathBuf, &'static str); 2] {
-    [(cwd.join(".kaptn").join("roles"), "folder"), (crate::state_dir().join("roles"), "kaptn")]
-}
-
-/// A role name: what a file can be called.
-pub fn valid(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
 /// The role called `name`: the folder's, else the user's own.
 pub fn find(name: &str, cwd: &Path) -> anyhow::Result<RoleDef> {
     anyhow::ensure!(valid(name), "role {name:?}: letters, digits, - and _ only");
-    let (path, from) = dirs(cwd)
-        .into_iter()
-        .map(|(d, from)| (d.join(format!("{name}.toml")), from))
-        .find(|(p, _)| p.is_file())
-        .ok_or_else(|| anyhow::anyhow!("no role {name:?} (in .kaptn/roles/, kaptn's roles, or built in: {})", BUILTIN.join(", ")))?;
+    let (_, path, from) = own(cwd, "roles").into_iter().find(|(n, _, _)| n == name).ok_or_else(|| anyhow::anyhow!("no role {name:?} (in .kaptn/roles/, kaptn's roles, or built in: {})", BUILTIN.join(", ")))?;
     let file: RoleFile = toml::from_str(&std::fs::read_to_string(&path)?).map_err(|e| anyhow::anyhow!("role {name}: {e}"))?;
     Ok(RoleDef { name: name.into(), file, from: from.into() })
 }
@@ -55,33 +43,26 @@ pub fn find(name: &str, cwd: &Path) -> anyhow::Result<RoleDef> {
 /// already is left out). Files that don't parse are left out too.
 pub fn list(cwd: &Path) -> Vec<RoleDef> {
     let mut out: Vec<RoleDef> = vec![];
-    for (dir, _) in dirs(cwd) {
-        let mut names: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| e.path().file_stem()?.to_str().map(String::from)).collect();
-        names.sort();
-        for name in names.into_iter().filter(|n| valid(n)) {
-            if !out.iter().any(|r| r.name == name)
-                && let Ok(r) = find(&name, cwd)
-            {
-                out.push(r);
-            }
+    for (name, _, _) in own(cwd, "roles") {
+        if !out.iter().any(|r| r.name == name)
+            && let Ok(r) = find(&name, cwd)
+        {
+            out.push(r);
         }
     }
     out
 }
 
-/// Saves a role, in the folder (`.kaptn/roles/`, shared with the repo) or the user's own (every
-/// folder); where it went.
+/// Saves a new role, in the folder (`.kaptn/roles/`, shared with the repo) or the user's own (every
+/// folder); where it went. Not over one there is: another file of that name would replace it, or
+/// hide it (the folder's hides the user's).
 pub fn save(name: &str, r: &RoleFile, to_folder: bool, cwd: &Path) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(valid(name) && !BUILTIN.contains(&name), "a role's name: letters, digits, - and _, and not a built-in one's");
     anyhow::ensure!(!r.instructions.trim().is_empty(), "a role needs its instructions");
-    let (dir, _) = dirs(cwd)[if to_folder { 0 } else { 1 }].clone();
-    std::fs::create_dir_all(&dir)?;
-    if to_folder {
-        crate::prompt::ignore_kaptn(cwd)?;
+    if let Some((_, path, _)) = own(cwd, "roles").into_iter().find(|(n, _, _)| n == name) {
+        anyhow::bail!("there's a role {name} already ({}): give this one another name", path.display());
     }
-    let path = dir.join(format!("{name}.toml"));
-    crate::files::write_atomic(&path, toml::to_string(r)?.as_bytes())?;
-    Ok(path)
+    crate::flowfile::write_own(cwd, "roles", name, to_folder, &toml::to_string(r)?)
 }
 
 /// A flow's TOML with its nodes' own roles resolved: `role` becomes the role's shape, and the node
@@ -120,6 +101,7 @@ mod tests {
         save("stepper", &mine, true, &cwd).unwrap();
         assert_eq!(find("stepper", &cwd).unwrap().file, mine, "saved, it reads back the same");
         assert!(save("coder", &mine, true, &cwd).is_err(), "a built-in role's name is taken");
+        assert!(save("stepper", &mine, false, &cwd).is_err(), "so is one there is: saved, it would be hidden");
         let mut unknown: toml::Table = toml::from_str("name = \"x\"\n[[node]]\nid = \"a\"\nrole = \"nobody\"\n").unwrap();
         assert!(resolve(&mut unknown, &cwd).unwrap_err().to_string().contains("no role \"nobody\""));
         std::fs::remove_dir_all(&cwd).unwrap();

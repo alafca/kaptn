@@ -142,7 +142,7 @@ pub fn models(agent: &Agent, config: &Path, env: &[(String, String)]) -> (Vec<cr
 
 /// Codex's model cache: the models it lists (not hidden ones), with their reasoning levels.
 fn cached_models(path: &Path) -> Vec<crate::protocol::ModelInfo> {
-    let Ok(v) = std::fs::read_to_string(path).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else { return vec![] };
+    let Some(v) = crate::files::read_json::<serde_json::Value>(path) else { return vec![] };
     let models = v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list");
     models
         .filter_map(|m| {
@@ -158,22 +158,7 @@ fn cached_models(path: &Path) -> Vec<crate::protocol::ModelInfo> {
 /// A command's output, one model per line (10 seconds at most).
 fn listed_models(cmd: &str, args: &[String], env: &[(String, String)]) -> Vec<String> {
     let Ok(program) = which::which(cmd) else { return vec![] };
-    let Ok(mut child) = std::process::Command::new(program).args(args).envs(env.iter().cloned()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
-    let out = child.stdout.take();
-    let reader = std::thread::spawn(move || out.map(|mut o| {
-        let mut s = String::new();
-        let _ = std::io::Read::read_to_string(&mut o, &mut s);
-        s
-    }));
-    let start = std::time::Instant::now();
-    while child.try_wait().ok().flatten().is_none() {
-        if start.elapsed() > std::time::Duration::from_secs(10) {
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let text = reader.join().ok().flatten().unwrap_or_default();
+    let Some((_, text, _)) = crate::output_within(std::process::Command::new(program).args(args).envs(env.iter().cloned()), std::time::Duration::from_secs(10)) else { return vec![] };
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains(' ')).map(String::from).collect()
 }
 

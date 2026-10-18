@@ -68,6 +68,9 @@ pub enum Req {
     /// Starts a run of a flow (a name or a path, see runner::find) in `cwd`, on `input`.
     FlowRun {
         flow: String,
+        /// Where the flow named is from ("folder", "kaptn", "builtin"); none: the first there is.
+        #[serde(default)]
+        from: Option<String>,
         #[serde(default)]
         input: String,
         /// A file (relative to `cwd`) whose text is the input, with `input` added; else the flow's own
@@ -96,7 +99,12 @@ pub enum Req {
     /// The flows there are for a folder (flowfile.rs), one as the editor edits it, the checker's
     /// problems with a draft, and saving one (in the folder's .kaptn/flows, or the user's own).
     FlowFiles { cwd: String },
-    FlowGet { name: String, cwd: String },
+    FlowGet {
+        name: String,
+        #[serde(default)]
+        from: Option<String>,
+        cwd: String,
+    },
     FlowCheck { flow: serde_json::Value, cwd: String },
     FlowSave { name: String, to_folder: bool, flow: serde_json::Value, cwd: String },
     /// The user's answer to a merge conflict: resolved in its merge folder (`merged`), or left on

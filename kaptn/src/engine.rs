@@ -112,10 +112,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Input { id, data } => on_pane(id, &|p| (p.input(agent_key(p, &data).as_deref().unwrap_or(&data).as_bytes()), Msg::Ok).1),
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
-        Req::Kill { id } if st.pane(id).is_none() && crate::layout::remove_view(st, id) => Msg::Ok,
+        // A view (an orchestrator) is the user's: a helper can't close one.
+        Req::Kill { id } if st.pane(id).is_none() && helper(st, by).is_none() && crate::layout::remove_view(st, id) => Msg::Ok,
         Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (p.kill(), Msg::Ok).1)),
         Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(&crate::flowfile::folder(&cwd)) }),
-        Req::FlowGet { name, cwd } => return blocking(move || crate::flowfile::get(&name, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
+        Req::FlowGet { name, from, cwd } => return blocking(move || crate::flowfile::get(&name, from.as_deref(), &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
         Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, &crate::flowfile::folder(&cwd)) }),
         Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
         Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
@@ -203,17 +204,22 @@ fn ancestors(st: &St, id: u32) -> Vec<u32> {
 // ponytail: a policy, not a sandbox: anything in a pane can read daemon.json's token. Scoped tokens
 // before kaptn is reachable remotely.
 fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
-    let Some(c) = by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent.is_some())) else { return Ok(()) };
+    let Some(c) = helper(st, by) else { return Ok(()) };
     if p.id == c || ancestors(st, p.id).contains(&c) {
         return Ok(());
     }
     Err(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id))
 }
 
+/// The helper pane (one an agent started) the request comes from, if it does.
+fn helper(st: &St, by: Caller) -> Option<u32> {
+    by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent.is_some()))
+}
+
 /// The flow requests (runner.rs).
 fn flows(st: &Arc<St>, req: Req) -> Msg {
     match req {
-        Req::FlowRun { flow, input, input_file, cwd, set } => match crate::runner::find(&flow, &crate::flowfile::folder(&cwd)).and_then(|f| {
+        Req::FlowRun { flow, from, input, input_file, cwd, set } => match crate::runner::find(&flow, from.as_deref(), &crate::flowfile::folder(&cwd)).and_then(|f| {
             let cwd = crate::flowfile::folder(&cwd);
             let input = crate::runner::input_for(&f, &input, input_file.as_deref(), &cwd)?;
             anyhow::ensure!(!input.trim().is_empty(), "the run needs its input: a task, or a file (--file)");

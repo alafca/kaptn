@@ -71,9 +71,9 @@ export type Req =
   | { t: "settings" }
   | { t: "setsetting"; key: string; value: unknown }
   | { t: "flowruns" }
-  | { t: "flowrun"; flow: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
+  | { t: "flowrun"; flow: string; from?: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
   | { t: "flowfiles"; cwd: string }
-  | { t: "flowget"; name: string; cwd: string }
+  | { t: "flowget"; name: string; from?: string; cwd: string }
   | { t: "flowcheck"; flow: unknown; cwd: string }
   | { t: "flowsave"; name: string; to_folder: boolean; flow: unknown; cwd: string }
   | { t: "newview" }

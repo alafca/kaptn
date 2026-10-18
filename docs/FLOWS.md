@@ -83,7 +83,8 @@ TOML) may edit, and kaptn reports it; asking such a node for `access = "read-onl
 node that carries on in another's pane (`pane`) has that pane's model, effort and access.
 
 **Roles of your own:** `role = "security"` names a file `.kaptn/roles/security.toml` in the folder
-(or `<kaptn's state dir>/roles/`, for every folder). Its instructions come before the node's task,
+(or `<kaptn's state dir>/roles/`, for every folder; the folder's wins when both have one, so the
+editor saves a new role only under a name neither has). Its instructions come before the node's task,
 and `shape` says which built-in role's result it gives, so `when` still reads its verdict:
 
 ```toml

@@ -1,6 +1,7 @@
 //! Flow files for the editor: which flows there are, one as the editor edits it (its TOML as JSON,
 //! roles as written), the checker's problems with a draft, and saving one back as TOML a person can
-//! read and edit too (keys in a set order, tasks as multi-line strings).
+//! read and edit too (keys in a set order, tasks as multi-line strings). Also where the user's own
+//! files of a kind (flows, roles) are, and how they're named and saved.
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -22,45 +23,74 @@ pub fn folder(cwd: &str) -> PathBuf {
     if cwd.is_empty() { dirs::home_dir().unwrap_or_else(|| ".".into()) } else { PathBuf::from(cwd) }
 }
 
-fn dirs(cwd: &Path) -> [(PathBuf, &'static str); 2] {
-    [(cwd.join(".kaptn").join("flows"), "folder"), (crate::state_dir().join("flows"), "kaptn")]
-}
-
-/// A flow's name: what its file can be called.
+/// A name for a file of the user's (a flow, a role): letters, digits, - and _.
 pub fn valid(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The folder's flows, then the user's, then the built-in ones (a name earlier in that order hides
-/// the same name later, as `runner::find` looks them up).
-pub fn list(cwd: &Path) -> Vec<FlowFile> {
-    let mut out: Vec<FlowFile> = vec![];
-    let describe = |src: &str| toml::from_str::<toml::Table>(src).ok().and_then(|t| t.get("description")?.as_str().map(String::from)).unwrap_or_default();
-    for (dir, from) in dirs(cwd) {
+/// The user's own files of a `kind` ("flows", "roles") for a folder: the folder's
+/// (`.kaptn/<kind>/`), then theirs (`<state>/<kind>/`), each with its name and where it's from
+/// ("folder", "kaptn"). Both, when both have a name: an earlier one hides a later one.
+pub fn own(cwd: &Path, kind: &str) -> Vec<(String, PathBuf, &'static str)> {
+    let mut out = vec![];
+    for (dir, from) in [(cwd.join(".kaptn").join(kind), "folder"), (crate::state_dir().join(kind), "kaptn")] {
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
         files.sort();
-        for p in files {
-            let Some(name) = p.file_stem().and_then(|s| s.to_str()).filter(|n| valid(n)).map(String::from) else { continue };
-            if !out.iter().any(|f| f.name == name) {
-                out.push(FlowFile { description: describe(&std::fs::read_to_string(&p).unwrap_or_default()), name, from, path: Some(p) });
-            }
-        }
+        out.extend(files.into_iter().filter_map(|p| Some((p.file_stem()?.to_str().filter(|n| valid(n))?.to_string(), p, from))));
     }
-    for (name, src) in BUILTIN {
-        if !out.iter().any(|f| f.name == *name) {
-            out.push(FlowFile { name: name.to_string(), from: "builtin", description: describe(src), path: None });
+    out
+}
+
+/// Saves a file of the user's of a `kind`, called `name`: in the folder (`.kaptn/<kind>/`, shared
+/// with the repo) or theirs (every folder). Where it went.
+pub fn write_own(cwd: &Path, kind: &str, name: &str, to_folder: bool, text: &str) -> anyhow::Result<PathBuf> {
+    let dir = if to_folder { cwd.join(".kaptn").join(kind) } else { crate::state_dir().join(kind) };
+    std::fs::create_dir_all(&dir)?;
+    if to_folder {
+        crate::prompt::ignore_kaptn(cwd)?;
+    }
+    let path = dir.join(format!("{name}.toml"));
+    crate::files::write_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
+fn describe(src: &str) -> String {
+    toml::from_str::<toml::Table>(src).ok().and_then(|t| t.get("description")?.as_str().map(String::from)).unwrap_or_default()
+}
+
+/// Every flow there is for a folder: the folder's, the user's, the built-in ones, in that order (a
+/// name may be in more than one).
+fn all(cwd: &Path) -> Vec<FlowFile> {
+    let own = own(cwd, "flows").into_iter().map(|(name, p, from)| FlowFile { description: describe(&std::fs::read_to_string(&p).unwrap_or_default()), name, from, path: Some(p) });
+    own.chain(BUILTIN.iter().map(|(name, src)| FlowFile { name: name.to_string(), from: "builtin", description: describe(src), path: None })).collect()
+}
+
+/// The flows there are for a folder: a name earlier in `all`'s order hides the same name later.
+pub fn list(cwd: &Path) -> Vec<FlowFile> {
+    let mut out: Vec<FlowFile> = vec![];
+    for f in all(cwd) {
+        if !out.iter().any(|o| o.name == f.name) {
+            out.push(f);
         }
     }
     out
 }
 
-/// A flow as the editor edits it: its TOML as JSON, nothing resolved.
-pub fn get(name: &str, cwd: &Path) -> anyhow::Result<(FlowFile, Value)> {
-    let f = list(cwd).into_iter().find(|f| f.name == name).ok_or_else(|| anyhow::anyhow!("no flow {name:?}"))?;
+/// The flow called `name`, from where it is (`from`: "folder", "kaptn", "builtin"; None: the first
+/// in `all`'s order), and its TOML.
+pub fn source(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<(FlowFile, String)> {
+    let names = BUILTIN.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
+    let f = all(cwd).into_iter().find(|f| f.name == name && from.is_none_or(|x| f.from == x)).ok_or_else(|| anyhow::anyhow!("no flow {name:?} (in .kaptn/flows/, kaptn's flows, or built in: {names})"))?;
     let src = match &f.path {
         Some(p) => std::fs::read_to_string(p)?,
         None => BUILTIN.iter().find(|(n, _)| *n == name).map(|(_, s)| s.to_string()).unwrap_or_default(),
     };
+    Ok((f, src))
+}
+
+/// A flow as the editor edits it: its TOML as JSON, nothing resolved.
+pub fn get(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<(FlowFile, Value)> {
+    let (f, src) = source(name, from, cwd)?;
     let t: toml::Table = toml::from_str(&src)?;
     Ok((f, serde_json::to_value(t)?))
 }
@@ -79,13 +109,7 @@ pub fn save(name: &str, to_folder: bool, flow: &Value, cwd: &Path) -> anyhow::Re
     anyhow::ensure!(valid(name), "a flow's name: letters, digits, - and _ only");
     let mut flow = flow.clone();
     flow["name"] = name.into();
-    let (dir, _) = dirs(cwd)[if to_folder { 0 } else { 1 }].clone();
-    std::fs::create_dir_all(&dir)?;
-    if to_folder {
-        crate::prompt::ignore_kaptn(cwd)?;
-    }
-    let path = dir.join(format!("{name}.toml"));
-    crate::files::write_atomic(&path, to_toml(&flow).as_bytes())?;
+    let path = write_own(cwd, "flows", name, to_folder, &to_toml(&flow))?;
     Ok((path, check(&flow, cwd)))
 }
 

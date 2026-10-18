@@ -3,9 +3,9 @@
 // says what's wrong with the result (FlowEditor shows its problems).
 import { useEffect, useState } from "react";
 import { client } from "./client";
-import { ancestors, find, kindOf, nodes, patch, rename, type Access, type Flow, type FlowNode, type When } from "./flowModel";
+import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type Flow, type FlowNode, type When } from "./flowModel";
 import type { Account, Agent, ModelInfo, RoleDef } from "./protocol";
-import { parseTokens, tokens } from "./Runs";
+import { parseTokens, tokens } from "./util";
 
 /** What a step can be set to. `saveRole`: a new role of the user's own, saved (the roles then). */
 export type Choices = { agents: Agent[]; accounts: Account[]; roles: RoleDef[]; saveRole: (name: string, role: Omit<RoleDef, "name" | "from">, toFolder: boolean) => Promise<boolean> };
@@ -41,6 +41,22 @@ function Select({ value, options, onChange, label }: { value: string; options: [
 
 const opt = (v: string) => v || undefined;
 const num = (v: string) => (v.trim() ? Number(v) : undefined);
+
+/** How long it may take, and how many tokens it may use (a step's, or the whole run's). */
+function MinutesField({ value, onChange, placeholder, label }: { value?: number; onChange: (v?: number) => void; placeholder: string; label: string }) {
+  return (
+    <Field label="Minutes">
+      <Commit className="fi-short" value={value === undefined ? "" : String(value)} onCommit={(v) => onChange(num(v))} placeholder={placeholder} inputMode="numeric" aria-label={label} />
+    </Field>
+  );
+}
+function BudgetField({ value, onChange, label }: { value?: number; onChange: (v?: number) => void; label: string }) {
+  return (
+    <Field label="Token budget">
+      <Commit className="fi-short" value={value === undefined ? "" : tokens(value)} onCommit={(v) => onChange(v.trim() ? parseTokens(v) || undefined : undefined)} placeholder="none" aria-label={label} />
+    </Field>
+  );
+}
 
 /** An agent's models for an account, from the agent's own list (cached per agent and account). */
 const modelCache = new Map<string, Promise<{ models: ModelInfo[]; free: boolean }>>();
@@ -129,7 +145,7 @@ function NewRole({ onSave, onCancel }: { onSave: Choices["saveRole"]; onCancel: 
   return (
     <div className="fi-new-role" role="group" aria-label="New role">
       <Field label="Its name">
-        <input value={name} onChange={(e) => setName(e.target.value.replace(/[^\w-]/g, ""))} placeholder="security-reviewer" aria-label="Role name" />
+        <input value={name} onChange={(e) => setName(toId(e.target.value))} placeholder="security-reviewer" aria-label="Role name" />
       </Field>
       <Field label="It gives">
         <Select label="It gives" value={shape} options={BUILTIN_ROLES} onChange={(s) => setShape(s as RoleDef["shape"])} />
@@ -234,29 +250,29 @@ function Limits({ n, edit }: { n: FlowNode; edit: Edit }) {
   if (kindOf(n) === "exit") return null;
   return (
     <span className="fi-row">
-      <Field label="Minutes">
-        <Commit className="fi-short" value={n.minutes === undefined ? "" : String(n.minutes)} onCommit={(v) => edit({ minutes: num(v) })} placeholder="30" inputMode="numeric" aria-label="Minutes" />
-      </Field>
-      {kindOf(n) === "agent" && (
-        <Field label="Token budget">
-          <Commit className="fi-short" value={n.budget === undefined ? "" : tokens(n.budget)} onCommit={(v) => edit({ budget: v.trim() ? parseTokens(v) || undefined : undefined })} placeholder="none" aria-label="Token budget" />
-        </Field>
-      )}
+      <MinutesField value={n.minutes} onChange={(minutes) => edit({ minutes })} placeholder="30" label="Minutes" />
+      {kindOf(n) === "agent" && <BudgetField value={n.budget} onChange={(budget) => edit({ budget })} label="Token budget" />}
     </span>
   );
 }
 
 const TITLE: Record<ReturnType<typeof kindOf>, string> = { agent: "Agent step", check: "Check", checkpoint: "Checkpoint", exit: "Exit" };
 
-/** The selected step's settings. */
-export function NodeInspector({ flow, n, onFlow, choices }: { flow: Flow; n: FlowNode; onFlow: (f: Flow) => void; choices: Choices }) {
+/** The selected step's settings. `onRename`: it's called that now (it stays selected). */
+export function NodeInspector({ flow, n, onFlow, onRename, choices }: { flow: Flow; n: FlowNode; onFlow: (f: Flow) => void; onRename: (id: string) => void; choices: Choices }) {
   const edit: Edit = (p) => onFlow(patch(flow, n.id, p));
+  const renameTo = (id: string) => {
+    const f = rename(flow, n.id, id);
+    if (f === flow) return;
+    onFlow(f);
+    onRename(id);
+  };
   const conditional = (n.after?.length ?? 0) > 0 && kindOf(n) !== "exit";
   return (
     <div className="fi">
       <div className="fi-title">{TITLE[kindOf(n)]}</div>
       <Field label="Name" help="Letters, digits, - and _.">
-        <Commit value={n.id} onCommit={(id) => onFlow(rename(flow, n.id, id.trim()))} aria-label="Name" />
+        <Commit value={n.id} onCommit={(id) => renameTo(id.trim())} aria-label="Name" />
       </Field>
       <KindFields n={n} edit={edit} choices={choices} flow={flow} />
       {conditional && (
@@ -286,7 +302,7 @@ function Vars({ flow, onFlow }: { flow: Flow; onFlow: (f: Flow) => void }) {
         </span>
       ))}
       <span className="fi-row">
-        <input value={name} onChange={(e) => setName(e.target.value.replace(/[^\w-]/g, ""))} placeholder="new value's name" aria-label="New value's name" />
+        <input value={name} onChange={(e) => setName(toId(e.target.value))} placeholder="new value's name" aria-label="New value's name" />
         <button className="btn" disabled={!name || name in vars} onClick={() => (set({ ...vars, [name]: "" }), setName(""))}>
           Add
         </button>
@@ -297,11 +313,7 @@ function Vars({ flow, onFlow }: { flow: Flow; onFlow: (f: Flow) => void }) {
 
 /** The flow's own settings: shown when no step is selected. `folder`: where it works and saves. */
 export function FlowInspector({ flow, onFlow, folder, onFolder }: { flow: Flow; onFlow: (f: Flow) => void; folder: string; onFolder: () => void }) {
-  const put = (p: Partial<Flow>) => {
-    const out: Record<string, unknown> = { ...flow, ...p };
-    for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
-    onFlow(out as Flow);
-  };
+  const put = (p: Partial<Flow>) => onFlow(clean({ ...flow, ...p }));
   return (
     <div className="fi">
       <div className="fi-title">Flow</div>
@@ -324,17 +336,11 @@ export function FlowInspector({ flow, onFlow, folder, onFolder }: { flow: Flow; 
         <Commit value={flow.input_file ?? ""} onCommit={(f) => put({ input_file: opt(f.trim()) })} placeholder="the task you type (or a file, e.g. docs/spec.md)" aria-label="Input file" />
       </Field>
       <span className="fi-row">
-        <Field label="Minutes">
-          <Commit className="fi-short" value={flow.minutes === undefined ? "" : String(flow.minutes)} onCommit={(v) => put({ minutes: num(v) })} placeholder="120" inputMode="numeric" aria-label="Run minutes" />
-        </Field>
-        <Field label="Token budget">
-          <Commit className="fi-short" value={flow.budget === undefined ? "" : tokens(flow.budget)} onCommit={(v) => put({ budget: v.trim() ? parseTokens(v) || undefined : undefined })} placeholder="none" aria-label="Run token budget" />
-        </Field>
+        <MinutesField value={flow.minutes} onChange={(minutes) => put({ minutes })} placeholder="120" label="Run minutes" />
+        <BudgetField value={flow.budget} onChange={(budget) => put({ budget })} label="Run token budget" />
       </span>
       <Vars flow={flow} onFlow={onFlow} />
       <p className="fi-help">Select a step to set it up. Drag from a step's right edge to the next step; from its bottom edge back to an earlier one, for a loop.</p>
     </div>
   );
 }
-
-export const selectedNode = (flow: Flow, id: string | null) => (id ? find(flow, id) : undefined);

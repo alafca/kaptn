@@ -158,6 +158,11 @@ impl Node {
     pub fn read_only(&self) -> bool {
         self.kind() == Kind::Agent && !self.edits()
     }
+
+    /// Its role as the flow names it: one of the user's ("security"), else the built-in one ("reviewer").
+    pub fn role_label(&self) -> String {
+        self.role_name.clone().unwrap_or_else(|| format!("{:?}", self.role).to_lowercase())
+    }
 }
 
 impl Flow {
