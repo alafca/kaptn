@@ -2,7 +2,6 @@
 // canvas makes to it. Pure functions only; the daemon checks the result (flowcheck) and runs it.
 
 export type Access = "read-only" | "edit";
-export type When = "rejected" | "approved";
 export type FlowNode = {
   id: string;
   agent?: string;
@@ -15,7 +14,9 @@ export type FlowNode = {
   ask?: string;
   exit?: string;
   after?: string[];
-  when?: When;
+  if_approved?: string[];
+  if_rejected?: string[];
+  route_from?: string[];
   again?: string[];
   rounds?: number;
   pane?: string;
@@ -40,6 +41,17 @@ export type Kind = "agent" | "check" | "checkpoint" | "exit";
  *  edits (none: a new one), the draft as it is now and as last saved, and the run it started last. */
 export type FlowView = { kind: "flow"; cwd: string; file?: string; from?: string; draft?: Flow; saved?: string; run?: string };
 
+/** Where the run starts: a node with it in `after` starts with the run. */
+export const ENTRY = "entry";
+
+/** A link's kind: then (`after`), a condition, a route (one of an agent node's, which it chooses),
+ *  or a loop back (`again`, on the node it goes back from). */
+export type LinkKind = "then" | "approved" | "rejected" | "route" | "loop";
+export type Link = { from: string; to: string; kind: LinkKind };
+const INTO = { then: "after", approved: "if_approved", rejected: "if_rejected", route: "route_from" } as const;
+type Into = keyof typeof INTO;
+const INTOS = Object.keys(INTO) as Into[];
+
 export const kindOf = (n: FlowNode): Kind => (n.run !== undefined ? "check" : n.ask !== undefined ? "checkpoint" : n.exit !== undefined ? "exit" : "agent");
 export const nodes = (f: Flow) => f.node ?? [];
 export const find = (f: Flow, id: string) => nodes(f).find((n) => n.id === id);
@@ -47,15 +59,25 @@ export const find = (f: Flow, id: string) => nodes(f).find((n) => n.id === id);
 /** A node id: what the format takes (letters, digits, - and _). */
 export const validId = (id: string) => /^[A-Za-z0-9_-]+$/.test(id);
 
+/** The nodes `n` waits for: where its links of every kind come from (not the entry). */
+export const befores = (n: FlowNode) => INTOS.flatMap((k) => n[INTO[k]] ?? []).filter((b) => b !== ENTRY);
+
+/** Every link in the flow: into each node, by kind (the entry's too), and its loops back. */
+export function links(f: Flow): Link[] {
+  return nodes(f).flatMap((n) => [...INTOS.flatMap((kind) => (n[INTO[kind]] ?? []).map((from) => ({ from, to: n.id, kind }))), ...(n.again ?? []).map((to) => ({ from: n.id, to, kind: "loop" as const }))]);
+}
+
 /** The nodes `id` comes after, directly or not. */
 export function ancestors(f: Flow, id: string): Set<string> {
   const seen = new Set<string>();
-  const todo = [...(find(f, id)?.after ?? [])];
+  const n = find(f, id);
+  const todo = n ? befores(n) : [];
   while (todo.length) {
     const a = todo.pop()!;
     if (!seen.has(a)) {
       seen.add(a);
-      todo.push(...(find(f, a)?.after ?? []));
+      const b = find(f, a);
+      if (b) todo.push(...befores(b));
     }
   }
   return seen;
@@ -107,33 +129,55 @@ export function patch(f: Flow, id: string, p: Partial<FlowNode>): Flow {
   );
 }
 
-/** `to` comes after `from`. Refused (the flow as it was) when that would go round in a circle. */
-export function connect(f: Flow, from: string, to: string): Flow {
-  const target = find(f, to);
-  if (!target || from === to || !find(f, from) || ancestors(f, from).has(to) || target.after?.includes(from)) return f;
-  return patch(f, to, { after: [...(target.after ?? []), from] });
+/** Why a link of `kind` from `from` to `to` can't be, or null when it can. */
+export function whyNot(f: Flow, l: Link): string | null {
+  const { from, to, kind } = l;
+  if (to === ENTRY) return "nothing links to the entry";
+  if (from === ENTRY) return whyNotStart(f, l);
+  const [a, b] = [find(f, from), find(f, to)];
+  if (!a || !b || from === to) return "a link goes from one step to another";
+  if (kindOf(a) === "exit") return "nothing comes after the exit";
+  if (kind === "loop") return whyNotLoop(f, l);
+  if (links(f).some((x) => x.from === from && x.to === to && x.kind !== "loop")) return `${from} links to ${to} already`;
+  if (ancestors(f, from).has(to)) return `${to} comes before ${from}: that would go round in a circle (a loop back does it, with its rounds)`;
+  return kind === "route" && kindOf(a) !== "agent" ? "only an agent chooses a route" : null;
 }
 
-/** `to` no longer comes after `from`; coming after nothing, it has no condition left either. */
-export function disconnect(f: Flow, from: string, to: string): Flow {
-  const target = find(f, to);
-  if (!target) return f;
-  const after = (target.after ?? []).filter((a) => a !== from);
-  return patch(f, to, { after, when: after.length ? target.when : undefined });
+const whyNotStart = (f: Flow, { to, kind }: Link) => (kind !== "then" ? "the entry only starts steps (a then link)" : find(f, to)?.after?.includes(ENTRY) ? `${to} starts with the run already` : null);
+
+function whyNotLoop(f: Flow, { from, to }: Link) {
+  if (!ancestors(f, from).has(to)) return `a loop goes back to a step before ${from}`;
+  return find(f, from)?.again?.includes(to) ? `${from} loops back to ${to} already` : null;
 }
 
-/** A loop: once `end` is done, `start` (a node it comes after) and those between run again. */
-export function loop(f: Flow, end: string, start: string, rounds = 2): Flow {
-  const n = find(f, end);
-  if (!n || !ancestors(f, end).has(start) || n.again?.includes(start)) return f;
-  return patch(f, end, { again: [...(n.again ?? []), start], rounds: n.rounds ?? rounds });
+/** With the link, unless it can't be (`whyNot`): then the flow as it was. */
+export function link(f: Flow, l: Link): Flow {
+  if (whyNot(f, l)) return f;
+  if (l.kind === "loop") {
+    const n = find(f, l.from)!;
+    return patch(f, l.from, { again: [...(n.again ?? []), l.to], rounds: n.rounds ?? 2 });
+  }
+  const n = find(f, l.to)!;
+  const field = INTO[l.kind];
+  return patch(f, l.to, { [field]: [...(n[field] ?? []), l.from] });
 }
 
-export function unloop(f: Flow, end: string, start: string): Flow {
-  const n = find(f, end);
+export function unlink(f: Flow, l: Link): Flow {
+  const n = find(f, l.kind === "loop" ? l.from : l.to);
   if (!n) return f;
-  const again = (n.again ?? []).filter((a) => a !== start);
-  return patch(f, end, { again, rounds: again.length ? n.rounds : undefined });
+  if (l.kind === "loop") {
+    const again = (n.again ?? []).filter((t) => t !== l.to);
+    return patch(f, l.from, { again, rounds: again.length ? n.rounds : undefined });
+  }
+  const field = INTO[l.kind];
+  return patch(f, l.to, { [field]: (n[field] ?? []).filter((x) => x !== l.from) });
+}
+
+/** Link `was` as `now` (another kind, or other ends); the flow as it was if `now` can't be. */
+export function relink(f: Flow, was: Link, now: Link): Flow {
+  const without = unlink(f, was);
+  const out = link(without, now);
+  return out === without ? f : out;
 }
 
 /** Without node `id`, and without what pointed at it. */
@@ -143,25 +187,21 @@ export function removeNode(f: Flow, id: string): Flow {
   return withNodes(
     f,
     rest.map((n) => {
-      const [after, again] = [drop(n.after), drop(n.again)];
-      return clean({ ...n, after, again, pane: n.pane === id ? undefined : n.pane, rounds: again.length ? n.rounds : undefined, when: after.length ? n.when : undefined });
+      const again = drop(n.again);
+      const into = Object.fromEntries(INTOS.map((k) => [INTO[k], drop(n[INTO[k]])]));
+      return clean({ ...n, ...into, again, pane: n.pane === id ? undefined : n.pane, rounds: again.length ? n.rounds : undefined });
     }),
   );
 }
 
 /** Node `from` called `to`, everywhere it's named. Refused when `to` is taken or not an id. */
 export function rename(f: Flow, from: string, to: string): Flow {
-  if (from === to || !validId(to) || find(f, to)) return f;
+  if (from === to || !validId(to) || to === ENTRY || find(f, to)) return f;
   const swap = (x: string) => (x === from ? to : x);
+  const list = (l?: string[]) => l?.map(swap);
   return withNodes(
     f,
-    nodes(f).map((n) => ({
-      ...n,
-      id: swap(n.id),
-      ...(n.after && { after: n.after.map(swap) }),
-      ...(n.again && { again: n.again.map(swap) }),
-      ...(n.pane && { pane: swap(n.pane) }),
-    })),
+    nodes(f).map((n) => clean({ ...n, id: swap(n.id), ...Object.fromEntries(INTOS.map((k) => [INTO[k], list(n[INTO[k]])])), again: list(n.again), pane: n.pane && swap(n.pane) })),
   );
 }
 
@@ -170,7 +210,8 @@ export function depth(f: Flow): Map<string, number> {
   const d = new Map<string, number>();
   const of = (id: string, seen: string[]): number => {
     if (d.has(id)) return d.get(id)!;
-    const before = (find(f, id)?.after ?? []).filter((a) => !seen.includes(a) && find(f, a));
+    const n = find(f, id);
+    const before = (n ? befores(n) : []).filter((a) => !seen.includes(a) && find(f, a));
     const v = before.length ? 1 + Math.max(...before.map((b) => of(b, [...seen, id]))) : 0;
     d.set(id, v);
     return v;
@@ -196,32 +237,33 @@ export function positions(f: Flow): Map<string, [number, number]> {
   return out;
 }
 
-/** A new node of `kind` after `before` (none: it starts with the run), drawn right of it (below
- *  what's there already). */
-export function addAfter(f: Flow, kind: Kind, before: string | undefined, agent: string): { flow: Flow; id: string } {
+/** A new node of `kind`, linked to nothing, drawn right of `near` (or of everything), below what's
+ *  there already. */
+export function addFloating(f: Flow, kind: Kind, near: string | undefined, agent: string): { flow: Flow; id: string } {
   const at = positions(f);
-  const [x, y] = before && at.has(before) ? at.get(before)! : [0, 0];
+  const [x, y] = near && at.has(near) ? at.get(near)! : [Math.max(0, ...[...at.values()].map((p) => p[0])), 0];
   const taken = (p: [number, number]) => [...at.values()].some(([ox, oy]) => Math.abs(ox - p[0]) < COL / 2 && Math.abs(oy - p[1]) < ROW / 2);
   let place: [number, number] = [x + COL, y];
   while (taken(place)) place = [place[0], place[1] + ROW];
   const n = newNode(f, kind, place, agent);
-  return { flow: addNode(f, before ? { ...n, after: [before] } : n), id: n.id };
+  return { flow: addNode(f, n), id: n.id };
 }
 
-/** Node `id` as a node of another `kind`: its name, place and links kept, its kind's own fields
- *  new. An exit leads nowhere, so made one, what came after it doesn't any more. */
+/** Node `id` as a node of another `kind`: its name, place and links in kept, its kind's own fields
+ *  new. An exit leads nowhere, so made one, its links out go; no longer an agent, its routes go. */
 export function retype(f: Flow, id: string, kind: Kind, agent: string): Flow {
   const n = find(f, id);
   if (!n || kindOf(n) === kind) return f;
-  const { after, when, at, minutes } = n;
-  const fresh = { ...newNode(f, kind, at ?? [0, 0], agent), id, after, when, at, minutes };
-  if (kind !== "exit") return withNodes(f, nodes(f).map((x) => (x.id === id ? clean({ ...fresh, again: n.again, rounds: n.rounds }) : x)));
-  const cut = (l?: string[]) => (l ?? []).filter((x) => x !== id);
-  return withNodes(f, nodes(f).map((x) => (x.id === id ? clean({ ...fresh, minutes: undefined }) : clean({ ...x, after: cut(x.after), again: cut(x.again) }))));
+  const into = Object.fromEntries(INTOS.map((k) => [INTO[k], n[INTO[k]]]));
+  const keep = { id, at: n.at, minutes: kind === "exit" ? undefined : n.minutes, ...into };
+  const fresh: FlowNode = { ...newNode(f, kind, n.at ?? [0, 0], agent), ...keep, ...(kind !== "exit" && { again: n.again, rounds: n.rounds }) };
+  const out = withNodes(f, nodes(f).map((x) => (x.id === id ? clean(fresh) : x)));
+  const cut = links(out).filter((l) => l.from === id && (kind === "exit" || (l.kind === "route" && kind !== "agent")));
+  return cut.reduce(unlink, out);
 }
 
-/** The nodes that start with the run (none before them): the entry leads to them. */
-export const firsts = (f: Flow) => nodes(f).filter((n) => !n.after?.length && kindOf(n) !== "exit");
+/** The nodes that start with the run (the entry links to them). */
+export const firsts = (f: Flow) => nodes(f).filter((n) => n.after?.includes(ENTRY));
 
-/** An empty flow to start from: one agent doing the task. */
-export const blank = (agent: string): Flow => ({ name: "", description: "", node: [{ id: "agent", agent, task: "{input}", at: [COL, 0] }] });
+/** An empty flow to start from: one agent doing the task, started by the entry. */
+export const blank = (agent: string): Flow => ({ name: "", description: "", node: [{ id: "agent", agent, after: [ENTRY], task: "{input}", at: [COL, 0] }] });

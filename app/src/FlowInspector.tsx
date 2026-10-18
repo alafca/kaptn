@@ -3,7 +3,7 @@
 // says what's wrong with the result (FlowEditor shows its problems).
 import { useEffect, useState } from "react";
 import { client } from "./client";
-import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type Flow, type FlowNode, type When } from "./flowModel";
+import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type Flow, type FlowNode } from "./flowModel";
 import type { Account, Agent, ModelInfo, RoleDef } from "./protocol";
 import { parseTokens, tokens } from "./util";
 
@@ -267,7 +267,6 @@ export function NodeInspector({ flow, n, onFlow, onRename, choices }: { flow: Fl
     onFlow(f);
     onRename(id);
   };
-  const conditional = (n.after?.length ?? 0) > 0 && kindOf(n) !== "exit";
   return (
     <div className="fi">
       <div className="fi-title">{TITLE[kindOf(n)]}</div>
@@ -275,11 +274,6 @@ export function NodeInspector({ flow, n, onFlow, onRename, choices }: { flow: Fl
         <Commit value={n.id} onCommit={(id) => renameTo(id.trim())} aria-label="Name" />
       </Field>
       <KindFields n={n} edit={edit} choices={choices} flow={flow} />
-      {conditional && (
-        <Field label="Runs">
-          <Select label="Runs" value={n.when ?? ""} options={[["", "Always, after the steps before it"], ["rejected", "Only if one before it rejected"], ["approved", "Only if none before it rejected"]]} onChange={(w) => edit({ when: opt(w) as When | undefined })} />
-        </Field>
-      )}
       <LoopFields n={n} edit={edit} flow={flow} />
       <Limits n={n} edit={edit} />
     </div>

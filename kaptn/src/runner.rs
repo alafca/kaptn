@@ -339,12 +339,22 @@ pub fn find(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<Flow> 
         true => std::fs::read_to_string(name)?,
         false => crate::flowfile::source(name, from, cwd)?.1,
     };
-    parse(&src, cwd)
+    parse_file(&src, cwd)
+}
+
+/// A flow file's flow: upgraded from an older format first (flow.rs), then as `parse`.
+pub fn parse_file(src: &str, cwd: &Path) -> anyhow::Result<Flow> {
+    let mut t: toml::Table = toml::from_str(src)?;
+    flow::upgrade(&mut t);
+    parse_table(t, cwd)
 }
 
 /// A flow from its TOML, its roles found for the folder `cwd` (roles.rs), checked.
 pub fn parse(src: &str, cwd: &Path) -> anyhow::Result<Flow> {
-    let mut t: toml::Table = toml::from_str(src)?;
+    parse_table(toml::from_str(src)?, cwd)
+}
+
+fn parse_table(mut t: toml::Table, cwd: &Path) -> anyhow::Result<Flow> {
     crate::roles::resolve(&mut t, cwd)?;
     let f: Flow = t.try_into()?;
     let agents: Vec<flow::Can> = crate::agents::agents().iter().map(|a| flow::Can { id: &a.id, model: !a.model.is_empty(), effort: !a.effort.is_empty(), read_only: a.read_only.is_some() }).collect();
@@ -455,7 +465,7 @@ fn repair_log(dir: &Path) {
 
 fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
     let dir = run_dir(cwd, id);
-    let flow = parse(&std::fs::read_to_string(dir.join("flow.toml"))?, cwd)?;
+    let flow = parse_file(&std::fs::read_to_string(dir.join("flow.toml"))?, cwd)?;
     let input = std::fs::read_to_string(dir.join("input.md"))?;
     let lines: Vec<Logged> = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let events: Vec<Event> = lines.iter().map(|l| l.event.clone()).collect();
@@ -703,7 +713,7 @@ fn note_unchecked(a: &mut Active) {
             if !n.again.is_empty() && a.run.round[&n.id] >= n.rounds && done(&n.id) {
                 return Some((n.id.clone(), format!("its round {} wasn't looked at again by {}: the loop's rounds ran out", a.run.round[&n.id], n.again.join(", "))));
             }
-            let acted = a.flow.nodes.iter().any(|m| m.after.contains(&n.id) && done(&m.id));
+            let acted = a.flow.nodes.iter().any(|m| m.befores().any(|b| *b == n.id) && done(&m.id));
             (a.run.status[&n.id] == Status::Done(Some(Verdict::Reject)) && !acted).then(|| (n.id.clone(), "it rejected, and nothing after it acted on that".to_string()))
         })
         .collect();
@@ -760,9 +770,9 @@ fn held_back(st: &Arc<St>, a: &Active, n: &flow::Node) -> bool {
 
 /// The exit: the run's summary written, and its done rule applied (none of the nodes before it rejected).
 fn deliver(a: &Active, n: &flow::Node) -> Result<Event, String> {
-    let rejected: Vec<String> = n.after.iter().filter(|b| a.run.status[*b] == Status::Done(Some(Verdict::Reject))).cloned().collect();
+    let rejected: Vec<String> = n.befores().filter(|b| a.run.status[*b] == Status::Done(Some(Verdict::Reject))).cloned().collect();
     write_summary(a, n, &rejected).map_err(|e| format!("writing the run's summary: {e}"))?;
-    Ok(Event::Done { node: n.id.clone(), round: a.run.round[&n.id], verdict: Some(if rejected.is_empty() { Verdict::Approve } else { Verdict::Reject }) })
+    Ok(Event::Done { node: n.id.clone(), round: a.run.round[&n.id], verdict: Some(if rejected.is_empty() { Verdict::Approve } else { Verdict::Reject }), route: None })
 }
 
 /// An agent node's start: its worktree (if it edits beside another), its task file, no result left
@@ -770,7 +780,7 @@ fn deliver(a: &Active, n: &flow::Node) -> Result<Event, String> {
 fn start_agent(st: &Arc<St>, a: &mut Active, n: &flow::Node) -> Result<Event, String> {
     let node = n.id.as_str();
     a.make_tree(node).map_err(|e| format!("making its worktree: {e}"))?;
-    let task = format!("{}\n\n{}", render(a, n), answer_instructions(n, &a.result_rel(node)));
+    let task = format!("{}\n\n{}", render(a, n), answer_instructions(n, &a.result_rel(node), &a.flow.routes(node)));
     crate::files::write_atomic(&a.file(node, "in.md"), task.as_bytes()).map_err(|e| format!("writing its task: {e}"))?;
     let _ = std::fs::remove_file(a.file(node, "json"));
     if let Some(dir) = a.outside(node) {
@@ -855,8 +865,7 @@ fn close_old_pane(st: &Arc<St>, a: &Active, node: &str) {
 /// not followed) filled in.
 fn render(a: &Active, n: &flow::Node) -> String {
     let results: Vec<String> = n
-        .after
-        .iter()
+        .befores()
         .filter(|b| a.flow.node(b).is_some_and(|x| x.kind() != Kind::Checkpoint))
         .filter_map(|b| {
             let text = std::fs::read_to_string(a.file(b, "json")).ok()?;
@@ -901,8 +910,9 @@ fn fill(a: &Active, text: &str) -> String {
     text.replace("{input}", &a.input)
 }
 
-/// How the node reports: a JSON file of its role's shape, and nothing else in it.
-fn answer_instructions(n: &flow::Node, rel: &str) -> String {
+/// How the node reports: a JSON file of its role's shape, and nothing else in it. A node with routes
+/// chooses one of them, there.
+fn answer_instructions(n: &flow::Node, rel: &str, routes: &[&flow::Node]) -> String {
     let shape = match n.role {
         Role::Coder => r#"{"summary": "what you changed and why, in a few sentences", "files": ["each file you changed"]}"#,
         Role::Planner => r#"{"summary": "the plan"}"#,
@@ -912,7 +922,23 @@ fn answer_instructions(n: &flow::Node, rel: &str) -> String {
         Role::Reviewer => " First check the task's stated requirements one by one: each one the change misses or gets wrong is a finding. Then look for bugs. Reject when any finding is high or medium. Don't edit any file, and don't run the tests or builds (they write files; kaptn runs them as a check): this is a review.",
         _ => "",
     };
-    format!("When you're done, write your result to {rel} in this folder (create the folder if needed), as JSON and nothing else, in this shape:\n{shape}{extra}")
+    if routes.is_empty() {
+        return format!("When you're done, write your result to {rel} in this folder (create the folder if needed), as JSON and nothing else, in this shape:\n{shape}{extra}");
+    }
+    let ids: Vec<&str> = routes.iter().map(|r| r.id.as_str()).collect();
+    let shape = shape.replacen('{', &format!("{{\"route\": \"{}\", ", ids.join("\" or \"")), 1);
+    let options: Vec<String> = routes.iter().map(|r| format!("- {}: {}", r.id, route_label(r))).collect();
+    format!("Then choose where the run goes next, one of these, as `route` in your result:\n{}\n\nWhen you're done, write your result to {rel} in this folder (create the folder if needed), as JSON and nothing else, in this shape:\n{shape}{extra}", options.join("\n"))
+}
+
+/// A route, in words for the node choosing it: who does it and what (its task's first line).
+fn route_label(r: &flow::Node) -> String {
+    match r.kind() {
+        Kind::Agent => format!("{} ({}): {}", r.agent.as_deref().unwrap_or_default(), r.role_label(), r.task.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().chars().take(120).collect::<String>()),
+        Kind::Check => format!("a check, runs `{}`", r.run.as_deref().unwrap_or_default()),
+        Kind::Checkpoint => format!("asks the user: {}", r.ask.as_deref().unwrap_or_default()),
+        Kind::Exit => format!("the end of the run: {}", r.exit.as_deref().unwrap_or_default()),
+    }
 }
 
 /// What the running nodes reported: results written, panes that ended, checks that finished,
@@ -937,7 +963,7 @@ fn check_done(a: &Active, node: &str) -> Option<Event> {
     let (pass, output) = a.checks.lock().unwrap().remove(node)?;
     let d = Decision { verdict: if pass { Verdict::Approve } else { Verdict::Reject }, note: output };
     let _ = crate::files::write_atomic(&a.file(node, "json"), &serde_json::to_vec_pretty(&d).unwrap());
-    Some(Event::Done { node: node.into(), round: a.run.round[node], verdict: Some(d.verdict) })
+    Some(Event::Done { node: node.into(), round: a.run.round[node], verdict: Some(d.verdict), route: None })
 }
 
 /// An agent node that's done (its turn ended, or it asked, with its result written), or failed.
@@ -963,17 +989,18 @@ fn agent_done(st: &Arc<St>, a: &mut Active, n: &flow::Node, pane: Option<u32>) -
 /// failed. None: told once to write it again, or its work waits for a conflict to be resolved.
 fn judged(a: &mut Active, n: &flow::Node, text: &str, p: Option<&Arc<crate::pane::Pane>>) -> Option<Event> {
     let (node, round) = (n.id.as_str(), a.run.round[&n.id]);
-    match judge(n, text) {
+    let routes: Vec<String> = a.flow.routes(node).iter().map(|r| r.id.clone()).collect();
+    match judge(n, text, &routes) {
         // One conflict at a time: another node's work comes back once the user resolved it.
         Ok(_) if a.trees.conflict.is_some() && a.trees.nodes.contains_key(node) => None,
-        Ok(verdict) => {
+        Ok((verdict, route)) => {
             // Reported, not fatal: running tests can rewrite tracked files. The next node is told,
             // to keep or undo it.
             if let Some(files) = edited(a, node) {
                 a.note(node, format!("it changed files while it should only read: {}", files.join(", ")), ". Check whether to keep those changes");
             }
             Some(match a.merge_tree(node) {
-                Ok(()) => Event::Done { node: node.into(), round, verdict },
+                Ok(()) => Event::Done { node: node.into(), round, verdict, route },
                 Err(e) => Event::Failed { node: node.into(), round, why: format!("bringing its work back from its worktree: {e}") },
             })
         }
@@ -1001,12 +1028,22 @@ fn strip_fence(text: &str) -> &str {
     text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim()
 }
 
-/// The node's result, checked against its role's shape; the verdict it carries.
-fn judge(n: &flow::Node, text: &str) -> Result<Option<Verdict>, String> {
+/// The node's result, checked against its role's shape and (a node with routes) its `route`: the
+/// verdict and the route it carries.
+fn judge(n: &flow::Node, text: &str, routes: &[String]) -> Result<(Option<Verdict>, Option<String>), String> {
     let text = strip_fence(text);
-    match n.role {
-        Role::Reviewer => serde_json::from_str::<Review>(text).map(|r| Some(r.verdict)).map_err(|e| e.to_string()),
-        Role::Coder | Role::Planner => serde_json::from_str::<Work>(text).map(|_| None).map_err(|e| e.to_string()),
+    let verdict = match n.role {
+        Role::Reviewer => serde_json::from_str::<Review>(text).map(|r| Some(r.verdict)),
+        Role::Coder | Role::Planner => serde_json::from_str::<Work>(text).map(|_| None),
+    }
+    .map_err(|e| e.to_string())?;
+    if routes.is_empty() {
+        return Ok((verdict, None));
+    }
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    match v["route"].as_str() {
+        Some(r) if routes.iter().any(|x| x == r) => Ok((verdict, Some(r.into()))),
+        _ => Err(format!("its `route` has to be one of: {}", routes.join(", "))),
     }
 }
 
@@ -1029,7 +1066,8 @@ fn edited(a: &Active, node: &str) -> Option<Vec<String>> {
 /// delivers, its done rule, each node's last word, and the files changed.
 fn write_summary(a: &Active, exit: &flow::Node, rejected: &[String]) -> std::io::Result<()> {
     let mut md = format!("# {}: {}\n\nRun {} in {}.\n\n## Input\n\n{}\n\n## Done rule\n\n", a.flow.name, exit.exit.as_deref().unwrap_or_default(), a.id, a.cwd.display(), a.input.trim());
-    md += &if rejected.is_empty() { format!("Met: none of {} rejected.\n", exit.after.join(", ")) } else { format!("Not met: {} rejected.\n", rejected.join(", ")) };
+    let befores: Vec<&str> = exit.befores().map(String::as_str).collect();
+    md += &if rejected.is_empty() { format!("Met: none of {} rejected.\n", befores.join(", ")) } else { format!("Not met: {} rejected.\n", rejected.join(", ")) };
     md += "\n## Steps\n\n";
     for n in a.flow.nodes.iter().filter(|n| n.kind() != Kind::Exit) {
         md += &format!("- **{}** ({}): {}\n", n.id, node_label(n), node_word(a, n));
@@ -1106,7 +1144,7 @@ pub fn decide(st: &Arc<St>, run: &str, node: &str, approve: bool, note: String) 
     let d = Decision { verdict: if approve { Verdict::Approve } else { Verdict::Reject }, note };
     crate::files::write_atomic(&a.file(node, "json"), &serde_json::to_vec_pretty(&d)?)?;
     let round = a.run.round[node];
-    a.record(Event::Done { node: node.into(), round, verdict: Some(d.verdict) });
+    a.record(Event::Done { node: node.into(), round, verdict: Some(d.verdict), route: None });
     Ok(())
 }
 
@@ -1164,7 +1202,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.after.clone(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(Tree::work) }
+            NodeInfo { id: n.id.clone(), after: n.befores().cloned().collect(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(Tree::work) }
         })
         .collect();
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone(), conflict: a.trees.conflict.clone() }
@@ -1194,12 +1232,16 @@ mod tests {
     fn results_are_checked_against_the_role() {
         let reviewer: flow::Node = toml::from_str("id='r'\nagent='claude'\nrole='reviewer'\ntask='t'").unwrap();
         let ok = r#"{"verdict": "reject", "findings": [{"file": "a.rs", "line": 3, "severity": "high", "problem": "off by one"}]}"#;
-        assert_eq!(judge(&reviewer, ok), Ok(Some(Verdict::Reject)));
-        assert_eq!(judge(&reviewer, &format!("```json\n{ok}\n```")), Ok(Some(Verdict::Reject)), "a fenced block is fine");
-        assert!(judge(&reviewer, r#"{"verdict": "maybe", "findings": []}"#).is_err());
-        assert!(judge(&reviewer, "Looks good to me!").is_err(), "prose isn't a result");
+        assert_eq!(judge(&reviewer, ok, &[]), Ok((Some(Verdict::Reject), None)));
+        assert_eq!(judge(&reviewer, &format!("```json\n{ok}\n```"), &[]), Ok((Some(Verdict::Reject), None)), "a fenced block is fine");
+        assert!(judge(&reviewer, r#"{"verdict": "maybe", "findings": []}"#, &[]).is_err());
+        assert!(judge(&reviewer, "Looks good to me!", &[]).is_err(), "prose isn't a result");
         let coder: flow::Node = toml::from_str("id='c'\nagent='claude'\ntask='t'").unwrap();
-        assert_eq!(judge(&coder, r#"{"summary": "did it", "files": ["a.rs"]}"#), Ok(None));
+        assert_eq!(judge(&coder, r#"{"summary": "did it", "files": ["a.rs"]}"#, &[]), Ok((None, None)));
+        let routes = ["math".to_string(), "prose".to_string()];
+        assert_eq!(judge(&coder, r#"{"summary": "it's maths", "route": "math"}"#, &routes), Ok((None, Some("math".into()))), "a node with routes names one");
+        assert!(judge(&coder, r#"{"summary": "it's maths"}"#, &routes).is_err(), "it has to choose");
+        assert!(judge(&coder, r#"{"summary": "x", "route": "elsewhere"}"#, &routes).is_err(), "one of its routes");
         assert!(chrono_id().len() == 15 && chrono_id().starts_with("20"));
     }
 }

@@ -6,9 +6,9 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { client, MAC } from "./client";
-import { FlowCanvas, type Menu } from "./FlowCanvas";
-import { addAfter, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
-import { KIND_NAME } from "./flowMenus";
+import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
+import { addFloating, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
+import { KIND_NAME, LINK_KINDS, LINK_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
 import { ContextMenu, Modal, useEscape } from "./Palette";
 import type { FlowFile, RunInfo } from "./protocol";
@@ -190,6 +190,7 @@ export function FlowEditor(props: Props) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [running, setRunning] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
+  const [loose, setLoose] = useState<Loose | null>(null);
   const run = runs[view.run ?? ""];
   if (!flow) return <div className="fe-loading">Loading the flow…</div>;
   const dirty = isDirty({ ...view, draft: flow });
@@ -224,13 +225,14 @@ export function FlowEditor(props: Props) {
         { label: "In my flows (every folder)", run: () => save(false) },
       ],
     });
-  // After the selected step (or the last one), right of it: the exit leads nowhere, so not after it.
+  // Linked to nothing yet, beside the selected step (or the last one).
   const add = (kind: Kind) => {
-    const before = [selected, nodes(flow)[nodes(flow).length - 1]?.id].find((id) => id && find(flow, id) && kindOf(find(flow, id)!) !== "exit") ?? undefined;
-    const added = addAfter(flow, kind, before, firstAgent);
+    const added = addFloating(flow, kind, selected ?? nodes(flow)[nodes(flow).length - 1]?.id, firstAgent);
     setFlow(added.flow);
     setSelected(added.id);
   };
+  // A loose link of `kind` in the middle of the canvas, its ends to drag onto steps.
+  const addLink = (e: React.MouseEvent) => setMenu({ x: e.clientX, y: e.clientY, items: LINK_KINDS.map((k) => ({ label: LINK_NAME[k], run: () => setLoose({ kind: k, from: null, to: null }) })) });
   // Another folder: the flow comes along as a draft (saving asks where again).
   const changeFolder = async () => {
     const cwd = await open({ directory: true, title: "The flow's folder", defaultPath: view.cwd || undefined });
@@ -241,9 +243,10 @@ export function FlowEditor(props: Props) {
     client.request({ t: "flowrun", flow: view.file!, from: view.from, input, input_file: file || undefined, cwd: view.cwd, set }).then((r) => viewNow({ run: r.id }), report);
   };
   const onSave = (e: React.MouseEvent) => (savedAs(view, flow.name) ? save(view.from === "folder") : saveMenu(e));
-  const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen: files, onSave, onAdd: add, onRun: () => setRunning(true) };
+  const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen: files, onSave, onAdd: add, onAddLink: addLink, onRun: () => setRunning(true) };
   const node = selected ? find(flow, selected) : undefined;
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && loose) return setLoose(null);
     const k = undoKey(e);
     if (!k) return;
     e.preventDefault();
@@ -256,9 +259,20 @@ export function FlowEditor(props: Props) {
       <Toolbar {...toolbar} />
       {run && <RunBar run={run} onClose={() => viewNow({ run: undefined })} />}
       <div className="fe-main">
-        <div className="fe-canvas">
-          <FlowCanvas flow={flow} edit={setFlow} selected={selected} setSelected={setSelected} run={run} agents={choices.agents} agent={firstAgent} onPane={props.onPane} onMenu={setMenu} />
-        </div>
+        <FlowCanvas
+          flow={flow}
+          edit={setFlow}
+          selected={selected}
+          setSelected={setSelected}
+          loose={loose}
+          setLoose={setLoose}
+          run={run}
+          agents={choices.agents}
+          agent={firstAgent}
+          onPane={props.onPane}
+          onMenu={setMenu}
+          onRefused={(why) => report(new Error(`Can't link that: ${why}.`))}
+        />
         <aside className="fe-inspector" aria-label={node ? `Step ${node.id}` : "The flow"}>
           {node ? (
             <NodeInspector flow={flow} n={node} onFlow={setFlow} onRename={setSelected} choices={{ ...choices, roles, saveRole }} />
@@ -284,6 +298,7 @@ type ToolbarProps = {
   onOpen: (e: React.MouseEvent) => void;
   onSave: (e: React.MouseEvent) => void;
   onAdd: (k: Kind) => void;
+  onAddLink: (e: React.MouseEvent) => void;
   onRun: () => void;
 };
 
@@ -312,16 +327,19 @@ const ADD: [Kind, string][] = [
   ["exit", "+ Exit"],
 ];
 
-/** New steps, each after the selected step (or the last one). */
-function AddStep({ flow, onAdd }: { flow: Flow; onAdd: (k: Kind) => void }) {
+/** New steps, linked to nothing yet, and a new link (loose, its ends to drag onto steps). */
+function AddStep({ flow, onAdd, onAddLink }: { flow: Flow; onAdd: (k: Kind) => void; onAddLink: (e: React.MouseEvent) => void }) {
   const hasExit = nodes(flow).some((x) => kindOf(x) === "exit");
   return (
-    <span className="fe-add" role="group" aria-label="Add a step">
+    <span className="fe-add" role="group" aria-label="Add a step or a link">
       {ADD.map(([k, label]) => (
-        <button key={k} onClick={() => onAdd(k)} disabled={k === "exit" && hasExit} title={`Adds ${KIND_NAME[k]} after the selected step (or the last one)`}>
+        <button key={k} onClick={() => onAdd(k)} disabled={k === "exit" && hasExit} title={`Adds ${KIND_NAME[k]}, linked to nothing yet`}>
           {label}
         </button>
       ))}
+      <button onClick={onAddLink} aria-haspopup="menu" title="A link to draw: pick its kind, then drag its ends onto steps">
+        + Link ▾
+      </button>
     </span>
   );
 }
@@ -332,7 +350,7 @@ function cantRun(dirty: boolean, view: FlowView, problems: string[]) {
   return dirty || !(view.from === "folder" || view.from === "kaptn" || view.from === "builtin") ? "Save it first" : null;
 }
 
-function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen, onSave, onAdd, onRun }: ToolbarProps) {
+function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen, onSave, onAdd, onAddLink, onRun }: ToolbarProps) {
   const why = cantRun(dirty, view, problems);
   return (
     <div className="fe-toolbar-wrap">
@@ -344,7 +362,7 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
         <button className="btn" onClick={onSave}>
           {savedAs(view, flow.name) ? "Save" : "Save…"}
         </button>
-        <AddStep flow={flow} onAdd={onAdd} />
+        <AddStep flow={flow} onAdd={onAdd} onAddLink={onAddLink} />
         <span className="fe-spacer" />
         <Problems problems={problems} show={showProblems} setShow={setShowProblems} />
         <span className="muted">{dirty ? "Unsaved" : "Saved"}</span>

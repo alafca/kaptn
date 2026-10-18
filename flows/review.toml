@@ -16,6 +16,7 @@ id = "implement"
 agent = "claude"
 role = "coder"
 minutes = 60
+after = ["entry"]
 task = "{input}"
 
 [[node]]
@@ -51,8 +52,7 @@ agent = "claude"
 role = "coder"
 pane = "implement"
 minutes = 60
-after = ["tests", "review-codex", "review-claude"]
-when = "rejected"
+if_rejected = ["tests", "review-codex", "review-claude"]
 task = """
 Your change didn't pass yet:
 

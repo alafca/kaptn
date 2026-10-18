@@ -431,6 +431,44 @@ wait(r4, 0, "the run carried on after the restart");
 assert.equal(starts(r4, "slow"), 1, "not started again: it carried on in its pane");
 assert.equal(JSON.parse(readFileSync(join(work, ".kaptn", "runs", r4, "slow.1.json"), "utf8")).summary, "done slowly");
 
+// 12. A decider routes (its task names the route by its round): round 1 to a step that loops back to
+// it, round 2 to the exit. It's told its routes, and the one never chosen doesn't run.
+const routed = file(
+  "routed",
+  `name = "fake-routed"
+[[node]]
+id = "decider"
+agent = "fake"
+role = "planner"
+after = ["entry"]
+task = """decide
+fake: answer {"summary": "chose", "route": "step{round}"}"""
+[[node]]
+id = "step1"
+agent = "fake"
+role = "planner"
+route_from = ["decider"]
+again = ["decider"]
+task = """the maths
+fake: answer {"summary": "did the maths"}"""
+[[node]]
+id = "other"
+agent = "fake"
+role = "planner"
+route_from = ["decider"]
+again = ["decider"]
+task = "never chosen"
+[[node]]
+id = "step2"
+exit = "the work"
+route_from = ["decider"]
+`,
+);
+const r13 = flow("run", routed, "go").stdout.trim();
+wait(r13, 0, "routed to step1, back, then to the exit");
+assert.deepEqual([starts(r13, "decider"), starts(r13, "step1"), starts(r13, "other"), node(r13, "step2").state], [2, 1, 0, "done"]);
+assert.match(readFileSync(join(work, ".kaptn", "runs", r13, "decider.1.in.md"), "utf8"), /- step1: fake \(planner\): the maths[\s\S]*"route": "step1" or "other" or "step2"/, "it's told its routes, and how to name one");
+
 assert.ok(existsSync(join(work, ".kaptn", ".gitignore")), ".kaptn stays out of git");
 console.log("flows ok");
 process.kill(info.pid);

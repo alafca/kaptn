@@ -448,19 +448,30 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await t.click(".fi-new-role .btn");
   await t.until(`document.querySelector(".fe-inspector select[aria-label=Role]")?.value === "e2e-role"`, "the step in the new role");
   assert.match(readFileSync(join(folder, ".kaptn", "roles", "e2e-role.toml"), "utf8"), /shape = "coder"[\s\S]*E2E-ROLE/);
-  await t.click(".fe-add button:nth-child(4)"); // + Exit, after the last step
+  await t.click(".fe-add button:nth-child(4)"); // + Exit: linked to nothing yet
   await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 3`, "the exit");
+  // A link drawn: right-click the step, Add a link › Then, and its free end dragged onto the exit.
+  const pick = (label) => t.js(`(() => { const b = [...document.querySelectorAll(".menu li button")].find((e) => e.textContent.replace("›", "").trim() === ${JSON.stringify(label)}); b?.click(); return !!b; })()`);
+  const pickWhenThere = async (label) => {
+    await t.until(`[...document.querySelectorAll(".menu li button")].some((e) => e.textContent.replace("›", "").trim() === ${JSON.stringify(label)})`, `the menu's ${label}`);
+    assert.ok(await pick(label));
+  };
+  await t.click(".fe-node.agent", "right");
+  await pickWhenThere("Add a link");
+  await pickWhenThere("Then");
+  await t.until(`!!document.querySelector(".fe-pin")`, "a loose link, its free end to drag");
+  await t.drag(".fe-pin", ".fe-node.exit");
+  await t.until(`!document.querySelector(".fe-pin") && !!document.querySelector(".react-flow__edge[data-id='then:agent>done']")`, "linked: the agent, then the exit");
   // Undo and redo outside a text field, and a step's right-click menu.
-  const nodesAre = (n) => `document.querySelectorAll(".flow-editor .fe-node").length === ${n}`;
+  const linked = `!!document.querySelector(".react-flow__edge[data-id='then:agent>done']")`;
   await t.click(".fe-legend");
   await t.key("Ctrl+Z");
-  await t.until(nodesAre(2), "undone: no exit");
+  await t.until(`!${linked}`, "undone: no link");
   await t.key("Ctrl+Y");
-  await t.until(nodesAre(3), "redone: the exit back");
+  await t.until(linked, "redone: the link back");
   await t.click(".fe-node.exit", "right");
-  const item = (label) => `[...document.querySelectorAll(".menu li")].findIndex((e) => e.textContent === ${JSON.stringify(label)})`;
-  await t.until(`${item("Make it a check")} >= 0`, "the step's menu");
-  await t.click(`.menu li:nth-child(${(await t.js(item("Make it a check"))) + 1})`);
+  await pickWhenThere("Make it");
+  await pickWhenThere("a check");
   await t.until(`!!document.querySelector(".fe-node.check") && !document.querySelector(".fe-node.exit")`, "the exit made a check");
   await t.click(".fe-legend");
   await t.key("Ctrl+Z");

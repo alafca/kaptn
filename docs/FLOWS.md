@@ -23,17 +23,16 @@ task, one agent is faster and as good. Two templates are built in:
 Both fix what was found and review again, two rounds at most, then run the tests once more: the
 last fix comes after the last review, so the tests are what checks it, and the run says so.
 
-In the window: **Orchestrator** in the new-pane picker opens the editor in a pane: draw a flow
-(drag from a step's right edge to the next step, from its bottom edge back to an earlier one for a
-loop), set each step up in the side panel, save it to the folder or to your own flows, and run it;
-the steps then show the run, and double-clicking one opens its pane. A step added from the toolbar
-comes after the selected step (or the last one). Right-click a step to link it on, unlink it, loop
-it back, change its kind or delete it; a link, to set when the step it leads to runs or remove it;
-the canvas, to add a step there. Ctrl+Z / Ctrl+Y undo and redo (outside a text field). The lines:
-solid, "then"; dashed grey, from the entry (the step starts with the run); dashed amber and moving,
-a loop back. A condition (`when`) is the label on a step's first link in. A checkpoint is called a
-"human in the loop" there. **Flow runs…** in the command palette lists the runs going, with their
-checkpoints and pauses.
+In the window: **Orchestrator** in the new-pane picker opens the editor in a pane: draw a flow,
+set each step up in the side panel, save it to the folder or to your own flows, and run it; the
+steps then show the run, and double-clicking one opens its pane. A step added from the toolbar is
+linked to nothing yet. **+ Link** (or right-click a step, Add a link) picks a link's kind, and the
+link appears loose: drag its free ends onto steps. Dragging from a step's right edge to another
+draws a "then" link; from its bottom edge back to an earlier one, a loop. Drag a link's end to move
+it; right-click it to make it another kind or remove it; right-click a step to change its kind or
+delete it, or the canvas to add a step there. Ctrl+Z / Ctrl+Y undo and redo (outside a text field).
+The legend says which line is which kind. A checkpoint is called a "human in the loop" there.
+**Flow runs…** in the command palette lists the runs going, with their checkpoints and pauses.
 
 ## The file
 
@@ -50,6 +49,7 @@ id = "implement"
 agent = "claude"                    # an agent node: claude, codex, opencode, or one of your own
 account = "work"                    # optional; default: the agent's only account
 role = "coder"                      # coder (default), reviewer or planner
+after = ["entry"]                   # it starts with the run
 task = "{input}"                    # what it's asked to do
 
 [[node]]
@@ -66,13 +66,50 @@ task = "Review the change for: {input}"
 id = "fix"
 agent = "claude"
 pane = "implement"                  # carries on in implement's pane (its conversation)
-after = ["review-codex"]
-when = "rejected"                   # runs only if one of `after` rejected; else it's skipped
+if_rejected = ["review-codex"]      # runs only if one of these rejected; else it's skipped
 task = "Fix what the reviewers found:\n{results}"
 again = ["review-codex"]            # then those run again (a loop)…
 rounds = 2                          # …this many rounds in all, at most
 minutes = 30                        # this node's limit (default 30)
 ```
+
+**Links.** A node lists the nodes linked into it, by kind, and waits for all of them:
+`after` (then; `"entry"` starts it with the run), `if_approved` and `if_rejected` (it runs only if
+one of those approved, or rejected), and `route_from` (it's one of an agent node's routes). A node
+with routes is told them (each one's agent and role, and the first line of its task) and chooses
+one in its result, `"route": "<node>"`; the others are skipped. A decider, say:
+
+```toml
+[[node]]
+id = "decider"
+agent = "claude"
+role = "planner"
+after = ["entry"]
+task = "Maths goes to claude-coder, literature to codex-coder; done when it's answered."
+
+[[node]]
+id = "claude-coder"
+agent = "claude"
+route_from = ["decider"]
+again = ["decider"]                 # back to the decider, to choose again
+task = "{input}"
+
+[[node]]
+id = "codex-coder"
+agent = "codex"
+route_from = ["decider"]
+again = ["decider"]
+task = "{input}"
+
+[[node]]
+id = "done"
+exit = "The answer"
+route_from = ["decider"]
+```
+
+A flow written before links had kinds still reads: `when = "rejected"` makes its `after`
+`if_rejected` (`"approved"`: `if_approved`), and in a flow that never names the entry, the nodes
+linked from nothing start with the run.
 
 In a task, `{input}` is what the run was given, `{results}` is what the nodes it comes after
 reported, and `{round}` is the node's round (1, then 2… in a loop).
@@ -166,17 +203,22 @@ each node's last word, the files changed), and a run whose exit's rule isn't met
 
 ## What runs when
 
-- A node with no `after` starts with the run. One with `after` starts once all of those are done
-  or skipped: that's a join.
-- `when = "rejected"` runs the node only if a node in its `after` rejected (a reviewer said
-  reject, a check failed, a checkpoint was rejected). `when = "approved"` runs it only if none did.
-  Otherwise the node is skipped, and what comes after it carries on.
+- A node linked from the entry starts with the run. Any other starts once every node linked into it
+  is done or skipped: that's a join.
+- A node with conditions or routes into it runs only if one of them holds: an `if_rejected` node
+  rejected (a reviewer said reject, a check failed, a checkpoint was rejected), an `if_approved` one
+  didn't, or a `route_from` one chose it. Otherwise the node is skipped, and what comes after it
+  carries on. A node with only `after` links runs whatever those decided.
 - A node that fails (crashed, invalid result, or over its limit) keeps what comes after it from running (they show as failed: "a node it comes after failed"), and
-  the run ends as failed. A node skipped by its `when` doesn't: what comes after it runs (a check
-  after a fix that wasn't needed still runs). A skipped node counts as not rejecting.
+  the run ends as failed. A skipped node doesn't: what comes after it runs (a check after a fix
+  that wasn't needed still runs). A skipped node counts as not rejecting. A run whose exit is
+  skipped (no route or condition into it held) ends as failed: it didn't deliver.
 - `again` makes a loop: once this node is done, the listed nodes run again, along with every node
-  between them and this one. That repeats until `rounds` rounds have run, or a `when` stops it
-  early (in `review`, an approval skips the fix). A loop always ends. A node run again without a
+  between them and this one, and the nodes after those that finished (another route, skipped this
+  round, may be chosen the next). Each node runs `rounds` times at most, whichever loops take it
+  round: loops may share nodes (two coders looping back to one decider). A loop ends sooner when
+  its last node is skipped (in `review`, an approval skips the fix). A loop always ends. A node
+  run again without a
   `pane` of its own gets a new pane, and kaptn closes its last round's pane (that round's result
   stays in the run); the setting "Flows close a step's old pane when it runs again" turns that off.
   A node that carries on in a pane waits while that pane is busy (its agent took a turn of its own,
@@ -192,7 +234,8 @@ down counts towards the limits.
 `kaptn flow check` refuses a flow that might not end or can't run:
 - nodes that wait for each other in a circle (a loop is `again`, which has a limit);
 - `again` pointing forward;
-- loops that share nodes;
+- a node nothing links to, or a flow nothing starts (link the entry to a node);
+- a route from a node that isn't an agent;
 - unknown agents;
 - `pane` naming a node that doesn't come first;
 - a node carrying on in the pane of one that edits beside another (that one works in a worktree).

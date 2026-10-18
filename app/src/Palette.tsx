@@ -174,38 +174,66 @@ export function AccountNav<A extends NavAccount>(props: {
   );
 }
 
-export type MenuItem = { label: string; run: () => void; danger?: boolean };
+/** A menu item: an action (`run`), or more items (`items`), opened beside it. */
+export type MenuItem = { label: string; run?: () => void; items?: MenuItem[]; danger?: boolean };
+type Sub = { x: number; y: number; items: MenuItem[]; focus: boolean };
 
-/** Right-click menu at (x, y). Any click outside, Escape, or picking an item closes it. */
+/** Right-click menu at (x, y). Any click outside, Escape, or picking an item closes it. An item with
+ *  more items opens them beside it (pointing at it, clicking it, or →); ← goes back. */
 export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   useEscape(props.onClose);
-  const x = Math.min(props.x, window.innerWidth - 200);
-  const y = Math.max(8, Math.min(props.y, window.innerHeight - 36 * props.items.length - 16));
+  const [sub, setSub] = useState<Sub | null>(null);
+  const pick = (i: MenuItem) => (props.onClose(), i.run?.());
+  const open = (i: MenuItem, el: HTMLElement, focus: boolean) => {
+    if (!i.items) return setSub(null);
+    const r = el.getBoundingClientRect();
+    setSub({ x: r.right - 4, y: r.top - 4, items: i.items, focus });
+  };
+  return (
+    <div className="menu-backdrop" onMouseDown={props.onClose} onContextMenu={(e) => (e.preventDefault(), props.onClose())}>
+      <MenuList x={props.x} y={props.y} items={props.items} pick={pick} open={open} focus />
+      {sub && <MenuList key={`${sub.x},${sub.y}`} x={sub.x} y={sub.y} items={sub.items} pick={pick} focus={sub.focus} back={() => setSub(null)} />}
+    </div>
+  );
+}
+
+type ListProps = { x: number; y: number; items: MenuItem[]; pick: (i: MenuItem) => void; open?: (i: MenuItem, el: HTMLElement, focus: boolean) => void; back?: () => void; focus: boolean };
+
+/** One list of a menu, kept on screen. Arrow keys move between the items; Enter picks (they're buttons). */
+function MenuList({ x, y, items, pick, open, back, focus }: ListProps) {
   const ul = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    ul.current?.querySelector("button")?.focus();
-  }, []);
-  // Arrow keys move between the items; Enter picks (they're buttons).
+    if (focus) ul.current?.querySelector("button")?.focus();
+  }, [focus]);
   const onKey = (e: React.KeyboardEvent) => {
     const all = [...ul.current!.querySelectorAll("button")];
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowRight" && items[i]?.items) return (e.preventDefault(), open?.(items[i], all[i], true));
+    if (e.key === "ArrowLeft" && back) return (e.preventDefault(), back());
     const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     all[(to + all.length) % all.length]?.focus();
   };
+  const left = Math.min(x, window.innerWidth - 200);
+  const top = Math.max(8, Math.min(y, window.innerHeight - 36 * items.length - 16));
   return (
-    <div className="menu-backdrop" onMouseDown={props.onClose} onContextMenu={(e) => (e.preventDefault(), props.onClose())}>
-      <ul ref={ul} className="menu" role="menu" style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
-        {props.items.map((i) => (
-          <li key={i.label} role="none">
-            <button role="menuitem" className={i.danger ? "danger" : ""} onClick={() => (props.onClose(), i.run())}>
-              {i.label}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul ref={ul} className="menu" role="menu" style={{ left, top }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      {items.map((i) => (
+        <li key={i.label} role="none">
+          <button
+            role="menuitem"
+            aria-haspopup={i.items ? "menu" : undefined}
+            className={i.danger ? "danger" : ""}
+            onMouseEnter={(e) => open?.(i, e.currentTarget, false)}
+            onClick={(e) => (i.items ? open?.(i, e.currentTarget, true) : pick(i))}
+          >
+            {i.label}
+            {i.items && <span className="menu-more">›</span>}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

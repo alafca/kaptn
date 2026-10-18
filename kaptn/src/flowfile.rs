@@ -91,7 +91,8 @@ pub fn source(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<(Flo
 /// A flow as the editor edits it: its TOML as JSON, nothing resolved.
 pub fn get(name: &str, from: Option<&str>, cwd: &Path) -> anyhow::Result<(FlowFile, Value)> {
     let (f, src) = source(name, from, cwd)?;
-    let t: toml::Table = toml::from_str(&src)?;
+    let mut t: toml::Table = toml::from_str(&src)?;
+    crate::flow::upgrade(&mut t);
     Ok((f, serde_json::to_value(t)?))
 }
 
@@ -114,7 +115,7 @@ pub fn save(name: &str, to_folder: bool, flow: &Value, cwd: &Path) -> anyhow::Re
 }
 
 const TOP: &[&str] = &["name", "description", "minutes", "budget", "input_file"];
-const NODE: &[&str] = &["id", "agent", "account", "role", "model", "effort", "access", "run", "ask", "exit", "after", "when", "again", "rounds", "pane", "minutes", "budget", "at", "instructions", "task"];
+const NODE: &[&str] = &["id", "agent", "account", "role", "model", "effort", "access", "run", "ask", "exit", "after", "if_approved", "if_rejected", "route_from", "again", "rounds", "pane", "minutes", "budget", "at", "instructions", "task"];
 
 /// A flow (as JSON) as TOML: the keys in the order a person writes them, `[vars]`, then each
 /// `[[node]]`; JSON nulls left out.

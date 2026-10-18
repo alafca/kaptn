@@ -306,7 +306,7 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
     match cmd {
         FlowCmd::Check { file } => {
             // Checked here, with the same rules the daemon runs it by.
-            crate::runner::parse(&std::fs::read_to_string(&file)?, &std::env::current_dir()?)?;
+            crate::runner::parse_file(&std::fs::read_to_string(&file)?, &std::env::current_dir()?)?;
             println!("ok");
         }
         FlowCmd::Run { flow, input, file, set } => {

@@ -1,7 +1,9 @@
-// The flow editor's canvas (FlowEditor.tsx): the flow drawn as a graph, from an entry to its steps,
-// "comes after" links between them and loops back. Drawing edits the flow: drag a step to place it,
-// from a step's right edge to the next one, from its bottom edge back to an earlier one; right-click
-// a step, a link or the canvas for the rest (flowMenus.ts).
+// The flow editor's canvas (FlowEditor.tsx): the flow drawn as a graph, from the entry to its
+// steps, with links of each kind between them (then, if approved, if rejected, a route, a loop
+// back). Drawing edits the flow: drag a step to place it; drag from a step's right edge to the next
+// one (then), from its bottom edge back to an earlier one (a loop); drag a link's end to another
+// step. A link of another kind starts loose (toolbar, or right-click a step or the canvas), and its
+// free ends are dragged onto steps (flowMenus.ts).
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyEdgeChanges,
@@ -23,17 +25,21 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Bot, Flag, FlaskConical, LogIn, UserCheck } from "lucide-react";
-import { connect, disconnect, firsts, kindOf, loop, nodes, patch, positions, removeNode, unloop, type Flow, type FlowNode, type Kind } from "./flowModel";
-import { canvasMenu, linkMenu, stepMenu } from "./flowMenus";
+import { COL, ENTRY, find, kindOf, link, links, nodes, patch, positions, relink, removeNode, ROW, unlink, whyNot, type Flow, type FlowNode, type Kind, type Link, type LinkKind } from "./flowModel";
+import { canvasMenu, linkMenu, linksFrom, stepMenu } from "./flowMenus";
 import type { Choices } from "./FlowInspector";
 import { Dot, type MenuItem } from "./Palette";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { DOT } from "./Runs";
 import { tokens } from "./util";
 
-const ENTRY = "__entry";
 type StepData = { n?: FlowNode; lines: string[]; run?: NodeInfo };
 const ICON: Record<Kind | "entry", typeof Bot> = { agent: Bot, check: FlaskConical, checkpoint: UserCheck, exit: Flag, entry: LogIn };
+
+/** A link being drawn: its kind, and each end on a step, or free at a point (not placed yet: null). */
+export type End = { node: string } | { at: [number, number] } | null;
+export type Loose = { kind: LinkKind; from: End; to: End };
+const PIN = { from: "__from", to: "__to" } as const;
 
 /** A step's handles: in on the left (and the top, for a loop coming back); out on the right (and the
  *  bottom, to draw a loop). The entry only leads out; nothing comes after the exit. */
@@ -72,7 +78,17 @@ function Step({ data, selected }: NodeProps<Node<StepData>>) {
     </div>
   );
 }
-const nodeTypes = { step: Step };
+
+/** A loose link's free end: dragged onto a step, it links there. */
+function Pin() {
+  return (
+    <div className="fe-pin" title="Drag onto a step">
+      <Handle type="target" position={Position.Left} id="p" isConnectable={false} />
+      <Handle type="source" position={Position.Right} id="p" isConnectable={false} />
+    </div>
+  );
+}
+const nodeTypes = { step: Step, pin: Pin };
 
 /** A step's part in the run: its state, verdict, round, and why. */
 function RunLine({ run }: { run: NodeInfo }) {
@@ -105,10 +121,34 @@ function agentLines(n: FlowNode, agents: Choices["agents"]) {
   return [who, n.role ?? "coder", [n.model, n.effort].filter(Boolean).join(" · "), n.access === "read-only" ? "read-only" : ""].filter(Boolean);
 }
 
-const whenLabel = (n: FlowNode) => (n.when ? `if ${n.when === "rejected" ? "one rejected" : "none rejected"}` : undefined);
+const LABEL: Partial<Record<LinkKind, string>> = { approved: "if approved", rejected: "if rejected", route: "route" };
 
-/** The flow as React Flow's nodes and edges: the entry, the steps, "comes after" edges, and loops. */
-function graph(flow: Flow, agents: Choices["agents"], run: RunInfo | undefined, selected: string | null) {
+/** A link as React Flow's edge; its id says what it is (`kind:from>to`). */
+function edgeOf(l: Link, flow: Flow): Edge {
+  const loop = l.kind === "loop";
+  // A loop's rounds, on its first link back.
+  const end = loop ? find(flow, l.from) : undefined;
+  const label = end?.again?.[0] === l.to ? `again · ${end.rounds ?? 2} rounds` : LABEL[l.kind];
+  return { id: `${l.kind}:${l.from}>${l.to}`, source: l.from, target: l.to, sourceHandle: loop ? "again" : "out", targetHandle: loop ? "back" : "in", label, animated: loop, reconnectable: true, className: `fe-edge-${l.from === ENTRY ? "start" : l.kind}` };
+}
+
+export const linkOf = (edge: string): Link | null => {
+  const m = edge.match(/^(then|approved|rejected|route|loop):(.+)>(.+)$/);
+  return m ? { kind: m[1] as LinkKind, from: m[2], to: m[3] } : null;
+};
+
+/** The loose link drawn: its free ends as pins, and the edge between its ends. */
+function looseParts(loose: Loose | null): { pins: Node[]; edges: Edge[] } {
+  if (!loose) return { pins: [], edges: [] };
+  const loop = loose.kind === "loop";
+  const pin = (end: End, id: string): Node[] => (end && "at" in end ? [{ id, type: "pin", position: { x: end.at[0], y: end.at[1] }, data: {}, selectable: false }] : []);
+  const [from, to] = [loose.from && "node" in loose.from ? loose.from.node : PIN.from, loose.to && "node" in loose.to ? loose.to.node : PIN.to];
+  const edge: Edge = { id: "__loose", source: from, target: to, sourceHandle: from === PIN.from ? "p" : loop ? "again" : "out", targetHandle: to === PIN.to ? "p" : loop ? "back" : "in", className: `fe-edge-${loose.kind} fe-edge-loose`, label: LABEL[loose.kind] ?? (loop ? "loop back" : undefined), animated: loop };
+  return { pins: [...pin(loose.from, PIN.from), ...pin(loose.to, PIN.to)], edges: [edge] };
+}
+
+/** The flow as React Flow's nodes and edges: the entry, the steps, their links, a loose one. */
+function graph(flow: Flow, agents: Choices["agents"], run: RunInfo | undefined, selected: string | null, loose: Loose | null) {
   const at = positions(flow);
   const steps: Node<StepData>[] = nodes(flow).map((n) => ({
     id: n.id,
@@ -118,14 +158,8 @@ function graph(flow: Flow, agents: Choices["agents"], run: RunInfo | undefined, 
     selected: n.id === selected,
   }));
   const entry: Node<StepData> = { id: ENTRY, type: "step", position: { x: 0, y: 0 }, deletable: false, draggable: false, data: { lines: [flow.input_file ? `a file: ${flow.input_file}` : "the task you type"] } };
-  const edges: Edge[] = [
-    ...firsts(flow).map((n) => ({ id: `e>${n.id}`, source: ENTRY, sourceHandle: "out", target: n.id, targetHandle: "in", deletable: false, selectable: false, className: "fe-edge-entry" })),
-    // A step's condition, on the first edge into it (it's about all of them).
-    ...nodes(flow).flatMap((n) => (n.after ?? []).map((a, i) => ({ id: `a:${a}>${n.id}`, source: a, sourceHandle: "out", target: n.id, targetHandle: "in", label: i ? undefined : whenLabel(n) }))),
-    // A loop's edges, one to each step it goes back to; its label once.
-    ...nodes(flow).flatMap((n) => (n.again ?? []).map((t, i) => ({ id: `g:${n.id}>${t}`, source: n.id, sourceHandle: "again", target: t, targetHandle: "back", animated: true, label: i ? undefined : `again · ${n.rounds ?? 2} rounds`, className: "fe-edge-loop" }))),
-  ];
-  return { nodes: [entry, ...steps], edges };
+  const l = looseParts(loose);
+  return { nodes: [entry, ...steps, ...l.pins] as Node[], edges: [...links(flow).map((x) => edgeOf(x, flow)), ...l.edges] };
 }
 
 /** React Flow's own copy of the graph's nodes or edges, with what it learned of them kept as the
@@ -136,7 +170,7 @@ function useCopy<T extends { id: string }>(of: T[], keep: (was: T, now: T) => T)
   useEffect(() => setItems((was) => of.map((n) => (was.find((x) => x.id === n.id) ? keep(was.find((x) => x.id === n.id)!, n) : n))), [of]);
   return [items, setItems] as const;
 }
-const keepNode = (was: Node<StepData>, now: Node<StepData>): Node<StepData> => ({ ...now, measured: was.measured, ...(was.dragging && { position: was.position, dragging: true }) });
+const keepNode = (was: Node, now: Node): Node => ({ ...now, measured: was.measured, ...(was.dragging && { position: was.position, dragging: true }) });
 const keepEdge = (was: Edge, now: Edge): Edge => ({ ...now, selected: was.selected });
 
 // Readable over whole: a wide flow opens at 75% (pan for the rest), a small one at its real size.
@@ -154,18 +188,22 @@ function FitWhen({ steps }: { steps: number }) {
 
 /** What the lines mean. */
 function Legend() {
+  const keys: [string, string][] = [
+    ["start", "starts with the run"],
+    ["then", "then"],
+    ["approved", "if approved"],
+    ["rejected", "if rejected"],
+    ["route", "a route it chooses"],
+    ["loop", "loops back"],
+  ];
   return (
     <Panel position="top-left" className="fe-legend">
-      <span>
-        <i className="fe-key then" /> then
-      </span>
-      <span>
-        <i className="fe-key start" /> starts with the run
-      </span>
-      <span>
-        <i className="fe-key loop" /> loops back
-      </span>
-      <span className="muted">Right-click a step, a link or the canvas for more</span>
+      {keys.map(([k, says]) => (
+        <span key={k}>
+          <i className={`fe-key ${k}`} /> {says}
+        </span>
+      ))}
+      <span className="muted">Right-click a step, a link or the canvas for more; drag a link's end to move it</span>
     </Panel>
   );
 }
@@ -176,22 +214,44 @@ type Props = {
   edit: (f: Flow) => void;
   selected: string | null;
   setSelected: (id: string | null) => void;
+  loose: Loose | null;
+  setLoose: (l: Loose | null) => void;
   run?: RunInfo;
   agents: Choices["agents"];
   /** The agent a new step gets. */
   agent: string;
   onPane: (pane: number) => void;
   onMenu: (m: Menu) => void;
+  /** Why a link drawn can't be. */
+  onRefused: (why: string) => void;
 };
 
-/** The canvas's edits: removing, connecting, placing, and its right-click menus. */
-function useEdits(p: Props, setNodes: (f: (n: Node<StepData>[]) => Node<StepData>[]) => void, setEdges: (f: (e: Edge[]) => Edge[]) => void) {
+type Instance = ReactFlowInstance<Node, Edge>;
+
+/** The loose link's end `which` dropped where `pin` is: on the step there (if it can be that end),
+ *  else free there. Both ends on steps: the link is made (or refused, its end left free). */
+function dropEnd(p: Props, rf: Instance, pin: Node, which: "from" | "to") {
+  const loose = p.loose!;
+  const onto = rf.getIntersectingNodes(pin).find((n) => n.type === "step" && (which === "from" || n.id !== ENTRY));
+  const end: End = onto && (which === "to" || linksFrom(p.flow, onto.id).includes(loose.kind)) ? { node: onto.id } : { at: [pin.position.x, pin.position.y] };
+  const next = { ...loose, [which]: end };
+  if (!(next.from && "node" in next.from && next.to && "node" in next.to)) return p.setLoose(next);
+  const l: Link = { kind: loose.kind, from: next.from.node, to: next.to.node };
+  const why = whyNot(p.flow, l);
+  if (why) return (p.onRefused(why), p.setLoose({ ...next, [which]: { at: [pin.position.x, pin.position.y] } }));
+  p.edit(link(p.flow, l));
+  p.setLoose(null);
+}
+
+/** The canvas's edits: removing, connecting, placing, moving a link's end, a loose link's ends, and
+ *  its right-click menus. */
+function useEdits(p: Props, setNodes: (f: (n: Node[]) => Node[]) => void, setEdges: (f: (e: Edge[]) => Edge[]) => void) {
   const { flow, edit } = p;
-  const rf = useRef<ReactFlowInstance<Node<StepData>, Edge> | null>(null);
-  const onNodesChange = (changes: NodeChange<Node<StepData>>[]) => {
+  const rf = useRef<Instance | null>(null);
+  const onNodesChange = (changes: NodeChange[]) => {
     setNodes((n) => applyNodeChanges(changes, n));
     let f = flow;
-    for (const c of changes.filter((c) => "id" in c && c.id !== ENTRY)) {
+    for (const c of changes.filter((c) => "id" in c && c.id !== ENTRY && !c.id.startsWith("__"))) {
       if (c.type === "select" && c.selected) p.setSelected(c.id);
       if (c.type === "remove") f = removeNode(f, c.id);
     }
@@ -199,57 +259,97 @@ function useEdits(p: Props, setNodes: (f: (n: Node<StepData>[]) => Node<StepData
   };
   const onEdgesChange = (changes: EdgeChange[]) => {
     setEdges((e) => applyEdgeChanges(changes, e));
-    let f = flow;
-    for (const c of changes) {
-      const m = c.type === "remove" ? c.id.match(/^([ag]):(.+)>(.+)$/) : null;
-      if (m) f = m[1] === "a" ? disconnect(f, m[2], m[3]) : unloop(f, m[2], m[3]);
-    }
+    const gone = changes.flatMap((c) => (c.type === "remove" ? [c.id] : []));
+    if (gone.includes("__loose")) p.setLoose(null);
+    const f = gone.map(linkOf).reduce((f, l) => (l ? unlink(f, l) : f), flow);
     if (f !== flow) edit(f);
   };
-  // Placed where the drag ends: the flow (and its undo) changes once, not on every frame.
-  const onNodeDragStop = (_: unknown, _n: Node, dragged: Node[]) =>
+  // Placed where the drag ends: the flow (and its undo) changes once, not on every frame. A loose
+  // link's free end dropped: on a step, or there.
+  const onNodeDragStop = (_: unknown, _n: Node, dragged: Node[]) => {
+    const pin = dragged.find((d) => d.id === PIN.from || d.id === PIN.to);
+    if (pin && rf.current) return dropEnd(p, rf.current, pin, pin.id === PIN.from ? "from" : "to");
     edit(dragged.filter((d) => d.id !== ENTRY).reduce((f, d) => patch(f, d.id, { at: [Math.round(d.position.x), Math.round(d.position.y)] }), flow));
+  };
   const onConnect = (c: Connection) => {
-    if (c.source === ENTRY || c.target === ENTRY) return;
-    edit(c.sourceHandle === "again" ? loop(flow, c.source, c.target) : connect(flow, c.source, c.target));
+    const l: Link = { from: c.source, to: c.target, kind: c.sourceHandle === "again" ? "loop" : "then" };
+    const why = whyNot(flow, l);
+    if (why) return p.onRefused(why);
+    edit(link(flow, l));
+  };
+  // A link's end dragged to another step: the same link, there.
+  const onReconnect = (old: Edge, c: Connection) => {
+    const was = linkOf(old.id);
+    if (!was) return;
+    const now: Link = { ...was, from: c.source, to: c.target };
+    const why = whyNot(unlink(flow, was), now);
+    if (why) return p.onRefused(why);
+    edit(relink(flow, was, now));
   };
   const menu = (e: React.MouseEvent | MouseEvent, items: MenuItem[]) => (e.preventDefault(), items.length && p.onMenu({ x: e.clientX, y: e.clientY, items }));
-  const onNodeContextMenu = (e: React.MouseEvent, n: Node) => n.id !== ENTRY && (p.setSelected(n.id), menu(e, stepMenu(flow, n.id, p.agent, edit, () => p.setSelected(null))));
-  const onEdgeContextMenu = (e: React.MouseEvent, ed: Edge) => menu(e, linkMenu(flow, ed.id, edit));
+  const looseFrom = (id: string, k: LinkKind) => {
+    const at = positions(flow).get(id) ?? [0, 0];
+    p.setLoose({ kind: k, from: { node: id }, to: { at: k === "loop" ? [at[0] - COL / 2, at[1] - ROW] : [at[0] + COL, at[1]] } });
+  };
+  const onNodeContextMenu = (e: React.MouseEvent, n: Node) => {
+    if (n.id.startsWith("__")) return e.preventDefault();
+    if (n.id === ENTRY) return menu(e, [{ label: "Add a link: starts a step", run: () => looseFrom(ENTRY, "then") }]);
+    p.setSelected(n.id);
+    menu(e, stepMenu(flow, n.id, p.agent, edit, () => p.setSelected(null), (k) => looseFrom(n.id, k)));
+  };
+  const onEdgeContextMenu = (e: React.MouseEvent, ed: Edge) => {
+    const l = linkOf(ed.id);
+    menu(e, l ? linkMenu(flow, l, edit) : [{ label: "Cancel this link", run: () => p.setLoose(null) }]);
+  };
   const onPaneContextMenu = (e: React.MouseEvent | MouseEvent) => {
     const at = rf.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY }) ?? { x: 0, y: 0 };
-    menu(e, canvasMenu(flow, [Math.round(at.x), Math.round(at.y)], p.agent, edit, p.setSelected));
+    const [x, y] = [Math.round(at.x), Math.round(at.y)];
+    menu(e, canvasMenu(flow, [x, y], p.agent, edit, p.setSelected, (k) => p.setLoose({ kind: k, from: { at: [x, y] }, to: { at: [x + COL, y] } })));
   };
-  const onInit = (i: ReactFlowInstance<Node<StepData>, Edge>) => void (rf.current = i);
-  return { onNodesChange, onEdgesChange, onNodeDragStop, onConnect, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, onInit };
+  const onInit = (i: Instance) => void (rf.current = i);
+  return { rf, handlers: { onNodesChange, onEdgesChange, onNodeDragStop, onConnect, onReconnect, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, onInit } };
+}
+
+/** A loose link from the toolbar has no place yet: its ends go either side of the canvas's middle. */
+function usePlaceLoose(p: Props, rf: React.RefObject<Instance | null>, box: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    if (!p.loose || p.loose.from || p.loose.to || !rf.current || !box.current) return;
+    const r = box.current.getBoundingClientRect();
+    const mid = rf.current.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    p.setLoose({ ...p.loose, from: { at: [mid.x - COL / 2, mid.y] }, to: { at: [mid.x + COL / 2, mid.y] } });
+  }, [p.loose]);
 }
 
 export function FlowCanvas(p: Props) {
-  const g = useMemo(() => graph(p.flow, p.agents, p.run, p.selected), [p.flow, p.agents, p.run, p.selected]);
+  const g = useMemo(() => graph(p.flow, p.agents, p.run, p.selected, p.loose), [p.flow, p.agents, p.run, p.selected, p.loose]);
   const [rfNodes, setNodes] = useCopy(g.nodes, keepNode);
   const [rfEdges, setEdges] = useCopy(g.edges, keepEdge);
-  const edits = useEdits(p, setNodes, setEdges);
+  const { rf, handlers } = useEdits(p, setNodes, setEdges);
+  const box = useRef<HTMLDivElement>(null);
+  usePlaceLoose(p, rf, box);
   const openPane = (_: unknown, n: Node) => {
     const pane = p.run?.nodes.find((x) => x.id === n.id)?.pane;
     if (typeof pane === "number") p.onPane(pane);
   };
   return (
-    <ReactFlow
-      nodes={rfNodes}
-      edges={rfEdges}
-      nodeTypes={nodeTypes}
-      {...edits}
-      onPaneClick={() => p.setSelected(null)}
-      onNodeDoubleClick={openPane}
-      deleteKeyCode={["Delete", "Backspace"]}
-      fitView
-      fitViewOptions={FIT}
-      proOptions={{ hideAttribution: true }}
-    >
-      <FitWhen steps={g.nodes.length} />
-      <Legend />
-      <Background gap={20} />
-      <Controls showInteractive={false} />
-    </ReactFlow>
+    <div className="fe-canvas" ref={box}>
+      <ReactFlow
+        nodes={rfNodes}
+        edges={rfEdges}
+        nodeTypes={nodeTypes}
+        {...handlers}
+        onPaneClick={() => p.setSelected(null)}
+        onNodeDoubleClick={openPane}
+        deleteKeyCode={["Delete", "Backspace"]}
+        fitView
+        fitViewOptions={FIT}
+        proOptions={{ hideAttribution: true }}
+      >
+        <FitWhen steps={g.nodes.filter((n) => n.type === "step").length} />
+        <Legend />
+        <Background gap={20} />
+        <Controls showInteractive={false} />
+      </ReactFlow>
+    </div>
   );
 }

@@ -1,52 +1,53 @@
 // usage: node app/src/flowModel.check.ts
 import assert from "node:assert";
-import { addAfter, addNode, ancestors, connect, disconnect, firsts, freshId, loop, newNode, positions, removeNode, rename, retype, unloop, type Flow } from "./flowModel.ts";
+import { addFloating, addNode, ancestors, blank, ENTRY, firsts, freshId, link, links, newNode, positions, relink, removeNode, rename, retype, unlink, whyNot, type Flow } from "./flowModel.ts";
 
-let f: Flow = { name: "x", node: [{ id: "implement", agent: "claude", task: "{input}" }] };
-f = addNode(f, newNode(f, "agent", [0, 0], "codex"));
-assert.equal(f.node![1].id, "agent");
-f = rename(f, "agent", "review");
-f = connect(f, "implement", "review");
-f = addNode(f, newNode(f, "check", [0, 0]));
-f = connect(f, "implement", "tests");
-f = addNode(f, { id: "fix", agent: "claude", pane: "implement", task: "fix" });
-f = connect(f, "review", "fix");
-f = connect(f, "tests", "fix");
-assert.deepEqual([...ancestors(f, "fix")].sort(), ["implement", "review", "tests"]);
-assert.equal(connect(f, "fix", "implement"), f, "a circle is refused");
-assert.equal(connect(f, "fix", "fix"), f);
+const ids = (f: Flow) => links(f).map((l) => `${l.kind}:${l.from}>${l.to}`).sort();
 
-f = loop(f, "fix", "review", 3);
-assert.deepEqual([f.node!.find((n) => n.id === "fix")!.again, f.node!.find((n) => n.id === "fix")!.rounds], [["review"], 3]);
-assert.equal(loop(f, "review", "fix"), f, "a loop goes back to an earlier node");
-f = rename(f, "review", "review-codex");
-const fix = f.node!.find((n) => n.id === "fix")!;
-assert.deepEqual([fix.after, fix.again], [["review-codex", "tests"], ["review-codex"]], "a rename follows everywhere");
-assert.equal(rename(f, "tests", "implement"), f, "a taken name is refused");
-assert.equal(rename(f, "tests", "has space"), f);
+// The user's: a decider routes to a coder of each agent, or the exit; each coder loops back to it.
+let f: Flow = blank("claude");
+f = rename(f, "agent", "decider");
+for (const k of ["agent", "agent", "exit"] as const) f = addFloating(f, k, "decider", "claude").flow;
+assert.deepEqual(firsts(f).map((n) => n.id), ["decider"], "a new step floats: only the entry's starts");
+for (const to of ["agent", "agent-2", "done"]) f = link(f, { from: "decider", to, kind: "route" });
+f = link(f, { from: "agent", to: "decider", kind: "loop" });
+f = link(f, { from: "agent-2", to: "decider", kind: "loop" });
+assert.deepEqual(ids(f), ["loop:agent-2>decider", "loop:agent>decider", "route:decider>agent", "route:decider>agent-2", "route:decider>done", "then:entry>decider"]);
+assert.ok(ancestors(f, "done").has("decider"));
 
-const without = removeNode(f, "implement");
-assert.ok(without.node!.every((n) => !n.after?.includes("implement") && n.pane !== "implement"), "nothing points at a removed node");
-assert.equal(freshId(f, "check"), "tests-2");
-assert.deepEqual(firsts(f).map((n) => n.id), ["implement"]);
-assert.deepEqual(disconnect(f, "tests", "fix").node!.find((n) => n.id === "fix")!.after, ["review-codex"]);
-const lone = disconnect(connect({ node: [{ id: "a" }, { id: "b", when: "rejected" }] }, "a", "b"), "a", "b").node![1];
-assert.deepEqual([lone.after, lone.when], [undefined, undefined], "coming after nothing, it has no condition left");
-assert.equal(unloop(f, "fix", "review-codex").node!.find((n) => n.id === "fix")!.rounds, undefined, "no loop, no rounds");
+// What can't be linked says why, and changes nothing.
+assert.equal(link(f, { from: "agent", to: "decider", kind: "then" }), f, "a circle");
+assert.match(whyNot(f, { from: "agent", to: "decider", kind: "then" })!, /circle/);
+assert.match(whyNot(f, { from: "done", to: "agent", kind: "then" })!, /exit/);
+assert.match(whyNot(f, { from: ENTRY, to: "agent", kind: "route" })!, /entry/);
+assert.match(whyNot(f, { from: "decider", to: "agent", kind: "then" })!, /already/);
+const check = addNode(f, newNode(f, "check", [0, 0]));
+assert.match(whyNot(check, { from: "tests", to: "agent", kind: "route" })!, /only an agent/);
 
-const added = addAfter(f, "checkpoint", "review-codex", "claude");
-const human = added.flow.node!.find((n) => n.id === added.id)!;
-assert.deepEqual([added.id, human.after, human.ask], ["human", ["review-codex"], "Go on?"], "a new step comes after the one given");
-assert.ok(human.at![0] > positions(f).get("review-codex")![0], "drawn right of it");
-assert.notDeepEqual(addAfter(added.flow, "check", "review-codex", "claude").flow.node!.at(-1)!.at, human.at, "not on top of one there");
+// Another kind, other ends, gone.
+const approved = relink(f, { from: "decider", to: "done", kind: "route" }, { from: "decider", to: "done", kind: "approved" });
+assert.deepEqual(approved.node!.find((n) => n.id === "done")!.if_approved, ["decider"]);
+assert.equal(approved.node!.find((n) => n.id === "done")!.route_from, undefined);
+const moved = relink(f, { from: "agent", to: "decider", kind: "loop" }, { from: "agent-2", to: "decider", kind: "loop" });
+assert.equal(moved, f, "a link moved onto one there is: refused");
+assert.deepEqual(unlink(f, { from: "agent", to: "decider", kind: "loop" }).node!.find((n) => n.id === "agent")!.rounds, undefined, "no loop, no rounds");
 
-const asCheck = retype(f, "review-codex", "check", "claude").node!.find((n) => n.id === "review-codex")!;
-assert.deepEqual([asCheck.run, asCheck.agent, asCheck.after], ["{check}", undefined, ["implement"]], "another kind: its own fields, its links kept");
-const asExit = retype(f, "review-codex", "exit", "claude");
-assert.ok(!asExit.node!.some((n) => n.after?.includes("review-codex") || n.again?.includes("review-codex")), "an exit leads nowhere");
+// A rename follows everywhere; a removed node takes its links along.
+const renamed = rename(f, "agent", "claude-coder");
+assert.ok(ids(renamed).includes("route:decider>claude-coder") && ids(renamed).includes("loop:claude-coder>decider"));
+assert.equal(rename(f, "agent", ENTRY), f, "the entry's name is taken");
+assert.ok(!ids(removeNode(f, "decider")).some((l) => l.includes("decider")), "nothing points at a removed node");
 
+// Another kind: its links in kept; an exit leads nowhere, and only an agent routes.
+const asExit = retype(f, "agent", "exit", "claude");
+assert.ok(!links(asExit).some((l) => l.from === "agent"), "an exit leads nowhere");
+const asCheck = retype(f, "decider", "check", "claude");
+assert.ok(!links(asCheck).some((l) => l.kind === "route"), "a check doesn't choose routes");
+assert.deepEqual(asCheck.node!.find((n) => n.id === "decider")!.after, [ENTRY]);
+
+assert.equal(freshId(f, "checkpoint"), "human");
 const at = positions(f);
-assert.ok(at.get("fix")![0] > at.get("review-codex")![0], "a node is drawn right of what it comes after");
+assert.ok(at.get("agent")![0] > at.get("decider")![0], "a floating step is drawn beside the one it was added by");
 assert.deepEqual(positions({ node: [{ id: "a", at: [5, 6] }] }).get("a"), [5, 6], "where it was put");
 
 console.log("flow model ok");
