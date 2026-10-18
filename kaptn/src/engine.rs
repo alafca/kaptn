@@ -93,7 +93,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
-        Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(Path::new(&cwd)) }),
+        Req::RoleSave { name, role, to_folder, cwd } => return blocking(move || crate::roles::save(&name, &role, to_folder, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |_| Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) })),
+        Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) }),
         Req::Wait { id, text, timeout } => {
             return Answer::Later(Box::pin(async move {
                 let reply = wait_pane(&st2, id, text, timeout).await;
@@ -113,11 +114,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
         Req::Kill { id } if st.pane(id).is_none() && crate::layout::remove_view(st, id) => Msg::Ok,
         Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (p.kill(), Msg::Ok).1)),
-        Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(Path::new(&cwd)) }),
-        Req::FlowGet { name, cwd } => return blocking(move || crate::flowfile::get(&name, Path::new(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
-        Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, Path::new(&cwd)) }),
-        Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, Path::new(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
-        Req::NewView { state, near, tab } => Msg::Viewed { id: crate::layout::add_view(st, state, near, tab) },
+        Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(&crate::flowfile::folder(&cwd)) }),
+        Req::FlowGet { name, cwd } => return blocking(move || crate::flowfile::get(&name, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
+        Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, &crate::flowfile::folder(&cwd)) }),
+        Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
+        Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
             Err(e) => Msg::error(e),
             // Text typed into a question would answer it (a permission prompt takes Enter as "yes").
@@ -212,10 +213,11 @@ fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
 /// The flow requests (runner.rs).
 fn flows(st: &Arc<St>, req: Req) -> Msg {
     match req {
-        Req::FlowRun { flow, input, input_file, cwd, set } => match crate::runner::find(&flow, Path::new(&cwd)).and_then(|f| {
-            let input = crate::runner::input_for(&f, &input, input_file.as_deref(), Path::new(&cwd))?;
+        Req::FlowRun { flow, input, input_file, cwd, set } => match crate::runner::find(&flow, &crate::flowfile::folder(&cwd)).and_then(|f| {
+            let cwd = crate::flowfile::folder(&cwd);
+            let input = crate::runner::input_for(&f, &input, input_file.as_deref(), &cwd)?;
             anyhow::ensure!(!input.trim().is_empty(), "the run needs its input: a task, or a file (--file)");
-            crate::runner::start(st, f, input, set, cwd.into())
+            crate::runner::start(st, f, input, set, cwd)
         }) {
             Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, |r| Msg::Run(Box::new(r))),
             Err(e) => Msg::error(e),

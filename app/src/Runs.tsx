@@ -22,7 +22,7 @@ export function columns(nodes: NodeInfo[]): NodeInfo[][] {
 }
 
 /** What a node's state dot shows: the panes' own marks where they mean the same. */
-const DOT: Record<string, string> = { running: "working", needs: "needs", done: "done" };
+export const DOT: Record<string, string> = { running: "working", needs: "needs", done: "done" };
 
 /** 1234567 → "1.2M", 45600 → "46k" (as the daemon writes them). */
 export function tokens(n: number) {
@@ -36,7 +36,7 @@ export function parseTokens(s: string) {
 }
 
 /** A run paused on a budget: raise it (the run goes on) or stop the run. */
-function Paused({ run }: { run: RunInfo }) {
+export function Paused({ run }: { run: RunInfo }) {
   const [to, setTo] = useState(tokens(Math.max(run.spent * 2, (run.budget ?? 0) * 2)));
   const value = parseTokens(to);
   const raise = () => client.request({ t: "flowbudget", run: run.id, tokens: value }).catch(() => {});
@@ -55,7 +55,7 @@ function Paused({ run }: { run: RunInfo }) {
 }
 
 /** A node's work conflicts with the folder: resolve it in the merge folder, or leave it on its branch. */
-function Conflicted({ run }: { run: RunInfo }) {
+export function Conflicted({ run }: { run: RunInfo }) {
   const c = run.conflict!;
   const [error, setError] = useState("");
   const answer = (merged: boolean) =>

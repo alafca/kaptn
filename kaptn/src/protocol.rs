@@ -52,6 +52,8 @@ pub enum Req {
     /// The roles flow nodes can have in a folder: the user's own (roles.rs); the built-in ones are
     /// coder, reviewer and planner.
     Roles { cwd: String },
+    /// Saves a role of the user's own: in the folder's .kaptn/roles, or theirs.
+    RoleSave { name: String, role: crate::roles::RoleFile, to_folder: bool, cwd: String },
     /// An account's settings files and their current values.
     Config { account: String },
     /// Sets (or with a null value, removes) one setting in one of the account's files.
@@ -88,14 +90,9 @@ pub enum Req {
         node: Option<String>,
         tokens: u64,
     },
-    /// A view of the window's own in the layout, as a pane is (an orchestrator: the flow editor).
-    NewView {
-        state: serde_json::Value,
-        #[serde(default)]
-        near: Option<u32>,
-        #[serde(default)]
-        tab: bool,
-    },
+    /// An id for a view of the window's own in the layout (an orchestrator: the flow editor), from
+    /// the panes' counter; the window places it, with what it shows.
+    NewView,
     /// The flows there are for a folder (flowfile.rs), one as the editor edits it, the checker's
     /// problems with a draft, and saving one (in the folder's .kaptn/flows, or the user's own).
     FlowFiles { cwd: String },

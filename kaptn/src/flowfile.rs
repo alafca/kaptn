@@ -17,6 +17,11 @@ pub struct FlowFile {
     pub path: Option<PathBuf>,
 }
 
+/// The folder a window means: a workspace with none (`""`) is the home folder, as its panes are.
+pub fn folder(cwd: &str) -> PathBuf {
+    if cwd.is_empty() { dirs::home_dir().unwrap_or_else(|| ".".into()) } else { PathBuf::from(cwd) }
+}
+
 fn dirs(cwd: &Path) -> [(PathBuf, &'static str); 2] {
     [(cwd.join(".kaptn").join("flows"), "folder"), (crate::state_dir().join("flows"), "kaptn")]
 }

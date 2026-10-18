@@ -24,6 +24,9 @@ export type ModelInfo = { id: string; efforts: string[]; default_effort?: string
  * `from`: the folder's (.kaptn/roles/) or kaptn's (the user's own, for every folder). */
 export type RoleDef = { name: string; description: string; shape: "coder" | "reviewer" | "planner"; instructions: string; from: "folder" | "kaptn" };
 
+/** A flow there is for a folder: built in, the folder's own (.kaptn/flows/), or the user's (kaptn's). */
+export type FlowFile = { name: string; from: "builtin" | "folder" | "kaptn"; description: string; path?: string };
+
 export type AccountUsage = {
   id: string;
   agent: string;
@@ -61,12 +64,19 @@ export type Req =
   | { t: "usage" }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
+  | { t: "rolesave"; name: string; role: { description: string; shape: RoleDef["shape"]; instructions: string }; to_folder: boolean; cwd: string }
   | { t: "config"; account: string }
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
   | { t: "settings" }
   | { t: "setsetting"; key: string; value: unknown }
   | { t: "flowruns" }
+  | { t: "flowrun"; flow: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
+  | { t: "flowfiles"; cwd: string }
+  | { t: "flowget"; name: string; cwd: string }
+  | { t: "flowcheck"; flow: unknown; cwd: string }
+  | { t: "flowsave"; name: string; to_folder: boolean; flow: unknown; cwd: string }
+  | { t: "newview" }
   | { t: "flowdecide"; run: string; node: string; approve: boolean; note?: string }
   | { t: "flowbudget"; run: string; node?: string; tokens: number }
   | { t: "flowmerge"; run: string; merged: boolean }
@@ -93,6 +103,11 @@ export type Msg =
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   | { t: "roles"; roles: RoleDef[] }
+  | { t: "viewed"; id: number }
+  | { t: "flowfiles"; flows: FlowFile[] }
+  | { t: "flowsource"; file: FlowFile; flow: import("./flowModel").Flow }
+  | { t: "checked"; problems: string[] }
+  | { t: "flowsaved"; path: string; problems: string[] }
   /** The layout as of revision `rev`; also the answer to an edit made on an older one (redo it). */
   | { t: "layout"; layout: Layout; rev: number }
   /** The edit was taken: the layout is at `rev` now. */
@@ -108,7 +123,8 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
-  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok";
+  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
+  flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; newview: "viewed";
   models: "models"; roles: "roles";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;

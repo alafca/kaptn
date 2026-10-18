@@ -5,8 +5,9 @@ export type Node = { pane: number } | { dir: "row" | "col"; ratio: number; a: No
 /** `name` is set only when the user renamed it; otherwise the UI derives one. */
 export type Tab = { id: string; name?: string; root: Node | null; focus?: number };
 export type Workspace = { id: string; name?: string; path: string; tabs: Tab[]; tab: string };
-/** `names`: user-given pane names by pane id. */
-export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string> };
+/** `names`: user-given pane names by pane id. `views`: leaves that are the window's own views (the
+ *  orchestrator) rather than panes, by id, with what each shows. */
+export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string>; views?: Record<string, import("./flowModel").FlowView> };
 
 /** Last path segment, for either slash style. */
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;

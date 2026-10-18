@@ -113,11 +113,13 @@ type SplitProps = {
   drag: PaneDrag;
   onDragStart: (e: React.PointerEvent, id: number) => void;
   onRatio: (path: string, ratio: number, done: boolean) => void;
+  /** What a leaf that's a view (not a pane) shows; null for a pane. */
+  renderView: (id: number) => React.ReactNode | null;
 };
 
 export function SplitView(props: SplitProps) {
   const { node, path } = props;
-  if ("pane" in node) return <Leaf id={node.pane} {...props} />;
+  if ("pane" in node) return props.renderView(node.pane) ? <ViewLeaf id={node.pane} {...props} /> : <Leaf id={node.pane} {...props} />;
   const drag = (e: React.PointerEvent) => {
     const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
     let r = node.ratio;
@@ -188,6 +190,32 @@ function Leaf({ id, focus, name, state, resumeAt, renaming, onRename, onStartRen
         </button>
       </div>
       <div className="leaf-body" ref={body} />
+    </div>
+  );
+}
+
+/** A leaf that's a view of the window's own (the orchestrator): a pane's header, its own body. */
+function ViewLeaf({ id, focus, name, renaming, onRename, onStartRename, onFocus, onClose, onMenu, drag, onDragStart, renderView }: SplitProps & { id: number }) {
+  return (
+    <div
+      className={"leaf view" + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
+      data-pane={id}
+      onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
+    >
+      {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
+      <div
+        className="leaf-head"
+        onPointerDown={(e) => onDragStart(e, id)}
+        onContextMenu={(e) => onMenu(e, id)}
+        onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
+        title="Double-click to rename · Drag to move"
+      >
+        {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+        <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
+          <X size={13} aria-hidden />
+        </button>
+      </div>
+      <div className="leaf-body view-body">{renderView(id)}</div>
     </div>
   );
 }

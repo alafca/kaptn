@@ -23,8 +23,11 @@ task, one agent is faster and as good. Two templates are built in:
 Both fix what was found and review again, two rounds at most, then run the tests once more: the
 last fix comes after the last review, so the tests are what checks it, and the run says so.
 
-In the window: **Flow runs…** in the command palette shows each run's graph live. Clicking a node
-shows its pane, and checkpoints are answered there.
+In the window: **Orchestrator** in the new-pane picker opens the editor in a pane: draw a flow
+(drag from a step's right edge to the next step, from its bottom edge back to an earlier one for a
+loop), set each step up in the side panel, save it to the folder or to your own flows, and run it;
+the steps then show the run, and double-clicking one opens its pane. **Flow runs…** in the command
+palette lists the runs going, with their checkpoints and pauses.
 
 ## The file
 

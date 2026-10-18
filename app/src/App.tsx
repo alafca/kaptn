@@ -1,5 +1,5 @@
 // The window: wires the daemon, the layout and the keyboard to the sidebar, tabs and panes.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -18,6 +18,8 @@ import { useDaemon } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Runs } from "./Runs";
+import { FlowEditor } from "./FlowEditor";
+import type { FlowView } from "./flowModel";
 import { store, stored, useLatest } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
@@ -101,6 +103,7 @@ export default function App() {
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const items: Item[] = [
       { label: "Shell", hint: "Default shell", run: () => runAgent(SHELL, then) },
+      { label: "Orchestrator", hint: "Draw a team of agents, and run it", run: () => newView(then) },
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
@@ -136,9 +139,27 @@ export default function App() {
     setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle", agent: m.agent } }));
     then(m.id);
   };
+  /** An orchestrator in a pane of its own: the daemon hands out its id, the window places it. */
+  const newView = async (then: (id: number) => void) => {
+    store("agent", "Orchestrator");
+    const state: FlowView = { kind: "flow", cwd: ref.current ? activeWs(ref.current).path : "" };
+    const m = await client.request({ t: "newview" }).catch(report);
+    if (!m) return;
+    viewsMade.current.set(m.id, state);
+    then(m.id);
+  };
+  // A view's state goes into the same edit that places it (spawnPane's), not one of its own.
+  const viewsMade = useRef(new Map<number, FlowView>());
+  const setView = (id: number, v: FlowView) => update((l) => ({ ...l, views: { ...l.views, [id]: v } }));
+  const withView = (l: Layout, id: number) => {
+    const v = viewsMade.current.get(id);
+    viewsMade.current.delete(id);
+    return v ? { ...l, views: { ...l.views, [id]: v } } : l;
+  };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent("New pane · Enter repeats the last choice", (id) =>
-      update((l) => {
+      update((l0) => {
+        const l = withView(l0, id);
         if (where === "tab") {
           const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
           return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab], tab: tab.id }));
@@ -159,7 +180,13 @@ export default function App() {
     const names = risky.map((id) => paneName(ref.current, panes, id)).join(", ");
     setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation; a new pane in this folder continues it.`, action, run } });
   };
-  const closePane = (id?: number) => id !== undefined && askClose([id], "Close this pane?", "Close pane", () => killPane(id));
+  const closePane = (id?: number) => {
+    if (id === undefined) return;
+    const view = ref.current?.views?.[id];
+    if (view?.draft && JSON.stringify(view.draft) !== view.saved)
+      return setModal({ confirm: { title: "Close this orchestrator?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
+    askClose([id], "Close this pane?", "Close pane", () => killPane(id));
+  };
   const moveFocus = (dx: number, dy: number) => {
     const id = nearestPane(ref.current ? focused(ref.current) : undefined, dx, dy);
     if (id !== undefined) focusPane(id);
@@ -427,6 +454,10 @@ export default function App() {
           drag={paneDrag.drag}
           onDragStart={paneDrag.start}
           onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
+          renderView={(id) => {
+            const v = layout.views?.[id];
+            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} /> : null;
+          }}
         />
       ) : (
         <div className="empty" onClick={() => spawnPane("here")}>

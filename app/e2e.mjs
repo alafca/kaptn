@@ -132,7 +132,9 @@ async function connect(url) {
   const viewport = (width, height) => cmd("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   /** Types text into what has focus, as an input method would. */
   const type = (text) => cmd("Input.insertText", { text });
-  return { js, key, type, click, dblclick, drag, until, viewport, errors, close: () => ws.close() };
+  /** The window as it looks now, as a PNG file. */
+  const shot = async (file) => writeFileSync(file, Buffer.from((await cmd("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  return { js, key, type, click, dblclick, drag, until, viewport, shot, errors, close: () => ws.close() };
 }
 
 // axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
@@ -144,6 +146,22 @@ async function axe(t, where) {
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => v.id + ": " + v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")))`);
   assert.deepEqual(found, [], `accessibility issues in ${where}`);
+}
+
+/** A request to the instance's daemon over a connection of the test's own, as a second window. */
+async function daemon(req) {
+  const { port, token } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
+  await new Promise((r) => (ws.onopen = r));
+  const reply = await new Promise((r) => {
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.rid === 1) r(m);
+    };
+    ws.send(JSON.stringify({ ...req, rid: 1 }));
+  });
+  ws.close();
+  return reply;
 }
 
 // ---- the checks ----
@@ -394,6 +412,74 @@ step("a flow run shows as its graph: its checkpoint answered there, a node opens
   await t.until(`!document.querySelector(".runs")`, "the view to close");
   assert.equal(await t.js(`+document.querySelector(".stage .leaf.focused")?.dataset.pane`), pane, "the node's pane in view, focused");
 });
+step("the orchestrator: from the picker, a flow drawn, saved to the folder, run, its steps' states on the canvas", async (t) => {
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  const at = await t.js(`[...document.querySelectorAll(".palette li .label")].findIndex((e) => e.textContent === "Orchestrator")`);
+  assert.ok(at >= 0, "Orchestrator in the new-pane picker");
+  await t.click(`.palette li:nth-child(${at + 1})`);
+  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 2`, "the editor: the entry and a first step");
+  // Its folder: a scratch one (the workspace's is C:\Windows by now), set as a window sets a view's state.
+  const folder = join(state, "flow-folder");
+  mkdirSync(folder, { recursive: true });
+  const id = await t.js(`+document.querySelector(".leaf.view").dataset.pane`);
+  // As another window would (the daemon doesn't echo an edit to the connection that made it), and
+  // again if the window's own edits (the draft) made it stale.
+  const moved = async () => {
+    const { layout, rev } = await daemon({ t: "layout" });
+    layout.views[id] = { ...layout.views[id], cwd: folder };
+    return (await daemon({ t: "setlayout", layout, rev })).t === "laid";
+  };
+  for (let i = 0; i < 20 && !(await moved()); i++) await sleep(250);
+  await t.until(`document.querySelector(".fe-folder")?.textContent === ${JSON.stringify(folder)}`, "the view's folder: the scratch one (never the real home)");
+  const set = (sel, value, event = "input") =>
+    t.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); const proto = Object.getPrototypeOf(e); Object.getOwnPropertyDescriptor(proto, "value").set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); return true; })()`);
+  await set(".fe-name", "e2e-drawn");
+  await t.click(".fe-node.agent");
+  await t.until(`!!document.querySelector(".fe-inspector select[aria-label=Agent]")`, "the step's settings");
+  await set(".fe-inspector select[aria-label=Agent]", "fake", "change");
+  await set(".fe-inspector textarea[aria-label='What it does']", 'do it\nfake: answer {"summary": "drawn and run"}');
+  // A role of the user's own, written in the panel and saved to the folder.
+  await set(".fe-inspector select[aria-label=Role]", "", "change");
+  await t.until(`!!document.querySelector(".fi-new-role")`, "the new role's form");
+  await set(".fi-new-role input[aria-label='Role name']", "e2e-role");
+  await set(".fi-new-role select[aria-label='It gives']", "coder", "change");
+  await set(".fi-new-role textarea[aria-label='Role instructions']", "E2E-ROLE: be brief.");
+  await t.click(".fi-new-role .btn");
+  await t.until(`document.querySelector(".fe-inspector select[aria-label=Role]")?.value === "e2e-role"`, "the step in the new role");
+  assert.match(readFileSync(join(folder, ".kaptn", "roles", "e2e-role.toml"), "utf8"), /shape = "coder"[\s\S]*E2E-ROLE/);
+  await t.click(".fe-add button:nth-child(4)"); // + Exit, after the last step
+  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 3`, "the exit");
+  await t.until(`document.querySelector(".fe-problems")?.textContent === "No problems"`, "the checker happy with it");
+  await axe(t, "the orchestrator");
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-edit.png"));
+  const cwd = (await daemon({ t: "layout" })).layout.views[id].cwd;
+  assert.equal(cwd, folder, "saving goes to the scratch folder");
+  await t.click(".fe-toolbar .btn:nth-child(3)"); // Save…
+  await t.click(".menu li:nth-child(1)"); // in this folder
+  const file = join(folder, ".kaptn", "flows", "e2e-drawn.toml");
+  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "saved");
+  const toml = readFileSync(file, "utf8");
+  assert.match(toml, /^name = "e2e-drawn"/m);
+  assert.match(toml, /\[\[node\]\]\nid = "done"\nexit = "The change"\nafter = \["agent"\]/, "the exit after the step, as TOML a person reads");
+  await t.click(".fe-toolbar .btn:last-child"); // Run
+  await t.until(`!!document.querySelector(".fe-run textarea")`, "the run dialog");
+  await t.type("from the window");
+  await t.click(".fe-run .settings-foot .btn");
+  await t.until(`document.querySelector(".fe-runbar .run-status")?.textContent.startsWith("Done")`, "the run done", 30000);
+  assert.equal(await t.js(`document.querySelectorAll(".fe-node .fe-node-run").length`), 2, "each step shows its part in the run");
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-run.png"));
+  // A built-in flow opens as it is: its loop, its checks and its exit drawn.
+  await t.click(".fe-toolbar .btn:nth-child(2)"); // Open…
+  await t.until(`[...document.querySelectorAll(".menu li")].some((e) => e.textContent.startsWith("review · built in"))`, "the flows there are");
+  const review = await t.js(`[...document.querySelectorAll(".menu li")].findIndex((e) => e.textContent.startsWith("review · built in"))`);
+  await t.click(`.menu li:nth-child(${review + 1})`);
+  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 8`, "review's seven steps and the entry");
+  assert.equal(await t.js(`document.querySelectorAll(".flow-editor .fe-edge-loop").length`), 3, "its loop: the fix goes back to the tests and both reviews");
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-review.png"));
+  await t.click(".leaf.view .leaf-head .x");
+  await t.until(`!document.querySelector(".leaf.view")`, "the orchestrator closed");
+});
 step("usage opens and closes with Escape while a terminal has focus", async (t) => {
   await t.click(".tab:nth-child(1)");
   await t.until(`${panes}.length > 0`, "a tab with panes");
@@ -421,6 +507,9 @@ step("right-click on a workspace offers rename, change folder and close", async 
 });
 
 // ---- run ----
+// E2E_ONLY="orchestrator": only the steps whose name has it (and the first, which every one needs).
+const only = process.env.E2E_ONLY;
+if (only) steps.splice(0, steps.length, ...steps.filter(([name], i) => i < 2 || name.includes(only)));
 let failed = 0;
 try {
   const t = await connect((await page()).webSocketDebuggerUrl);
@@ -432,6 +521,8 @@ try {
     } catch (e) {
       failed++;
       const seen = await t.js(`JSON.stringify({ panes: ${panes}, status: document.querySelector(".status")?.textContent, popup: document.querySelector(".palette-title, .settings-title, .menu")?.textContent, focus: document.activeElement?.className })`);
+      // E2E_SHOTS=<folder>: what the window looked like when a step failed.
+      if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, `fail-${failed}.png`));
       console.log(`FAIL ${name}\n     ${e.message}\n     on screen: ${seen}`);
     }
   }

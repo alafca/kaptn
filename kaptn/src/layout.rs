@@ -244,15 +244,10 @@ pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&s
     });
 }
 
-/// A new view (`state`: what it shows), placed as a new pane would be; its id.
-pub fn add_view(st: &St, state: serde_json::Value, near: Option<u32>, tab: bool) -> u32 {
-    let id = st.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    change(st, true, |l| {
-        l.views.insert(id.to_string(), state);
-        l.place_new(id, near, tab);
-        true
-    });
-    id
+/// An id for a new view: the window that asked records what it shows (`views`) as it places it, in
+/// one edit of the layout, as it places the panes it starts.
+pub fn view_id(st: &St) -> u32 {
+    st.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Closes view `id`, if it is one.

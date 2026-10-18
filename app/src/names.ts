@@ -8,7 +8,10 @@ export type PaneInfo = { title: string; cwd: string; state: string; resume_at?: 
 export type Panes = Record<number, PaneInfo>;
 export const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 
-export const paneName = (l: Layout | null, panes: Panes, id: number) => l?.names?.[id] || panes[id]?.title || "pane";
+export const paneName = (l: Layout | null, panes: Panes, id: number) => {
+  const view = l?.views?.[id];
+  return l?.names?.[id] || (view ? `Orchestrator${view.file ? ` · ${view.file}` : ""}` : panes[id]?.title || "pane");
+};
 
 export const tabName = (l: Layout, panes: Panes, t: Tab) => t.name || leaves(t.root).map((id) => paneName(l, panes, id)).join(" · ") || "empty";
 

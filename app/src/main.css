@@ -439,3 +439,81 @@ body.dragging .leaf-body { pointer-events: none; }
 .run-paused input { width: 7em; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); margin-left: var(--sp-2); }
 .run-paused input:focus { border-color: var(--focus); }
 .runs .muted { color: var(--muted); font-size: var(--text-xs); }
+
+/* ---- the orchestrator (FlowEditor.tsx): a flow drawn as a graph, in a pane of its own ---- */
+.leaf-body.view-body { padding: 0; display: flex; overflow: hidden; }
+.flow-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--text-sm); }
+.fe-loading { padding: var(--sp-6); color: var(--muted); }
+.fe-toolbar-wrap { position: relative; flex: none; border-bottom: 1px solid var(--line); }
+.fe-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
+.fe-toolbar .btn { padding: var(--sp-2) var(--sp-4); }
+.fe-toolbar .btn:disabled { opacity: 0.5; cursor: default; }
+.fe-name { width: 12em; font: inherit; font-weight: 700; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); }
+.fe-name:focus { border-color: var(--focus); }
+.fe-add { display: flex; gap: var(--sp-2); }
+.fe-add button { padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--line); border-radius: 3px; color: var(--muted); }
+.fe-add button:hover:not(:disabled) { color: var(--text); border-color: var(--focus); }
+.fe-add button:disabled { opacity: 0.4; cursor: default; }
+.fe-spacer { flex: 1; }
+.fe-problems { color: var(--success); font-size: var(--text-xs); }
+.fe-problems.bad { color: var(--danger); text-decoration: underline; }
+.fe-problem-list { position: absolute; z-index: 5; right: var(--sp-4); top: 100%; max-width: 32em; margin: 0; padding: var(--sp-4) var(--sp-6); list-style: disc; background: var(--raised); border: 1px solid var(--danger); border-radius: 4px; color: var(--text); font-size: var(--text-xs); }
+.fe-problem-list li + li { margin-top: var(--sp-2); }
+.fe-runbar { flex: none; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--panel); }
+.fe-runbar-head { display: flex; align-items: center; gap: var(--sp-4); }
+.fe-runbar .run-status { margin-left: 0; }
+.fe-main { flex: 1; min-height: 0; display: flex; }
+.fe-canvas { flex: 1; min-width: 0; position: relative; }
+.fe-inspector { flex: none; width: 300px; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+
+.flow-editor .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--line);
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-selected: var(--focus);
+  --xy-edge-label-background-color: var(--bg);
+  --xy-edge-label-color: var(--text);
+  --xy-connectionline-stroke: var(--focus);
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--bg);
+  --xy-controls-button-background-color: var(--raised);
+  --xy-controls-button-background-color-hover: var(--selected);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-border-color: var(--line);
+  --xy-node-border-radius: 4px;
+}
+.flow-editor .react-flow__edge-text { font-size: var(--text-xs); }
+.flow-editor .fe-edge-entry path { stroke-dasharray: 3 4; }
+.flow-editor .fe-edge-loop path { stroke: var(--warning); }
+.fe-node { min-width: 140px; max-width: 200px; padding: var(--sp-3) var(--sp-4); background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
+.fe-node.selected { border-color: var(--focus); }
+.fe-node.entry { border-style: dashed; background: var(--panel); }
+.fe-node.exit { border-color: var(--success); }
+.fe-node.checkpoint { border-color: var(--warning); }
+.fe-node.run-running, .fe-node.run-needs { border-color: var(--focus); }
+.fe-node.run-failed { border-color: var(--danger); }
+.fe-node-head { display: flex; align-items: center; gap: var(--sp-3); }
+.fe-node-sub { margin-top: var(--sp-1); color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fe-node-run { margin-top: var(--sp-2); font-size: var(--text-xs); }
+.fe-node-run.approve, .fe-node-run.done { color: var(--success); }
+.fe-node-run.reject, .fe-node-run.failed { color: var(--danger); }
+.fe-node-why { margin-top: var(--sp-1); font-size: var(--text-xs); color: var(--muted); }
+
+.fi { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5); }
+.fi-title { font: 600 var(--text-md)/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; }
+.fi-field { display: flex; flex-direction: column; gap: var(--sp-2); }
+.fi-label { font-size: var(--text-xs); font-weight: 700; }
+.fi-help { font-size: var(--text-xs); color: var(--muted); }
+.fi-field input, .fi-field select, .fi-field textarea, .fi-row input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); }
+.fi-field input:focus, .fi-field select:focus, .fi-field textarea:focus { border-color: var(--focus); }
+.fi-task { resize: vertical; font-family: var(--mono); font-size: var(--text-xs); }
+.fi-row { display: flex; align-items: center; gap: var(--sp-3); }
+.fi-row .fi-field { flex: 1; }
+.fi .fi-short { width: 6em; }
+.fe-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--text-xs); }
+.fi-new-role { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); border: 1px dashed var(--line); border-radius: 4px; }
+.fi-chip { padding: var(--sp-1) var(--sp-3); border: 1px solid var(--line); border-radius: 10px; font-size: var(--text-xs); }
+.fi-chip:hover { border-color: var(--danger); color: var(--danger); }
+.fe-run { width: min(560px, 92vw); }
+.fe-run-body { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5) var(--sp-6); }
+.fe-run-body textarea, .fe-run-body input { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-3) var(--sp-4); }
