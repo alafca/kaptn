@@ -450,6 +450,21 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   assert.match(readFileSync(join(folder, ".kaptn", "roles", "e2e-role.toml"), "utf8"), /shape = "coder"[\s\S]*E2E-ROLE/);
   await t.click(".fe-add button:nth-child(4)"); // + Exit, after the last step
   await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 3`, "the exit");
+  // Undo and redo outside a text field, and a step's right-click menu.
+  const nodesAre = (n) => `document.querySelectorAll(".flow-editor .fe-node").length === ${n}`;
+  await t.click(".fe-legend");
+  await t.key("Ctrl+Z");
+  await t.until(nodesAre(2), "undone: no exit");
+  await t.key("Ctrl+Y");
+  await t.until(nodesAre(3), "redone: the exit back");
+  await t.click(".fe-node.exit", "right");
+  const item = (label) => `[...document.querySelectorAll(".menu li")].findIndex((e) => e.textContent === ${JSON.stringify(label)})`;
+  await t.until(`${item("Make it a check")} >= 0`, "the step's menu");
+  await t.click(`.menu li:nth-child(${(await t.js(item("Make it a check"))) + 1})`);
+  await t.until(`!!document.querySelector(".fe-node.check") && !document.querySelector(".fe-node.exit")`, "the exit made a check");
+  await t.click(".fe-legend");
+  await t.key("Ctrl+Z");
+  await t.until(`!!document.querySelector(".fe-node.exit")`, "undone: the exit again");
   await t.until(`document.querySelector(".fe-problems")?.textContent === "No problems"`, "the checker happy with it");
   await axe(t, "the orchestrator");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-edit.png"));

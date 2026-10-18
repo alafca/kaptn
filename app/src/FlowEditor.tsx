@@ -1,106 +1,18 @@
 // The orchestrator: a flow drawn as a graph and run from here (docs/FLOWS.md). It lives in a pane
 // of its own (a view in the layout, which keeps its draft), edits the flow file's TOML as JSON
 // (flowModel.ts), asks the daemon's checker what's wrong as it goes, saves to the folder or to the
-// user's own flows, and runs it: the steps then show the run's state, and open their panes.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Background, Controls, Handle, Position, ReactFlow, useReactFlow, type Connection, type Edge, type EdgeChange, type Node, type NodeChange, type NodeProps } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { Bot, Flag, FlaskConical, LogIn, UserCheck } from "lucide-react";
+// user's own flows, and runs it: the steps then show the run's state, and open their panes. Its
+// edits undo and redo (Ctrl+Z, Ctrl+Y) outside a text field.
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { client } from "./client";
-import { addNode, blank, COL, connect, disconnect, find, firsts, isDirty, kindOf, loop, newNode, nodes, patch, positions, removeNode, toId, unloop, type Flow, type FlowNode, type FlowView, type Kind } from "./flowModel";
+import { client, MAC } from "./client";
+import { FlowCanvas, type Menu } from "./FlowCanvas";
+import { addAfter, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
+import { KIND_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
-import { ContextMenu, Dot, Modal, useEscape, type MenuItem } from "./Palette";
-import type { FlowFile, NodeInfo, RunInfo } from "./protocol";
-import { DOT, RunHead } from "./Runs";
-import { tokens } from "./util";
-
-const ENTRY = "__entry";
-type StepData = { n?: FlowNode; sub: string; run?: NodeInfo };
-const ICON: Record<Kind | "entry", typeof Bot> = { agent: Bot, check: FlaskConical, checkpoint: UserCheck, exit: Flag, entry: LogIn };
-
-/** A step's handles: in on the left (and the top, for a loop coming back); out on the right (and the
- *  bottom, to draw a loop). The entry only leads out; nothing comes after the exit. */
-function Handles({ kind }: { kind: Kind | "entry" }) {
-  const step = kind !== "entry";
-  const out = kind !== "exit";
-  return (
-    <>
-      {step && <Handle type="target" position={Position.Left} id="in" />}
-      {step && <Handle type="target" position={Position.Top} id="back" />}
-      {out && <Handle type="source" position={Position.Right} id="out" />}
-      {step && out && <Handle type="source" position={Position.Bottom} id="again" />}
-    </>
-  );
-}
-
-function Step({ data, selected }: NodeProps<Node<StepData>>) {
-  const kind = data.n ? kindOf(data.n) : "entry";
-  const Icon = ICON[kind];
-  const run = data.run;
-  const cls = ["fe-node", kind, selected && "selected", run && `run-${run.state}`].filter(Boolean).join(" ");
-  return (
-    <div className={cls} title={run?.why ?? undefined}>
-      <div className="fe-node-head">
-        <Icon size={13} aria-hidden />
-        <b>{data.n?.id ?? "Entry"}</b>
-        {run && <Dot state={DOT[run.state]} />}
-      </div>
-      <div className="fe-node-sub">{data.sub}</div>
-      {run && <RunLine run={run} />}
-      <Handles kind={kind} />
-    </div>
-  );
-}
-const nodeTypes = { step: Step };
-
-/** A step's part in the run: its state, verdict, round, and why. */
-function RunLine({ run }: { run: NodeInfo }) {
-  const said = [run.verdict ? `${run.verdict}d` : run.state, run.round > 1 ? `round ${run.round}` : "", run.spent ? `${tokens(run.spent)} tokens` : ""].filter(Boolean).join(" · ");
-  return (
-    <>
-      <div className={"fe-node-run " + (run.verdict ?? run.state)}>{said}</div>
-      {run.why && <div className="fe-node-why">{run.why}</div>}
-    </>
-  );
-}
-
-/** What a step's card says under its name. */
-function sub(n: FlowNode, agents: Choices["agents"]) {
-  switch (kindOf(n)) {
-    case "agent":
-      return [agents.find((a) => a.id === n.agent)?.name ?? n.agent, n.role ?? "coder", n.model, n.effort, n.access === "read-only" ? "read-only" : undefined].filter(Boolean).join(" · ");
-    case "check":
-      return n.run ?? "";
-    case "checkpoint":
-      return n.ask ?? "";
-    case "exit":
-      return n.exit ?? "";
-  }
-}
-
-const whenLabel = (n: FlowNode) => (n.when ? `if ${n.when === "rejected" ? "one rejected" : "none rejected"}` : undefined);
-
-/** The flow as React Flow's nodes and edges: the entry, the steps, "comes after" edges, and loops. */
-function graph(flow: Flow, agents: Choices["agents"], run: RunInfo | undefined, selected: string | null) {
-  const at = positions(flow);
-  const steps: Node<StepData>[] = nodes(flow).map((n) => ({
-    id: n.id,
-    type: "step",
-    position: { x: at.get(n.id)![0], y: at.get(n.id)![1] },
-    data: { n, sub: sub(n, agents), run: run?.nodes.find((x) => x.id === n.id) },
-    selected: n.id === selected,
-  }));
-  const entry: Node<StepData> = { id: ENTRY, type: "step", position: { x: 0, y: 0 }, deletable: false, draggable: false, data: { sub: flow.input_file ? `a file: ${flow.input_file}` : "the task you type" } };
-  const edges: Edge[] = [
-    ...firsts(flow).map((n) => ({ id: `e>${n.id}`, source: ENTRY, sourceHandle: "out", target: n.id, targetHandle: "in", deletable: false, className: "fe-edge-entry" })),
-    // A step's condition, on the first edge into it (it's about all of them).
-    ...nodes(flow).flatMap((n) => (n.after ?? []).map((a, i) => ({ id: `a:${a}>${n.id}`, source: a, sourceHandle: "out", target: n.id, targetHandle: "in", label: i ? undefined : whenLabel(n) }))),
-    // A loop's edges, one to each step it goes back to; its label once.
-    ...nodes(flow).flatMap((n) => (n.again ?? []).map((t, i) => ({ id: `g:${n.id}>${t}`, source: n.id, sourceHandle: "again", target: t, targetHandle: "back", animated: true, label: i ? undefined : `again · ${n.rounds ?? 2} rounds`, className: "fe-edge-loop" }))),
-  ];
-  return { nodes: [entry, ...steps], edges };
-}
+import { ContextMenu, Modal, useEscape } from "./Palette";
+import type { FlowFile, RunInfo } from "./protocol";
+import { RunHead } from "./Runs";
 
 /** The flow's draft: the view's (kept in the layout half a second after a change, so other windows
  *  and a restart have it), loaded from its file or started blank when it has none. */
@@ -150,6 +62,38 @@ function useProblems(flow: Flow | null, cwd: string) {
     return () => clearTimeout(t);
   }, [checked, cwd]);
   return problems;
+}
+
+/** Undo and redo of the flow's edits. Typing in a field is one step per pause, not per key. */
+function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, file?: string) {
+  const past = useRef<Flow[]>([]);
+  const future = useRef<Flow[]>([]);
+  const last = useRef(0);
+  // Another flow opened: its history starts there.
+  useEffect(() => void ((past.current = []), (future.current = [])), [file]);
+  const edit = (f: Flow) => {
+    if (!flow || f === flow) return;
+    if (Date.now() - last.current > 500) past.current = [...past.current.slice(-99), flow];
+    last.current = Date.now();
+    future.current = [];
+    setFlow(f);
+  };
+  const step = (from: Flow[], to: Flow[]) => {
+    const f = from.pop();
+    if (!f || !flow) return;
+    to.push(flow);
+    last.current = 0;
+    setFlow(f);
+  };
+  return { edit, undo: () => step(past.current, future.current), redo: () => step(future.current, past.current) };
+}
+
+/** Ctrl+Z / Ctrl+Y (and Ctrl+Shift+Z; Cmd+Z / Cmd+Shift+Z on macOS) outside a text field, which
+ *  has its own. */
+function undoKey(e: React.KeyboardEvent): "undo" | "redo" | undefined {
+  if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]") || e.altKey || !(MAC ? e.metaKey : e.ctrlKey)) return;
+  if (e.code === "KeyZ") return e.shiftKey ? "redo" : "undo";
+  if (e.code === "KeyY" && !MAC) return "redo";
 }
 
 /** The roles of the folder (the user's own), for the role picker, and saving a new one. */
@@ -218,46 +162,6 @@ function RunBar({ run, onClose }: { run: RunInfo; onClose: () => void }) {
   );
 }
 
-// Readable over whole: a wide flow opens at 75% (pan for the rest), a small one at its real size.
-const FIT = { maxZoom: 1, minZoom: 0.75, padding: 0.15 };
-
-/** The whole flow in view, at most at its real size, whenever a step comes or goes. */
-function FitWhen({ steps }: { steps: number }) {
-  const rf = useReactFlow();
-  useEffect(() => {
-    const t = setTimeout(() => void rf.fitView({ ...FIT, duration: 200 }), 50);
-    return () => clearTimeout(t);
-  }, [steps, rf]);
-  return null;
-}
-
-/** The canvas's edits: placing, selecting, removing, connecting (right handle: "comes after"; bottom
- *  handle: a loop back to an earlier step). */
-function canvasEdits(flow: Flow, setFlow: (f: Flow) => void, setSelected: (id: string | null) => void) {
-  const onNodesChange = (changes: NodeChange<Node<StepData>>[]) => {
-    let f = flow;
-    for (const c of changes.filter((c) => !("id" in c) || c.id !== ENTRY)) {
-      if (c.type === "position" && c.position) f = patch(f, c.id, { at: [Math.round(c.position.x), Math.round(c.position.y)] });
-      if (c.type === "select" && c.selected) setSelected(c.id);
-      if (c.type === "remove") f = removeNode(f, c.id);
-    }
-    if (f !== flow) setFlow(f);
-  };
-  const onEdgesChange = (changes: EdgeChange[]) => {
-    let f = flow;
-    for (const c of changes) {
-      const m = c.type === "remove" ? c.id.match(/^([ag]):(.+)>(.+)$/) : null;
-      if (m) f = m[1] === "a" ? disconnect(f, m[2], m[3]) : unloop(f, m[2], m[3]);
-    }
-    if (f !== flow) setFlow(f);
-  };
-  const onConnect = (c: Connection) => {
-    if (c.source === ENTRY || c.target === ENTRY) return;
-    setFlow(c.sourceHandle === "again" ? loop(flow, c.source, c.target) : connect(flow, c.source, c.target));
-  };
-  return { onNodesChange, onEdgesChange, onConnect };
-}
-
 type Props = {
   view: FlowView;
   onView: (v: FlowView) => void;
@@ -278,16 +182,16 @@ const savedAs = (v: FlowView, name?: string) => (v.from === "folder" || v.from =
 export function FlowEditor(props: Props) {
   const { view, choices, runs, report } = props;
   const firstAgent = firstAgentOf(choices);
-  const { flow, setFlow, viewNow, replace } = useDraft(view, props.onView, firstAgent);
+  const { flow, setFlow: setDraft, viewNow, replace } = useDraft(view, props.onView, firstAgent);
+  const { edit: setFlow, undo, redo } = useHistory(flow, setDraft, view.file);
   const problems = useProblems(flow, view.cwd);
   const { roles, saveRole } = useRoles(view.cwd, report);
   const [selected, setSelected] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const [running, setRunning] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const run = runs[view.run ?? ""];
-  const g = useMemo(() => flow && graph(flow, choices.agents, run, selected), [flow, choices.agents, run, selected]);
-  if (!flow || !g) return <div className="fe-loading">Loading the flow…</div>;
+  if (!flow) return <div className="fe-loading">Loading the flow…</div>;
   const dirty = isDirty({ ...view, draft: flow });
 
   const save = (toFolder: boolean) => {
@@ -320,12 +224,12 @@ export function FlowEditor(props: Props) {
         { label: "In my flows (every folder)", run: () => save(false) },
       ],
     });
+  // After the selected step (or the last one), right of it: the exit leads nowhere, so not after it.
   const add = (kind: Kind) => {
-    const right = Math.max(0, ...[...positions(flow).values()].map((p) => p[0])) + COL;
-    const n = newNode(flow, kind, [right, 40], firstAgent);
-    const last = nodes(flow)[nodes(flow).length - 1]?.id;
-    setFlow(addNode(flow, kind === "exit" && last ? { ...n, after: [last] } : n));
-    setSelected(n.id);
+    const before = [selected, nodes(flow)[nodes(flow).length - 1]?.id].find((id) => id && find(flow, id) && kindOf(find(flow, id)!) !== "exit") ?? undefined;
+    const added = addAfter(flow, kind, before, firstAgent);
+    setFlow(added.flow);
+    setSelected(added.id);
   };
   // Another folder: the flow comes along as a draft (saving asks where again).
   const changeFolder = async () => {
@@ -339,31 +243,21 @@ export function FlowEditor(props: Props) {
   const onSave = (e: React.MouseEvent) => (savedAs(view, flow.name) ? save(view.from === "folder") : saveMenu(e));
   const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onOpen: files, onSave, onAdd: add, onRun: () => setRunning(true) };
   const node = selected ? find(flow, selected) : undefined;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const k = undoKey(e);
+    if (!k) return;
+    e.preventDefault();
+    (k === "undo" ? undo : redo)();
+  };
+  // Clicking the canvas puts the keys here (React Flow's empty canvas takes no focus of its own).
+  const onMouseDown = (e: React.MouseEvent) => !(e.target as HTMLElement).closest("input, textarea, select, button") && (e.currentTarget as HTMLElement).focus();
   return (
-    <div className="flow-editor">
+    <div className="flow-editor" tabIndex={-1} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
       <Toolbar {...toolbar} />
       {run && <RunBar run={run} onClose={() => viewNow({ run: undefined })} />}
       <div className="fe-main">
         <div className="fe-canvas">
-          <ReactFlow
-            nodes={g.nodes}
-            edges={g.edges}
-            nodeTypes={nodeTypes}
-            {...canvasEdits(flow, setFlow, setSelected)}
-            onPaneClick={() => setSelected(null)}
-            onNodeDoubleClick={(_, n) => {
-              const pane = run?.nodes.find((x) => x.id === n.id)?.pane;
-              if (typeof pane === "number") props.onPane(pane);
-            }}
-            deleteKeyCode={["Delete", "Backspace"]}
-            fitView
-            fitViewOptions={FIT}
-            proOptions={{ hideAttribution: true }}
-          >
-            <FitWhen steps={g.nodes.length} />
-            <Background gap={20} />
-            <Controls showInteractive={false} />
-          </ReactFlow>
+          <FlowCanvas flow={flow} edit={setFlow} selected={selected} setSelected={setSelected} run={run} agents={choices.agents} agent={firstAgent} onPane={props.onPane} onMenu={setMenu} />
         </div>
         <aside className="fe-inspector" aria-label={node ? `Step ${node.id}` : "The flow"}>
           {node ? (
@@ -411,15 +305,23 @@ function Problems({ problems, show, setShow }: { problems: string[]; show: boole
   );
 }
 
+const ADD: [Kind, string][] = [
+  ["agent", "+ Agent"],
+  ["check", "+ Check"],
+  ["checkpoint", "+ Human in the loop"],
+  ["exit", "+ Exit"],
+];
+
+/** New steps, each after the selected step (or the last one). */
 function AddStep({ flow, onAdd }: { flow: Flow; onAdd: (k: Kind) => void }) {
+  const hasExit = nodes(flow).some((x) => kindOf(x) === "exit");
   return (
     <span className="fe-add" role="group" aria-label="Add a step">
-      <button onClick={() => onAdd("agent")}>+ Agent</button>
-      <button onClick={() => onAdd("check")}>+ Check</button>
-      <button onClick={() => onAdd("checkpoint")}>+ Checkpoint</button>
-      <button onClick={() => onAdd("exit")} disabled={nodes(flow).some((x) => kindOf(x) === "exit")}>
-        + Exit
-      </button>
+      {ADD.map(([k, label]) => (
+        <button key={k} onClick={() => onAdd(k)} disabled={k === "exit" && hasExit} title={`Adds ${KIND_NAME[k]} after the selected step (or the last one)`}>
+          {label}
+        </button>
+      ))}
     </span>
   );
 }

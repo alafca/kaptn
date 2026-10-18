@@ -208,6 +208,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 .menu button { display: block; width: 100%; text-align: left; padding: var(--sp-3) var(--sp-5); border-radius: 4px; }
 .menu button:hover, .menu button:focus-visible { background: var(--selected); outline: none; }
@@ -483,8 +485,18 @@ body.dragging .leaf-body { pointer-events: none; }
   --xy-node-border-radius: 4px;
 }
 .flow-editor .react-flow__edge-text { font-size: var(--text-xs); }
-.flow-editor .fe-edge-entry path { stroke-dasharray: 3 4; }
+.flow-editor .fe-edge-entry path { stroke-dasharray: 3 4; stroke: var(--muted); }
 .flow-editor .fe-edge-loop path { stroke: var(--warning); }
+.flow-editor .react-flow__edge.selected path { stroke: var(--focus); }
+/* Handles big enough to grab, a link or a loop at a time from the same one. */
+.flow-editor .react-flow__handle { width: 10px; height: 10px; background: var(--muted); border: 2px solid var(--raised); }
+.flow-editor .react-flow__handle:hover { background: var(--focus); }
+.flow-editor:focus { outline: none; }
+.fe-legend { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: center; padding: var(--sp-2) var(--sp-4); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: var(--text-xs); color: var(--text); }
+.fe-legend span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.fe-key { display: inline-block; width: 22px; border-top: 2px solid var(--muted); }
+.fe-key.start { border-top-style: dashed; }
+.fe-key.loop { border-top: 2px dashed var(--warning); }
 .fe-node { min-width: 140px; max-width: 200px; padding: var(--sp-3) var(--sp-4); background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 4px; }
 .fe-node.selected { border-color: var(--focus); }
 .fe-node.entry { border-style: dashed; background: var(--panel); }

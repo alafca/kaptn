@@ -12,7 +12,7 @@ import type { Msg, Reply, Req } from "./protocol";
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
 type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
 
-const MAC = navigator.userAgent.includes("Mac");
+export const MAC = navigator.userAgent.includes("Mac");
 
 /** Undo / redo as this platform spells them, as the bytes of Ctrl+Z / Ctrl+Y: Cmd+Z / Cmd+Shift+Z on
  *  macOS, Ctrl+Shift+Z (the other common redo) elsewhere. Plain Ctrl+Z / Ctrl+Y already are. The

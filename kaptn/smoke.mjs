@@ -149,7 +149,7 @@ if (process.env.KAPTN_STATE_DIR) {
   assert.equal(cli("result", shy).stdout.trim(), "asked first");
   for (const id of [f, shy]) assert.equal(cli("close", id).status, 0);
   const keep = +cli("spawn").stdout.trim();
-  const gone = +cli("spawn").stdout.trim();
+  const gone = +cli("spawn", "--name", "gone").stdout.trim();
   const ended = +cli("spawn").stdout.trim(); // its program ends on its own, as a reboot ends them
   // Several panes in one wait: a line per pane as each ends.
   const both = cli("wait", String(keep), String(ended), "--text", win ? ">" : "$", "--timeout", "30s");
@@ -187,6 +187,9 @@ if (process.env.KAPTN_STATE_DIR) {
   cli("send", String(ended), "exit");
   await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === ended));
   if (win) await new Promise((r) => setTimeout(r, 11000)); // past saved.rs's EXIT_GRACE
+  // The layout as saved: what a restart brings back. A pane closed takes the name it was given along.
+  const saved = JSON.parse(readFileSync(join(process.env.KAPTN_STATE_DIR, "layout.json"), "utf8"));
+  assert(!(String(gone) in (saved.names ?? {})), `a closed pane's name is forgotten: ${JSON.stringify(saved.names)}`);
   b.ws.close();
   process.kill(info.pid); // as abrupt as a reboot: nothing gets to save on the way out
   await new Promise((r) => setTimeout(r, 1000));
@@ -200,6 +203,11 @@ if (process.env.KAPTN_STATE_DIR) {
   if (win) assert.equal(k.cwd.toLowerCase(), process.env.SystemRoot.toLowerCase(), "in the folder it had moved to");
   assert(!back.some((p) => p.id === gone), "a closed pane stays closed");
   assert(back.some((p) => p.id === ended), "a pane that ended just before the daemon did comes back");
+  // Each pane back in its tab, the tab shown as it was, no tab added (none left empty).
+  c.send({ t: "layout", rid: 32 });
+  const after = (await c.until(() => c.msgs.find((m) => m.rid === 32))).layout;
+  const tabs = (l) => l.workspaces.map((w) => [w.tab, w.tabs.map((t) => [t.id, JSON.stringify(t.root)])]);
+  assert.deepEqual(tabs(after), tabs(saved), "the tabs as they were before the restart");
   // The restored shell works: kaptn pane drives it like any other.
   assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
   for (const id of [keep, ended]) {

@@ -256,7 +256,7 @@ function Limits({ n, edit }: { n: FlowNode; edit: Edit }) {
   );
 }
 
-const TITLE: Record<ReturnType<typeof kindOf>, string> = { agent: "Agent step", check: "Check", checkpoint: "Checkpoint", exit: "Exit" };
+const TITLE: Record<ReturnType<typeof kindOf>, string> = { agent: "Agent step", check: "Check", checkpoint: "Human in the loop", exit: "Exit" };
 
 /** The selected step's settings. `onRename`: it's called that now (it stays selected). */
 export function NodeInspector({ flow, n, onFlow, onRename, choices }: { flow: Flow; n: FlowNode; onFlow: (f: Flow) => void; onRename: (id: string) => void; choices: Choices }) {

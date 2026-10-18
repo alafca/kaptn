@@ -26,8 +26,14 @@ last fix comes after the last review, so the tests are what checks it, and the r
 In the window: **Orchestrator** in the new-pane picker opens the editor in a pane: draw a flow
 (drag from a step's right edge to the next step, from its bottom edge back to an earlier one for a
 loop), set each step up in the side panel, save it to the folder or to your own flows, and run it;
-the steps then show the run, and double-clicking one opens its pane. **Flow runs…** in the command
-palette lists the runs going, with their checkpoints and pauses.
+the steps then show the run, and double-clicking one opens its pane. A step added from the toolbar
+comes after the selected step (or the last one). Right-click a step to link it on, unlink it, loop
+it back, change its kind or delete it; a link, to set when the step it leads to runs or remove it;
+the canvas, to add a step there. Ctrl+Z / Ctrl+Y undo and redo (outside a text field). The lines:
+solid, "then"; dashed grey, from the entry (the step starts with the run); dashed amber and moving,
+a loop back. A condition (`when`) is the label on a step's first link in. A checkpoint is called a
+"human in the loop" there. **Flow runs…** in the command palette lists the runs going, with their
+checkpoints and pauses.
 
 ## The file
 

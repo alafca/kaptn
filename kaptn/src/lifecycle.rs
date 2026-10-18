@@ -218,7 +218,9 @@ pub async fn daemon() -> anyhow::Result<()> {
         next_id: AtomicU32::new(1),
         events: broadcast::channel(1024).0,
         next_conn: AtomicU64::new(1),
-        layout: Mutex::new(layout::Current { layout: layout::Layout::fit(startup_state(&layout::path()), &[]), rev: 0 }),
+        // As it was saved: the panes it holds come back below, into their places (fitting it to no
+        // panes now would empty every tab, and each pane coming back would get a new one).
+        layout: Mutex::new(layout::Current { layout: startup_state(&layout::path()).filter(|l: &layout::Layout| !l.workspaces.is_empty()).unwrap_or_else(|| layout::Layout::fit(None, &[])), rev: 0 }),
         accounts: agents::Accounts::new(&state_dir()),
         settings: Mutex::new(startup_state(&settings::path()).unwrap_or_default()),
         save,

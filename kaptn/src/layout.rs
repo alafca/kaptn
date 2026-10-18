@@ -167,17 +167,25 @@ impl Layout {
         moved
     }
 
-    /// A valid layout over the panes that are alive: gone ones dropped, ones it doesn't hold (from
-    /// an older layout, or none) placed, at least one workspace, an active workspace and tab.
+    /// A valid layout over the panes that are alive: gone ones dropped (and a tab they leave empty,
+    /// with their names), ones it doesn't hold (from an older layout, or none) placed, at least one
+    /// workspace, an active workspace and tab (the one it had, still there).
     pub fn fit(raw: Option<Layout>, alive: &[u32]) -> Layout {
         let mut l = raw.filter(|l| !l.workspaces.is_empty()).unwrap_or_else(|| {
             let w = new_workspace("");
             Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new(), views: BTreeMap::new() }
         });
+        // A view's id is a pane's now (a closed view's state outlived it): the pane's leaf it is.
+        l.views.retain(|k, _| k.parse().is_ok_and(|v: u32| !alive.contains(&v)));
         let views: Vec<u32> = l.views.keys().filter_map(|k| k.parse().ok()).collect();
+        let held: Vec<String> = l.workspaces.iter().flat_map(|w| &w.tabs).filter(|t| t.root.is_some()).map(|t| t.id.clone()).collect();
         l.retain(&|p| alive.contains(&p) || views.contains(&p));
+        for w in &mut l.workspaces {
+            w.tabs.retain(|t| t.root.is_some() || !held.contains(&t.id));
+        }
         let leaves = l.panes();
         l.views.retain(|k, _| k.parse().is_ok_and(|v| leaves.contains(&v)));
+        l.names.retain(|k, _| k.parse().is_ok_and(|v| leaves.contains(&v) || alive.contains(&v)));
         if !l.workspaces.iter().any(|w| w.id == l.workspace) {
             l.workspace = l.workspaces[0].id.clone();
         }
@@ -257,6 +265,7 @@ pub fn remove_view(st: &St, id: u32) -> bool {
         gone = l.views.remove(&id.to_string()).is_some();
         if gone {
             l.retain(&|p| p != id);
+            l.names.remove(&id.to_string());
         }
         gone
     });
@@ -275,7 +284,8 @@ pub fn drop_pane(st: &St, id: u32, keep: bool) {
     change(st, keep, |l| {
         let had = l.panes().contains(&id);
         l.retain(&|p| p != id);
-        had
+        // Closed for good: the name the user gave it goes too (a later pane may get its id).
+        had | (keep && l.names.remove(&id.to_string()).is_some())
     });
 }
 
@@ -321,6 +331,29 @@ mod tests {
         v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
         let kept = Layout::fit(Some(v), &[2]);
         assert_eq!((kept.panes(), kept.views.keys().cloned().collect::<Vec<_>>()), (vec![2, 9], vec!["9".to_string()]));
+    }
+
+    #[test]
+    fn a_restart_brings_the_tabs_back_as_they_were() {
+        let mut l = Layout::fit(None, &[]);
+        l.place_new(1, None, true);
+        l.place_new(2, None, true);
+        l.place_new(3, Some(2), false);
+        l.workspaces[0].tab = l.workspaces[0].tabs[2].id.clone();
+        l.names.insert("3".into(), "build".into());
+        l.names.insert("7".into(), "closed long ago".into());
+        l.views.insert("2".into(), serde_json::json!({"kind": "flow"}));
+        let tabs = |l: &Layout| l.workspaces[0].tabs.iter().map(|t| t.leaves()).collect::<Vec<_>>();
+        assert_eq!(tabs(&l), [vec![], vec![1], vec![2, 3]], "a fresh workspace's empty tab, then two");
+
+        let back = Layout::fit(Some(l.clone()), &[1, 2, 3]);
+        assert_eq!(tabs(&back), tabs(&l), "every pane back where it was, no tab added");
+        assert_eq!(back.workspaces[0].tab, l.workspaces[0].tab, "the tab that was shown");
+        assert!(back.views.is_empty(), "a view whose id a pane has now is gone: the pane is shown");
+        assert_eq!(back.names.keys().collect::<Vec<_>>(), ["3"], "names of panes gone are forgotten");
+
+        let without = Layout::fit(Some(l), &[2, 3]);
+        assert_eq!(tabs(&without), [vec![], vec![2, 3]], "a tab its pane left empty goes; one that was empty stays");
     }
 
     #[test]

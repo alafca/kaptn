@@ -1,6 +1,6 @@
 // usage: node app/src/flowModel.check.ts
 import assert from "node:assert";
-import { addNode, ancestors, connect, disconnect, firsts, freshId, loop, newNode, positions, removeNode, rename, unloop, type Flow } from "./flowModel.ts";
+import { addAfter, addNode, ancestors, connect, disconnect, firsts, freshId, loop, newNode, positions, removeNode, rename, retype, unloop, type Flow } from "./flowModel.ts";
 
 let f: Flow = { name: "x", node: [{ id: "implement", agent: "claude", task: "{input}" }] };
 f = addNode(f, newNode(f, "agent", [0, 0], "codex"));
@@ -33,6 +33,17 @@ assert.deepEqual(disconnect(f, "tests", "fix").node!.find((n) => n.id === "fix")
 const lone = disconnect(connect({ node: [{ id: "a" }, { id: "b", when: "rejected" }] }, "a", "b"), "a", "b").node![1];
 assert.deepEqual([lone.after, lone.when], [undefined, undefined], "coming after nothing, it has no condition left");
 assert.equal(unloop(f, "fix", "review-codex").node!.find((n) => n.id === "fix")!.rounds, undefined, "no loop, no rounds");
+
+const added = addAfter(f, "checkpoint", "review-codex", "claude");
+const human = added.flow.node!.find((n) => n.id === added.id)!;
+assert.deepEqual([added.id, human.after, human.ask], ["human", ["review-codex"], "Go on?"], "a new step comes after the one given");
+assert.ok(human.at![0] > positions(f).get("review-codex")![0], "drawn right of it");
+assert.notDeepEqual(addAfter(added.flow, "check", "review-codex", "claude").flow.node!.at(-1)!.at, human.at, "not on top of one there");
+
+const asCheck = retype(f, "review-codex", "check", "claude").node!.find((n) => n.id === "review-codex")!;
+assert.deepEqual([asCheck.run, asCheck.agent, asCheck.after], ["{check}", undefined, ["implement"]], "another kind: its own fields, its links kept");
+const asExit = retype(f, "review-codex", "exit", "claude");
+assert.ok(!asExit.node!.some((n) => n.after?.includes("review-codex") || n.again?.includes("review-codex")), "an exit leads nowhere");
 
 const at = positions(f);
 assert.ok(at.get("fix")![0] > at.get("review-codex")![0], "a node is drawn right of what it comes after");

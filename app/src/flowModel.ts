@@ -61,7 +61,7 @@ export function ancestors(f: Flow, id: string): Set<string> {
   return seen;
 }
 
-const BASE: Record<Kind, string> = { agent: "agent", check: "tests", checkpoint: "gate", exit: "done" };
+const BASE: Record<Kind, string> = { agent: "agent", check: "tests", checkpoint: "human", exit: "done" };
 
 /** A fresh id for a new node of `kind`: "tests", then "tests-2"… */
 export function freshId(f: Flow, kind: Kind) {
@@ -194,6 +194,30 @@ export function positions(f: Flow): Map<string, [number, number]> {
     out.set(n.id, n.at ?? [COL * (c + 1), ROW * row]);
   }
   return out;
+}
+
+/** A new node of `kind` after `before` (none: it starts with the run), drawn right of it (below
+ *  what's there already). */
+export function addAfter(f: Flow, kind: Kind, before: string | undefined, agent: string): { flow: Flow; id: string } {
+  const at = positions(f);
+  const [x, y] = before && at.has(before) ? at.get(before)! : [0, 0];
+  const taken = (p: [number, number]) => [...at.values()].some(([ox, oy]) => Math.abs(ox - p[0]) < COL / 2 && Math.abs(oy - p[1]) < ROW / 2);
+  let place: [number, number] = [x + COL, y];
+  while (taken(place)) place = [place[0], place[1] + ROW];
+  const n = newNode(f, kind, place, agent);
+  return { flow: addNode(f, before ? { ...n, after: [before] } : n), id: n.id };
+}
+
+/** Node `id` as a node of another `kind`: its name, place and links kept, its kind's own fields
+ *  new. An exit leads nowhere, so made one, what came after it doesn't any more. */
+export function retype(f: Flow, id: string, kind: Kind, agent: string): Flow {
+  const n = find(f, id);
+  if (!n || kindOf(n) === kind) return f;
+  const { after, when, at, minutes } = n;
+  const fresh = { ...newNode(f, kind, at ?? [0, 0], agent), id, after, when, at, minutes };
+  if (kind !== "exit") return withNodes(f, nodes(f).map((x) => (x.id === id ? clean({ ...fresh, again: n.again, rounds: n.rounds }) : x)));
+  const cut = (l?: string[]) => (l ?? []).filter((x) => x !== id);
+  return withNodes(f, nodes(f).map((x) => (x.id === id ? clean({ ...fresh, minutes: undefined }) : clean({ ...x, after: cut(x.after), again: cut(x.again) }))));
 }
 
 /** The nodes that start with the run (none before them): the entry leads to them. */

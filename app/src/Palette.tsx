@@ -180,7 +180,7 @@ export type MenuItem = { label: string; run: () => void; danger?: boolean };
 export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   useEscape(props.onClose);
   const x = Math.min(props.x, window.innerWidth - 200);
-  const y = Math.min(props.y, window.innerHeight - 36 * props.items.length - 16);
+  const y = Math.max(8, Math.min(props.y, window.innerHeight - 36 * props.items.length - 16));
   const ul = useRef<HTMLUListElement>(null);
   useEffect(() => {
     ul.current?.querySelector("button")?.focus();
