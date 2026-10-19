@@ -467,27 +467,34 @@ step("a flow run shows as its graph: its checkpoint answered there, a node opens
   await t.until(`!document.querySelector(".runs")`, "the view to close");
   assert.equal(await t.js(`+document.querySelector(".stage .leaf.focused")?.dataset.pane`), pane, "the node's pane in view, focused");
 });
-step("the orchestrator: from the picker, a flow drawn, saved to the folder, run, its steps' states on the canvas", async (t) => {
-  await t.key("Ctrl+Shift+T");
-  await t.until(`!!document.querySelector(".palette")`, "the picker");
-  const at = await t.js(`[...document.querySelectorAll(".palette li .label")].findIndex((e) => e.textContent === "Orchestrator")`);
-  assert.ok(at >= 0, "Orchestrator in the new-pane picker");
-  await t.click(`.palette li:nth-child(${at + 1})`);
-  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 2`, "the editor: the entry and a first step");
-  await t.until(`!!document.activeElement?.closest(".flow-editor")`, "the keyboard in the orchestrator (its pane is the focused one)");
-  // Its folder: a scratch one (the workspace's is C:\Windows by now), set as a window sets a view's state.
+step("the flow factory: a flow drawn and saved to the folder; the orchestrator picks it, previewed, and runs it", async (t) => {
+  // The workspace's folder: a scratch one (it's C:\Windows by now), set as another window would (the
+  // daemon doesn't echo an edit to the connection that made it), again if the window's came first.
   const folder = join(state, "flow-folder");
   mkdirSync(folder, { recursive: true });
-  const id = await t.js(`+document.querySelector(".leaf.view").dataset.pane`);
-  // As another window would (the daemon doesn't echo an edit to the connection that made it), and
-  // again if the window's own edits (the draft) made it stale.
-  const moved = async () => {
-    const { layout, rev } = await daemon({ t: "layout" });
-    layout.views[id] = { ...layout.views[id], cwd: folder };
-    return (await daemon({ t: "setlayout", layout, rev })).t === "laid";
+  const setPath = async (path) => {
+    for (let i = 0; i < 20; i++) {
+      const { layout, rev } = await daemon({ t: "layout" });
+      const w = layout.workspaces.find((w) => w.id === layout.workspace);
+      const was = w.path;
+      w.path = path;
+      if ((await daemon({ t: "setlayout", layout, rev })).t === "laid") return was;
+      await sleep(250);
+    }
+    assert.fail("the workspace's folder not set");
   };
-  for (let i = 0; i < 20 && !(await moved()); i++) await sleep(250);
-  await t.until(`document.querySelector(".fe-folder")?.textContent === ${JSON.stringify(folder)}`, "the view's folder: the scratch one (never the real home)");
+  const home = await setPath(folder);
+  await t.until(`document.querySelector(".sidebar .workspace.active .workspace-path")?.title === ${JSON.stringify(folder)}`, "the workspace in the scratch folder");
+  // Marks the element of `sel` that says `text`, for a click.
+  const mark = async (sel, text) => {
+    const found = `(() => { document.querySelector("[data-e2e]")?.removeAttribute("data-e2e"); const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)}); e?.setAttribute("data-e2e", ""); return !!e; })()`;
+    await t.until(found, `${text} in ${sel}`);
+    return "[data-e2e]";
+  };
+  await t.click(await mark(".sidebar .action", "Flow factory"));
+  await t.until(`document.querySelectorAll(".factory .fe-node").length === 2 && !document.querySelector(".tabs")`, "the factory in place of the tabs: the entry and a first step");
+  await t.until(`!!document.activeElement?.closest(".factory")`, "the keyboard in the factory");
+  await t.until(`document.querySelector(".fe-folder")?.textContent === ${JSON.stringify(folder)}`, "the flow's folder: the scratch one (never the real home)");
   const set = (sel, value, event = "input") =>
     t.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); const proto = Object.getPrototypeOf(e); Object.getOwnPropertyDescriptor(proto, "value").set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); return true; })()`);
   await set(".fe-name", "e2e-drawn");
@@ -505,7 +512,7 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await t.until(`document.querySelector(".fe-inspector select[aria-label=Role]")?.value === "e2e-role"`, "the step in the new role");
   assert.match(readFileSync(join(folder, ".kaptn", "roles", "e2e-role.toml"), "utf8"), /shape = "coder"[\s\S]*E2E-ROLE/);
   await t.click(".fe-add button:nth-child(4)"); // + Exit: linked to nothing yet
-  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 3`, "the exit");
+  await t.until(`document.querySelectorAll(".factory .fe-node").length === 3`, "the exit");
   // A link drawn: right-click the step, Add a link › Then, and its free end dragged onto the exit.
   const pick = (label) => t.js(`(() => { const b = [...document.querySelectorAll(".menu li button")].find((e) => e.textContent.replace("›", "").trim() === ${JSON.stringify(label)}); b?.click(); return !!b; })()`);
   const pickWhenThere = async (label) => {
@@ -533,34 +540,50 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await t.key("Ctrl+Z");
   await t.until(`!!document.querySelector(".fe-node.exit")`, "undone: the exit again");
   await t.until(`document.querySelector(".fe-problems")?.textContent === "No problems"`, "the checker happy with it");
-  await axe(t, "the orchestrator");
+  await axe(t, "the flow factory");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-edit.png"));
-  const cwd = (await daemon({ t: "layout" })).layout.views[id].cwd;
-  assert.equal(cwd, folder, "saving goes to the scratch folder");
-  await t.click(".fe-toolbar .btn:nth-child(3)"); // Save…
+  assert.equal((await daemon({ t: "layout" })).layout.factory.cwd, folder, "saving goes to the scratch folder");
+  await t.click(".fe-toolbar .btn:nth-child(2)"); // Save…
   await t.click(".menu li:nth-child(1)"); // in this folder
   const file = join(folder, ".kaptn", "flows", "e2e-drawn.toml");
   await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "saved");
   const toml = readFileSync(file, "utf8");
   assert.match(toml, /^name = "e2e-drawn"/m);
   assert.match(toml, /\[\[node\]\]\nid = "done"\nexit = "The change"\nafter = \["agent"\]/, "the exit after the step, as TOML a person reads");
-  await t.click(".fe-toolbar .btn:last-child"); // Run
+  await t.until(`document.querySelector(".fe-list .vs-account.on")?.textContent === "e2e-drawn"`, "listed with the saved flows, as the one open");
+  // A built-in flow opens as it is: its loop, its checks and its exit drawn.
+  await t.click(await mark(".fe-list .vs-account", "review"));
+  await t.until(`document.querySelectorAll(".factory .fe-node").length === 8`, "review's seven steps and the entry");
+  assert.equal(await t.js(`document.querySelectorAll(".factory .fe-edge-loop").length`), 3, "its loop: the fix goes back to the tests and both reviews");
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-review.png"));
+  // The orchestrator: the picker asks which flow, previews the one clicked, and Select opens it.
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the new-pane picker");
+  await t.click(await mark(".palette li .label", "Orchestrator"));
+  await t.until(`!!document.querySelector(".flow-picker")`, "the flow picker");
+  assert.ok(await t.js(`document.querySelector(".flow-picker .btn.primary").disabled`), "Select waits for a flow");
+  await t.click(await mark(".flow-picker .vs-account", "e2e-drawn"));
+  await t.until(`document.querySelectorAll(".flow-picker .fe-node").length === 3`, "its preview");
+  await axe(t, "the flow picker");
+  await t.click(".flow-picker .settings-foot .btn.primary"); // Select
+  await t.until(`!document.querySelector(".flow-picker") && !document.querySelector(".factory") && document.querySelectorAll(".leaf.view .fe-node").length === 3`, "the orchestrator's pane, showing it");
+  await t.until(`!!document.activeElement?.closest(".leaf.view .flow-editor")`, "the keyboard in the orchestrator (its pane is the focused one)");
+  assert.equal(await t.js(`document.querySelectorAll(".leaf.view .fe-add, .leaf.view .fe-inspector").length`), 0, "drawn, not edited");
+  await t.click(".leaf.view .fe-toolbar .btn.primary"); // Run
   await t.until(`!!document.querySelector(".fe-run textarea")`, "the run dialog");
   await t.type("from the window");
   await t.click(".fe-run .settings-foot .btn.primary"); // Start
   await t.until(`document.querySelector(".fe-runbar .run-status")?.textContent.startsWith("Done")`, "the run done", 30000);
   assert.equal(await t.js(`document.querySelectorAll(".fe-node .fe-node-run").length`), 2, "each step shows its part in the run");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-run.png"));
-  // A built-in flow opens as it is: its loop, its checks and its exit drawn.
-  await t.click(".fe-toolbar .btn:nth-child(2)"); // Open…
-  await t.until(`[...document.querySelectorAll(".menu li")].some((e) => e.textContent.startsWith("review · built in"))`, "the flows there are");
-  const review = await t.js(`[...document.querySelectorAll(".menu li")].findIndex((e) => e.textContent.startsWith("review · built in"))`);
-  await t.click(`.menu li:nth-child(${review + 1})`);
-  await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 8`, "review's seven steps and the entry");
-  assert.equal(await t.js(`document.querySelectorAll(".flow-editor .fe-edge-loop").length`), 3, "its loop: the fix goes back to the tests and both reviews");
-  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-review.png"));
+  // Its flow, edited in the factory; a workspace puts the factory away.
+  await t.click(await mark(".leaf.view .fe-toolbar .btn", "Edit in flow factory"));
+  await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-drawn"`, "the factory, with its flow");
+  await t.click(await mark(".sidebar .workspace-path", folder));
+  await t.until(`!document.querySelector(".factory") && !!document.querySelector(".leaf.view")`, "back to the panes");
   await t.click(".leaf.view .leaf-head .x");
   await t.until(`!document.querySelector(".leaf.view")`, "the orchestrator closed");
+  await setPath(home);
 });
 step("usage opens and closes with Escape while a terminal has focus", async (t) => {
   await t.click(".tab:nth-child(1)");

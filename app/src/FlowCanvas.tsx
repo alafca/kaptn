@@ -1,4 +1,4 @@
-// The flow editor's canvas (FlowEditor.tsx): the flow drawn as a graph, from the entry to its
+// The flow factory's canvas (FlowEditor.tsx), and the flow drawn read-only (FlowPreview): the flow drawn as a graph, from the entry to its
 // steps, with links of each kind between them (then, if approved, if rejected, a route, a loop
 // back). Drawing edits the flow: drag a step to place it; drag from a step's right edge to the next
 // one (then), from its bottom edge back to an earlier one (a loop); drag a link's end to another
@@ -186,8 +186,8 @@ function FitWhen({ steps }: { steps: number }) {
   return null;
 }
 
-/** What the lines mean. */
-function Legend() {
+/** What the lines mean (and, where it's edited, what more there is to do). */
+function Legend({ edits }: { edits?: boolean }) {
   const keys: [string, string][] = [
     ["start", "start"],
     ["then", "then"],
@@ -197,7 +197,7 @@ function Legend() {
     ["loop", "loop"],
   ];
   return (
-    <Panel position="top-left" className="fe-legend" title="Right-click (or the menu key on) a step, a link or the canvas for more. Drag a link's end to move it.">
+    <Panel position="top-left" className="fe-legend" title={edits ? "Right-click (or the menu key on) a step, a link or the canvas for more. Drag a link's end to move it." : undefined}>
       {keys.map(([k, says]) => (
         <span key={k}>
           <i className={`fe-key ${k}`} /> {says}
@@ -215,11 +215,9 @@ type Props = {
   setSelected: (id: string | null) => void;
   loose: Loose | null;
   setLoose: (l: Loose | null) => void;
-  run?: RunInfo;
   agents: Choices["agents"];
   /** The agent a new step gets. */
   agent: string;
-  onPane: (pane: number) => void;
   onMenu: (m: Menu) => void;
   /** Why a link drawn can't be. */
   onRefused: (why: string) => void;
@@ -333,17 +331,48 @@ function menuAt(el: Element, middle: boolean, preventDefault: () => void) {
   return { clientX: middle ? r.left + r.width / 2 : r.left + 8, clientY: middle ? r.top + r.height / 2 : r.bottom, preventDefault } as React.MouseEvent;
 }
 
+/** The flow drawn and not edited (an orchestrator pane's, a flow picked): its run's states on it. */
+export function FlowPreview(p: { flow: Flow; agents: Choices["agents"]; run?: RunInfo; onPane?: (pane: number) => void }) {
+  const g = useMemo(() => graph(p.flow, p.agents, p.run, null, null), [p.flow, p.agents, p.run]);
+  const [rfNodes, setNodes] = useCopy(g.nodes, keepNode);
+  // Double-clicking a step of the run opens its pane.
+  const openPane = (_: unknown, n: Node) => {
+    const pane = p.run?.nodes.find((x) => x.id === n.id)?.pane;
+    if (typeof pane === "number") p.onPane?.(pane);
+  };
+  return (
+    <div className="fe-canvas">
+      <ReactFlow
+        nodes={rfNodes}
+        edges={g.edges}
+        nodeTypes={nodeTypes}
+        onNodesChange={(c) => setNodes((n) => applyNodeChanges(c, n))} // their sizes, measured
+        onNodeDoubleClick={openPane}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        edgesReconnectable={false}
+        elementsSelectable={false}
+        deleteKeyCode={null}
+        fitView
+        fitViewOptions={FIT}
+        proOptions={{ hideAttribution: true }}
+      >
+        <FitWhen steps={g.nodes.length} />
+        <Legend />
+        <Background gap={20} />
+        <Controls showInteractive={false} />
+      </ReactFlow>
+    </div>
+  );
+}
+
 export function FlowCanvas(p: Props) {
-  const g = useMemo(() => graph(p.flow, p.agents, p.run, p.selected, p.loose), [p.flow, p.agents, p.run, p.selected, p.loose]);
+  const g = useMemo(() => graph(p.flow, p.agents, undefined, p.selected, p.loose), [p.flow, p.agents, p.selected, p.loose]);
   const [rfNodes, setNodes] = useCopy(g.nodes, keepNode);
   const [rfEdges, setEdges] = useCopy(g.edges, keepEdge);
   const { rf, handlers } = useEdits(p, setNodes, setEdges);
   const box = useRef<HTMLDivElement>(null);
   usePlaceLoose(p, rf, box);
-  const openPane = (_: unknown, n: Node) => {
-    const pane = p.run?.nodes.find((x) => x.id === n.id)?.pane;
-    if (typeof pane === "number") p.onPane(pane);
-  };
   // The menu key (or Shift+F10) on a step, a link (React Flow's own keyboard stops) or the canvas
   // opens its right-click menu, under it.
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -364,14 +393,13 @@ export function FlowCanvas(p: Props) {
         nodeTypes={nodeTypes}
         {...handlers}
         onPaneClick={() => p.setSelected(null)}
-        onNodeDoubleClick={openPane}
         deleteKeyCode={["Delete", "Backspace"]}
         fitView
         fitViewOptions={FIT}
         proOptions={{ hideAttribution: true }}
       >
         <FitWhen steps={g.nodes.filter((n) => n.type === "step").length} />
-        <Legend />
+        <Legend edits />
         <Background gap={20} />
         <Controls showInteractive={false} />
       </ReactFlow>

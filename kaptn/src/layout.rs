@@ -58,6 +58,9 @@ pub struct Layout {
     /// (from the panes' counter, so a leaf is a leaf): what each shows, the window's to say.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<String, serde_json::Value>,
+    /// The flow factory's draft (the flow being made there), the window's to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factory: Option<serde_json::Value>,
 }
 
 /// The layout and its revision: each change makes a new one, and a window's edit counts only if it
@@ -173,7 +176,7 @@ impl Layout {
     pub fn fit(raw: Option<Layout>, alive: &[u32]) -> Layout {
         let mut l = raw.filter(|l| !l.workspaces.is_empty()).unwrap_or_else(|| {
             let w = new_workspace("");
-            Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new(), views: BTreeMap::new() }
+            Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new(), views: BTreeMap::new(), factory: None }
         });
         // A view's id is a pane's now (a closed view's state outlived it): the pane's leaf it is.
         l.views.retain(|k, _| k.parse().is_ok_and(|v: u32| !alive.contains(&v)));

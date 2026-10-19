@@ -26,7 +26,8 @@ a u32 LE pane id, then the bytes.
 | `release.mjs`, `app/src-tauri/windows/hooks.nsh`, `.github/workflows/release.yml` | The installer: `kaptn` built and stamped, bundled beside the app, the NSIS hooks that put it on PATH; the same on CI for macOS and Linux |
 | `kaptn/src/flow.rs`, `runner.rs`, `flows/*.toml`, `docs/FLOWS.md` | Flows: the format, its checker and the run rules as pure functions over an event log (flow.rs); running them with panes, typed results, restarts (runner.rs); the built-in templates; the format reference |
 | `app/src/Runs.tsx` | The flow runs view: each run's graph live, checkpoints, a node opens its pane |
-| `app/src/FlowEditor.tsx`, `FlowInspector.tsx`, `flowModel.ts` | The orchestrator: a view in the layout (not a pane), the flow drawn with React Flow and edited as JSON of its TOML (pure edits in flowModel.ts), checked, saved and run through the daemon |
+| `app/src/FlowEditor.tsx`, `FlowInspector.tsx`, `flowModel.ts` | The flow factory: where flows are made, in place of the tabs (its draft in the layout's `factory`), the flow drawn with React Flow and edited as JSON of its TOML (pure edits in flowModel.ts), checked and saved through the daemon |
+| `app/src/FlowPane.tsx` | The orchestrator: a view in the layout (not a pane) that shows a saved flow read-only and runs it; the picker a new one starts from |
 | `kaptn/fake-agent.mjs`, `kaptn/flows.mjs` | A scripted fake agent, and the flows tested end to end on it (in `check.mjs`) |
 | `eval/` | M6's evaluation: real past tasks with hidden tests, one agent vs a flow (`node eval/run.mjs <task> <single\|flow>`) |
 | `kaptn/src/wake.rs` | A helper's news (finished, needs the user, ended) typed into the agent that started it, once that agent is idle |

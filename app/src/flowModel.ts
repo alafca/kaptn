@@ -37,8 +37,10 @@ export type Flow = {
 };
 export type Kind = "agent" | "check" | "checkpoint" | "exit";
 
-/** An orchestrator view's state, kept in the layout (`views`): the folder it's for, the flow file it
- *  edits (none: a new one), the draft as it is now and as last saved, and the run it started last. */
+/** A flow's place in the window, kept in the layout: the folder it's for, its file (none: a new
+ *  one), and in the flow factory the draft as it is now and as last saved. An orchestrator pane
+ *  (`views`) shows its file and the run it started last (a draft there is from before the factory:
+ *  edited in the factory). */
 export type FlowView = { kind: "flow"; cwd: string; file?: string; from?: string; draft?: Flow; saved?: string; run?: string };
 
 /** Where the run starts: a node with it in `after` starts with the run. */

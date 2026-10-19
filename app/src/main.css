@@ -101,6 +101,7 @@ kbd {
   border-radius: var(--radius);
 }
 .action:hover { background: var(--raised); }
+.action.on { background: var(--raised); box-shadow: inset 3px 0 0 var(--focus); }
 
 /* main */
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
@@ -600,6 +601,12 @@ body.dragging .leaf-body { pointer-events: none; }
 .fi-new-role { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); border: 1px dashed var(--line); border-radius: var(--radius); }
 .fi-chip { padding: var(--sp-1) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-xs); }
 .fi-chip:hover { border-color: var(--danger); color: var(--danger); }
+/* the flow factory: the flows on the left, the one open beside them; the picker's preview */
+.flow-editor.factory { flex-direction: row; }
+.fe-work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fe-new { width: 100%; margin-bottom: var(--sp-4); }
+.fe-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fe-description { margin: 0; padding: var(--sp-4) var(--sp-5); color: var(--muted); border-bottom: 1px solid var(--line); }
 .fe-run { width: min(560px, 92vw); height: auto; max-height: calc(100vh - 32px); }
 .fe-run-body { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5) var(--sp-6); }
 .fe-run-body textarea, .fe-run-body input { width: 100%; padding: var(--sp-3) var(--sp-4); }

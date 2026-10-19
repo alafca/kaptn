@@ -6,8 +6,9 @@ export type Node = { pane: number } | { dir: "row" | "col"; ratio: number; a: No
 export type Tab = { id: string; name?: string; root: Node | null; focus?: number };
 export type Workspace = { id: string; name?: string; path: string; tabs: Tab[]; tab: string };
 /** `names`: user-given pane names by pane id. `views`: leaves that are the window's own views (the
- *  orchestrator) rather than panes, by id, with what each shows. */
-export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string>; views?: Record<string, import("./flowModel").FlowView> };
+ *  orchestrator) rather than panes, by id, with what each shows. `factory`: the flow being made in
+ *  the flow factory. */
+export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string>; views?: Record<string, import("./flowModel").FlowView>; factory?: import("./flowModel").FlowView };
 
 /** Last path segment, for either slash style. */
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;

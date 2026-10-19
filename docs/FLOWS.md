@@ -23,9 +23,12 @@ task, one agent is faster and as good. Two templates are built in:
 Both fix what was found and review again, two rounds at most, then run the tests once more: the
 last fix comes after the last review, so the tests are what checks it, and the run says so.
 
-In the window: **Orchestrator** in the new-pane picker opens the editor in a pane: draw a flow,
-set each step up in the side panel, save it to the folder or to your own flows, and run it; the
-steps then show the run, and double-clicking one opens its pane. A step added from the toolbar is
+In the window: flows are made in the **Flow factory** (the sidebar, above Usage): your saved flows
+on the left (and the built-in ones, to start from), the one open drawn beside them. Draw a flow,
+set each step up in the side panel, and save it to the folder or to your own flows.
+**Orchestrator** in the new-pane picker then asks which flow: click one to see it, Select to open
+it in a pane (or New flow, to the factory). The pane shows the flow, runs it, and its steps then
+show the run; double-clicking one opens its pane. A step added from the toolbar is
 linked to nothing yet. **+ Link** (or right-click a step, Add a link) picks a link's kind, and the
 link appears loose: drag its free ends onto steps. Dragging from a step's right edge to another
 draws a "then" link; from its bottom edge back to an earlier one, a loop. Drag a link's end to move

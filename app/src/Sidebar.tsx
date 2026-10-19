@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { BarChart3, GripVertical, Plus, Settings as SettingsIcon } from "lucide-react";
+import { BarChart3, GripVertical, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -18,12 +18,16 @@ type Props = {
   onGoto: (i: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
+  /** The flow factory is shown (no workspace is, then). */
+  factory: boolean;
+  onFactory: () => void;
   onUsage: () => void;
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, onUsage, onSettings }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, onUsage, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
+  const active = factory ? undefined : activeWs(layout).id;
   return (
     <aside className="sidebar">
       <div className="brand">KAPTN</div>
@@ -34,14 +38,14 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
           data-reorder
           style={drag.style(i)}
           onPointerDown={(e) => drag.start(e, i)}
-          className={"workspace reorder" + (w.id === activeWs(layout).id ? " active" : "")}
+          className={"workspace reorder" + (w.id === active ? " active" : "")}
           title={(i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
           onClick={() => onGoto(i)}
           onContextMenu={(e) => onMenu(e, w)}
           // On the row, not the name: the drag gesture captures the pointer on the row.
           onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && onStartRename(w.id)}
           {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
-          aria-current={w.id === activeWs(layout).id}
+          aria-current={w.id === active}
         >
           <span className="grip" aria-hidden>
             <GripVertical size={14} />
@@ -67,6 +71,9 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         <Plus size={14} aria-hidden /> New workspace
       </button>
       <div className="grow" />
+      <button className={"action" + (factory ? " on" : "")} aria-current={factory} title="Make and save flows: teams of agents to run" onClick={onFactory}>
+        <Workflow size={14} aria-hidden /> Flow factory
+      </button>
       <button className="action" title={`Usage (${K.usage})`} onClick={onUsage}>
         <BarChart3 size={14} aria-hidden /> Usage
       </button>
