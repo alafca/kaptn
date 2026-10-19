@@ -412,6 +412,34 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `kaptn restart`: ends the daemon so the next window or command starts this build's. Its panes stay
+/// saved and come back, agents in their conversations. A daemon from before this command (it doesn't
+/// know the request) is ended by its pid, as a crash would end it.
+pub fn restart() -> anyhow::Result<()> {
+    let Some(info) = crate::lifecycle::running() else { return Ok(()) };
+    if let Err(e) = ask(json!({"t": "restart"})) {
+        anyhow::ensure!(e.to_string().contains("unknown variant"), e);
+        end(info.pid)?;
+    }
+    for _ in 0..50 {
+        if crate::lifecycle::running().is_none() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    anyhow::bail!("kaptn's daemon (pid {}) didn't end", info.pid)
+}
+
+fn end(pid: u32) -> anyhow::Result<()> {
+    let pid = pid.to_string();
+    #[cfg(windows)]
+    let status = std::process::Command::new("taskkill").args(["/PID", &pid, "/F"]).stdout(std::process::Stdio::null()).status()?;
+    #[cfg(unix)]
+    let status = std::process::Command::new("kill").arg(&pid).status()?;
+    anyhow::ensure!(status.success(), "couldn't end kaptn's daemon (pid {pid})");
+    Ok(())
+}
+
 /// "90s", "20m", "1h", or plain seconds.
 fn seconds(t: &str) -> Result<u64, String> {
     let bad = || format!("{t:?}: like 90s, 20m or 1h");

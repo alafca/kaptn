@@ -71,7 +71,7 @@ function UpdateNotice({ stale }: { stale: boolean }) {
   return (
     <div className="status update" role="status">
       kaptn was updated. Restart it to finish: agents pick up their conversations again.
-      <button className="btn" onClick={() => client.send({ t: "restart" })}>
+      <button className="btn" onClick={() => client.restart()}>
         Restart now
       </button>
     </div>

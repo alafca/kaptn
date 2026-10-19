@@ -47,6 +47,9 @@ function editingKeys(term: Terminal, el: HTMLElement, sendRaw: (data: string) =>
     return true;
   });
   el.addEventListener("paste", (e) => !e.clipboardData?.getData("text/plain") && sendRaw("\x16"), true);
+  // The right button opens kaptn's pane menu and nothing else: neither xterm nor the program (one
+  // that reads the mouse, like Claude Code, pastes on it) sees it.
+  for (const type of ["mousedown", "mouseup"]) el.addEventListener(type, (e) => (e as MouseEvent).button === 2 && e.stopPropagation(), true);
 }
 
 /** The daemon answers terminal queries; xterm must not answer them a second time. */
@@ -133,6 +136,11 @@ export class Client {
   }
 
   /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
+  /** Ends the daemon (an older build's, after an update); the connection comes back to this build's. */
+  restart() {
+    invoke("restart_daemon").catch((e) => this.onStatus(`couldn't restart kaptn: ${e}`));
+  }
+
   send(m: Req) {
     this.raw(m);
   }

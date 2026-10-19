@@ -84,6 +84,7 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("daemon") => lifecycle::daemon(),
         Some("ensure") => lifecycle::ensure(),
+        Some("restart") => cli::restart(),
         Some("notify") => cli::notify(&rest()),
         Some("statusline") => statusline::run(&state_dir()),
         Some("pane") => std::process::exit(cli::run(&rest())),
@@ -94,7 +95,7 @@ fn main() -> anyhow::Result<()> {
         }
         None => lifecycle::open_window(),
         _ => {
-            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }

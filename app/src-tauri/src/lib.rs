@@ -1,11 +1,22 @@
 /// Starts the daemon if needed (via `kaptn ensure`, shipped next to this binary) and returns
-/// `{port, token, pid}` for the UI's WebSocket.
+/// `{port, token, pid, stale}` for the UI's WebSocket.
 #[tauri::command]
 async fn daemon_info() -> Result<serde_json::Value, String> {
+    serde_json::from_slice(&kaptn("ensure")?).map_err(|e| e.to_string())
+}
+
+/// Ends the daemon (`kaptn restart`) for the window to reconnect to this build's; panes come back.
+#[tauri::command]
+async fn restart_daemon() -> Result<(), String> {
+    kaptn("restart").map(|_| ())
+}
+
+/// Runs `kaptn <arg>` and returns its output.
+fn kaptn(arg: &str) -> Result<Vec<u8>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let kaptn = exe.with_file_name(format!("kaptn{}", std::env::consts::EXE_SUFFIX));
     let mut cmd = std::process::Command::new(&kaptn);
-    cmd.arg("ensure");
+    cmd.arg(arg);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
     // A development window gets a daemon and state of its own, away from the installed kaptn's.
@@ -15,7 +26,7 @@ async fn daemon_info() -> Result<serde_json::Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    Ok(out.stdout)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -35,7 +46,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![daemon_info])
+        .invoke_handler(tauri::generate_handler![daemon_info, restart_daemon])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

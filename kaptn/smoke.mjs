@@ -213,13 +213,10 @@ if (process.env.KAPTN_STATE_DIR) {
   // The restored shell works: kaptn pane drives it like any other.
   assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
   assert.equal(again.stale, false, "a daemon of this build isn't stale");
-  // Restarted by a window (after an update): it answers, ends with its programs, and the next daemon
-  // brings the panes back.
-  c.send({ t: "restart", rid: 33 });
-  assert.equal((await c.until(() => c.msgs.find((m) => m.rid === 33))).t, "ok");
+  // Restarted after an update (`kaptn restart`, what the window's button runs): it ends with its
+  // programs, and the next daemon brings the panes back.
   c.ws.close();
-  const ended3 = Date.now();
-  while (Date.now() - ended3 < 10000 && JSON.parse(execFileSync(exe, ["ensure"]).toString()).pid === again.pid) await new Promise((r) => setTimeout(r, 200));
+  execFileSync(exe, ["restart"]);
   const third = JSON.parse(execFileSync(exe, ["ensure"]).toString());
   assert.notEqual(third.pid, again.pid, "restarted");
   if (win) {

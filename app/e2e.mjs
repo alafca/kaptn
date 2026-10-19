@@ -253,6 +253,23 @@ step("files dropped on a pane are typed in as paths (quoted when they have space
   await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`'${file}'`)}))`, "the quoted path in the terminal");
   await t.key("Escape"); // PowerShell clears the line
 });
+step("right-click on a terminal opens the pane menu and reaches no program (one reading the mouse pastes on it)", async (t) => {
+  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  // A program asks for the mouse (as Claude Code does); its mouse reports (SGR) are recorded.
+  await t.js(`(async () => { const term = ${term}; window.sent = []; window.spy = term.onData((d) => d.startsWith("\x1b[<") && sent.push(d)); await new Promise((r) => term.write("\x1b[?1000h\x1b[?1006h", r)); })()`);
+  try {
+    await t.click(".stage .term", "right");
+    await t.until(`!!document.querySelector(".menu")`, "the pane menu");
+    await t.key("Escape");
+    await t.until(`!document.querySelector(".menu")`, "the menu to close");
+    assert.deepEqual(await t.js("sent"), [], "the right button reached the program");
+    await t.click(".stage .term");
+    assert.notDeepEqual(await t.js("sent"), [], "the left button reaches it (the check above can fail)");
+  } finally {
+    await t.js(`(async () => { spy.dispose(); (${term}).write("\x1b[?1000l\x1b[?1006l"); })()`);
+    await t.key("Escape"); // the shell forgets what the left click typed
+  }
+});
 step("connecting again (a hot reload) doesn't draw a pane's output twice", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => { const c = ${c}; c.connect(); c.connect(); await new Promise((r) => setTimeout(r, 1500)); })()`); // a second one would be open by now
