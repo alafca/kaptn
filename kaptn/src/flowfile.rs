@@ -114,6 +114,23 @@ pub fn save(name: &str, to_folder: bool, flow: &Value, cwd: &Path) -> anyhow::Re
     Ok((path, check(&flow, cwd)))
 }
 
+/// The user's flow `name` in `from` ("folder", "kaptn"; a built-in one is kaptn's) renamed `to`
+/// there, or deleted (`to`: None). Renaming changes its `name` and nothing else in the file. A name
+/// any flow has is refused: another place's would hide one of the two, and Windows' files ignore case.
+pub fn change(name: &str, from: &str, to: Option<&str>, cwd: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(from != "builtin", "a built-in flow can't be renamed or deleted (save a copy of it instead)");
+    let (_, path, _) = own(cwd, "flows").into_iter().find(|(n, _, x)| n == name && *x == from).ok_or_else(|| anyhow::anyhow!("no flow {name:?} there"))?;
+    if let Some(to) = to {
+        anyhow::ensure!(valid(to), "a flow's name: letters, digits, - and _ only");
+        anyhow::ensure!(!all(cwd).iter().any(|f| f.name.eq_ignore_ascii_case(to)), "there's a flow called {to} already");
+        let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse()?;
+        doc["name"] = toml_edit::value(to);
+        crate::files::write_atomic(&path.with_file_name(format!("{to}.toml")), doc.to_string().as_bytes())?;
+    }
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
 const TOP: &[&str] = &["name", "description", "minutes", "budget", "input_file"];
 const NODE: &[&str] = &["id", "agent", "account", "role", "model", "effort", "access", "run", "ask", "exit", "after", "if_approved", "if_rejected", "route_from", "again", "rounds", "pane", "minutes", "budget", "at", "instructions", "task"];
 
@@ -185,4 +202,38 @@ mod tests {
         assert!(text.find("id = ").unwrap() < text.find("agent = ").unwrap() && text.find("agent = ").unwrap() < text.find("task = ").unwrap(), "keys in a person's order:\n{text}");
         assert!(!text.contains("when"), "a null is left out");
     }
+
+    #[test]
+    fn a_flow_of_the_folder_renamed_then_deleted() {
+        let cwd = std::env::temp_dir().join(format!("kaptn-flowfile-{}", std::process::id()));
+        let flows = cwd.join(".kaptn").join("flows");
+        std::fs::create_dir_all(&flows).unwrap();
+        std::fs::write(flows.join("one.toml"), "# mine
+name = \"one\"
+
+[[node]]
+id = \"a\"
+agent = \"claude\"
+").unwrap();
+        std::fs::write(flows.join("two.toml"), "name = \"two\"
+").unwrap();
+        for taken in ["two", "TWO", "review"] {
+            assert!(change("one", "folder", Some(taken), &cwd).is_err(), "{taken}: a name taken (in any case, built in too) is refused");
+        }
+        change("one", "folder", Some("three"), &cwd).unwrap();
+        assert!(!flows.join("one.toml").exists());
+        assert_eq!(std::fs::read_to_string(flows.join("three.toml")).unwrap(), "# mine
+name = \"three\"
+
+[[node]]
+id = \"a\"
+agent = \"claude\"
+", "only its name changed");
+        std::fs::write(flows.join("broken.toml"), "name = ").unwrap();
+        change("broken", "folder", None, &cwd).unwrap();
+        assert!(!flows.join("broken.toml").exists(), "a file that doesn't parse still goes");
+        assert!(change("review", "builtin", None, &cwd).is_err(), "a built-in one stays");
+        std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
 }

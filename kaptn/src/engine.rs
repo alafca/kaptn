@@ -118,6 +118,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(&crate::flowfile::folder(&cwd)) }),
         Req::FlowGet { name, from, cwd } => return blocking(move || crate::flowfile::get(&name, from.as_deref(), &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
         Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, &crate::flowfile::folder(&cwd)) }),
+        Req::FlowRename { name, from, to, cwd } => return blocking(move || crate::flowfile::change(&name, &from, Some(&to), &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |()| Msg::Ok)),
+        Req::FlowDelete { name, from, cwd } => return blocking(move || crate::flowfile::change(&name, &from, None, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
         Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {

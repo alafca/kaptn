@@ -7,11 +7,12 @@ import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { client, MAC } from "./client";
 import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
-import { FlowList } from "./FlowPane";
-import { addFloating, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
+import { FlowList, same, type FlowRef } from "./FlowPane";
+import { addFloating, blank, find, isDirty, kindOf, nodes, sameFile, toId, type Flow, type FlowView, type Kind } from "./flowModel";
 import { KIND_NAME, LINK_KINDS, LINK_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
 import { ContextMenu } from "./widgets";
+import { useLatest } from "./util";
 import type { FlowFile } from "./protocol";
 
 /** The flow's draft: the view's (kept in the layout half a second after a change, so other windows
@@ -66,8 +67,10 @@ function useProblems(flow: Flow | null, cwd: string) {
   return problems;
 }
 
-/** The factory's undo history: kept while it isn't shown (the editor is unmounted then). */
-const HISTORY: { past: Flow[]; future: Flow[]; file?: string } = { past: [], future: [] };
+/** The factory's undo history: kept while it isn't shown (the editor is unmounted then), for the
+ *  flow it was made on (`of`). */
+const HISTORY: { past: Flow[]; future: Flow[]; of?: string } = { past: [], future: [] };
+const clearHistory = () => void (HISTORY.past.length = HISTORY.future.length = 0);
 
 /** Where a toolbar button's menu opens: at the pointer, or under the button when the keyboard
  *  pressed it (a click from the keyboard has no pointer position). */
@@ -78,15 +81,16 @@ const below = (e: React.MouseEvent) => {
 };
 
 /** Undo and redo of the flow's edits. Typing in a field is one step per pause, not per key. */
-function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, file?: string) {
+function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, view: FlowView) {
   const h = HISTORY;
   const last = useRef(0);
   // Another flow opened: its history starts there.
+  const of = `${view.from}:${view.cwd}:${view.file}`;
   useEffect(() => {
-    if (h.file === file) return;
-    h.file = file;
-    h.past.length = h.future.length = 0;
-  }, [file]);
+    if (h.of === of) return;
+    h.of = of;
+    clearHistory();
+  }, [of]);
   const edit = (f: Flow) => {
     if (!flow || f === flow) return;
     if (Date.now() - last.current > 500) h.past.push(flow);
@@ -145,11 +149,68 @@ const firstAgentOf = (c: Props["choices"]) => c.agents.find((a) => c.accounts.so
 /** Saved to a file of the user's (the folder's or theirs), under the name it has now. */
 const savedAs = (v: FlowView, name?: string) => (v.from === "folder" || v.from === "kaptn") && v.file === name;
 
+type ListProps = Props & {
+  flow: Flow;
+  setFlow: (f: Flow) => void;
+  viewNow: (more: Partial<FlowView>) => void;
+  openFlow: (file?: string, from?: string) => void;
+  setMenu: (m: Menu) => void;
+};
+
+/** The saved flows beside the editor, New flow, and each one's menu: edit, rename, delete (the
+ *  user's own; a built-in one is copied by saving it). The flow open follows what's done to its file. */
+function FactoryList({ view, flow, setFlow, viewNow, openFlow, setMenu, confirm, report, onSaved, version }: ListProps) {
+  const [renaming, setRenaming] = useState<FlowRef>();
+  const shown: FlowRef | undefined = view.file ? { name: view.file, from: view.from as FlowFile["from"] } : undefined;
+  const open = (f: FlowRef) => same(shown, f);
+  // The open one renamed: its name in the draft (as it is when the answer comes) and the saved copy.
+  const renamed = useLatest((name: string) => {
+    setFlow({ ...flow, name });
+    viewNow({ file: name, saved: view.saved && JSON.stringify({ ...JSON.parse(view.saved), name }) });
+  });
+  const rename = (to: string | null) => {
+    const f = renaming!;
+    setRenaming(undefined);
+    if (!to) return;
+    const name = toId(to);
+    client.request({ t: "flowrename", name: f.name, from: f.from, to: name, cwd: view.cwd }).then(() => {
+      onSaved();
+      if (open(f)) renamed(name);
+    }, report);
+  };
+  // The flow open, deleted: what's drawn stays, as a new flow not saved yet.
+  const remove = (f: FlowRef) =>
+    client.request({ t: "flowdelete", name: f.name, from: f.from, cwd: view.cwd }).then(() => {
+      onSaved();
+      if (open(f)) viewNow({ file: undefined, from: undefined, saved: undefined });
+    }, report);
+  const menu = (f: FlowFile, at: { x: number; y: number }) =>
+    setMenu({
+      ...at,
+      items: [
+        { label: f.from === "builtin" ? "Open (save it to keep a copy)" : "Edit", run: () => openFlow(f.name, f.from) },
+        ...(f.from === "builtin"
+          ? []
+          : [
+              { label: "Rename", run: () => setRenaming(f) },
+              { label: "Delete…", danger: true, run: () => confirm({ title: `Delete ${f.name}?`, body: `Its file goes${f.path ? ` (${f.path})` : ""}. Orchestrator panes showing it can't run it after.`, action: "Delete", run: () => remove(f) }) },
+            ]),
+      ],
+    });
+  return (
+    <FlowList cwd={view.cwd} version={version} sel={shown} onSel={(f) => openFlow(f.name, f.from)} onMenu={menu} renaming={renaming} onRename={rename}>
+      <button className="btn fe-new" onClick={() => openFlow()}>
+        New flow
+      </button>
+    </FlowList>
+  );
+}
+
 export function FlowFactory(props: Props) {
   const { view, choices, report } = props;
   const firstAgent = firstAgentOf(choices);
   const { flow, setFlow: setDraft, viewNow, replace } = useDraft(view, props.onView, firstAgent);
-  const { edit: setFlow, undo, redo } = useHistory(flow, setDraft, view.file);
+  const { edit: setFlow, undo, redo } = useHistory(flow, setDraft, view);
   const problems = useProblems(flow, view.cwd);
   const { roles, saveRole } = useRoles(view.cwd, report);
   const [selected, setSelected] = useState<string | null>(null);
@@ -173,8 +234,8 @@ export function FlowFactory(props: Props) {
   };
   // Another flow here: this one's unsaved changes go, so the user is asked first.
   const openFlow = (file?: string, from?: string) => {
-    if (file && file === view.file && from === view.from) return;
-    const go = () => (setSelected(null), replace({ kind: "flow", cwd: view.cwd, file, from }));
+    if (file && sameFile(view, { ...view, file, from })) return;
+    const go = () => (setSelected(null), clearHistory(), replace({ kind: "flow", cwd: view.cwd, file, from }));
     if (!dirty) return go();
     props.confirm({ title: "Open another flow?", body: "This one has unsaved changes, and they'll be lost.", action: "Open", run: go });
   };
@@ -213,11 +274,7 @@ export function FlowFactory(props: Props) {
   const onMouseDown = (e: React.MouseEvent) => !(e.target as HTMLElement).closest("input, textarea, select, button") && (e.currentTarget as HTMLElement).focus();
   return (
     <div ref={root} className="flow-editor factory" tabIndex={-1} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
-      <FlowList cwd={view.cwd} version={props.version} sel={view.file ? { name: view.file, from: view.from as FlowFile["from"] } : undefined} onSel={(f) => openFlow(f.name, f.from)}>
-        <button className="btn fe-new" onClick={() => openFlow()}>
-          New flow
-        </button>
-      </FlowList>
+      <FactoryList {...props} flow={flow} setFlow={setFlow} viewNow={viewNow} openFlow={openFlow} setMenu={setMenu} />
       <div className="fe-work">
         <Toolbar {...toolbar} />
         <div className="fe-main">

@@ -22,7 +22,7 @@ import { Runs } from "./Runs";
 const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowFactory })));
 const FlowPane = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPane })));
 const FlowPicker = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPicker })));
-import { isDirty, type FlowView } from "./flowModel";
+import { isDirty, sameFile, type FlowView } from "./flowModel";
 import { store, stored, useLatest } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
@@ -94,6 +94,10 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
     </div>
   );
 }
+
+/** Showing `v` in the factory, where `cur` is open, is showing it as it is: the same file (not a
+ *  new flow, nor a draft brought along). */
+const opensAs = (cur: FlowView, v: FlowView) => !!v.file && !v.draft && sameFile(cur, v);
 
 /** A menu's "Move left / right" for an item in a list (what dragging it does), where it can move. */
 function moveItems(list: { id: string }[], item: { id: string }, back: string, on: string, move: (from: number, to: number) => void): MenuItem[] {
@@ -243,26 +247,34 @@ export default function App() {
 
   // ---- the flow factory ----
 
-  /** The factory shown, with flow `v` open (none: the one open there). Replacing one with unsaved
-   *  changes asks first. */
+  /** The factory shown, with flow `v` open (none: the one open there, as it is; that file open
+   *  already: it, as it is). Replacing one with unsaved changes asks first. */
   const showFactory = (v?: FlowView, then?: () => void) => {
     const cur = ref.current?.factory;
+    const keep = !v || (!!cur && opensAs(cur, v));
     const go = () => {
-      if (v) update((l) => ({ ...l, factory: v }));
+      if (!keep) update((l) => ({ ...l, factory: v }));
       setFactory(true);
       then?.();
     };
-    const same = !v || (!v.draft && !!v.file && cur?.file === v.file && cur.from === v.from && cur.cwd === v.cwd);
-    if (same || !cur || !isDirty(cur)) return go();
+    if (keep || !cur || !isDirty(cur)) return go();
     setModal({ confirm: { title: "Open another flow?", body: "The flow factory's flow has unsaved changes, and they'll be lost.", action: "Open", run: go } });
   };
   /** A new flow in the factory, for the active workspace's folder. */
   const newFlow = () => showFactory({ kind: "flow", cwd: activeWs(ref.current!).path });
   /** An orchestrator's flow, in the factory (a draft it has from before goes there). */
   const editFlow = (id: number, v: FlowView) => {
-    const old = isDirty(v);
-    showFactory({ kind: "flow", cwd: v.cwd, file: v.file, from: v.from, ...(old && { draft: v.draft, saved: v.saved }) }, () => old && setView(id, { kind: "flow", cwd: v.cwd, file: v.file, from: v.from, run: v.run }));
+    const { draft, saved, run, ...file } = v;
+    if (!isDirty(v)) return showFactory(file);
+    showFactory({ ...file, draft, saved }, () => setView(id, { ...file, run }));
   };
+  /** Commands that act on the tabs and panes: the factory gives way, so what they do shows. */
+  const onStage =
+    <A extends unknown[]>(f: (...a: A) => void) =>
+    (...a: A) => {
+      setFactory(false);
+      f(...a);
+    };
   /** A pane in view (a step's, a run's), the factory put away. */
   const revealPane = (id: number) => {
     setFactory(false);
@@ -437,15 +449,15 @@ export default function App() {
   const all = commands({
     palette: () => setModal({ title: "Commands", filter: true, items: [] }), // items filled at render
     split: spawnPane,
-    closePane: () => closePane(ref.current ? focused(ref.current) : undefined),
-    closeTab: () => closeTab(activeTab(activeWs(ref.current!)).id),
-    newWorkspace: startWorkspace,
+    closePane: onStage(() => closePane(ref.current ? focused(ref.current) : undefined)),
+    closeTab: onStage(() => closeTab(activeTab(activeWs(ref.current!)).id)),
+    newWorkspace: onStage(startWorkspace),
     renameWorkspace: () => setRenaming({ kind: "ws", id: activeWs(ref.current!).id }),
-    renameTab: () => setRenaming({ kind: "tab", id: activeTab(activeWs(ref.current!)).id }),
-    renamePane: () => {
+    renameTab: onStage(() => setRenaming({ kind: "tab", id: activeTab(activeWs(ref.current!)).id })),
+    renamePane: onStage(() => {
       const id = focused(ref.current!);
       if (id !== undefined) setRenaming({ kind: "pane", id: String(id) });
-    },
+    }),
     changeFolder: () => changeFolder(activeWs(ref.current!)),
     closeWorkspace: () => closeWorkspace(activeWs(ref.current!).id),
     gotoWorkspace,
@@ -453,12 +465,12 @@ export default function App() {
     usage: () => setModal({ usage: true }),
     runs: () => setModal({ runs: true }),
     factory: () => showFactory(),
-    cycleTab: (d) => update((l) => cycleTab(l, d)),
-    cycleWorkspace: (d) => update((l) => cycleWorkspace(l, d)),
+    cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
+    cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
     nextTheme,
-    moveFocus,
-    movePane,
+    moveFocus: onStage(moveFocus),
+    movePane: onStage(movePane),
     cycleArea,
   });
   const listed = all.filter((c) => !c.hidden);
@@ -649,7 +661,7 @@ export default function App() {
         onReorder={(from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))}
         onGoto={gotoWorkspace}
         onMenu={wsMenu}
-        onNew={startWorkspace}
+        onNew={onStage(startWorkspace)}
         factory={factory}
         onFactory={() => showFactory()}
         onUsage={() => setModal({ usage: true })}

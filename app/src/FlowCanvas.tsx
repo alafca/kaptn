@@ -331,6 +331,19 @@ function menuAt(el: Element, middle: boolean, preventDefault: () => void) {
   return { clientX: middle ? r.left + r.width / 2 : r.left + 8, clientY: middle ? r.top + r.height / 2 : r.bottom, preventDefault } as React.MouseEvent;
 }
 
+/** What both canvases have: fitting the flow in view as steps come and go, the legend, the grid,
+ *  the zoom buttons. */
+function Parts({ nodes, edits }: { nodes: Node[]; edits?: boolean }) {
+  return (
+    <>
+      <FitWhen steps={nodes.filter((n) => n.type === "step").length} />
+      <Legend edits={edits} />
+      <Background gap={20} />
+      <Controls showInteractive={false} />
+    </>
+  );
+}
+
 /** The flow drawn and not edited (an orchestrator pane's, a flow picked): its run's states on it. */
 export function FlowPreview(p: { flow: Flow; agents: Choices["agents"]; run?: RunInfo; onPane?: (pane: number) => void }) {
   const g = useMemo(() => graph(p.flow, p.agents, p.run, null, null), [p.flow, p.agents, p.run]);
@@ -357,10 +370,7 @@ export function FlowPreview(p: { flow: Flow; agents: Choices["agents"]; run?: Ru
         fitViewOptions={FIT}
         proOptions={{ hideAttribution: true }}
       >
-        <FitWhen steps={g.nodes.length} />
-        <Legend />
-        <Background gap={20} />
-        <Controls showInteractive={false} />
+        <Parts nodes={g.nodes} />
       </ReactFlow>
     </div>
   );
@@ -398,10 +408,7 @@ export function FlowCanvas(p: Props) {
         fitViewOptions={FIT}
         proOptions={{ hideAttribution: true }}
       >
-        <FitWhen steps={g.nodes.filter((n) => n.type === "step").length} />
-        <Legend edits />
-        <Background gap={20} />
-        <Controls showInteractive={false} />
+        <Parts nodes={g.nodes} edits />
       </ReactFlow>
     </div>
   );

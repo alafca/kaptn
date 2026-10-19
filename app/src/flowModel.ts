@@ -120,6 +120,8 @@ export const toId = (s: string) => s.replace(/[^\w-]/g, "");
 
 /** The view's draft isn't as it was last saved. */
 export const isDirty = (v: FlowView) => !!v.draft && JSON.stringify(v.draft) !== v.saved;
+/** The same flow file: its name, where it's kept, the folder. */
+export const sameFile = (a: FlowView, b: FlowView) => a.file === b.file && a.from === b.from && a.cwd === b.cwd;
 
 export const addNode = (f: Flow, n: FlowNode) => withNodes(f, [...nodes(f), n]);
 

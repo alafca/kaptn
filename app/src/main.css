@@ -605,7 +605,12 @@ body.dragging .leaf-body { pointer-events: none; }
 .flow-editor.factory { flex-direction: row; }
 .fe-work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fe-new { width: 100%; margin-bottom: var(--sp-4); }
-.fe-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fe-row { display: flex; align-items: center; }
+.fe-row .vs-account { flex: 1; min-width: 0; }
+.fe-more { padding: var(--sp-2) var(--sp-3); color: var(--muted); border-radius: var(--radius-sm); opacity: 0; }
+.fe-row:hover .fe-more, .fe-row:has(.on) .fe-more, .fe-more:focus-visible { opacity: 1; }
+.fe-more:hover { color: var(--text); background: var(--raised); }
+.fe-list .rename { width: 100%; margin: var(--sp-1) 0; }
 .fe-description { margin: 0; padding: var(--sp-4) var(--sp-5); color: var(--muted); border-bottom: 1px solid var(--line); }
 .fe-run { width: min(560px, 92vw); height: auto; max-height: calc(100vh - 32px); }
 .fe-run-body { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5) var(--sp-6); }

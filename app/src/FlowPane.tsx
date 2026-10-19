@@ -10,14 +10,47 @@ import { isDirty, type Flow, type FlowView } from "./flowModel";
 import { basename } from "./layout";
 import type { FlowFile, RunInfo } from "./protocol";
 import { RunHead } from "./Runs";
-import { Sheet, useEscape } from "./widgets";
+import { Rename, Sheet, useEscape } from "./widgets";
 
 /** A saved flow: its name and where it's kept. */
 export type FlowRef = Pick<FlowFile, "name" | "from">;
 
+export const same = (a: FlowRef | undefined, b: FlowRef) => a?.name === b.name && a.from === b.from;
+
+/** A saved flow, read (again when `version` changes): null while it's read, or why it can't be. A
+ *  reply for a flow asked before is dropped. */
+function useFlow(f: FlowRef | undefined, cwd: string, version = 0) {
+  const key = f ? `${f.from}:${f.name}` : "";
+  const [got, setGot] = useState<{ key: string; flow?: Flow; error?: string } | null>(null);
+  useEffect(() => {
+    if (!f) return;
+    let live = true;
+    client.request({ t: "flowget", name: f.name, from: f.from, cwd }).then(
+      (r) => live && setGot({ key, flow: r.flow }),
+      (e: Error) => live && setGot({ key, error: e.message }),
+    );
+    return () => void (live = false);
+  }, [key, cwd, version]);
+  return got?.key === key ? got : null;
+}
+
+type ListProps = {
+  cwd: string;
+  version: number;
+  sel?: FlowRef;
+  onSel: (f: FlowFile) => void;
+  onPick?: (f: FlowFile) => void;
+  /** A flow's menu (right-click, or its ⋯ button), opened at `at`. */
+  onMenu?: (f: FlowFile, at: { x: number; y: number }) => void;
+  /** The flow being renamed in place, and its new name (null: not renamed). */
+  renaming?: FlowRef;
+  onRename?: (to: string | null) => void;
+  children?: React.ReactNode;
+};
+
 /** The saved flows, grouped by where they're kept: the user's own, the folder's, the built-in ones.
  *  Read again when `version` changes (a flow saved). */
-export function FlowList(props: { cwd: string; version: number; sel?: FlowRef; onSel: (f: FlowFile) => void; onPick?: (f: FlowFile) => void; children?: React.ReactNode }) {
+export function FlowList(props: ListProps) {
   const [flows, setFlows] = useState<FlowFile[] | null>(null);
   useEffect(() => void client.request({ t: "flowfiles", cwd: props.cwd }).then((r) => setFlows(r.flows), () => setFlows([])), [props.cwd, props.version]);
   const groups: [FlowFile["from"], string][] = [
@@ -35,14 +68,7 @@ export function FlowList(props: { cwd: string; version: number; sel?: FlowRef; o
           mine.length > 0 && (
             <div key={from}>
               <div className="vs-agent">{name}</div>
-              {mine.map((f) => {
-                const on = props.sel?.name === f.name && props.sel.from === f.from;
-                return (
-                  <button key={f.name} className={"vs-account" + (on ? " on" : "")} aria-current={on} title={f.description || undefined} onClick={() => props.onSel(f)} onDoubleClick={() => props.onPick?.(f)}>
-                    {f.name}
-                  </button>
-                );
-              })}
+              {mine.map((f) => (same(props.renaming, f) ? <Rename key={f.name} value={f.name} onDone={props.onRename!} /> : <FlowRow key={f.name} f={f} on={same(props.sel, f)} {...props} />))}
             </div>
           )
         );
@@ -51,17 +77,34 @@ export function FlowList(props: { cwd: string; version: number; sel?: FlowRef; o
   );
 }
 
+/** A saved flow in the list: a click selects it; its menu, where the list has one. */
+function FlowRow({ f, on, onSel, onPick, onMenu }: ListProps & { f: FlowFile; on: boolean }) {
+  // Right-click: at the pointer; the ⋯ button: under it.
+  const menu = (e: React.MouseEvent, under: boolean) => {
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    onMenu?.(f, under ? { x: r.left, y: r.bottom } : { x: e.clientX, y: e.clientY });
+  };
+  return (
+    <div className="fe-row">
+      <button className={"vs-account" + (on ? " on" : "")} aria-current={on} title={f.description || undefined} onClick={() => onSel(f)} onDoubleClick={() => onPick?.(f)} onContextMenu={onMenu && ((e) => menu(e, false))}>
+        {f.name}
+      </button>
+      {onMenu && (
+        <button className="fe-more" aria-label={`${f.name}: more`} aria-haspopup="menu" onClick={(e) => menu(e, true)}>
+          ⋯
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The flow a new orchestrator pane runs: one clicked is previewed, Select (or a double-click) takes
  *  it; New flow goes to the factory. */
 export function FlowPicker(props: { cwd: string; agents: Choices["agents"]; version: number; onSelect: (f: FlowRef) => void; onNew: () => void; onClose: () => void }) {
   useEscape(props.onClose);
-  const [sel, setSel] = useState<FlowFile | null>(null);
-  const [flow, setFlow] = useState<Flow | null>(null);
-  useEffect(() => {
-    if (!sel) return;
-    setFlow(null);
-    client.request({ t: "flowget", name: sel.name, from: sel.from, cwd: props.cwd }).then((r) => setFlow(r.flow), () => {});
-  }, [sel]);
+  const [sel, setSel] = useState<FlowFile>();
+  const got = useFlow(sel, props.cwd);
   return (
     <Sheet
       title="Choose a flow"
@@ -83,14 +126,14 @@ export function FlowPicker(props: { cwd: string; agents: Choices["agents"]; vers
       }
     >
       <div className="vs">
-        <FlowList cwd={props.cwd} version={props.version} sel={sel ?? undefined} onSel={setSel} onPick={props.onSelect} />
-        <section className="fe-preview flow-editor">
+        <FlowList cwd={props.cwd} version={props.version} sel={sel} onSel={setSel} onPick={props.onSelect} />
+        <section className="flow-editor">
           {!sel ? (
             <p className="fe-loading">Click a flow to see it.</p>
           ) : (
             <>
               {sel.description && <p className="fe-description">{sel.description}</p>}
-              {flow ? <FlowPreview key={sel.from + sel.name} flow={flow} agents={props.agents} /> : <p className="fe-loading">Reading…</p>}
+              {got?.flow ? <FlowPreview key={sel.from + sel.name} flow={got.flow} agents={props.agents} /> : <p className="fe-loading">{got?.error ?? "Reading…"}</p>}
             </>
           )}
         </section>
@@ -174,22 +217,25 @@ type Props = {
 };
 
 
-/** Why Run is off, if it is: a draft from before the flow factory, never saved, or no flow. */
-const cantRun = (v: FlowView) => (isDirty(v) ? "Unsaved: save it in the flow factory" : !v.file ? "No flow: make one in the flow factory" : null);
+/** Why Run is off, if it is: a draft from before the flow factory, never saved; no flow; its file
+ *  gone (renamed, deleted). */
+function cantRun(v: FlowView, error?: string) {
+  if (isDirty(v)) return "Unsaved: save it in the flow factory";
+  if (!v.file) return "No flow: make one in the flow factory";
+  return error ? `Can't read its flow: ${error}` : null;
+}
 
 /** The flow the pane shows: its file (read again when a flow is saved), or a draft from before the
  *  flow factory, never saved (edited there). */
-function useShown(view: FlowView, version: number, report: (e: Error) => null) {
-  const [loaded, setLoaded] = useState<Flow | null>(null);
-  useEffect(() => {
-    if (view.file) client.request({ t: "flowget", name: view.file, from: view.from, cwd: view.cwd }).then((r) => setLoaded(r.flow), report);
-  }, [view.file, view.from, view.cwd, version]);
-  return isDirty(view) ? view.draft! : loaded;
+function useShown(view: FlowView, version: number) {
+  const got = useFlow(view.file ? { name: view.file, from: view.from as FlowFile["from"] } : undefined, view.cwd, version);
+  if (isDirty(view)) return { flow: view.draft! };
+  return { flow: got?.flow ?? null, error: got?.error, waiting: !!view.file && !got ? "Loading the flow…" : "This orchestrator has no flow." };
 }
 
 /** The pane's toolbar: the flow's name and what it does, editing it, running it. */
-function PaneBar({ flow, view, onEdit, onRun }: { flow: Flow | null; view: FlowView; onEdit: () => void; onRun: () => void }) {
-  const why = cantRun(view);
+function PaneBar({ flow, view, error, onEdit, onRun }: { flow: Flow | null; view: FlowView; error?: string; onEdit: () => void; onRun: () => void }) {
+  const why = cantRun(view, error);
   return (
     <div className="fe-toolbar-wrap">
       <div className="fe-toolbar">
@@ -210,7 +256,7 @@ function PaneBar({ flow, view, onEdit, onRun }: { flow: Flow | null; view: FlowV
 
 /** An orchestrator pane: its flow, Run, and the run's state on the steps. */
 export function FlowPane({ view, onView, agents, runs, onPane, onEdit, report, version, focused }: Props) {
-  const flow = useShown(view, version, report);
+  const { flow, error, waiting } = useShown(view, version);
   const [running, setRunning] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -223,9 +269,9 @@ export function FlowPane({ view, onView, agents, runs, onPane, onEdit, report, v
   };
   return (
     <div ref={root} className="flow-editor" tabIndex={-1}>
-      <PaneBar flow={flow} view={view} onEdit={onEdit} onRun={() => setRunning(true)} />
+      <PaneBar flow={flow} view={view} error={error} onEdit={onEdit} onRun={() => setRunning(true)} />
       {run && <RunBar run={run} onClose={() => onView({ ...view, run: undefined })} />}
-      <div className="fe-main">{flow ? <FlowPreview flow={flow} agents={agents} run={run} onPane={onPane} /> : <p className="fe-loading">{view.file ? "Loading the flow…" : "This orchestrator has no flow."}</p>}</div>
+      <div className="fe-main">{flow ? <FlowPreview flow={flow} agents={agents} run={run} onPane={onPane} /> : <p className="fe-loading">{error ?? waiting}</p>}</div>
       {running && flow && <RunDialog flow={flow} onRun={start} onClose={() => setRunning(false)} />}
     </div>
   );

@@ -107,6 +107,9 @@ pub enum Req {
     },
     FlowCheck { flow: serde_json::Value, cwd: String },
     FlowSave { name: String, to_folder: bool, flow: serde_json::Value, cwd: String },
+    /// A flow of the user's (`from`: "folder", "kaptn") renamed or deleted.
+    FlowRename { name: String, from: String, to: String, cwd: String },
+    FlowDelete { name: String, from: String, cwd: String },
     /// The user's answer to a merge conflict: resolved in its merge folder (`merged`), or left on
     /// the node's branch.
     FlowMerge { run: String, merged: bool },

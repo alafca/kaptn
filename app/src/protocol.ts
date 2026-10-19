@@ -90,6 +90,8 @@ export type Req =
   | { t: "flowget"; name: string; from?: string; cwd: string }
   | { t: "flowcheck"; flow: unknown; cwd: string }
   | { t: "flowsave"; name: string; to_folder: boolean; flow: unknown; cwd: string }
+  | { t: "flowrename"; name: string; from: string; to: string; cwd: string }
+  | { t: "flowdelete"; name: string; from: string; cwd: string }
   | { t: "newview" }
   | { t: "flowdecide"; run: string; node: string; approve: boolean; note?: string }
   | { t: "flowbudget"; run: string; node?: string; tokens: number }
@@ -138,7 +140,7 @@ type Replies = {
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
-  flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; newview: "viewed";
+  flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;

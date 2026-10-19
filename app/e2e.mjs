@@ -5,7 +5,7 @@
 // usage (from app/): node e2e.mjs            -- WebView2 (Windows) exposes the DevTools port
 //        E2E_KEEP=1 node e2e.mjs             -- leave the instance running afterwards
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -583,6 +583,26 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.until(`!document.querySelector(".factory") && !!document.querySelector(".leaf.view")`, "back to the panes");
   await t.click(".leaf.view .leaf-head .x");
   await t.until(`!document.querySelector(".leaf.view")`, "the orchestrator closed");
+  // The factory kept its flow; renamed there, then deleted (what's drawn stays, not saved).
+  await t.click(await mark(".sidebar .action", "Flow factory"));
+  await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-drawn"`, "the factory, its flow kept");
+  await t.click(".fe-row:has(.on) .fe-more");
+  await pickWhenThere("Rename");
+  await t.until(`document.activeElement?.matches(".fe-list .rename")`, "its name to edit, in place");
+  await set(".fe-list .rename", "e2e-renamed");
+  await t.key("Enter");
+  const renamed = join(folder, ".kaptn", "flows", "e2e-renamed.toml");
+  await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-renamed" && document.querySelector(".fe-list .vs-account.on")?.textContent === "e2e-renamed"`, "renamed, still the one open");
+  assert.ok(existsSync(renamed) && !existsSync(file), "its file renamed");
+  assert.match(readFileSync(renamed, "utf8"), /^name = "e2e-renamed"/m);
+  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "still saved");
+  await t.click(".fe-row:has(.on) .fe-more");
+  await pickWhenThere("Delete…");
+  await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
+  await t.click(".confirm .btn.danger");
+  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Unsaved" && ![...document.querySelectorAll(".fe-list .vs-account")].some((e) => e.textContent === "e2e-renamed")`, "deleted: gone from the list, the drawing kept unsaved");
+  assert.ok(!existsSync(renamed), "its file gone");
+  await t.click(await mark(".sidebar .workspace-path", folder));
   await setPath(home);
 });
 step("usage opens and closes with Escape while a terminal has focus", async (t) => {
