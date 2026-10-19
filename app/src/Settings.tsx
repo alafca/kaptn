@@ -3,6 +3,7 @@ import { client } from "./client";
 import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
 import { X } from "lucide-react";
+import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Keys, Modal, type Item } from "./Palette";
 import type { Account, Agent } from "./protocol";
 
@@ -294,52 +295,84 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
   );
 }
 
-/** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. */
+/** kaptn's on/off settings: key, title, one line of help. */
+const SWITCHES: [string, string, string][] = [
+  ["auto_continue", "Continue after a usage limit resets", "Types “continue” into the stopped pane. Claude Code already does this by default."],
+  ["resume_last", "Resume the folder's last conversation", "New agent panes pick up their newest conversation in that folder."],
+  ["kaptn_skill", "Agents can call other agents", "They can open other agents beside them and hand them work."],
+  ["flow_close_old_panes", "Close a flow step's old pane", "When a step runs again, its previous pane closes."],
+  ["confirm_close", "Ask before closing an agent", "Closing its pane, tab or workspace asks first."],
+  ["notifications", "Desktop notifications", "When an agent needs you or finishes."],
+  ["sound", "Sound", "A short chime when an agent needs you or finishes."],
+];
+
+/** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. Starting
+ *  with the system is the OS's to keep. */
 function KaptnSettings() {
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     client.request({ t: "settings" }).then((m) => setValues(m.settings));
   }, []);
   const set = (key: string, value: unknown) =>
-    client.request({ t: "setsetting", key, value }).then((m) => setValues(m.settings));
+    client.request({ t: "setsetting", key, value }).then((m) => (setError(null), setValues(m.settings)), (e) => setError(e.message));
   if (!values) return <p className="settings-help">Loading…</p>;
+  const field = (key: string, title: string, help: string, type: "text" | "number", placeholder?: string) => (
+    <div className="setting">
+      <span>
+        <b>{title}</b>
+        <span className="vs-help">{help}</span>
+      </span>
+      <input
+        key={String(values[key])} // back to the saved value after a refused one
+        aria-label={title}
+        type={type}
+        defaultValue={String(values[key])}
+        placeholder={placeholder}
+        onBlur={(e) => e.target.value !== String(values[key]) && set(key, type === "number" ? Number(e.target.value) : e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
+    </div>
+  );
   return (
     <>
-      <label className="check">
-        <input type="checkbox" checked={!!values.auto_continue} onChange={(e) => set("auto_continue", e.target.checked)} />
-        <span>
-          <b>Continue after a usage limit resets</b>
-          <span className="vs-help">Types “continue” into the stopped pane. Claude Code already does this by default.</span>
-        </span>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={!!values.resume_last} onChange={(e) => set("resume_last", e.target.checked)} />
-        <span>
-          <b>Resume the folder's last conversation</b>
-          <span className="vs-help">New agent panes pick up their newest conversation in that folder.</span>
-        </span>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={!!values.kaptn_skill} onChange={(e) => set("kaptn_skill", e.target.checked)} />
-        <span>
-          <b>Agents can call other agents</b>
-          <span className="vs-help">They can open other agents beside them and hand them work.</span>
-        </span>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={!!values.flow_close_old_panes} onChange={(e) => set("flow_close_old_panes", e.target.checked)} />
-        <span>
-          <b>Close a flow step's old pane</b>
-          <span className="vs-help">When a step runs again, its previous pane closes.</span>
-        </span>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
-        <span>
-          <b>Desktop notifications</b>
-          <span className="vs-help">When an agent needs you or finishes.</span>
-        </span>
-      </label>
+      {SWITCHES.map(([key, title, help]) => (
+        <label key={key} className="check">
+          <input type="checkbox" checked={!!values[key]} onChange={(e) => set(key, e.target.checked)} />
+          <span>
+            <b>{title}</b>
+            <span className="vs-help">{help}</span>
+          </span>
+        </label>
+      ))}
+      <StartWithSystem />
+      <div className="settings-group">Terminals</div>
+      {field("font_family", "Font", "Any font installed on this computer.", "text", "Cascadia Mono")}
+      {field("font_size", "Font size", "6 to 40.", "number")}
+      {field("scrollback", "Scrollback", "Lines kept above the screen, up to 100,000.", "number")}
+      {error && <div className="vs-warn">{error}</div>}
     </>
+  );
+}
+
+/** Open kaptn when you log in (the OS keeps this, not kaptn's settings). */
+function StartWithSystem() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    isEnabled().then(setOn, () => setOn(null));
+  }, []);
+  if (on === null) return null; // not in the app (a browser)
+  const toggle = async (v: boolean) => {
+    await (v ? enable() : disable());
+    setOn(await isEnabled());
+  };
+  return (
+    <label className="check">
+      <input type="checkbox" checked={on} onChange={(e) => void toggle(e.target.checked)} />
+      <span>
+        <b>Open kaptn when you log in</b>
+        <span className="vs-help">When you sign in to this computer.</span>
+      </span>
+    </label>
   );
 }

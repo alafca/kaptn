@@ -41,13 +41,28 @@ async function mayNotify() {
   return (await isPermissionGranted()) || (await requestPermission()) === "granted";
 }
 
-/** Desktop notification when an agent needs you or finishes and you're not looking at it. */
-async function notifyIfAway(l: Layout | null, panes: Panes, id: number, state: string) {
-  if (state !== "needs" && state !== "done") return;
-  if (document.hasFocus() && l && focused(l) === id) return;
-  if (!(await mayNotify())) return;
-  const name = paneName(l, panes, id);
-  sendNotification({ title: state === "needs" ? `${name} needs you` : `${name} is done`, body: "kaptn" });
+/** An agent needs you or finished, and you're not looking at it. */
+const away = (l: Layout | null, id: number, state: string) => (state === "needs" || state === "done") && !(document.hasFocus() && l && focused(l) === id);
+
+/** Desktop notification of that. */
+async function notify(name: string, state: string) {
+  if (await mayNotify()) sendNotification({ title: state === "needs" ? `${name} needs you` : `${name} is done`, body: "kaptn" });
+}
+
+/** A short two-note chime, made here: no sound file to ship. */
+function chime() {
+  const ctx = new AudioContext();
+  [660, 880].forEach((hz, i) => {
+    const [osc, gain] = [ctx.createOscillator(), ctx.createGain()];
+    const t = ctx.currentTime + i * 0.12;
+    osc.frequency.value = hz;
+    gain.gain.setValueAtTime(0.15, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.25);
+  });
+  setTimeout(() => void ctx.close(), 600);
 }
 
 /** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
@@ -78,7 +93,11 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
 
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
-  const onState = useLatest((id: number, state: string) => settings?.notifications && void notifyIfAway(ref.current, panes, id, state));
+  const onState = useLatest((id: number, state: string) => {
+    if (!away(ref.current, id, state)) return;
+    if (settings?.notifications) void notify(paneName(ref.current, panes, id), state);
+    if (settings?.sound) chime();
+  });
   const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters, runs } = useDaemon(replace, onState);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
@@ -176,7 +195,7 @@ export default function App() {
   /** Closing stops what runs there and can't be undone: ask first when that's an agent or something busy. */
   const askClose = (ids: number[], title: string, action: string, run: () => void) => {
     const risky = ids.filter((id) => panes[id]?.agent || panes[id]?.state === "working" || panes[id]?.state === "needs");
-    if (!risky.length) return run();
+    if (!risky.length || settings?.confirm_close === false) return run();
     const names = risky.map((id) => paneName(ref.current, panes, id)).join(", ");
     setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation; a new pane in this folder continues it.`, action, run } });
   };
@@ -381,6 +400,10 @@ export default function App() {
   }, [onKey]);
 
   // ---- effects ----
+
+  useEffect(() => {
+    if (settings) client.setLook(settings.font_family, settings.font_size, settings.scrollback);
+  }, [settings]);
 
   useEffect(() => {
     const t = themeById(theme);

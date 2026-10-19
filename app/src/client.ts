@@ -64,12 +64,16 @@ function swallowQueries(term: Terminal) {
   term.parser.registerDcsHandler({ intermediates: "+", final: "q" }, () => true); // XTGETTCAP
 }
 
+const FONT = '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
+type TermLook = { fontFamily: string; fontSize: number; scrollback: number };
+
 export class Client {
   private ws?: WebSocket;
   private rid = 0;
   private pending = new Map<number, (m: Msg) => void>();
   private terms = new Map<number, Entry>();
   private theme: ITheme = {};
+  private look: TermLook = { fontFamily: FONT, fontSize: 13, scrollback: 10000 };
   /** Unsolicited messages: layout from another window, pane exits. */
   onEvent: (m: Msg) => void = () => {};
   /** Called after every (re)connect, once requests can be sent. */
@@ -140,9 +144,7 @@ export class Client {
     if (e) return e;
     const term = new Terminal({
       theme: this.theme,
-      fontFamily: '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace',
-      fontSize: 13,
-      scrollback: 10000,
+      ...this.look,
       allowProposedApi: true,
     });
     const fit = new FitAddon();
@@ -215,6 +217,19 @@ export class Client {
   setTheme(t: ITheme) {
     this.theme = t;
     this.terms.forEach((e) => (e.term.options.theme = t));
+  }
+
+  /** The terminals' font and scrollback (kaptn settings): every one now, and the ones to come. */
+  setLook(family: string, fontSize: number, scrollback: number) {
+    // A name typed in settings goes first, the built-in ones after it for what it lacks.
+    const name = family.trim();
+    const look = { fontFamily: name ? `${/[,"']/.test(name) ? name : `"${name}"`}, ${FONT}` : FONT, fontSize, scrollback };
+    if (JSON.stringify(look) === JSON.stringify(this.look)) return;
+    this.look = look;
+    this.terms.forEach((e) => {
+      Object.assign(e.term.options, look);
+      if (e.opened) e.fit.fit();
+    });
   }
 }
 

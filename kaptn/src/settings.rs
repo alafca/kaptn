@@ -17,11 +17,30 @@ pub struct Settings {
     pub kaptn_skill: bool,
     /// A flow node run again in a new pane (a second review round) closes its last round's pane.
     pub flow_close_old_panes: bool,
+    /// Closing an agent's pane (or a tab or workspace with one) asks first.
+    pub confirm_close: bool,
+    /// A short sound when an agent needs you or finishes while you're not looking at it.
+    pub sound: bool,
+    /// The terminals' font family ("" = the built-in one), size, and lines kept above the screen.
+    pub font_family: String,
+    pub font_size: u16,
+    pub scrollback: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_continue: false, notifications: true, resume_last: true, kaptn_skill: true, flow_close_old_panes: true }
+        Settings {
+            auto_continue: false,
+            notifications: true,
+            resume_last: true,
+            kaptn_skill: true,
+            flow_close_old_panes: true,
+            confirm_close: true,
+            sound: false,
+            font_family: String::new(),
+            font_size: 13,
+            scrollback: 10_000,
+        }
     }
 }
 
@@ -41,6 +60,9 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
         Ok(n) => n,
         Err(e) => return Msg::error(e),
     };
+    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 {
+        return Msg::error(format!("{key}: out of range"));
+    }
     if let Err(e) = crate::files::write_atomic(&path(), &serde_json::to_vec_pretty(&new).unwrap()) {
         return Msg::error(e);
     }

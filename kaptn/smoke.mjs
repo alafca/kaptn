@@ -93,6 +93,8 @@ assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 23))).settings.no
 b.send({ t: "setsetting", key: "notifications", value: false, rid: 24 });
 await b.until(() => b.msgs.find((m) => m.rid === 24));
 assert.equal((await b.until(() => b.msgs.find((m) => m.t === "settings" && !m.rid))).settings.notifications, false);
+b.send({ t: "setsetting", key: "font_size", value: 99, rid: 25 });
+assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 25))).t, "error", "a font size out of range is refused");
 b.send({ t: "kill", id });
 await b.until(() => b.msgs.find((m) => m.t === "exit" && m.id === id));
 

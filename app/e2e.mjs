@@ -397,6 +397,13 @@ step("theme switch recolors the window", async (t) => {
   assert.notEqual(await bg(), before);
   await t.key("Ctrl+Shift+L"); // leave it as it was for the next run's eyes
 });
+step("the terminal font size setting applies to open terminals", async (t) => {
+  const size = `(async () => [...(await import("/src/client.ts")).client.terms.values()].map((e) => e.term.options.fontSize).join())()`;
+  const set = (v) => t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "setsetting", key: "font_size", value: ${v} }))()`);
+  await set(16);
+  await t.until(`${size}.then((s) => s.split(",").every((n) => n === "16"))`, "the terminals at 16");
+  await set(13);
+});
 step("a flow run shows as its graph: its checkpoint answered there, a node opens its pane", async (t) => {
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const file = join(state, "e2e-flow.toml");

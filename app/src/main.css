@@ -397,6 +397,11 @@ body.dragging .leaf-body { pointer-events: none; }
 .check { display: flex; gap: var(--sp-5); align-items: flex-start; padding: var(--sp-5) var(--sp-4); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 .check input { width: 16px; height: 16px; margin-top: var(--sp-1); accent-color: var(--focus); }
 .check b { display: block; }
+.setting { display: flex; gap: var(--sp-5); align-items: center; justify-content: space-between; padding: var(--sp-5) var(--sp-4); border: 1px solid var(--line); border-radius: 4px; }
+.setting b { display: block; }
+.setting input { flex: none; width: 200px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: var(--sp-2) var(--sp-3); }
+.setting input:focus { border-color: var(--focus); }
+.settings-group { font: 600 var(--text-lg)/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: var(--sp-5); }
 
 /* usage: limits in the style of Claude's own usage card */
 .limits { border: 1px solid var(--line); border-radius: 6px; padding: var(--sp-5) var(--sp-6); margin-bottom: var(--sp-3); }
