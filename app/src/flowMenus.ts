@@ -1,7 +1,7 @@
 // The flow canvas's right-click menus: on a step, a link, or the empty canvas. Each item is an edit
 // of the flow (flowModel.ts), or starts a link to draw (a loose one, whose free end is dragged onto
 // a step); one that can't be (a link that would go round in a circle) isn't offered.
-import { addNode, ENTRY, find, kindOf, links, newNode, nodes, relink, removeNode, retype, unlink, whyNot, type Flow, type Kind, type Link, type LinkKind } from "./flowModel";
+import { addNode, ENTRY, find, kindOf, link, links, newNode, nodes, relink, removeNode, retype, unlink, whyNot, type Flow, type Kind, type Link, type LinkKind } from "./flowModel";
 import type { MenuItem } from "./Palette";
 
 /** What a step of each kind is called. */
@@ -25,6 +25,13 @@ export const linksFrom = (flow: Flow, id: string): LinkKind[] => {
   return LINK_KINDS.filter((k) => k !== "route" || kindOf(n) === "agent");
 };
 
+/** "Link to": every link from `from` that can be, made at once (no drawing; the keyboard's way). */
+export function linkTo(flow: Flow, from: string, edit: Edit): MenuItem[] {
+  const all = linksFrom(flow, from).flatMap((kind) => nodes(flow).map((n): Link => ({ from, to: n.id, kind })));
+  const ok = all.filter((l) => !whyNot(flow, l));
+  return ok.length ? [{ label: "Link to", items: ok.map((l) => ({ label: linkLabel(l).replace(/^.*? → /, "→ "), run: () => edit(link(flow, l)) })) }] : [];
+}
+
 /** On a step: a link from it (to draw), one of its links removed, another kind, deleted. */
 export function stepMenu(flow: Flow, id: string, agent: string, edit: Edit, onDelete: () => void, onLink: (k: LinkKind) => void): MenuItem[] {
   const n = find(flow, id);
@@ -32,10 +39,11 @@ export function stepMenu(flow: Flow, id: string, agent: string, edit: Edit, onDe
   const items: MenuItem[] = [];
   const kinds = linksFrom(flow, id);
   if (kinds.length) items.push({ label: "Add a link", items: kinds.map((k) => ({ label: LINK_NAME[k], run: () => onLink(k) })) });
+  items.push(...linkTo(flow, id, edit));
   const mine = links(flow).filter((l) => l.from === id || l.to === id);
   if (mine.length) items.push({ label: "Remove a link", items: mine.map((l) => ({ label: linkLabel(l), run: () => edit(unlink(flow, l)) })) });
   const others = KINDS.filter((k) => k !== kindOf(n) && !(k === "exit" && hasExit(flow)));
-  items.push({ label: "Make it", items: others.map((k) => ({ label: KIND_NAME[k], run: () => edit(retype(flow, id, k, agent)) })) });
+  items.push({ label: "Change to", items: others.map((k) => ({ label: KIND_NAME[k], run: () => edit(retype(flow, id, k, agent)) })) });
   items.push({ label: "Delete", danger: true, run: () => (edit(removeNode(flow, id)), onDelete()) });
   return items;
 }
@@ -44,7 +52,7 @@ export function stepMenu(flow: Flow, id: string, agent: string, edit: Edit, onDe
 export function linkMenu(flow: Flow, l: Link, edit: Edit): MenuItem[] {
   const fixed = l.kind === "loop" || l.from === ENTRY;
   const kinds = fixed ? [] : (["then", "approved", "rejected", "route"] as LinkKind[]).filter((k) => k !== l.kind && !whyNot(unlink(flow, l), { ...l, kind: k }));
-  const retyped: MenuItem[] = kinds.length ? [{ label: "Make it", items: kinds.map((k) => ({ label: LINK_NAME[k], run: () => edit(relink(flow, l, { ...l, kind: k })) })) }] : [];
+  const retyped: MenuItem[] = kinds.length ? [{ label: "Change to", items: kinds.map((k) => ({ label: LINK_NAME[k], run: () => edit(relink(flow, l, { ...l, kind: k })) })) }] : [];
   return [...retyped, { label: "Remove this link", danger: true, run: () => edit(unlink(flow, l)) }];
 }
 

@@ -41,6 +41,7 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
           // On the row, not the name: the drag gesture captures the pointer on the row.
           onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && onStartRename(w.id)}
           {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
+          aria-current={w.id === activeWs(layout).id}
         >
           <span className="grip" aria-hidden>
             <GripVertical size={14} />

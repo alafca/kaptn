@@ -1,6 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { basename, keepView, leaves, move, place, remove, reveal, setRatio, shellQuote, split, swap, type Layout } from "./layout.ts";
+import { basename, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -37,4 +37,16 @@ assert.equal(keepView(theirs, null), theirs, "the first layout is taken as is");
 const shown = reveal(mine, 4);
 assert.deepEqual([shown.workspace, shown.workspaces[0].tab, shown.workspaces[0].tabs[1].focus], ["w", "t2", 4], "a pane in another tab comes into view");
 assert.equal(reveal(mine, 99), mine, "a pane that isn't there changes nothing");
+// The window's edits.
+const one: Layout = { workspace: "w", workspaces: [{ id: "w", path: "", tab: "t1", tabs: [{ id: "t1", root: { pane: 1 }, focus: 1 }] }] };
+assert.deepEqual(leaves(placeNew(one, 2, "right").workspaces[0].tabs[0].root), [1, 2], "split off the focused pane");
+assert.equal(placeNew(one, 2, "tab").workspaces[0].tabs.length, 2, "a pane in a tab of its own");
+const emptied = withoutTab(one, "w", "t1").workspaces[0];
+assert.deepEqual([emptied.tabs.length, emptied.tabs[0].root, emptied.tab], [1, null, emptied.tabs[0].id], "the last tab leaves an empty one");
+assert.equal(withoutWorkspace(one, "w").workspaces.length, 1, "the last workspace leaves an empty one");
+const two = { ...one, workspaces: [...one.workspaces, { id: "v", path: "", tab: "u", tabs: [{ id: "u", root: null }] }] };
+assert.equal(cycleWorkspace(two, 1).workspace, "v");
+assert.equal(cycleWorkspace(two, -1).workspace, "v", "round");
+assert.equal(cycleTab(placeNew(one, 2, "tab"), 1).workspaces[0].tab, "t1", "round, from the new tab");
+assert.deepEqual(namePane(namePane(one, "1", "build"), "1").names, {}, "an empty name gives the automatic one back");
 console.log("layout ok");

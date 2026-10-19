@@ -15,6 +15,7 @@
         "title": "kaptn",
         "width": 1100,
         "height": 720,
+        "zoomHotkeysEnabled": true,
         "backgroundColor": "#071324"
       }
     ],

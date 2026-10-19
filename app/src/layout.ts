@@ -135,3 +135,55 @@ export const mapTab = (l: Layout, f: (t: Tab) => Tab, id?: string) =>
 const RANK = ["idle", "done", "working", "needs"];
 export const worst = (states: (string | undefined)[]) =>
   states.reduce<string>((a, s) => (RANK.indexOf(s ?? "idle") > RANK.indexOf(a) ? s! : a), "idle");
+
+// ---- edits the window makes (App.tsx), as plain functions of the layout ----
+
+/** A new pane placed: its own tab, alone in the active tab ("here"), or split off the focused pane. */
+export function placeNew(l: Layout, id: number, where: "right" | "down" | "tab" | "here"): Layout {
+  if (where === "tab") {
+    const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
+    return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab], tab: tab.id }));
+  }
+  return mapTab(l, (t) => ({ ...t, root: where === "here" ? { pane: id } : split(t.root, t.focus, where === "right" ? "row" : "col", id), focus: id }));
+}
+
+/** A tab gone from its workspace; the last one leaves an empty tab behind. */
+export function withoutTab(l: Layout, wsId: string, tabId: string): Layout {
+  return mapWs(
+    l,
+    (w) => {
+      const tabs = w.tabs.filter((t) => t.id !== tabId);
+      if (!tabs.length) tabs.push({ id: uid(), root: null });
+      return { ...w, tabs, tab: tabs.some((t) => t.id === w.tab) ? w.tab : tabs[tabs.length - 1].id };
+    },
+    wsId,
+  );
+}
+
+/** A workspace gone; the last one leaves an empty one behind. */
+export function withoutWorkspace(l: Layout, id: string): Layout {
+  const workspaces = l.workspaces.filter((w) => w.id !== id);
+  if (!workspaces.length) workspaces.push(newWorkspace(""));
+  return { ...l, workspaces, workspace: workspaces.some((w) => w.id === l.workspace) ? l.workspace : workspaces[0].id };
+}
+
+/** The next (1) or previous (-1) tab of the active workspace, round. */
+export const cycleTab = (l: Layout, d: number) =>
+  mapWs(l, (w) => {
+    const i = w.tabs.findIndex((t) => t.id === activeTab(w).id);
+    return { ...w, tab: w.tabs[(i + d + w.tabs.length) % w.tabs.length].id };
+  });
+
+/** The next (1) or previous (-1) workspace, round. */
+export function cycleWorkspace(l: Layout, d: number): Layout {
+  const i = l.workspaces.findIndex((w) => w.id === activeWs(l).id);
+  return { ...l, workspace: l.workspaces[(i + d + l.workspaces.length) % l.workspaces.length].id };
+}
+
+/** A pane's own name; none (empty) gives it back its automatic one. */
+export function namePane(l: Layout, id: string, name?: string): Layout {
+  const names = { ...l.names };
+  if (name) names[id] = name;
+  else delete names[id];
+  return { ...l, names };
+}

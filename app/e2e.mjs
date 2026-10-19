@@ -84,7 +84,7 @@ async function connect(url) {
   await cmd("Runtime.enable");
   await cmd("Emulation.setDeviceMetricsOverride", { width: 1300, height: 820, deviceScaleFactor: 1, mobile: false });
   const js = async (expr) => (await cmd("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.result?.value;
-  const VK = { Tab: 9, F10: 121, End: 35, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
+  const VK = { Tab: 9, F6: 117, F10: 121, End: 35, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
   /** key("Ctrl+Shift+D"), key("Enter"), key("1"). `commands`: editing commands the browser runs for
    *  the key if the page doesn't prevent it, as a real one would (e.g. ["paste"] for Ctrl+V). */
   const key = async (chord, commands) => {
@@ -499,7 +499,7 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await set(".fe-inspector select[aria-label=Role]", "", "change");
   await t.until(`!!document.querySelector(".fi-new-role")`, "the new role's form");
   await set(".fi-new-role input[aria-label='Role name']", "e2e-role");
-  await set(".fi-new-role select[aria-label='It gives']", "coder", "change");
+  await set(".fi-new-role select[aria-label='Result']", "coder", "change");
   await set(".fi-new-role textarea[aria-label='Role instructions']", "E2E-ROLE: be brief.");
   await t.click(".fi-new-role .btn");
   await t.until(`document.querySelector(".fe-inspector select[aria-label=Role]")?.value === "e2e-role"`, "the step in the new role");
@@ -526,7 +526,7 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await t.key("Ctrl+Y");
   await t.until(linked, "redone: the link back");
   await t.click(".fe-node.exit", "right");
-  await pickWhenThere("Make it");
+  await pickWhenThere("Change to");
   await pickWhenThere("a check");
   await t.until(`!!document.querySelector(".fe-node.check") && !document.querySelector(".fe-node.exit")`, "the exit made a check");
   await t.click(".fe-legend");
@@ -547,7 +547,7 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   await t.click(".fe-toolbar .btn:last-child"); // Run
   await t.until(`!!document.querySelector(".fe-run textarea")`, "the run dialog");
   await t.type("from the window");
-  await t.click(".fe-run .settings-foot .btn");
+  await t.click(".fe-run .settings-foot .btn.primary"); // Start
   await t.until(`document.querySelector(".fe-runbar .run-status")?.textContent.startsWith("Done")`, "the run done", 30000);
   assert.equal(await t.js(`document.querySelectorAll(".fe-node .fe-node-run").length`), 2, "each step shows its part in the run");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-run.png"));
@@ -609,12 +609,36 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
 });
 step("right-click on a workspace offers rename, change folder and close", async (t) => {
   await t.click(".workspace", "right");
-  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Close"]);
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Move down", "Close"]);
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });
 
 // ---- run ----
+step("F6 walks the keyboard through the sidebar, the tabs and the panes; a row reached so keeps it", async (t) => {
+  const where = `document.activeElement?.closest(".sidebar") ? "sidebar" : document.activeElement?.closest(".tabs") ? "tabs" : document.activeElement?.closest(".stage") ? "stage" : "none"`;
+  await t.key("F6");
+  assert.equal(await t.js(where), "sidebar");
+  await t.key("Enter"); // the workspace it's on: the keyboard stays on its row
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await t.js(where), "sidebar");
+  await t.key("F6");
+  assert.equal(await t.js(where), "tabs");
+  await t.key("F6");
+  await t.until(`(${where}) === "stage"`, "the focused pane");
+  await t.key("Shift+F6");
+  assert.equal(await t.js(where), "tabs");
+  await t.key("F6");
+  await t.until(`(${where}) === "stage"`, "back in the pane");
+});
+step("the palette says when nothing matches", async (t) => {
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  await t.type("zzqq");
+  await t.until(`document.querySelector(".palette-none")?.textContent.includes("zzqq")`, "the empty state");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".palette")`, "the palette to close");
+});
 // E2E_ONLY="orchestrator": only the steps whose name has it (and the first, which every one needs).
 const only = process.env.E2E_ONLY;
 if (only) steps.splice(0, steps.length, ...steps.filter(([name], i) => i < 2 || name.includes(only)));

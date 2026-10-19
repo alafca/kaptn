@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { client } from "./client";
 import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type Flow, type FlowNode } from "./flowModel";
 import type { Account, Agent, ModelInfo, RoleDef } from "./protocol";
+import { Commit } from "./Palette";
 import { parseTokens, tokens } from "./util";
 
 /** What a step can be set to. `saveRole`: a new role of the user's own, saved (the roles then). */
@@ -18,13 +19,6 @@ function Field({ label, help, children }: { label: string; help?: string; childr
       {help && <span className="fi-help">{help}</span>}
     </label>
   );
-}
-
-/** A text input that commits on blur or Enter (renames, numbers), not on every key. */
-function Commit({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  return <input {...rest} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />;
 }
 
 function Select({ value, options, onChange, label }: { value: string; options: [string, string][]; onChange: (v: string) => void; label: string }) {
@@ -144,23 +138,25 @@ function NewRole({ onSave, onCancel }: { onSave: Choices["saveRole"]; onCancel: 
   const ok = !!name && !!instructions.trim();
   return (
     <div className="fi-new-role" role="group" aria-label="New role">
-      <Field label="Its name">
+      <Field label="Name">
         <input value={name} onChange={(e) => setName(toId(e.target.value))} placeholder="security-reviewer" aria-label="Role name" />
       </Field>
-      <Field label="It gives">
-        <Select label="It gives" value={shape} options={BUILTIN_ROLES} onChange={(s) => setShape(s as RoleDef["shape"])} />
+      <Field label="Result">
+        <Select label="Result" value={shape} options={BUILTIN_ROLES} onChange={(s) => setShape(s as RoleDef["shape"])} />
       </Field>
-      <Field label="Its instructions" help="What every step in this role is told, before its own task.">
+      <Field label="Instructions" help="Told to every step in this role, before its task.">
         <textarea className="fi-task" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} aria-label="Role instructions" />
       </Field>
       <Field label="Saved">
         <Select label="Saved" value={toFolder ? "folder" : "mine"} options={[["folder", "In this folder (.kaptn/roles)"], ["mine", "In my roles (every folder)"]]} onChange={(v) => setToFolder(v === "folder")} />
       </Field>
       <span className="fi-row">
-        <button className="btn" disabled={!ok} onClick={() => void onSave(name, { description: "", shape, instructions }, toFolder)}>
+        <button className="btn primary" disabled={!ok} onClick={() => void onSave(name, { description: "", shape, instructions }, toFolder)}>
           Save role
         </button>
-        <button onClick={onCancel}>Cancel</button>
+        <button className="btn" onClick={onCancel}>
+          Cancel
+        </button>
       </span>
     </div>
   );
@@ -219,7 +215,7 @@ function KindFields({ n, edit, choices, flow }: { n: FlowNode; edit: Edit; choic
       );
     case "exit":
       return (
-        <Field label="What the flow delivers" help="Reached, kaptn writes the run's summary. Its rule: none of the steps before it rejected.">
+        <Field label="What the flow delivers" help="Ends the run with a summary. Fails if a step rejected.">
           <Commit value={n.exit ?? ""} onCommit={(exit) => edit({ exit })} aria-label="What the flow delivers" />
         </Field>
       );
@@ -230,7 +226,7 @@ function LoopFields({ n, edit, flow }: { n: FlowNode; edit: Edit; flow: Flow }) 
   const up = [...ancestors(flow, n.id)];
   if (!n.again?.length) return null;
   return (
-    <Field label="Then again" help="Once it's done, these steps (and those between) run again, this many rounds at most. Draw a loop from its bottom handle.">
+    <Field label="Repeat" help="Once it's done, these steps run again, up to this many rounds.">
       <span className="fi-row">
         {n.again.map((a) => (
           <button key={a} className="fi-chip" title={`Stop looping back to ${a}`} onClick={() => edit({ again: n.again!.filter((x) => x !== a) })}>

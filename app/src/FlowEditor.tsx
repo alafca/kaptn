@@ -10,7 +10,7 @@ import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
 import { addFloating, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
 import { KIND_NAME, LINK_KINDS, LINK_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
-import { ContextMenu, Modal, useEscape } from "./Palette";
+import { ContextMenu, Sheet, useEscape } from "./Palette";
 import type { FlowFile, RunInfo } from "./protocol";
 import { RunHead } from "./Runs";
 
@@ -115,13 +115,25 @@ function RunDialog({ flow, onRun, onClose }: { flow: Flow; onRun: (input: string
   const [file, setFile] = useState(flow.input_file ?? "");
   const [set, setSet] = useState<Record<string, string>>({ ...(flow.vars ?? {}) });
   return (
-    <Modal onClose={onClose}>
-      <div className="settings fe-run" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-title">Run {flow.name}</div>
-        <div className="fe-run-body">
+    <Sheet
+      title={`Run ${flow.name}`}
+      className="fe-run"
+      onClose={onClose}
+      foot={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!input.trim() && !file.trim()} onClick={() => onRun(input, file, set)}>
+            Start
+          </button>
+        </>
+      }
+    >
+      <div className="fe-run-body">
           <label className="fi-field">
             <span className="fi-label">The task</span>
-            <textarea autoFocus rows={5} value={input} onChange={(e) => setInput(e.target.value)} placeholder="What should it do? Its steps get it as {input}." />
+            <textarea data-autofocus rows={5} value={input} onChange={(e) => setInput(e.target.value)} placeholder="What should it do? Its steps get it as {input}." />
           </label>
           <label className="fi-field">
             <span className="fi-label">Or a file's text (with the task above added)</span>
@@ -134,14 +146,7 @@ function RunDialog({ flow, onRun, onClose }: { flow: Flow; onRun: (input: string
             </label>
           ))}
         </div>
-        <div className="settings-foot">
-          <button onClick={onClose}>Cancel</button>
-          <button className="btn" disabled={!input.trim() && !file.trim()} onClick={() => onRun(input, file, set)}>
-            Start
-          </button>
-        </div>
-      </div>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -372,7 +377,7 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
         <span className="fe-spacer" />
         <Problems problems={problems} show={showProblems} setShow={setShowProblems} />
         <span className="muted">{dirty ? "Unsaved" : "Saved"}</span>
-        <button className="btn" disabled={!!why} title={why ?? "Start a run of it"} onClick={onRun}>
+        <button className="btn primary" disabled={!!why} title={why ?? "Start a run of it"} onClick={onRun}>
           Run
         </button>
       </div>

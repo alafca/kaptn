@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client } from "./client";
 import { chordMatches, commands } from "./commands";
-import { activeTab, activeWs, focused, leaves, mapTab, mapWs, move, newWorkspace, place, reveal, setRatio, split, swap, uid, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
@@ -91,6 +91,12 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
   );
 }
 
+/** A menu's "Move left / right" for an item in a list (what dragging it does), where it can move. */
+function moveItems(list: { id: string }[], item: { id: string }, back: string, on: string, move: (from: number, to: number) => void): MenuItem[] {
+  const i = list.findIndex((x) => x.id === item.id);
+  return [...(i > 0 ? [{ label: back, run: () => move(i, i - 1) }] : []), ...(i < list.length - 1 ? [{ label: on, run: () => move(i, i + 1) }] : [])];
+}
+
 /** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
  *  Keeps the browser's own menu away. */
 const at = (e: React.MouseEvent | React.KeyboardEvent) => {
@@ -106,6 +112,10 @@ function focusKeys(id: number) {
   if (!client.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
 }
 
+/** F6's areas, in order: where each one puts the keyboard (the stage: the focused pane). */
+const AREAS = [".sidebar", ".tabs", ".stage"];
+const AREA_STOP = [".sidebar .workspace.active", ".tabs .tab.active .tab-label"];
+
 /** The focused pane gets the keyboard (unless a pop-up has it), and looking at it while it's done
  *  acknowledges it: done → idle. */
 function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
@@ -118,13 +128,20 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
     return () => window.removeEventListener("focus", ack);
   }, [id, state]);
   useEffect(() => {
-    if (!popup && id !== undefined) setTimeout(() => focusKeys(id), 0);
+    if (popup || id === undefined) return;
+    // A workspace or tab walked to with the keyboard keeps it (the mouse's clicks don't show focus).
+    const a = document.activeElement;
+    if (a?.closest(".sidebar, .tabs") && a.matches(":focus-visible")) return;
+    setTimeout(() => focusKeys(id), 0);
   }, [tab?.id, id, popup]);
 }
 
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
+  const [said, setSaid] = useState("");
   const onState = useLatest((id: number, state: string) => {
+    // Screen readers hear it, wherever the agent is (a sound and a notification are opt-in).
+    if (state === "needs" || state === "done") setSaid(`${paneName(ref.current, panes, id)} ${state === "needs" ? "needs you" : "is done"}`);
     if (!away(ref.current, id, state)) return;
     if (settings?.notifications) void notify(paneName(ref.current, panes, id), state);
     if (settings?.sound) chime();
@@ -208,18 +225,7 @@ export default function App() {
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent("New pane · Enter repeats the last choice", (id) =>
-      update((l0) => {
-        const l = withView(l0, id);
-        if (where === "tab") {
-          const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
-          return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab], tab: tab.id }));
-        }
-        return mapTab(l, (t) => ({
-          ...t,
-          root: where === "here" ? { pane: id } : split(t.root, t.focus, where === "right" ? "row" : "col", id),
-          focus: id,
-        }));
-      }),
+      update((l) => placeNew(withView(l, id), id, where)),
     );
   const focusPane = (id: number) => update((l) => mapTab(l, (t) => ({ ...t, focus: id })));
   const killPane = (id: number) => client.send({ t: "kill", id });
@@ -240,6 +246,17 @@ export default function App() {
   const moveFocus = (dx: number, dy: number) => {
     const id = nearestPane(ref.current ? focused(ref.current) : undefined, dx, dy);
     if (id !== undefined) focusPane(id);
+  };
+  const movePane = (dx: number, dy: number) => {
+    const src = ref.current ? focused(ref.current) : undefined;
+    const to = nearestPane(src, dx, dy);
+    if (src !== undefined && to !== undefined) dropPane(src, to, "center");
+  };
+  const cycleArea = (d: number) => {
+    const at = AREAS.findIndex((a) => document.activeElement?.closest(a));
+    const next = ((at < 0 ? 2 : at) + d + AREAS.length) % AREAS.length; // nowhere in particular: as in the panes
+    if (next === 2) return ref.current && focused(ref.current) !== undefined && focusKeys(focused(ref.current)!);
+    document.querySelector<HTMLElement>(AREA_STOP[next])?.focus();
   };
   const dropPane = (src: number, target: number, zone: Zone) =>
     update((l) =>
@@ -274,17 +291,7 @@ export default function App() {
   };
   const removeTab = (tabId: string, wsId: string, ids: number[]) => {
     ids.forEach(killPane);
-    update((l) =>
-      mapWs(
-        l,
-        (w) => {
-          const tabs = w.tabs.filter((t) => t.id !== tabId);
-          if (!tabs.length) tabs.push({ id: uid(), root: null });
-          return { ...w, tabs, tab: tabs.some((t) => t.id === w.tab) ? w.tab : tabs[tabs.length - 1].id };
-        },
-        wsId,
-      ),
-    );
+    update((l) => withoutTab(l, wsId, tabId));
   };
   const closeWorkspace = (id: string) => {
     const ids = ref.current!.workspaces.find((w) => w.id === id)?.tabs.flatMap((t) => leaves(t.root)) ?? [];
@@ -292,11 +299,7 @@ export default function App() {
   };
   const removeWorkspace = (id: string, ids: number[]) => {
     ids.forEach(killPane);
-    update((l) => {
-      const workspaces = l.workspaces.filter((w) => w.id !== id);
-      if (!workspaces.length) workspaces.push(newWorkspace(""));
-      return { ...l, workspaces, workspace: workspaces.some((w) => w.id === l.workspace) ? l.workspace : workspaces[0].id };
-    });
+    update((l) => withoutWorkspace(l, id));
   };
   const addWorkspace = (path: string, then: () => void) => {
     const w = newWorkspace(path);
@@ -327,14 +330,12 @@ export default function App() {
     const path = await open({ directory: true, title: "Workspace folder", defaultPath: w.path || undefined });
     if (typeof path === "string") update((l) => mapWs(l, (x) => ({ ...x, path }), w.id));
   };
-  const cycleTab = (d: number) =>
-    update((l) =>
-      mapWs(l, (w) => {
-        const i = w.tabs.findIndex((t) => t.id === activeTab(w).id);
-        return { ...w, tab: w.tabs[(i + d + w.tabs.length) % w.tabs.length].id };
-      }),
-    );
+
   const gotoWorkspace = (i: number) => update((l) => (l.workspaces[i] ? { ...l, workspace: l.workspaces[i].id } : l));
+  const pickWorkspace = () => {
+    const l = ref.current!;
+    setModal({ title: "Go to workspace", start: l.workspaces.findIndex((w) => w.id === activeWs(l).id), items: l.workspaces.map((w, i) => ({ label: wsName(w), hint: w.path || "~", run: () => gotoWorkspace(i) })) });
+  };
   const nextTheme = () => setTheme((id) => THEMES[(THEMES.findIndex((t) => t.id === id) + 1) % THEMES.length].id);
 
   /** Saves a rename; an empty name goes back to the automatic one. */
@@ -344,13 +345,7 @@ export default function App() {
     const name = v.trim() || undefined;
     if (r.kind === "ws") update((l) => mapWs(l, (w) => ({ ...w, name }), r.id));
     else if (r.kind === "tab") update((l) => mapTab(l, (t) => ({ ...t, name }), r.id));
-    else
-      update((l) => {
-        const names = { ...l.names };
-        if (name) names[r.id] = name;
-        else delete names[r.id];
-        return { ...l, names };
-      });
+    else update((l) => namePane(l, r.id, name));
   };
   const onRename = (v: string | null) => applyRename(renaming!, v);
   const renamingId = (kind: "ws" | "tab" | "pane") => (renaming?.kind === kind ? renaming.id : undefined);
@@ -377,6 +372,7 @@ export default function App() {
       items: [
         { label: "New tab", run: () => spawnPane("tab") },
         { label: "Rename", run: () => setRenaming({ kind: "tab", id: t.id }) },
+        ...moveItems(activeWs(ref.current!).tabs, t, "Move left", "Move right", (from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))),
         { label: "Close", danger: true, run: () => closeTab(t.id) },
       ],
     });
@@ -386,6 +382,7 @@ export default function App() {
       items: [
         { label: "Rename", run: () => setRenaming({ kind: "ws", id: w.id }) },
         { label: "Change folder…", run: () => changeFolder(w) },
+        ...moveItems(ref.current!.workspaces, w, "Move up", "Move down", (from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))),
         { label: "Close", danger: true, run: () => closeWorkspace(w.id) },
       ],
     });
@@ -410,9 +407,13 @@ export default function App() {
     settings: (section) => setModal({ settings: true, section }),
     usage: () => setModal({ usage: true }),
     runs: () => setModal({ runs: true }),
-    cycleTab,
+    cycleTab: (d) => update((l) => cycleTab(l, d)),
+    cycleWorkspace: (d) => update((l) => cycleWorkspace(l, d)),
+    pickWorkspace,
     nextTheme,
     moveFocus,
+    movePane,
+    cycleArea,
   });
   const listed = all.filter((c) => !c.hidden);
 
@@ -433,7 +434,7 @@ export default function App() {
   // ---- effects ----
 
   useEffect(() => {
-    if (settings) client.setLook(settings.font_family, settings.font_size, settings.scrollback);
+    if (settings) client.setLook(settings.font_family, settings.font_size, settings.scrollback, settings.screen_reader);
   }, [settings]);
 
   useEffect(() => {
@@ -573,6 +574,9 @@ export default function App() {
         <Toast status={status} onClose={() => setStatus(null)} />
       </main>
 
+      <div className="sr-only" aria-live="polite">
+        {said}
+      </div>
       {renderModal()}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </div>

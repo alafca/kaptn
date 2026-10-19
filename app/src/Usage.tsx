@@ -2,11 +2,10 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
-import { X } from "lucide-react";
-import { AccountNav, EmptyAccounts, Modal, useEscape } from "./Palette";
+import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./Palette";
+import { tokens } from "./util";
 
 const total = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0);
-const fmt = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 /** "resets in 3h 31m" / "resets in 5d 17h" / "resets in 12m". */
 const resetsIn = (unix: number) => {
@@ -63,14 +62,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
 
   const acct = data?.accounts.find((a) => a.id === sel);
   return (
-    <Modal onClose={onClose}>
-      <div className="settings usage" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-title">
-          Usage
-          <button className="close-x" title="Close (Esc)" aria-label="Close usage" onClick={onClose}>
-            <X size={18} aria-hidden />
-          </button>
-        </div>
+    <Sheet title="Usage" className="usage" onClose={onClose} note="From the agents' own local records. Limits as each agent last reported them.">
         <div className="vs">
           <nav className="vs-nav">
             {!data && <p className="settings-help">{error ?? "Reading…"}</p>}
@@ -80,7 +72,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
                 accounts={data.accounts}
                 sel={sel}
                 onSel={setSel}
-                hint={(x) => fmt(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
+                hint={(x) => tokens(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
               />
             )}
 
@@ -90,14 +82,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
             {acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} />}
           </section>
         </div>
-        <div className="settings-foot">
-          <span>From the agents' own local records. Limits as each agent last reported them.</span>
-          <button onClick={onClose}>
-            <kbd>ESC</kbd> Close
-          </button>
-        </div>
-      </div>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -117,9 +102,9 @@ function AccountView({ a, days, agent }: { a: AccountUsage; days: number; agent?
     <div className="usage-body">
       <Limits a={a} agentName={agentName} limitsHelp={agent?.limits_help ?? ""} />
       <div className="tiles">
-        <Tile label="Today" value={fmt(sum(1))} />
-        <Tile label="Last 7 days" value={fmt(sum(7))} />
-        <Tile label={`Last ${days} days`} value={fmt(sum(days))} />
+        <Tile label="Today" value={tokens(sum(1))} />
+        <Tile label="Last 7 days" value={tokens(sum(7))} />
+        <Tile label={`Last ${days} days`} value={tokens(sum(days))} />
         <Tile label="Sessions" value={String(u.sessions)} />
       </div>
 
@@ -135,7 +120,7 @@ function AccountView({ a, days, agent }: { a: AccountUsage; days: number; agent?
               {models.map(([m, n]) => (
                 <tr key={m}>
                   <td>{m}</td>
-                  <td>{fmt(n)}</td>
+                  <td>{tokens(n)}</td>
                 </tr>
               ))}
             </tbody>
@@ -164,14 +149,14 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
   const h = series[hover ?? -1];
   return (
     <div className="bars" onMouseLeave={() => setHover(null)}>
-      <svg viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label="tokens per day">
+      <svg viewBox={`0 0 ${W} ${H + 18}`} role="group" aria-label="Tokens per day">
         <line x1="0" x2={W} y1={H} y2={H} className="axis" />
         {series.map((x, i) => {
           const v = total(x.t);
           const bh = v ? Math.max(2, (v / max) * (H - 8)) : 0;
           const xpos = i * (bw + gap);
           return (
-            <g key={x.day} onMouseEnter={() => setHover(i)}>
+            <g key={x.day} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} role="img" aria-label={`${x.day}: ${tokens(v)} tokens`}>
               <rect x={xpos} y={0} width={bw + gap} height={H} className="hit" />
               {bh > 0 && <rect x={xpos} y={H - bh} width={bw} height={bh} rx={Math.min(4, bw / 2)} className={"bar" + (hover === i ? " on" : "")} />}
               {(i % 7 === series.length % 7 || i === series.length - 1) && (
@@ -183,14 +168,14 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
           );
         })}
       </svg>
-      <div className="bars-tip">
+      <div className="bars-tip" aria-live="polite">
         {h ? (
           <>
-            <b>{h.day}</b> · {fmt(total(h.t))} tokens
-            {h.t && ` (input ${fmt(h.t.input)} · output ${fmt(h.t.output)} · cache read ${fmt(h.t.cache_read)} · cache write ${fmt(h.t.cache_write)})`}
+            <b>{h.day}</b> · {tokens(total(h.t))} tokens
+            {h.t && ` (input ${tokens(h.t.input)} · output ${tokens(h.t.output)} · cache read ${tokens(h.t.cache_read)} · cache write ${tokens(h.t.cache_write)})`}
           </>
         ) : (
-          <>{series.some((x) => total(x.t)) ? `peak ${fmt(max)} tokens/day · hover a bar for details` : "no use in this period"}</>
+          <>{series.some((x) => total(x.t)) ? `peak ${tokens(max)} tokens/day · point at a bar for details` : "no use in this period"}</>
         )}
       </div>
     </div>

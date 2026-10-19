@@ -1,10 +1,11 @@
 // What the UI calls panes, tabs and workspaces: the user's name if they gave one, else derived
 // from what's running.
 import { basename, leaves, type Layout, type Tab, type Workspace } from "./layout";
+import type { PaneInfo as Listed } from "./protocol";
 
-/** `resume_at`: when kaptn will type "continue" (unix seconds), after a usage limit resets.
- *  `agent`: the agent running there (none: a shell). */
-export type PaneInfo = { title: string; cwd: string; state: string; resume_at?: number | null; agent?: string | null };
+/** What the window keeps of a pane the daemon lists (protocol.ts). */
+export type PaneInfo = Pick<Listed, "title" | "cwd" | "state"> & Partial<Pick<Listed, "resume_at" | "agent">>;
+export const paneInfo = ({ title, cwd, state, resume_at, agent }: Listed): PaneInfo => ({ title, cwd, state, resume_at, agent });
 export type Panes = Record<number, PaneInfo>;
 export const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 

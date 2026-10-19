@@ -21,6 +21,8 @@ pub struct Settings {
     pub confirm_close: bool,
     /// A short sound when an agent needs you or finishes while you're not looking at it.
     pub sound: bool,
+    /// Terminals keep their text where screen readers read it (xterm's screen reader mode).
+    pub screen_reader: bool,
     /// The terminals' font family ("" = the built-in one), size, and lines kept above the screen.
     pub font_family: String,
     pub font_size: u16,
@@ -37,6 +39,7 @@ impl Default for Settings {
             flow_close_old_panes: true,
             confirm_close: true,
             sound: false,
+            screen_reader: false,
             font_family: String::new(),
             font_size: 13,
             scrollback: 10_000,

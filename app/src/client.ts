@@ -11,7 +11,21 @@ import type { Msg, Reply, Req } from "./protocol";
 
 
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
-type Entry = { term: Terminal; fit: FitAddon; el: HTMLDivElement; opened: boolean; gl?: WebglAddon; resizeTimer?: number };
+type Entry = {
+  term: Terminal;
+  fit: FitAddon;
+  el: HTMLDivElement;
+  opened: boolean;
+  gl?: WebglAddon;
+  /** Its WebGL context goes back this long after the pane leaves the screen (see `hide`). */
+  glTimer?: number;
+  resizeTimer?: number;
+  /** The size the daemon was last told. */
+  sent?: string;
+};
+
+/** WebGL failed here once (no WebGL2): the DOM renderer from then on, without trying again. */
+let noGl = false;
 
 export const MAC = navigator.userAgent.includes("Mac");
 
@@ -69,7 +83,15 @@ function swallowQueries(term: Terminal) {
 }
 
 const FONT = '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
-type TermLook = { fontFamily: string; fontSize: number; scrollback: number };
+type TermLook = { fontFamily: string; fontSize: number; scrollback: number; screenReaderMode: boolean };
+
+/** Gives a terminal's WebGL context back now, not when it's garbage collected. */
+function dropGl(e: Entry) {
+  if (!e.gl) return;
+  e.el.querySelectorAll("canvas").forEach((c) => c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext());
+  e.gl.dispose();
+  e.gl = undefined;
+}
 
 export class Client {
   /** The one connection, from the moment it's opened (not only once it's open). */
@@ -79,7 +101,7 @@ export class Client {
   private pending = new Map<number, (m: Msg) => void>();
   private terms = new Map<number, Entry>();
   private theme: ITheme = {};
-  private look: TermLook = { fontFamily: FONT, fontSize: 13, scrollback: 10000 };
+  private look: TermLook = { fontFamily: FONT, fontSize: 13, scrollback: 10000, screenReaderMode: false };
   /** Unsolicited messages: layout from another window, pane exits. */
   onEvent: (m: Msg) => void = () => {};
   /** Called after every (re)connect, once requests can be sent. */
@@ -172,6 +194,9 @@ export class Client {
       theme: this.theme,
       ...this.look,
       allowProposedApi: true,
+      // Text a program colors too faintly for the background (dim grey on dark) is lifted to a
+      // readable contrast (WCAG's 4.5:1), whatever the theme.
+      minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -183,11 +208,18 @@ export class Client {
     const el = document.createElement("div");
     editingKeys(term, el, (data) => this.send({ t: "input", id, data }));
     term.onData((data) => this.send({ t: "input", id, data }));
-    // The view refits live; the daemon (and the program in the pane) hears about it once the size
-    // settles: every resize makes it reflow its scrollback and a TUI repaint its whole screen.
-    term.onResize(({ cols, rows }) => {
+    // The view refits live. The daemon (and the program in the pane) hears of the first size at once,
+    // then of the last one once it settles: every resize makes it reflow its scrollback and a TUI
+    // repaint its whole screen, and until it hears, what the program draws is laid out for the old size.
+    const tell = () => {
+      const size = `${term.cols}x${term.rows}`;
+      if (size !== e!.sent) this.send({ t: "resize", id, cols: term.cols, rows: term.rows });
+      e!.sent = size;
+    };
+    term.onResize(() => {
+      if (e!.resizeTimer === undefined) tell();
       clearTimeout(e!.resizeTimer);
-      e!.resizeTimer = window.setTimeout(() => this.send({ t: "resize", id, cols, rows }), 120);
+      e!.resizeTimer = window.setTimeout(() => (tell(), (e!.resizeTimer = undefined)), 120);
     });
     el.className = "term";
     e = { term, fit, el, opened: false };
@@ -204,30 +236,33 @@ export class Client {
       e.term.open(e.el);
       e.opened = true;
     }
-    if (!e.gl) {
+    clearTimeout(e.glTimer);
+    if (!e.gl && !noGl) {
       try {
         const gl = new WebglAddon();
-        gl.onContextLoss(() => (gl.dispose(), (e.gl = undefined))); // fall back to the DOM renderer
+        gl.onContextLoss(() => dropGl(e)); // the DOM renderer until the pane is shown again
         e.term.loadAddon(gl);
         e.gl = gl;
       } catch {
-        // DOM renderer
+        noGl = true;
       }
     }
     e.fit.fit();
     if (first) this.attach(id);
   }
 
-  /** The pane left the screen (other tab or workspace): give its WebGL context back. */
+  /** The pane left the screen (other tab or workspace): its WebGL context goes back, a moment later.
+   *  A split moves a pane in the page (hidden, then shown at once): it keeps its context. Browsers
+   *  keep ~16 contexts and drop the oldest, maybe a pane on screen. */
   hide(id: number) {
     const e = this.terms.get(id);
-    e?.gl?.dispose();
-    if (e) e.gl = undefined;
+    if (e) e.glTimer = window.setTimeout(() => dropGl(e), 1000);
   }
 
   private attach(id: number) {
-    const { term } = this.entry(id);
-    this.send({ t: "attach", id, cols: term.cols, rows: term.rows });
+    const e = this.entry(id);
+    e.sent = `${e.term.cols}x${e.term.rows}`;
+    this.send({ t: "attach", id, cols: e.term.cols, rows: e.term.rows });
   }
 
   /** Types `text` into the pane as a paste (bracketed, when the program asked for that). */
@@ -242,9 +277,18 @@ export class Client {
   }
 
   drop(id: number) {
-    clearTimeout(this.terms.get(id)?.resizeTimer);
-    this.terms.get(id)?.term.dispose();
+    const e = this.terms.get(id);
+    if (!e) return;
+    clearTimeout(e.resizeTimer);
+    clearTimeout(e.glTimer);
+    dropGl(e);
+    e.term.dispose();
     this.terms.delete(id);
+  }
+
+  /** The panes the daemon has, after (re)connecting: terminals of the others (ended meanwhile) go. */
+  keep(ids: Set<number>) {
+    [...this.terms.keys()].filter((id) => !ids.has(id)).forEach((id) => this.drop(id));
   }
 
   setTheme(t: ITheme) {
@@ -252,11 +296,12 @@ export class Client {
     this.terms.forEach((e) => (e.term.options.theme = t));
   }
 
-  /** The terminals' font and scrollback (kaptn settings): every one now, and the ones to come. */
-  setLook(family: string, fontSize: number, scrollback: number) {
+  /** The terminals' font, scrollback and screen reader mode (kaptn settings): every one now, and the
+   *  ones to come. */
+  setLook(family: string, fontSize: number, scrollback: number, screenReaderMode: boolean) {
     // A name typed in settings goes first, the built-in ones after it for what it lacks.
     const name = family.trim();
-    const look = { fontFamily: name ? `${/[,"']/.test(name) ? name : `"${name}"`}, ${FONT}` : FONT, fontSize, scrollback };
+    const look = { fontFamily: name ? `${/[,"']/.test(name) ? name : `"${name}"`}, ${FONT}` : FONT, fontSize, scrollback, screenReaderMode };
     if (JSON.stringify(look) === JSON.stringify(this.look)) return;
     this.look = look;
     this.terms.forEach((e) => {

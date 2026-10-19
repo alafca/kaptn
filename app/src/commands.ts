@@ -15,6 +15,10 @@ export const K = {
   theme: "Ctrl+Shift+L",
   settings: "Ctrl+Shift+,",
   usage: "Ctrl+Shift+U",
+  nextArea: "F6",
+  prevArea: "Shift+F6",
+  nextWs: "Ctrl+Alt+PageDown",
+  prevWs: "Ctrl+Alt+PageUp",
 } as const;
 
 /** `hidden`: runs from the keyboard but isn't listed (e.g. the palette itself, workspace 1–9). */
@@ -49,12 +53,19 @@ export type CommandActions = {
   changeFolder: () => void;
   closeWorkspace: () => void;
   gotoWorkspace: (i: number) => void;
+  /** Next (1) or previous (-1) workspace in the list. */
+  cycleWorkspace: (d: number) => void;
+  pickWorkspace: () => void;
   settings: (section?: "accounts") => void;
   usage: () => void;
   runs: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
   moveFocus: (dx: number, dy: number) => void;
+  /** Swaps the focused pane with its neighbour that way. */
+  movePane: (dx: number, dy: number) => void;
+  /** Sidebar → tabs → panes, and round (F6, as in a browser). */
+  cycleArea: (d: number) => void;
 };
 
 export function commands(a: CommandActions): Command[] {
@@ -76,11 +87,20 @@ export function commands(a: CommandActions): Command[] {
     { label: "Agent accounts…", run: () => a.settings("accounts") },
     { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },
+    { label: "Next workspace", keys: K.nextWs, run: () => a.cycleWorkspace(1) },
+    { label: "Previous workspace", keys: K.prevWs, run: () => a.cycleWorkspace(-1) },
+    { label: "Go to workspace…", run: a.pickWorkspace },
     { label: "Next theme", keys: K.theme, run: a.nextTheme },
     { label: "Focus pane left", keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
     { label: "Focus pane right", keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },
     { label: "Focus pane up", keys: "Ctrl+Shift+ArrowUp", run: () => a.moveFocus(0, -1) },
     { label: "Focus pane down", keys: "Ctrl+Shift+ArrowDown", run: () => a.moveFocus(0, 1) },
+    { label: "Move pane left", keys: "Ctrl+Shift+Alt+ArrowLeft", run: () => a.movePane(-1, 0) },
+    { label: "Move pane right", keys: "Ctrl+Shift+Alt+ArrowRight", run: () => a.movePane(1, 0) },
+    { label: "Move pane up", keys: "Ctrl+Shift+Alt+ArrowUp", run: () => a.movePane(0, -1) },
+    { label: "Move pane down", keys: "Ctrl+Shift+Alt+ArrowDown", run: () => a.movePane(0, 1) },
+    { label: "Focus the next area (sidebar, tabs, panes)", keys: K.nextArea, run: () => a.cycleArea(1) },
+    { label: "Focus the previous area", keys: K.prevArea, run: () => a.cycleArea(-1) },
     { label: "Command palette", keys: K.palette, run: a.palette, hidden: true },
     ...Array.from({ length: 9 }, (_, i) => ({ label: `Workspace ${i + 1}`, keys: `Ctrl+Shift+${i + 1}`, run: () => a.gotoWorkspace(i), hidden: true })),
   ];

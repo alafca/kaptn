@@ -205,20 +205,26 @@ export function rename(f: Flow, from: string, to: string): Flow {
   );
 }
 
-/** Columns by step: a node goes one column after the last of the nodes it comes after. */
-export function depth(f: Flow): Map<string, number> {
+/** Columns: a node goes one column after the last of the nodes it comes after (`before`, among
+ *  `ids`; one that would go round in a circle is left out). For a flow's steps and a run's nodes. */
+export function depthBy(ids: string[], before: (id: string) => string[]): Map<string, number> {
   const d = new Map<string, number>();
   const of = (id: string, seen: string[]): number => {
     if (d.has(id)) return d.get(id)!;
-    const n = find(f, id);
-    const before = (n ? befores(n) : []).filter((a) => !seen.includes(a) && find(f, a));
-    const v = before.length ? 1 + Math.max(...before.map((b) => of(b, [...seen, id]))) : 0;
+    const bs = before(id).filter((a) => !seen.includes(a) && ids.includes(a));
+    const v = bs.length ? 1 + Math.max(...bs.map((b) => of(b, [...seen, id]))) : 0;
     d.set(id, v);
     return v;
   };
-  nodes(f).forEach((n) => of(n.id, []));
+  ids.forEach((id) => of(id, []));
   return d;
 }
+
+export const depth = (f: Flow) =>
+  depthBy(
+    nodes(f).map((n) => n.id),
+    (id) => befores(find(f, id)!),
+  );
 
 export const COL = 230;
 export const ROW = 110;

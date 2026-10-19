@@ -26,7 +26,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Bot, Flag, FlaskConical, LogIn, UserCheck } from "lucide-react";
 import { COL, ENTRY, find, kindOf, link, links, nodes, patch, positions, relink, removeNode, ROW, unlink, whyNot, type Flow, type FlowNode, type Kind, type Link, type LinkKind } from "./flowModel";
-import { canvasMenu, linkMenu, linksFrom, stepMenu } from "./flowMenus";
+import { canvasMenu, linkMenu, linksFrom, linkTo, stepMenu } from "./flowMenus";
 import type { Choices } from "./FlowInspector";
 import { Dot, type MenuItem } from "./Palette";
 import type { NodeInfo, RunInfo } from "./protocol";
@@ -189,21 +189,20 @@ function FitWhen({ steps }: { steps: number }) {
 /** What the lines mean. */
 function Legend() {
   const keys: [string, string][] = [
-    ["start", "starts with the run"],
+    ["start", "start"],
     ["then", "then"],
-    ["approved", "if approved"],
-    ["rejected", "if rejected"],
-    ["route", "a route it chooses"],
-    ["loop", "loops back"],
+    ["approved", "approved"],
+    ["rejected", "rejected"],
+    ["route", "route"],
+    ["loop", "loop"],
   ];
   return (
-    <Panel position="top-left" className="fe-legend">
+    <Panel position="top-left" className="fe-legend" title="Right-click (or the menu key on) a step, a link or the canvas for more. Drag a link's end to move it.">
       {keys.map(([k, says]) => (
         <span key={k}>
           <i className={`fe-key ${k}`} /> {says}
         </span>
       ))}
-      <span className="muted">Right-click a step, a link or the canvas for more; drag a link's end to move it</span>
     </Panel>
   );
 }
@@ -293,7 +292,7 @@ function useEdits(p: Props, setNodes: (f: (n: Node[]) => Node[]) => void, setEdg
   };
   const onNodeContextMenu = (e: React.MouseEvent, n: Node) => {
     if (n.id.startsWith("__")) return e.preventDefault();
-    if (n.id === ENTRY) return menu(e, [{ label: "Add a link: starts a step", run: () => looseFrom(ENTRY, "then") }]);
+    if (n.id === ENTRY) return menu(e, [{ label: "Add a link: starts a step", run: () => looseFrom(ENTRY, "then") }, ...linkTo(flow, ENTRY, edit)]);
     p.setSelected(n.id);
     menu(e, stepMenu(flow, n.id, p.agent, edit, () => p.setSelected(null), (k) => looseFrom(n.id, k)));
   };
@@ -320,6 +319,12 @@ function usePlaceLoose(p: Props, rf: React.RefObject<Instance | null>, box: Reac
   }, [p.loose]);
 }
 
+/** Where a menu opened from the keyboard goes: under the item, or the canvas's middle. */
+function menuAt(el: Element, middle: boolean, preventDefault: () => void) {
+  const r = el.getBoundingClientRect();
+  return { clientX: middle ? r.left + r.width / 2 : r.left + 8, clientY: middle ? r.top + r.height / 2 : r.bottom, preventDefault } as React.MouseEvent;
+}
+
 export function FlowCanvas(p: Props) {
   const g = useMemo(() => graph(p.flow, p.agents, p.run, p.selected, p.loose), [p.flow, p.agents, p.run, p.selected, p.loose]);
   const [rfNodes, setNodes] = useCopy(g.nodes, keepNode);
@@ -331,8 +336,20 @@ export function FlowCanvas(p: Props) {
     const pane = p.run?.nodes.find((x) => x.id === n.id)?.pane;
     if (typeof pane === "number") p.onPane(pane);
   };
+  // The menu key (or Shift+F10) on a step, a link (React Flow's own keyboard stops) or the canvas
+  // opens its right-click menu, under it.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node, .react-flow__edge");
+    const at = menuAt(el ?? e.currentTarget, !el, () => e.preventDefault());
+    const node = rfNodes.find((n) => el?.matches(".react-flow__node") && n.id === el.dataset.id);
+    const edge = rfEdges.find((x) => el?.matches(".react-flow__edge") && x.id === el.dataset.id);
+    if (node) handlers.onNodeContextMenu(at, node);
+    else if (edge) handlers.onEdgeContextMenu(at, edge);
+    else handlers.onPaneContextMenu(at);
+  };
   return (
-    <div className="fe-canvas" ref={box}>
+    <div className="fe-canvas" ref={box} onKeyDown={onKeyDown}>
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}

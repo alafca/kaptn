@@ -12,6 +12,6 @@ const failures = THEMES.flatMap((t) =>
   ),
 );
 assert.deepEqual(failures, [], `below ${MIN_CONTRAST}:1`);
-// The selected settings tab draws bg-colored text on the focus color.
+// Primary buttons draw bg-colored text on the focus color.
 for (const t of THEMES) assert.ok(contrast(t.ui.bg, t.ui.focus) >= MIN_CONTRAST, `${t.id}: bg on focus`);
 console.log(`themes ok (${THEMES.length})`);

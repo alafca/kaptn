@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
-import { BLANK, type PaneInfo, type Panes } from "./names";
+import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent, Event, KaptnSettings, Msg, RunInfo } from "./protocol";
 
 export type Status = { text: string; error: boolean } | null;
@@ -61,9 +61,12 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
       try {
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
+        // Panes that ended while this window was away: their terminals, and whoever waits on them, go.
+        const live = new Set(pm.panes.map((p) => p.id));
+        client.keep(live);
+        exitWaiters.current.forEach((done, id) => !live.has(id) && (exitWaiters.current.delete(id), done(false)));
         // Sign-in panes belong to the settings pop-up, not the layout.
-        const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
-        setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at, agent: p.agent }])));
+        setPanes(Object.fromEntries(pm.panes.filter((p) => !p.login).map((p) => [p.id, paneInfo(p)])));
         replace(lm.layout, lm.rev);
       } catch (e) {
         fail(e as Error);

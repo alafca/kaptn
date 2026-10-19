@@ -20,6 +20,7 @@ export type KaptnSettings = {
   flow_close_old_panes: boolean;
   confirm_close: boolean;
   sound: boolean;
+  screen_reader: boolean;
   font_family: string;
   font_size: number;
   scrollback: number;

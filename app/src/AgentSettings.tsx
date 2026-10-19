@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent, ConfigFile } from "./protocol";
-import { AccountNav, EmptyAccounts } from "./Palette";
+import { AccountNav, Commit, EmptyAccounts } from "./Palette";
 
 const get = (obj: unknown, key: string) => key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
 
@@ -115,16 +115,7 @@ function Row({ field, value, disabled, onSave }: { field: Field; value: unknown;
       onSave(t === "" ? null : field.type === "number" ? Number(t) : t);
     };
     control = (
-      <input
-        {...named}
-        key={String(value)} // refresh when the file changes
-        disabled={disabled}
-        type={field.type === "number" ? "number" : "text"}
-        defaultValue={set ? String(value) : ""}
-        placeholder="Default"
-        onBlur={(e) => commit(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
-      />
+      <Commit {...named} disabled={disabled} type={field.type === "number" ? "number" : "text"} value={set ? String(value) : ""} placeholder="Default" onCommit={commit} />
     );
   }
   return (

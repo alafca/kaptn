@@ -32,7 +32,7 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
   }, [active.id]);
   return (
     <div className="tabs">
-      {/* Tabs narrow as they add up, then scroll; the hints stay. */}
+      {/* Tabs narrow as they add up, then scroll; + and the hints stay. */}
       <div className="tab-list">
         {ws.tabs.map((t, i) => (
           <div
@@ -61,6 +61,7 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
                 className="tab-label"
                 title={`${tabName(layout, panes, t)} · Double-click to rename`}
                 {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
+                aria-current={t.id === active.id}
               >
                 {tabName(layout, panes, t)}
               </span>
@@ -71,10 +72,10 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
             </button>
           </div>
         ))}
-        <button className="tab-new" aria-label="New tab" title={`New tab (${K.tab})`} onClick={onNew}>
-          <Plus size={15} aria-hidden />
-        </button>
       </div>
+      <button className="tab-new" aria-label="New tab" title={`New tab (${K.tab})`} onClick={onNew}>
+        <Plus size={15} aria-hidden />
+      </button>
       <div className="grow" />
       <span className="hints">
         Commands <Keys k={K.palette} />

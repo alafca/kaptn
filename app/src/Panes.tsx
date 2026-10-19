@@ -138,7 +138,21 @@ export function SplitView(props: SplitProps) {
       <div className="cell" style={{ flex: `${node.ratio} 1 0` }}>
         <SplitView {...props} node={node.a} path={path + "a"} />
       </div>
-      <div className="divider" onPointerDown={drag} />
+      <div
+        className="divider"
+        role="separator"
+        aria-orientation={node.dir === "row" ? "vertical" : "horizontal"}
+        aria-valuenow={Math.round(node.ratio * 100)}
+        aria-label="Resize panes"
+        tabIndex={0}
+        onPointerDown={drag}
+        onKeyDown={(e) => {
+          const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+          if (!d) return;
+          e.preventDefault();
+          props.onRatio(path, node.ratio + d * 0.05, true); // kept within bounds by setRatio
+        }}
+      />
       <div className="cell" style={{ flex: `${1 - node.ratio} 1 0` }}>
         <SplitView {...props} node={node.b} path={path + "b"} />
       </div>
@@ -146,22 +160,28 @@ export function SplitView(props: SplitProps) {
   );
 }
 
-/** A pane's terminal, attached while it's shown. */
-function Terminal({ id }: { id: number }) {
+/** A pane's terminal, attached while it's shown. It refits as its box changes size, once a frame at
+ *  most: a divider being dragged moves it on every pointer move, and each fit reflows the scrollback. */
+export function Terminal({ id, className = "leaf-body" }: { id: number; className?: string }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const e = client.entry(id);
     body.current!.appendChild(e.el);
     client.show(id);
-    const ro = new ResizeObserver(() => client.show(id));
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => client.show(id));
+    });
     ro.observe(body.current!);
     return () => {
+      cancelAnimationFrame(frame);
       ro.disconnect();
       e.el.remove();
       client.hide(id);
     };
   }, [id]);
-  return <div className="leaf-body" ref={body} />;
+  return <div className={className} ref={body} />;
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
@@ -194,6 +214,7 @@ function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) 
     <div
       className={"leaf" + (view ? " view" : "") + (focus === id ? " focused" : "") + (drag?.src === id ? " drag-src" : "")}
       data-pane={id}
+      aria-current={focus === id}
       onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
       onContextMenu={view ? undefined : menu}
     >

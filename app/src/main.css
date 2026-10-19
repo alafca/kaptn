@@ -42,6 +42,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* One keyboard focus ring for every control (fields also turn their border to the focus color). */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .grow { flex: 1; }
+.palette-none { padding: var(--sp-4) var(--sp-5); color: var(--muted); }
+/* Read by screen readers, not shown. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .num { color: var(--muted); }
 kbd {
   font: var(--text-xs)/1 var(--mono);
@@ -131,7 +134,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .split { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .split.col { flex-direction: column; }
 .cell { display: flex; min-width: 0; min-height: 0; }
-.divider { flex: none; width: 6px; cursor: col-resize; touch-action: none; }
+.divider { position: relative; flex: none; width: 6px; cursor: col-resize; touch-action: none; }
+/* A wider grip than it looks (16px: not wider, a terminal's scrollbar is right beside it). */
+.divider::before { content: ""; position: absolute; z-index: 1; inset: 0 -5px; }
+.split.col > .divider::before { inset: -5px 0; }
 .split.col > .divider { width: auto; height: 6px; cursor: row-resize; }
 .divider:hover { background: color-mix(in srgb, var(--focus) 40%, transparent); }
 
@@ -147,7 +153,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .leaf.focused { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .leaf.focused .leaf-head { background: var(--selected); }
-.split .leaf:not(.focused) .leaf-body { opacity: 0.7; transition: opacity 120ms; }
+.split .leaf:not(.focused) .leaf-body { opacity: 0.85; transition: opacity 120ms; }
 .leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); border-bottom: 1px solid var(--line); flex: none; }
 .leaf.focused .leaf-head { color: var(--text); }
 .leaf-title { flex: 1; color: var(--muted); }
@@ -224,6 +230,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .menu button { display: block; width: 100%; text-align: left; padding: var(--sp-3) var(--sp-5); border-radius: 4px; }
 .menu-more { float: right; margin-left: var(--sp-5); color: var(--muted); }
 .menu button:hover, .menu button:focus-visible { background: var(--selected); outline: none; }
+/* The keyboard's item also gets a line: the selected background alone is faint on some themes. */
+.menu button:focus-visible { box-shadow: inset 2px 0 0 var(--focus); }
 .menu button.danger { color: var(--danger); }
 .menu button.danger:hover, .menu button.danger:focus-visible { background: color-mix(in srgb, var(--danger) 22%, transparent); }
 
@@ -234,6 +242,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .confirm-actions { display: flex; justify-content: flex-end; gap: var(--sp-4); margin-top: var(--sp-3); }
 .btn { padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line); border-radius: 4px; }
 .btn:hover { border-color: var(--focus); }
+/* The one thing a row is for (Run, Approve): filled. The others stay outlined. */
+.btn.primary { color: var(--bg); background: var(--focus); border-color: var(--focus); font-weight: 700; }
+.btn.primary:disabled { opacity: 0.5; }
 .btn.danger { color: var(--bg); background: var(--danger); border-color: var(--danger); font-weight: 700; }
 
 /* in-place rename */
@@ -265,14 +276,14 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border: 1px solid var(--focus);
+  border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
 }
-.settings-title { font: 600 var(--text-xl)/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
+.settings-title { margin: 0; font: 600 var(--text-xl)/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; padding: var(--sp-6) var(--sp-6) var(--sp-5); }
 .settings-tabs { display: flex; gap: var(--sp-2); padding: 0 var(--sp-5); border-bottom: 1px solid var(--line); }
-.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); font-size: var(--text-xs); border-radius: 4px 4px 0 0; }
-.settings-tabs button.active { color: var(--bg); background: var(--focus); font-weight: 700; }
+.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); font-size: var(--text-xs); border-bottom: 2px solid transparent; }
+.settings-tabs button.active { color: var(--text); border-bottom-color: var(--focus); }
 .settings-body { flex: 1; min-height: 0; padding: var(--sp-6) var(--sp-6); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
 .overlay:has(.settings) { align-items: center; padding: var(--sp-6); }
 .settings-help { color: var(--muted); margin: 0 0 var(--sp-4); }

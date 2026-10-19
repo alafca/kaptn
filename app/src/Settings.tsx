@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
-import { X } from "lucide-react";
+import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { Keys, Modal, type Item } from "./Palette";
+import { Commit, Keys, Sheet, type Item } from "./Palette";
 import type { Account, Agent, KaptnSettings } from "./protocol";
 
 
@@ -96,23 +96,21 @@ export function Settings(props: {
   };
 
   return (
-    <Modal onClose={close}>
-      <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-title">
-          Settings
-          <button className="close-x" title="Close (Esc)" aria-label="Close settings" onClick={() => (login ? endLogin() : close())}>
-            <X size={18} aria-hidden />
-          </button>
-        </div>
-        <div className="settings-tabs">
+    <Sheet
+      title="Settings"
+      onClose={() => (login ? endLogin() : close())}
+      note={login ? "Follow the sign-in below. This closes by itself once you're logged in." : "← → switch sections"}
+      closeText={login ? "Cancel" : "Close"}
+    >
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
           {SECTIONS.map((s) => (
-            <button key={s} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
+            <button key={s} role="tab" aria-selected={s === section} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
               {SECTION_NAME[s]}
             </button>
           ))}
         </div>
 
-        <div className="settings-body">
+        <div className="settings-body" role="tabpanel" aria-label={SECTION_NAME[section]}>
           {login ? (
             <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
           ) : (
@@ -122,10 +120,10 @@ export function Settings(props: {
               {section === "theme" && (
                 <>
                   <p className="settings-help">Colors for the window and the terminals. The GBC ones are a Game Boy Color's palettes.</p>
-                  <div className="themes">
+                  <div className="themes" role="radiogroup" aria-label="Theme">
                   {THEMES.map((t) => (
-                    <button key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
-                      <span className="radio">{t.id === props.theme ? "●" : "○"}</span>
+                    <button key={t.id} role="radio" aria-checked={t.id === props.theme} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
+                      <span className="radio" aria-hidden>{t.id === props.theme ? "●" : "○"}</span>
                       <span className="swatch">
                         {t.swatch.map((c, i) => (
                           <i key={i} style={{ background: c }} />
@@ -160,18 +158,11 @@ export function Settings(props: {
           )}
         </div>
 
-        <div className="settings-foot">
-          <span>{login ? "Follow the sign-in below. This closes by itself once you're logged in." : "← → switch sections"}</span>
-          <button onClick={() => (login ? endLogin() : close())}>
-            <kbd>ESC</kbd> {login ? "Cancel" : "Close"}
-          </button>
-        </div>
-      </div>
-    </Modal>
+    </Sheet>
   );
 }
 
-const accountsIn = (n: number) => (n ? `${n} account${n > 1 ? "s" : ""}` : "not set up");
+const accountsIn = (n: number) => (n ? `${n} account${n > 1 ? "s" : ""}` : "Not set up");
 
 /** Agent accounts, laid out like agent settings: the agents on the left, the chosen one's accounts
  *  on the right. An agent appears in the new-pane picker once it has an account. */
@@ -253,7 +244,7 @@ function Accounts(props: {
               />
             ) : (
               <button className="btn" onClick={() => setAdding(true)}>
-                + Add another account
+                {mine.length ? "+ Add another account" : "+ Add an account"}
               </button>
             )}
           </div>
@@ -265,14 +256,8 @@ function Accounts(props: {
 
 /** The agent's own sign-in command, running in a small terminal inside the settings pop-up. */
 function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => void; onDone: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (login.pane === undefined || login.failed) return;
-    const e = client.entry(login.pane);
-    box.current!.appendChild(e.el);
-    client.show(login.pane);
-    client.focus(login.pane);
-    return () => e.el.remove();
+    if (login.pane !== undefined && !login.failed) client.focus(login.pane); // after the terminal's own effect
   }, [login.pane, login.failed]);
   return (
     <div className="login">
@@ -291,7 +276,7 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
           </button>
         </div>
       ) : (
-        <div className="login-term" ref={box} />
+        login.pane !== undefined && <Terminal id={login.pane} className="login-term" />
       )}
     </div>
   );
@@ -306,6 +291,7 @@ const SWITCHES: [string, string, string][] = [
   ["confirm_close", "Ask before closing an agent", "Closing its pane, tab or workspace asks first."],
   ["notifications", "Desktop notifications", "When an agent needs you or finishes."],
   ["sound", "Sound", "A short chime when an agent needs you or finishes."],
+  ["screen_reader", "Screen reader support", "Terminals keep their text where screen readers find it."],
 ];
 
 /** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. Starting
@@ -322,15 +308,7 @@ function General({ settings }: { settings: KaptnSettings | null }) {
         <b>{title}</b>
         <span className="vs-help">{help}</span>
       </span>
-      <input
-        key={String(values[key])} // back to the saved value after a refused one
-        aria-label={title}
-        type={type}
-        defaultValue={String(values[key])}
-        placeholder={placeholder}
-        onBlur={(e) => e.target.value !== String(values[key]) && set(key, type === "number" ? Number(e.target.value) : e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      />
+      <Commit aria-label={title} type={type} value={String(values[key])} placeholder={placeholder} onCommit={(v) => set(key, type === "number" ? Number(v) : v)} />
     </div>
   );
   return (
@@ -370,7 +348,6 @@ function StartWithSystem() {
       <input type="checkbox" checked={on} onChange={(e) => void toggle(e.target.checked)} />
       <span>
         <b>Open kaptn when you log in</b>
-        <span className="vs-help">When you sign in to this computer.</span>
       </span>
     </label>
   );

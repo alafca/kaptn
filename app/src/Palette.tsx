@@ -1,21 +1,53 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
 
 export type Item = { label: string; hint?: string; keys?: string; run: () => void };
 
 /** A modal pop-up on the native <dialog>: it takes the keyboard (focus moves in, everything behind
  *  is inert, so keys never reach a terminal underneath) and gives focus back when it closes.
  *  Escape stays with the content (lists and sign-in panes decide what it means). */
-export function Modal(props: { onClose: () => void; children: React.ReactNode }) {
+export function Modal(props: { onClose: () => void; label?: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
+    // The dialog puts the keyboard on its first control (a close button); the content can name
+    // another (React's autoFocus runs before the dialog opens, too early).
+    d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => d.close();
   }, []);
   return (
-    <dialog ref={ref} className="overlay" onCancel={(e) => e.preventDefault()} onMouseDown={props.onClose}>
+    <dialog ref={ref} className="overlay" aria-label={props.label} onCancel={(e) => e.preventDefault()} onMouseDown={props.onClose}>
       {props.children}
     </dialog>
+  );
+}
+
+/** A large pop-up (settings, usage, runs): its title with a close button, the body, and a foot (by
+ *  default `note`, then "ESC Close"). Escape is the caller's (`useEscape`, or its own keys). */
+export function Sheet(props: { title: string; className?: string; onClose: () => void; note?: React.ReactNode; closeText?: string; foot?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Modal onClose={props.onClose} label={props.title}>
+      <div className={"settings" + (props.className ? " " + props.className : "")} onMouseDown={(e) => e.stopPropagation()}>
+        <h2 className="settings-title">
+          {props.title}
+          <button className="close-x" title="Close (Esc)" aria-label={`Close ${props.title.toLowerCase()}`} onClick={props.onClose}>
+            <X size={18} aria-hidden />
+          </button>
+        </h2>
+        {props.children}
+        <div className="settings-foot">
+          {props.foot ?? (
+            <>
+              <span>{props.note}</span>
+              <button onClick={props.onClose}>
+                <kbd>ESC</kbd> {props.closeText ?? "Close"}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -66,6 +98,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
         />
+        {!items.length && <p className="palette-none">Nothing matches “{q}”</p>}
         <ul ref={list} id={id} role="listbox" aria-label={props.title}>
           {items.map((i, n) => (
             <li
@@ -163,7 +196,7 @@ export function AccountNav<A extends NavAccount>(props: {
             {props.accounts
               .filter((x) => x.agent === a.id)
               .map((x) => (
-                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} onClick={() => props.onSel(x.id)}>
+                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} aria-current={x.id === props.sel} onClick={() => props.onSel(x.id)}>
                   {x.name}
                   {props.hint && <span className="vs-hint">{props.hint(x)}</span>}
                 </button>
@@ -182,6 +215,14 @@ type Sub = { x: number; y: number; items: MenuItem[]; focus: boolean };
  *  more items opens them beside it (pointing at it, clicking it, or →); ← goes back. */
 export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   useEscape(props.onClose);
+  // The keyboard goes back where it was (a row opened from the keyboard, a terminal), unless what was
+  // picked put it somewhere (a rename field, a dialog: that one gives it back when it closes).
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    return () => {
+      if (!document.activeElement || document.activeElement === document.body) opener?.focus();
+    };
+  }, []);
   const [sub, setSub] = useState<Sub | null>(null);
   const pick = (i: MenuItem) => (props.onClose(), i.run?.());
   const open = (i: MenuItem, el: HTMLElement, focus: boolean) => {
@@ -191,16 +232,16 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   };
   return (
     <div className="menu-backdrop" onMouseDown={props.onClose} onContextMenu={(e) => (e.preventDefault(), props.onClose())}>
-      <MenuList x={props.x} y={props.y} items={props.items} pick={pick} open={open} focus />
-      {sub && <MenuList key={`${sub.x},${sub.y}`} x={sub.x} y={sub.y} items={sub.items} pick={pick} focus={sub.focus} back={() => setSub(null)} />}
+      <MenuList x={props.x} y={props.y} items={props.items} pick={pick} open={open} close={props.onClose} focus />
+      {sub && <MenuList key={`${sub.x},${sub.y}`} x={sub.x} y={sub.y} items={sub.items} pick={pick} close={props.onClose} focus={sub.focus} back={() => setSub(null)} />}
     </div>
   );
 }
 
-type ListProps = { x: number; y: number; items: MenuItem[]; pick: (i: MenuItem) => void; open?: (i: MenuItem, el: HTMLElement, focus: boolean) => void; back?: () => void; focus: boolean };
+type ListProps = { x: number; y: number; items: MenuItem[]; pick: (i: MenuItem) => void; open?: (i: MenuItem, el: HTMLElement, focus: boolean) => void; back?: () => void; close: () => void; focus: boolean };
 
 /** One list of a menu, kept on screen. Arrow keys move between the items; Enter picks (they're buttons). */
-function MenuList({ x, y, items, pick, open, back, focus }: ListProps) {
+function MenuList({ x, y, items, pick, open, back, close, focus }: ListProps) {
   const ul = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (focus) ul.current?.querySelector("button")?.focus();
@@ -210,6 +251,7 @@ function MenuList({ x, y, items, pick, open, back, focus }: ListProps) {
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "ArrowRight" && items[i]?.items) return (e.preventDefault(), open?.(items[i], all[i], true));
     if (e.key === "ArrowLeft" && back) return (e.preventDefault(), back());
+    if (e.key === "Tab") return (e.preventDefault(), close()); // a menu isn't a stop on the way
     const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
@@ -235,6 +277,14 @@ function MenuList({ x, y, items, pick, open, back, focus }: ListProps) {
       ))}
     </ul>
   );
+}
+
+/** A text input that commits on blur or Enter (renames, numbers, settings), not on every key. It
+ *  shows `value` again whenever that changes. */
+export function Commit({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return <input {...rest} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v)} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />;
 }
 
 /** In-place text field: Enter or blur saves, Escape cancels (onDone(null)). Saving the name as it
