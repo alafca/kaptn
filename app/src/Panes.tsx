@@ -164,7 +164,7 @@ function Terminal({ id }: { id: number }) {
   return <div className="leaf-body" ref={body} />;
 }
 
-/** A leaf's header: its name (renamed in place), close; a pane's number, state and resume time too. */
+/** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
 function LeafHead({ id, pane, name, state, resumeAt, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
@@ -175,7 +175,6 @@ function LeafHead({ id, pane, name, state, resumeAt, renaming, onRename, onStart
       onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
       title="Double-click to rename · Drag to move"
     >
-      {pane && <span className="num">#{id}</span>}
       {pane && <Dot state={state(id)} />}
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
       {pane && <ResumeBadge at={resumeAt(id)} />}

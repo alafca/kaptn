@@ -38,8 +38,6 @@ export function Settings(props: {
   onClose: () => void;
 }) {
   const [section, setSection] = useState<Section>(props.section ?? "general");
-  const [adding, setAdding] = useState<string | null>(null); // agent whose "add account" field is open
-  const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
   const [login, setLogin] = useState<Login | null>(null);
   const loginRef = useRef(login);
   loginRef.current = login;
@@ -120,10 +118,8 @@ export function Settings(props: {
 
               {section === "theme" && (
                 <>
-                  <p className="settings-help">
-                    Colors for the window and the terminals. The GBC ones are the 12 palettes a Game Boy Color lets you pick
-                    at boot (hold a direction, plus A or B).
-                  </p>
+                  <p className="settings-help">Colors for the window and the terminals. The GBC ones are a Game Boy Color's palettes.</p>
+                  <div className="themes">
                   {THEMES.map((t) => (
                     <button key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
                       <span className="radio">{t.id === props.theme ? "●" : "○"}</span>
@@ -133,80 +129,14 @@ export function Settings(props: {
                         ))}
                       </span>
                       <span className="label">{t.label}</span>
-                      {t.combo && <kbd>{t.combo}</kbd>}
                     </button>
                   ))}
+                  </div>
                 </>
               )}
 
               {section === "accounts" && (
-                <>
-                  <p className="settings-help">
-                    An agent appears in the new-pane picker once it has an account. Use the login you already have, or add
-                    another one: kaptn keeps it in its own folder and opens the sign-in here.
-                  </p>
-                  {props.agents.map((a) => {
-                    const mine = props.accounts.filter((x) => x.agent === a.id);
-                    return (
-                      <div key={a.id} className="agent-block">
-                        <div className="agent-name">{a.name}</div>
-                        {!mine.length && <div className="account-dir">Not set up</div>}
-                        {mine.map((x) => (
-                          <div key={x.id} className="account-row">
-                            <span className="account-name">{x.name}</span>
-                            <span className="account-dir" title={x.dir ?? ""}>
-                              {x.existing ? "Your existing login" : x.dir}
-                            </span>
-                            {!x.existing && (
-                              <button className="link" onClick={() => beginLogin(x, a.name)}>
-                                Log in again
-                              </button>
-                            )}
-                            {confirm === x.id ? (
-                              <button className="link danger" onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
-                                {x.existing ? "Remove? (your login is untouched)" : "Remove? (its login stays on disk)"}
-                              </button>
-                            ) : (
-                              <button className="link danger" onClick={() => setConfirm(x.id)}>
-                                Remove
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                        <div className="account-actions">
-                          {!mine.some((x) => x.existing) && (
-                            <button className="link add" onClick={() => props.addAccount(a.id, "my login", true)}>
-                              + Use my existing login
-                            </button>
-                          )}
-                          {adding === a.id ? (
-                            <input
-                              className="account-input"
-                              aria-label="Name for the new account"
-                              data-own-escape
-                              autoFocus
-                              placeholder="e.g. work · Enter to sign in, Esc to cancel"
-                              onKeyDown={async (e) => {
-                                if (e.key === "Escape") setAdding(null);
-                                const name = e.currentTarget.value.trim();
-                                if (e.key === "Enter" && name) {
-                                  setAdding(null);
-                                  const acct = await props.addAccount(a.id, name, false);
-                                  if (acct) beginLogin(acct, a.name);
-                                }
-                              }}
-                              onBlur={() => setAdding(null)}
-                            />
-                          ) : (
-                            <button className="link add" onClick={() => setAdding(a.id)}>
-                              + Add another account
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </>
+                <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
 
               {section === "agent-settings" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
@@ -235,6 +165,98 @@ export function Settings(props: {
         </div>
       </div>
     </Modal>
+  );
+}
+
+const accountsIn = (n: number) => (n ? `${n} account${n > 1 ? "s" : ""}` : "not set up");
+
+/** Agent accounts, laid out like agent settings: the agents on the left, the chosen one's accounts
+ *  on the right. An agent appears in the new-pane picker once it has an account. */
+function Accounts(props: {
+  agents: Agent[];
+  accounts: Account[];
+  addAccount: (agent: string, name: string, existing: boolean) => Promise<Account | null>;
+  removeAccount: (id: string) => void;
+  onLogin: (account: Account, agentName: string) => void;
+}) {
+  const [sel, setSel] = useState(props.agents[0]?.id);
+  const [adding, setAdding] = useState(false); // the "add account" field is open
+  const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
+  const agent = props.agents.find((a) => a.id === sel);
+  const mine = props.accounts.filter((x) => x.agent === sel);
+  const count = (id: string) => props.accounts.filter((x) => x.agent === id).length;
+  const add = async (name: string) => {
+    setAdding(false);
+    const acct = await props.addAccount(agent!.id, name, false);
+    if (acct) props.onLogin(acct, agent!.name);
+  };
+  return (
+    <div className="vs">
+      <nav className="vs-nav">
+        {props.agents.map((a) => (
+          <button key={a.id} className={"vs-account" + (a.id === sel ? " on" : "")} onClick={() => (setSel(a.id), setAdding(false), setConfirm(null))}>
+            {a.name}
+            <span className="vs-hint">{accountsIn(count(a.id))}</span>
+          </button>
+        ))}
+      </nav>
+      {agent && (
+        <section className="vs-body">
+          <div className="vs-group-name">{agent.name}</div>
+          {!mine.length && <p className="settings-help">No account yet: use your existing login, or add one kaptn keeps in its own folder.</p>}
+          {mine.map((x) => (
+            <div key={x.id} className="account-card">
+              <div className="account-text">
+                <div className="vs-key">{x.name}</div>
+                <div className="account-dir" title={x.dir ?? ""}>
+                  {x.existing ? "Your existing login" : x.dir}
+                </div>
+              </div>
+              {!x.existing && (
+                <button className="btn" onClick={() => props.onLogin(x, agent.name)}>
+                  Log in again
+                </button>
+              )}
+              {confirm === x.id ? (
+                <button className="btn danger" title={x.existing ? "Your login is untouched" : "Its login stays on disk"} onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
+                  Remove?
+                </button>
+              ) : (
+                <button className="btn" onClick={() => setConfirm(x.id)}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="account-actions">
+            {!mine.some((x) => x.existing) && (
+              <button className="btn" onClick={() => props.addAccount(agent.id, "my login", true)}>
+                + Use my existing login
+              </button>
+            )}
+            {adding ? (
+              <input
+                className="account-input"
+                aria-label="Name for the new account"
+                data-own-escape
+                autoFocus
+                placeholder="e.g. work · Enter to sign in, Esc to cancel"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setAdding(false);
+                  const name = e.currentTarget.value.trim();
+                  if (e.key === "Enter" && name) add(name);
+                }}
+                onBlur={() => setAdding(false)}
+              />
+            ) : (
+              <button className="btn" onClick={() => setAdding(true)}>
+                + Add another account
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -283,62 +305,39 @@ function KaptnSettings() {
   if (!values) return <p className="settings-help">Loading…</p>;
   return (
     <>
-      <p className="settings-help">How kaptn itself behaves.</p>
       <label className="check">
         <input type="checkbox" checked={!!values.auto_continue} onChange={(e) => set("auto_continue", e.target.checked)} />
         <span>
-          <b>Continue automatically after a usage limit resets</b>
-          <span className="vs-help">
-            When an agent stops because its account hit its 5-hour or weekly limit, kaptn types “continue” into that pane
-            right after the limit resets. The pane shows when. Typing in the pane yourself cancels it. Claude Code already
-            does this on its own (its autoContinueAtUsageLimit setting, on by default), so kaptn only steps in for Claude
-            accounts where that is turned off.
-          </span>
+          <b>Continue after a usage limit resets</b>
+          <span className="vs-help">Types “continue” into the stopped pane. Claude Code already does this by default.</span>
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={!!values.resume_last} onChange={(e) => set("resume_last", e.target.checked)} />
         <span>
-          <b>New agent panes continue the folder's last conversation</b>
-          <span className="vs-help">
-            Opening Claude Code, Codex or opencode in a folder picks up that agent's newest conversation there, for the
-            same account. A fresh one starts when there is none, or when that agent already has a pane open in the folder.
-            To start over inside a pane: /clear in Claude Code, /new in Codex and opencode.
-          </span>
+          <b>Resume the folder's last conversation</b>
+          <span className="vs-help">New agent panes pick up their newest conversation in that folder.</span>
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={!!values.kaptn_skill} onChange={(e) => set("kaptn_skill", e.target.checked)} />
         <span>
-          <b>Agents can work with other agents</b>
-          <span className="vs-help">
-            Agents get the kaptn skill: they can start other agents in panes beside theirs, hand them work and read
-            their answers. Ask yours, for example, “review this with Codex and opencode”. kaptn puts the skill in each
-            account's skills folder when an agent pane opens (for opencode, its config folder, which its accounts
-            share).
-          </span>
+          <b>Agents can call other agents</b>
+          <span className="vs-help">They can open other agents beside them and hand them work.</span>
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={!!values.flow_close_old_panes} onChange={(e) => set("flow_close_old_panes", e.target.checked)} />
         <span>
-          <b>Flows close a step's old pane when it runs again</b>
-          <span className="vs-help">
-            When a flow runs a step again (a second review round) in a new pane, kaptn closes the pane of its last round,
-            so a long flow doesn't pile up agents. What that round found stays in the run (Flow runs…). Turn this off to
-            keep those panes open and look back at them.
-          </span>
+          <b>Close a flow step's old pane</b>
+          <span className="vs-help">When a step runs again, its previous pane closes.</span>
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={!!values.notifications} onChange={(e) => set("notifications", e.target.checked)} />
         <span>
           <b>Desktop notifications</b>
-          <span className="vs-help">
-            A system notification when an agent needs you or finishes while you're looking elsewhere. The marks next to
-            workspaces, tabs and panes show the same thing either way. Windows shows nothing if notifications are turned
-            off in its own settings (System → Notifications).
-          </span>
+          <span className="vs-help">When an agent needs you or finishes.</span>
         </span>
       </label>
     </>

@@ -270,22 +270,20 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .settings .choice:hover { background: var(--selected); }
 .settings .choice.on { color: var(--text); font-weight: 700; }
 .settings .radio { color: var(--focus); }
-.agent-block { border: 1px solid var(--line); border-radius: 4px; padding: var(--sp-4) var(--sp-5); margin-bottom: var(--sp-4); }
-.agent-name { font: 600 var(--text-lg)/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: var(--sp-2); }
-.account-row { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-2) 0; }
-.account-name { min-width: 90px; }
-.account-dir { flex: 1; min-width: 0; color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.account-card { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); margin-bottom: var(--sp-3); border: 1px solid var(--line); border-radius: 4px; background: var(--raised); }
+.account-text { flex: 1; min-width: 0; }
+.account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
+.account-actions .account-input { margin-top: 0; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-1) var(--sp-3); }
+.account-dir { color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .link { color: var(--focus); }
 .link:hover { text-decoration: underline; }
-.link.danger { color: var(--danger); }
-.link.add { margin-top: var(--sp-2); }
 .account-input { width: 100%; margin-top: var(--sp-2); font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 4px; padding: var(--sp-3) var(--sp-4); }
 .settings-commands { list-style: none; margin: 0; padding: 0; }
 .settings-commands button { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: var(--sp-3) var(--sp-4); border-radius: 4px; text-align: left; }
 .settings-commands button:hover { background: var(--selected); }
 .settings-foot { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-5) var(--sp-6); border-top: 1px solid var(--line); color: var(--muted); }
 .settings-foot button { display: flex; gap: var(--sp-3); align-items: center; }
-.account-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); margin-top: var(--sp-2); }
 .settings-tabs button:disabled { opacity: 0.4; cursor: default; }
 .login-term { height: 300px; border: 1px solid var(--line); border-radius: 4px; padding: var(--sp-2) 0 0 var(--sp-3); background: var(--bg); }
 .login-failed { color: var(--danger); padding: var(--sp-4) 0; }

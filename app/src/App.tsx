@@ -504,7 +504,7 @@ export default function App() {
         {renderStage(tab)}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
-            #{paneDrag.drag.src} {paneName(layout, panes, paneDrag.drag.src)}
+            {paneName(layout, panes, paneDrag.drag.src)}
           </div>
         )}
         {status && (

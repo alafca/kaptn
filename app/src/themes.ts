@@ -5,8 +5,6 @@ import { GBC } from "./gbc.ts";
 export type Theme = {
   id: string;
   label: string;
-  /** Button combo for Game Boy Color palettes, shown as a keycap. */
-  combo?: string;
   swatch: string[];
   /** Window colors by role. Surfaces: bg, panel, raised (hovered and current rows), selected (the
    *  chosen item in a list). Text-like ones (muted, focus, danger, warning, success) are kept readable
@@ -110,7 +108,6 @@ const BASE: Base[] = [
     return {
       id: "gbc-" + p.name.replace(/ /g, "-"),
       label: "gbc · " + p.name,
-      combo: p.combo,
       swatch: p.bg,
       ui: { bg: c0, panel: mix(c0, c1, 0.14), text: c3, line: mix(c0, c1, 0.6), muted: c2, focus },
       term: {
@@ -130,7 +127,6 @@ const BASE: Base[] = [
     return {
       id: "gbc-" + p.name.replace(/ /g, "-") + "-dark",
       label: "gbc · " + p.name + " · dark",
-      combo: p.combo,
       swatch: [bg, deep, mid, light],
       ui: { bg, panel: mix(dark, deep, 0.24), text: light, line: mix(bg, mid, 0.45), muted: mix(light, bg, 0.45), focus: accent },
       term: { background: bg, foreground: light, cursor: accent, selectionBackground: mix(bg, mid, 0.5) },
