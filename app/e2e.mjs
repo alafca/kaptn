@@ -265,6 +265,12 @@ step("split right and down make three panes", async (t) => {
     await t.key("1");
   }
   await t.until(`${panes}.length === 3`, "three panes");
+  // In the workspace's folder (the cd above moved it), not home.
+  const dir = (process.env.SystemRoot ?? "C:\Windows").toLowerCase();
+  const cwds = () => t.js(`(async () => (await (await import("/src/client.ts")).client.request({ t: "list" })).panes.map((p) => p.cwd.toLowerCase()).join("|"))()`);
+  await t.until(`(async () => (await (await import("/src/client.ts")).client.request({ t: "list" })).panes.every((p) => p.cwd.toLowerCase() === ${JSON.stringify(dir)}))()`, "the new panes in the workspace's folder").catch(async (e) => {
+    throw new Error(e.message + ": " + (await cwds()));
+  });
 });
 step("dragging a divider resizes the split", async (t) => {
   const flex = `document.querySelector(".stage .split > .cell").style.flex`;
