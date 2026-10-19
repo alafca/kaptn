@@ -650,6 +650,27 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
     throw new Error(`${e.message}: ${await t.js(cwds)}`);
   });
 });
+step("sessions: a past conversation listed, found by its folder, continued in its folder's workspace, in a new tab", async (t) => {
+  const dir = join(state, "folder-ws");
+  // A conversation of the fake account's (its home), as Claude keeps one: its folder, what was typed.
+  const project = join(state, "fake-home", "projects", "e2e-past");
+  mkdirSync(project, { recursive: true });
+  const line = (v) => JSON.stringify(v) + "\n";
+  writeFileSync(join(project, "e2e-past.jsonl"), line({ type: "user", isMeta: true, cwd: dir, message: { content: "Caveat" } }) + line({ type: "user", cwd: dir, message: { content: "E2E past conversation\nmore" } }));
+  await t.js(`document.querySelector(".workspace").dataset.e2e = "first"`);
+  await t.click(".workspace[data-e2e=first]"); // from another workspace
+  const tabs = `[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("folder-ws")) && document.querySelectorAll(".tabs .tab").length`;
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Sessions").click()`);
+  const row = `[...document.querySelectorAll(".palette li")].find((e) => e.querySelector(".label")?.textContent === "E2E past conversation")`;
+  await t.until(`!!${row}`, "the conversation, by what was typed first");
+  assert.match(await t.js(`${row}.querySelector(".hint").textContent`), /^Fake · e2e · .*folder-ws · /, "its agent, account, folder and when");
+  await axe(t, "sessions");
+  await t.type("folder-ws");
+  await t.until(`document.querySelectorAll(".palette li").length === 1 && !!${row}`, "found by its folder");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
+  await t.until(`${panes}.length === 1`, "its pane");
+});
 step("right-click on a workspace offers rename, change folder and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Move down", "Close"]);

@@ -10,6 +10,8 @@ export type PaneInfo = { id: number; title: string; cwd: string; state: PaneStat
 /** `limits_help`: what the usage view says before the agent reported any limits. */
 export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
+/** A conversation an account has, to resume: newest first. `updated`: unix ms. */
+export type Conversation = { agent: string; account: string; id: string; cwd: string; title: string; updated: number };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
@@ -57,7 +59,7 @@ export type Conflict = { node: string; folder: string; files: string[]; branch: 
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string }
   | { t: "send"; id: number; text: string; enter?: boolean }
   | { t: "read"; id: number; lines?: number }
   | { t: "wait"; id: number; text?: string; timeout?: number }
@@ -74,6 +76,7 @@ export type Req =
   | { t: "removeaccount"; id: string }
   | { t: "seen"; id: number }
   | { t: "usage" }
+  | { t: "sessions" }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
   | { t: "rolesave"; name: string; role: { description: string; shape: RoleDef["shape"]; instructions: string }; to_folder: boolean; cwd: string }
@@ -117,6 +120,7 @@ export type Msg =
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
+  | { t: "sessions"; sessions: Conversation[] }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   | { t: "roles"; roles: RoleDef[] }
   | { t: "viewed"; id: number }
@@ -138,7 +142,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

@@ -55,7 +55,7 @@ export function Sheet(props: { title: string; className?: string; onClose: () =>
 export function Palette(props: { title: string; items: Item[]; start?: number; filter?: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(props.start ?? 0);
-  const items = props.items.filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
+  const items = props.items.filter((i) => `${i.label} ${i.hint ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   useEffect(() => setSel(q ? 0 : (props.start ?? 0)), [q]);
   const list = useRef<HTMLUListElement>(null);
   // A combobox over a listbox: the field keeps focus, screen readers follow the selected option.
@@ -98,11 +98,11 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
           onChange={(e) => props.filter && setQ(e.target.value)}
           onKeyDown={onKey}
         />
-        {!items.length && <p className="palette-none">Nothing matches “{q}”</p>}
+        {!items.length && <p className="palette-none">{q ? `Nothing matches “${q}”` : "Nothing here yet."}</p>}
         <ul ref={list} id={id} role="listbox" aria-label={props.title}>
           {items.map((i, n) => (
             <li
-              key={i.label}
+              key={n}
               id={`${id}-${n}`}
               role="option"
               aria-selected={n === sel}

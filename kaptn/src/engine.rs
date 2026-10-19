@@ -92,6 +92,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             return blocking(move || spawn_pane(&st2, s, from));
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
+        Req::Sessions => return blocking(move || sessions_msg(&st2)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
         Req::RoleSave { name, role, to_folder, cwd } => return blocking(move || crate::roles::save(&name, &role, to_folder, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |_| Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) })),
         Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) }),
@@ -436,6 +437,10 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
     let mut resumed = None;
     if let Some((agent, config)) = &spec.agent {
+        // Two panes on one conversation would both write it.
+        if let Some(open) = s.session.as_deref().and_then(|id| st.all_panes().into_iter().find(|p| p.session().as_deref() == Some(id))) {
+            return Msg::error(format!("that conversation is open in pane {} already", open.id));
+        }
         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
         if resumed.is_none() && !s.fresh && s.prompt.is_none() {
             resumed = resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
@@ -480,7 +485,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
 /// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
 /// otherwise, and the pane starts as a new one would.
 fn resume_session(agent: &str, config: &Path, cwd: &Path, id: &str, cmd: &mut Vec<String>) -> bool {
-    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty()) else { return false };
+    let Some(a) = agents::agent(agent).filter(|a| !a.resume.is_empty() && sessions::valid_id(id)) else { return false };
     if !sessions::exists(a.store, config, cwd, id) {
         return false;
     }
@@ -538,6 +543,18 @@ fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
             p.set_resume(Some(at));
         }
     });
+}
+
+fn sessions_msg(st: &St) -> Msg {
+    let mut sessions: Vec<_> = st
+        .accounts
+        .list()
+        .into_iter()
+        .filter_map(|a| Some((agents::agent(&a.agent)?, a)))
+        .flat_map(|(agent, a)| sessions::browse(agent.store, &st.accounts.resolved_dir(agent, &a)).into_iter().map(move |found| crate::protocol::Conversation { agent: a.agent.clone(), account: a.id.clone(), found }))
+        .collect();
+    sessions.sort_unstable_by_key(|a| std::cmp::Reverse(a.found.updated));
+    Msg::Sessions { sessions }
 }
 
 fn usage_msg(st: &St) -> Msg {

@@ -1,4 +1,5 @@
-//! The newest conversation an agent has for a folder, so a new pane can pick it up again.
+//! The newest conversation an agent has for a folder, so a new pane can pick it up again; and every
+//! recent one an account has, to browse and resume (`browse`).
 //! Read from where each agent keeps its sessions (the same places usage is read from):
 //! - Claude: `<config>/projects/<folder with every non-alphanumeric char as '-'>/<session id>.jsonl`
 //!   (plus a `<session id>/` folder of subagent transcripts and tool output)
@@ -75,6 +76,95 @@ fn find(source: Store, dir: &Path, cwd: &Path) -> Option<Session> {
         Store::CodexRollouts => codex(dir, cwd),
         Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), cwd),
     }
+}
+
+/// A conversation to resume: its id, folder, opening message (or opencode's title), and when it
+/// last changed (unix ms).
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Found {
+    pub id: String,
+    pub cwd: String,
+    pub title: String,
+    pub updated: i64,
+}
+
+/// How many conversations an account lists: its newest. ponytail: older ones aren't browsable; a
+/// search over all of them (an index) if that's ever missed.
+const NEWEST: usize = 200;
+/// Lines of a transcript read for its folder and opening message (both come near the top).
+const HEAD: usize = 400;
+
+/// An account's newest conversations (`dir`: its config dir), newest first.
+pub fn browse(source: Store, dir: &Path) -> Vec<Found> {
+    match source {
+        Store::ClaudeTranscripts => {
+            let projects = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten();
+            let files = projects.flat_map(|p| std::fs::read_dir(p.path()).into_iter().flatten().flatten().map(|e| e.path()));
+            heads(files.filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect(), claude_head)
+        }
+        Store::CodexRollouts => {
+            let mut files = vec![];
+            jsonl_files(&dir.join("sessions"), &mut files);
+            heads(files, codex_head)
+        }
+        Store::OpencodeDb => opencode_titles(&dir.join("opencode").join("opencode.db")),
+    }
+}
+
+/// The newest NEWEST files, each read by `head` (None: not a conversation to list).
+fn heads(files: Vec<PathBuf>, head: fn(&Path) -> Option<(String, String, String)>) -> Vec<Found> {
+    let ms = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let mut dated: Vec<(i64, PathBuf)> = files.into_iter().filter_map(|p| Some((ms(p.metadata().ok()?.modified().ok()?), p))).collect();
+    dated.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+    dated.truncate(NEWEST);
+    dated.into_iter().filter_map(|(updated, p)| head(&p).map(|(id, cwd, title)| Found { id, cwd, title, updated })).collect()
+}
+
+/// The first HEAD lines of a JSONL file, parsed (lines that aren't JSON skipped).
+fn first_lines(path: &Path) -> impl Iterator<Item = serde_json::Value> {
+    let lines = std::fs::File::open(path).map(|f| BufReader::new(f).lines().take(HEAD).map_while(Result::ok));
+    lines.into_iter().flatten().filter_map(|l| serde_json::from_str(&l).ok())
+}
+
+/// What a person typed, not what an agent adds to a turn (`<command-name>`, `<environment_context>`,
+/// …): its first line, shortened.
+fn typed(text: &str) -> Option<String> {
+    let t = text.trim();
+    (!t.is_empty() && !t.starts_with('<')).then(|| t.lines().next().unwrap_or(t).chars().take(160).collect())
+}
+
+/// A Claude transcript: its session id, folder, and the first message the user typed.
+fn claude_head(path: &Path) -> Option<(String, String, String)> {
+    let (mut cwd, mut title) = (None, None);
+    for v in first_lines(path) {
+        cwd = cwd.or_else(|| v["cwd"].as_str().map(String::from));
+        if title.is_none() && v["type"] == "user" && v["isMeta"] != true {
+            let c = &v["message"]["content"];
+            let text = c.as_str().or_else(|| c.as_array()?.iter().find(|x| x["type"] == "text")?["text"].as_str());
+            title = text.and_then(typed);
+        }
+        if cwd.is_some() && title.is_some() {
+            break;
+        }
+    }
+    Some((path.file_stem()?.to_string_lossy().into(), cwd?, title?))
+}
+
+/// A Codex rollout: its id and folder (its first line), and the first message the user typed.
+fn codex_head(path: &Path) -> Option<(String, String, String)> {
+    let mut lines = first_lines(path);
+    let meta = lines.next().filter(|m| m["type"] == "session_meta")?;
+    let p = &meta["payload"];
+    let user = |v: &serde_json::Value| (v["payload"]["role"] == "user").then(|| v["payload"]["content"].as_array()?.iter().find_map(|c| typed(c["text"].as_str()?))).flatten();
+    Some((p["id"].as_str()?.into(), p["cwd"].as_str()?.into(), lines.find_map(|v| user(&v))?))
+}
+
+/// opencode's own titles for its newest top-level, not archived sessions (only the session table).
+fn opencode_titles(db: &Path) -> Vec<Found> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
+    let Ok(mut q) = conn.prepare("SELECT id, directory, title, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT ?1") else { return vec![] };
+    let rows = q.query_map([NEWEST as i64], |r| Ok(Found { id: r.get(0)?, cwd: r.get(1)?, title: r.get(2)?, updated: r.get(3)? }));
+    rows.map(|r| r.flatten().collect()).unwrap_or_default()
 }
 
 /// Whether `id` can be a conversation id: it ends up as a command-line argument (`resume` in the
@@ -183,6 +273,39 @@ mod tests {
     fn conversation_ids() {
         assert!(valid_id("0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b") && valid_id("ses_3f2a1b"));
         assert!(!valid_id("") && !valid_id("--dangerously-skip-permissions") && !valid_id("../x") && !valid_id("a b"));
+    }
+
+    #[test]
+    fn conversations_to_browse() {
+        let dir = tmp("browse");
+        let project = dir.join("projects").join("C--work-x");
+        std::fs::create_dir_all(&project).unwrap();
+        let line = |v: serde_json::Value| v.to_string() + "\n";
+        let claude = [
+            line(serde_json::json!({"type": "permission-mode", "sessionId": "s1"})),
+            line(serde_json::json!({"type": "user", "isMeta": true, "cwd": "C:\\work\\x", "message": {"content": "Caveat: …"}})),
+            line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": "<command-name>/clear</command-name>"}})),
+            line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": [{"type": "text", "text": "Fix the login bug\nit fails on Windows"}]}})),
+        ]
+        .concat();
+        std::fs::write(project.join("s1.jsonl"), claude).unwrap();
+        std::fs::write(project.join("empty.jsonl"), line(serde_json::json!({"type": "mode"}))).unwrap();
+        let found = browse(Store::ClaudeTranscripts, &dir);
+        assert_eq!(found.len(), 1, "a transcript with nothing typed isn't listed");
+        assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("s1", "C:\\work\\x", "Fix the login bug"));
+
+        let day = dir.join("sessions/2026/10/19");
+        std::fs::create_dir_all(&day).unwrap();
+        let codex = [
+            line(serde_json::json!({"type": "session_meta", "payload": {"id": "c1", "cwd": "/work/y"}})),
+            line(serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>…"}]}})),
+            line(serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Write the README"}]}})),
+        ]
+        .concat();
+        std::fs::write(day.join("rollout-2026-10-19T10-00-00-c1.jsonl"), codex).unwrap();
+        let found = browse(Store::CodexRollouts, &dir);
+        assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("c1", "/work/y", "Write the README"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

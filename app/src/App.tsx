@@ -10,7 +10,7 @@ import { paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent, PaneState } from "./protocol";
+import type { Account, Agent, Conversation, PaneState } from "./protocol";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -25,11 +25,12 @@ const FlowPicker = lazy(() => import("./FlowPane").then((m) => ({ default: m.Flo
 import { isDirty, sameFile, type FlowView } from "./flowModel";
 import { store, stored, useLatest } from "./util";
 
-/** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config). */
-type Choice = { label: string; agent?: string; account?: string };
+/** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
+ *  A conversation resumed: its folder and id. */
+type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string };
 
 type Modal =
-  | { title: string; items: Item[]; start?: number; filter?: boolean }
+  | { title: string; items: Item[]; start?: number; filter?: boolean; commands?: boolean }
   | { settings: true; section?: Section }
   | { usage: true }
   | { runs: true }
@@ -98,6 +99,12 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
 /** Showing `v` in the factory, where `cur` is open, is showing it as it is: the same file (not a
  *  new flow, nor a draft brought along). */
 const opensAs = (cur: FlowView, v: FlowView) => !!v.file && !v.draft && sameFile(cur, v);
+
+/** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
+const sameDir = (a: string, b: string) => {
+  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+  return norm(a) === norm(b);
+};
 
 /** A menu's "Move left / right" for an item in a list (what dragging it does), where it can move. */
 function moveItems(list: { id: string }[], item: { id: string }, back: string, on: string, move: (from: number, to: number) => void): MenuItem[] {
@@ -216,8 +223,8 @@ export default function App() {
   };
   const runAgent = async (c: Choice, then: (id: number) => void) => {
     store("agent", c.label);
-    const cwd = ref.current ? activeWs(ref.current).path : "";
-    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, cols: 80, rows: 24 }).catch(report);
+    const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
     setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle", agent: m.agent } }));
     then(m.id);
@@ -244,6 +251,31 @@ export default function App() {
       setFactory(false);
       update((l) => placeNew(withView(l, id), id, where));
     });
+
+  // ---- past conversations ----
+
+  /** Every account's recent conversations, newest first: one picked continues in a new tab, in the
+   *  workspace for its folder if there is one. */
+  const pickSession = async () => {
+    const m = await client.request({ t: "sessions" }).catch(report);
+    if (!m) return;
+    const { agents, accounts } = agentInfo;
+    const name = (c: Conversation) => [agents.find((a) => a.id === c.agent)?.name ?? c.agent, accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
+    const items = m.sessions.map((c) => ({
+      label: c.title,
+      hint: `${name(c)} · ${c.cwd} · ${new Date(c.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`,
+      run: () => resume(c),
+    }));
+    setModal({ title: m.sessions.length ? "Resume a conversation" : "No conversations yet", filter: true, items });
+  };
+  const resume = (c: Conversation) => {
+    const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, c.cwd));
+    if (at >= 0) gotoWorkspace(at);
+    runAgent({ label: agentInfo.agents.find((a) => a.id === c.agent)?.name ?? c.agent, agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
+      setFactory(false);
+      update((l) => placeNew(l, id, "tab"));
+    });
+  };
 
   // ---- the flow factory ----
 
@@ -447,7 +479,7 @@ export default function App() {
   // ---- commands and keys ----
 
   const all = commands({
-    palette: () => setModal({ title: "Commands", filter: true, items: [] }), // items filled at render
+    palette: () => setModal({ title: "Commands", filter: true, commands: true, items: [] }), // items filled at render
     split: spawnPane,
     closePane: onStage(() => closePane(ref.current ? focused(ref.current) : undefined)),
     closeTab: onStage(() => closeTab(activeTab(activeWs(ref.current!)).id)),
@@ -465,6 +497,7 @@ export default function App() {
     usage: () => setModal({ usage: true }),
     runs: () => setModal({ runs: true }),
     factory: () => showFactory(),
+    sessions: pickSession,
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
@@ -573,7 +606,7 @@ export default function App() {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.filter ? listed : modal.items} onClose={closeModal} />;
+    return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.commands ? listed : modal.items} onClose={closeModal} />;
   };
 
   const renderTabs = () => (
@@ -664,6 +697,7 @@ export default function App() {
         onNew={onStage(startWorkspace)}
         factory={factory}
         onFactory={() => showFactory()}
+        onSessions={pickSession}
         onUsage={() => setModal({ usage: true })}
         onSettings={() => setModal({ settings: true })}
       />

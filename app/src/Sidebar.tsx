@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { BarChart3, GripVertical, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { BarChart3, GripVertical, History, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -21,11 +21,12 @@ type Props = {
   /** The flow factory is shown (no workspace is, then). */
   factory: boolean;
   onFactory: () => void;
+  onSessions: () => void;
   onUsage: () => void;
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, onUsage, onSettings }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, onSessions, onUsage, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
   const active = factory ? undefined : activeWs(layout).id;
   return (
@@ -71,6 +72,9 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         <Plus size={14} aria-hidden /> New workspace
       </button>
       <div className="grow" />
+      <button className="action" title="Past conversations of every account, to continue one" onClick={onSessions}>
+        <History size={14} aria-hidden /> Sessions
+      </button>
       <button className={"action" + (factory ? " on" : "")} aria-current={factory} title="Make and save flows: teams of agents to run" onClick={onFactory}>
         <Workflow size={14} aria-hidden /> Flow factory
       </button>

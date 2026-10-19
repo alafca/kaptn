@@ -43,6 +43,8 @@ pub enum Req {
     Seen { id: u32 },
     /// Token use and limits per account, from the agents' own local files.
     Usage,
+    /// Every account's recent conversations, to resume one (sessions.rs `browse`).
+    Sessions,
     /// The models an agent offers (for an account: its own list), with their effort levels.
     Models {
         agent: String,
@@ -166,7 +168,8 @@ pub struct SpawnReq {
     /// started it.
     #[serde(skip)]
     pub id: Option<u32>,
-    #[serde(skip)]
+    /// The conversation to continue (a window resuming one, a pane brought back): if it's still
+    /// there, else a new one starts.
     pub session: Option<String>,
     /// A flow's node: its task already says where its result goes (runner.rs), so the hand-off
     /// doesn't ask for `.kaptn/out/<pane>.md`.
@@ -287,6 +290,15 @@ pub struct ConfigFile {
     pub error: Option<String>,
 }
 
+/// A conversation of an account's, to resume.
+#[derive(Serialize)]
+pub struct Conversation {
+    pub agent: String,
+    pub account: String,
+    #[serde(flatten)]
+    pub found: crate::sessions::Found,
+}
+
 #[derive(Serialize)]
 pub struct AccountUsage {
     pub id: String,
@@ -324,6 +336,8 @@ pub enum Msg {
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },
     Usage { days: u64, accounts: Vec<AccountUsage> },
+    /// Newest first.
+    Sessions { sessions: Vec<Conversation> },
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
     Roles { roles: Vec<crate::roles::RoleDef> },
