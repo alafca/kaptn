@@ -671,6 +671,36 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
   await t.until(`${panes}.length === 1`, "its pane");
 });
+step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
+  const dir = join(state, "folder-ws");
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Memory").click()`);
+  const nav = `[...document.querySelectorAll(".memory .vs-nav .vs-agent")].map((e) => e.textContent).join("|")`;
+  await t.until(`${nav} === "This folder · folder-ws|Fake · e2e"`, "the folder's group, then the account's");
+  await axe(t, "memory");
+  const pick = (i) => t.js(`document.querySelectorAll(".memory .vs-account")[${i}].click()`);
+  const type = (text) =>
+    t.js(`(() => { const e = document.querySelector(".memory-text"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(e, ${JSON.stringify(text)}); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  const save = ".memory-actions .btn.primary";
+  await pick(0);
+  await t.until(`document.querySelector(".memory .vs-file")?.textContent === ${JSON.stringify(join(dir, "FAKE.md"))}`, "the folder's file");
+  await type("folder rules");
+  await t.click(save);
+  await t.until(`document.querySelector(${JSON.stringify(save)}).disabled`, "saved");
+  assert.equal(readFileSync(join(dir, "FAKE.md"), "utf8"), "folder rules");
+  // The account's: the agent writes it after the window read it.
+  const mine = join(state, "fake-home", "FAKE.md");
+  await pick(1);
+  await t.until(`(document.querySelector(".memory .vs-file")?.textContent ?? "").replaceAll("\\\\", "/").endsWith("fake-home/FAKE.md")`, "the account's file (in its home)");
+  writeFileSync(mine, "the agent's note");
+  await type("mine");
+  await t.click(save);
+  await t.until(`/changed since you opened it/.test(document.querySelector(".memory .vs-warn")?.textContent ?? "")`, "refused: it changed");
+  assert.equal(readFileSync(mine, "utf8"), "the agent's note", "not saved over");
+  await t.key("Escape");
+  await t.until(`!!document.querySelector(".memory .btn.danger")`, "asked: close without saving?");
+  await t.click(".memory .btn.danger");
+  await t.until(`!document.querySelector(".memory")`, "closed");
+});
 step("right-click on a workspace offers rename, change folder and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Move down", "Close"]);

@@ -61,6 +61,7 @@ type CommandActions = {
   runs: () => void;
   factory: () => void;
   sessions: () => void;
+  memory: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
   moveFocus: (dx: number, dy: number) => void;
@@ -88,6 +89,7 @@ export function commands(a: CommandActions): Command[] {
     { label: "Flow runs…", run: a.runs },
     { label: "Flow factory", run: a.factory },
     { label: "Resume a conversation…", run: a.sessions },
+    { label: "Memory…", run: a.memory },
     { label: "Agent accounts…", run: () => a.settings("accounts") },
     { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },

@@ -12,6 +12,9 @@ export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
 export type Conversation = { agent: string; account: string; id: string; cwd: string; title: string; updated: number };
+/** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
+ *  account of it). */
+export type MemoryFile = { path: string; name: string; group: string; text: string; exists: boolean };
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
@@ -77,6 +80,8 @@ export type Req =
   | { t: "seen"; id: number }
   | { t: "usage" }
   | { t: "sessions" }
+  | { t: "memory"; cwd: string }
+  | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
   | { t: "rolesave"; name: string; role: { description: string; shape: RoleDef["shape"]; instructions: string }; to_folder: boolean; cwd: string }
@@ -121,6 +126,7 @@ export type Msg =
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "sessions"; sessions: Conversation[] }
+  | { t: "memory"; files: MemoryFile[] }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   | { t: "roles"; roles: RoleDef[] }
   | { t: "viewed"; id: number }
@@ -142,7 +148,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; config: "config"; setconfig: "config"; openconfig: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

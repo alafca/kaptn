@@ -202,7 +202,7 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 // ponytail: Claude shortens and hashes very long folder names (200+ chars); those don't resume.
-fn claude_slug(cwd: &Path) -> String {
+pub fn claude_slug(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 

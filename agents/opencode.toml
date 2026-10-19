@@ -45,3 +45,9 @@ env = { OPENCODE_CONFIG_CONTENT = '{"permission":{"edit":{"*":"deny","{results}/
 # Its models for the flow editor: what `opencode models` lists for the account's providers.
 [models]
 command = ["opencode", "models"]
+
+# Memory files (the Memory view): opencode's own (every account's) and the folder's.
+[[memory]]
+name = "AGENTS.md"
+paths = ["~/.config/opencode/AGENTS.md"]
+folder = ["AGENTS.md"]

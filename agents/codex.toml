@@ -39,3 +39,9 @@ format = "toml"
 # Its models for the flow editor: its own cache in the account's dir, each model with its effort levels.
 [models]
 cache = "models_cache.json"
+
+# Memory files (the Memory view): the account's own and the folder's.
+[[memory]]
+name = "AGENTS.md"
+paths = ["AGENTS.md"]
+folder = ["AGENTS.md"]

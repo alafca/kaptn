@@ -1,0 +1,132 @@
+// Memory: the files agents read as standing instructions and notes, every account's and the
+// workspace folder's, to read and edit (the daemon lists them, memory.rs; only those are read and
+// written). A file an agent changed since it was read isn't saved over.
+import { useEffect, useState } from "react";
+import { client } from "./client";
+import { basename } from "./layout";
+import type { Account, Agent, MemoryFile } from "./protocol";
+import { Keys, Sheet, useEscape } from "./widgets";
+import { useLatest } from "./util";
+
+type Props = { cwd: string; agents: Agent[]; accounts: Account[]; onClose: () => void };
+type Drafts = Record<string, string>;
+
+const changed = (f: MemoryFile, drafts: Drafts) => f.path in drafts && drafts[f.path] !== f.text;
+
+/** Whose a group of files is, as the list says it: the folder, an account, or every account of an agent. */
+function groupName(group: string, p: Props) {
+  if (group === "folder") return `This folder · ${basename(p.cwd) || "home"}`;
+  const account = p.accounts.find((a) => a.id === group);
+  const agent = (id: string) => p.agents.find((a) => a.id === id)?.name ?? id;
+  return account ? `${agent(account.agent)} · ${account.name}` : `${agent(group)} · every account`;
+}
+
+/** The files, the folder's first, then each account's in the order they came. */
+function FileNav({ files, sel, onSel, drafts, ...p }: Props & { files: MemoryFile[]; sel?: string; onSel: (path: string) => void; drafts: Drafts }) {
+  const groups = [...new Set(files.map((x) => x.group))].sort((a, b) => +(b === "folder") - +(a === "folder"));
+  if (!files.length) return <p className="settings-help">No agent accounts yet: their memory files show here.</p>;
+  return groups.map((g) => (
+    <div key={g}>
+      <div className="vs-agent">{groupName(g, p)}</div>
+      {files
+        .filter((x) => x.group === g)
+        .map((x) => (
+          <button key={x.path} className={"vs-account" + (x.path === sel ? " on" : "")} aria-current={x.path === sel} title={x.path} onClick={() => onSel(x.path)}>
+            {x.name}
+            <span className="vs-hint">{changed(x, drafts) ? "unsaved" : x.exists ? "" : "none yet"}</span>
+          </button>
+        ))}
+    </div>
+  ));
+}
+
+/** One file: its path, its text to edit, Save; a refused save says why, and can read it again. */
+function FileEdit({ f, draft, onDraft, error, onSave, onReread }: { f: MemoryFile; draft?: string; onDraft: (t: string) => void; error?: string; onSave: () => void; onReread: () => void }) {
+  return (
+    <section className="vs-body memory-body">
+      <div className="vs-file">
+        <span title={f.path}>{f.path}</span>
+      </div>
+      <textarea className="memory-text" aria-label={f.name} spellCheck={false} value={draft ?? f.text} placeholder={f.exists ? "" : "Empty: saving makes the file."} onChange={(e) => onDraft(e.target.value)} />
+      <div className="memory-actions">
+        {error && <span className="vs-warn">{error}</span>}
+        <span className="fe-spacer" />
+        {error && (
+          <button className="btn" onClick={onReread}>
+            Read it again (drops your changes)
+          </button>
+        )}
+        <button className="btn primary" disabled={draft === undefined || draft === f.text} onClick={onSave}>
+          Save
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The sheet's foot: what this is, or, closing with changes not saved, whether to. */
+function Foot({ unsaved, leaving, onStay, onClose, close }: { unsaved: number; leaving: boolean; onStay: () => void; onClose: () => void; close: () => void }) {
+  if (!leaving)
+    return (
+      <>
+        <span>What agents read before they start: their instructions, and the notes they keep.</span>
+        <button onClick={close}>
+          <Keys k="Esc" /> Close
+        </button>
+      </>
+    );
+  return (
+    <>
+      <span>
+        {unsaved} file{unsaved > 1 ? "s" : ""} not saved.
+      </span>
+      <span className="fe-spacer" />
+      <button className="btn" onClick={onStay}>
+        Keep editing
+      </button>
+      <button className="btn danger" onClick={onClose}>
+        Close without saving
+      </button>
+    </>
+  );
+}
+
+export function Memory(p: Props) {
+  const [files, setFiles] = useState<MemoryFile[] | null>(null);
+  const [error, setError] = useState<string>();
+  const [sel, setSel] = useState<string>();
+  const [drafts, setDrafts] = useState<Drafts>({});
+  const [leaving, setLeaving] = useState(false);
+  const read = () =>
+    client.request({ t: "memory", cwd: p.cwd }).then(
+      (m) => (setFiles(m.files), setSel((s) => s ?? m.files[0]?.path), setError(undefined)),
+      (e: Error) => setError(e.message),
+    );
+  useEffect(() => void read(), []);
+  const unsaved = files?.filter((f) => changed(f, drafts)).length ?? 0;
+  const close = useLatest(() => (unsaved ? setLeaving(true) : p.onClose()));
+  useEscape(close);
+
+  const f = files?.find((x) => x.path === sel);
+  const save = (f: MemoryFile) => {
+    const text = drafts[f.path];
+    client.request({ t: "memorysave", path: f.path, was: f.text, text, cwd: p.cwd }).then(
+      () => (setFiles((all) => all!.map((x) => (x.path === f.path ? { ...x, text, exists: true } : x))), setError(undefined)),
+      (e: Error) => setError(e.message),
+    );
+  };
+  const reread = (path: string) => {
+    setDrafts(Object.fromEntries(Object.entries(drafts).filter(([k]) => k !== path)));
+    void read();
+  };
+  return (
+    <Sheet title="Memory" className="memory" onClose={close} foot={<Foot unsaved={unsaved} leaving={leaving} onStay={() => setLeaving(false)} onClose={p.onClose} close={close} />}>
+      <div className="vs">
+        <nav className="vs-nav" aria-label="Memory files">
+          {files ? <FileNav {...p} files={files} sel={sel} onSel={setSel} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}
+        </nav>
+        {f && <FileEdit f={f} draft={drafts[f.path]} onDraft={(t) => setDrafts({ ...drafts, [f.path]: t })} error={error} onSave={() => save(f)} onReread={() => reread(f.path)} />}
+      </div>
+    </Sheet>
+  );
+}

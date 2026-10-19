@@ -52,3 +52,17 @@ format = "json"
 [models]
 list = ["opus", "sonnet", "haiku", "fable"]
 efforts = ["low", "medium", "high", "xhigh", "max"]
+
+# Memory files (the Memory view): the account's own, the folder's, and Claude's notes for the folder.
+[[memory]]
+name = "CLAUDE.md"
+paths = ["CLAUDE.md"]
+folder = ["CLAUDE.md", ".claude/CLAUDE.md"]
+
+[[memory]]
+name = "CLAUDE.local.md"
+folder = ["CLAUDE.local.md"]
+
+[[memory]]
+name = "Auto memory"
+auto = "projects/{slug}/memory"

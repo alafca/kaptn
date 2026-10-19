@@ -93,6 +93,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
+        Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
+        Req::MemorySave { path, was, text, cwd } => return blocking(move || crate::memory::save(&memory_files(&st2, &cwd), &path, &was, &text).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
         Req::RoleSave { name, role, to_folder, cwd } => return blocking(move || crate::roles::save(&name, &role, to_folder, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |_| Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) })),
         Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) }),
@@ -543,6 +545,12 @@ fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
             p.set_resume(Some(at));
         }
     });
+}
+
+/// Every account's memory files and the folder's (a window's workspace: none is the home folder).
+fn memory_files(st: &St, cwd: &str) -> Vec<crate::memory::File> {
+    let accounts: Vec<_> = st.accounts.list().into_iter().filter_map(|a| agents::agent(&a.agent).map(|agent| (agent, st.accounts.resolved_dir(agent, &a), a))).map(|(agent, dir, a)| (agent, a, dir)).collect();
+    crate::memory::list(&accounts, &crate::flowfile::folder(cwd))
 }
 
 fn sessions_msg(st: &St) -> Msg {

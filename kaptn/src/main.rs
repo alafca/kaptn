@@ -7,6 +7,7 @@ mod flow;
 mod flowfile;
 mod layout;
 mod lifecycle;
+mod memory;
 mod pane;
 mod prompt;
 mod runner;

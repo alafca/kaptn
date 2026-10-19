@@ -234,7 +234,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .fi-field textarea,
 .fi-row input,
 .fe-run-body textarea,
-.fe-run-body input {
+.fe-run-body input,
+.memory-text {
   font: inherit;
   color: var(--text);
   background: var(--bg);
@@ -256,7 +257,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .fi-field textarea:focus,
 .fi-row input:focus,
 .fe-run-body textarea:focus,
-.fe-run-body input:focus { border-color: var(--focus); }
+.fe-run-body input:focus,
+.memory-text:focus { border-color: var(--focus); }
+/* memory: a file's text fills the panel */
+.memory-body { display: flex; flex-direction: column; gap: var(--sp-4); }
+.memory-text { flex: 1; min-height: 0; width: 100%; resize: none; font: var(--text-sm)/1.5 var(--mono); }
+.memory-actions { display: flex; align-items: center; gap: var(--sp-4); }
 
 /* right-click menu */
 .menu-backdrop { position: fixed; inset: 0; z-index: 110; } /* above xterm's own z-indexed layers */

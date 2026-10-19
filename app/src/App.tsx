@@ -17,6 +17,7 @@ import { applyUi, themeById, THEMES } from "./themes";
 import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
+import { Memory } from "./Memory";
 import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
 const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowFactory })));
@@ -33,6 +34,7 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean; commands?: boolean }
   | { settings: true; section?: Section }
   | { usage: true }
+  | { memory: true }
   | { runs: true }
   | { flows: (id: number) => void }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
@@ -498,6 +500,7 @@ export default function App() {
     runs: () => setModal({ runs: true }),
     factory: () => showFactory(),
     sessions: pickSession,
+    memory: () => setModal({ memory: true }),
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
@@ -601,6 +604,7 @@ export default function App() {
         </Suspense>
       );
     }
+    if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
     if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
@@ -698,6 +702,7 @@ export default function App() {
         factory={factory}
         onFactory={() => showFactory()}
         onSessions={pickSession}
+        onMemory={() => setModal({ memory: true })}
         onUsage={() => setModal({ usage: true })}
         onSettings={() => setModal({ settings: true })}
       />

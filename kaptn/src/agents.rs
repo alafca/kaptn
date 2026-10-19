@@ -70,6 +70,9 @@ pub struct Agent {
     pub prompt: Vec<String>,
     #[serde(default)]
     pub settings: Vec<SettingsFile>,
+    /// The memory files it reads (`[[memory]]`, memory.rs).
+    #[serde(default)]
+    pub memory: Vec<crate::memory::Spec>,
     /// What the window's undo / redo keys type into this agent (`[keys]`; none = sent as typed).
     #[serde(default)]
     pub keys: Keys,

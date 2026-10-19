@@ -10,3 +10,8 @@ store = "claude-transcripts"
 prompt = ["{prompt}"]
 asks = ["Fake asks:"]
 limits_help = "A fake agent has no limits."
+
+[[memory]]
+name = "FAKE.md"
+paths = ["FAKE.md"]
+folder = ["FAKE.md"]

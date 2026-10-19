@@ -62,6 +62,10 @@ pub enum Req {
     SetConfig { account: String, file: String, key: String, value: serde_json::Value },
     /// Opens one of the account's settings files in the system's default editor.
     OpenConfig { account: String, file: String },
+    /// The memory files of every account and of the folder (memory.rs), with their text.
+    Memory { cwd: String },
+    /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).
+    MemorySave { path: PathBuf, was: String, text: String, cwd: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
     Restart,
     /// kaptn's own settings.
@@ -338,6 +342,7 @@ pub enum Msg {
     Usage { days: u64, accounts: Vec<AccountUsage> },
     /// Newest first.
     Sessions { sessions: Vec<Conversation> },
+    Memory { files: Vec<crate::memory::File> },
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
     Roles { roles: Vec<crate::roles::RoleDef> },
