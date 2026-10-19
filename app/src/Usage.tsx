@@ -48,12 +48,16 @@ function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: stri
 export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: () => void; onSetUp: () => void }) {
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
   const [sel, setSel] = useState<string>();
+  const [error, setError] = useState<string>();
 
   useEffect(() => {
-    client.request({ t: "usage" }).then((m) => {
-      setData({ days: m.days, accounts: m.accounts });
-      setSel((s) => s ?? m.accounts[0]?.id);
-    });
+    client.request({ t: "usage" }).then(
+      (m) => {
+        setData({ days: m.days, accounts: m.accounts });
+        setSel((s) => s ?? m.accounts[0]?.id);
+      },
+      (e: Error) => setError(e.message),
+    );
   }, []);
   useEscape(onClose);
 
@@ -69,7 +73,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
         </div>
         <div className="vs">
           <nav className="vs-nav">
-            {!data && <p className="settings-help">Reading…</p>}
+            {!data && <p className="settings-help">{error ?? "Reading…"}</p>}
             {data && (
               <AccountNav
                 agents={agents}

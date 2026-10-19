@@ -5,7 +5,7 @@ import { AgentSettings } from "./AgentSettings";
 import { X } from "lucide-react";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Keys, Modal, type Item } from "./Palette";
-import type { Account, Agent } from "./protocol";
+import type { Account, Agent, KaptnSettings } from "./protocol";
 
 
 export const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
@@ -29,6 +29,8 @@ export function Settings(props: {
   agents: Agent[];
   accounts: Account[];
   commands: Item[];
+  /** kaptn's settings, as the daemon last sent them (null until it has). */
+  settings: KaptnSettings | null;
   /** Registers an account; resolves to it, or null on error (already reported). */
   addAccount: (agent: string, name: string, existing: boolean) => Promise<Account | null>;
   removeAccount: (id: string) => void;
@@ -115,7 +117,7 @@ export function Settings(props: {
             <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
           ) : (
             <>
-              {section === "general" && <KaptnSettings />}
+              {section === "general" && <General settings={props.settings} />}
 
               {section === "theme" && (
                 <>
@@ -308,15 +310,12 @@ const SWITCHES: [string, string, string][] = [
 
 /** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. Starting
  *  with the system is the OS's to keep. */
-function KaptnSettings() {
-  const [values, setValues] = useState<Record<string, unknown> | null>(null);
+function General({ settings }: { settings: KaptnSettings | null }) {
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    client.request({ t: "settings" }).then((m) => setValues(m.settings));
-  }, []);
-  const set = (key: string, value: unknown) =>
-    client.request({ t: "setsetting", key, value }).then((m) => (setError(null), setValues(m.settings)), (e) => setError(e.message));
-  if (!values) return <p className="settings-help">Loading…</p>;
+  // The daemon tells every window of a change, this one too: `settings` comes back with it.
+  const set = (key: string, value: unknown) => client.request({ t: "setsetting", key, value }).then(() => setError(null), (e) => setError(e.message));
+  if (!settings) return <p className="settings-help">Loading…</p>;
+  const values = settings as Record<string, unknown>;
   const field = (key: string, title: string, help: string, type: "text" | "number", placeholder?: string) => (
     <div className="setting">
       <span>

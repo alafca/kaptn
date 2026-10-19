@@ -1,4 +1,5 @@
 // The active workspace's tabs, plus the one hint that leads to everything else: the palette.
+import { useEffect } from "react";
 import { K } from "./commands";
 import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
@@ -25,48 +26,53 @@ type Props = {
 
 export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
   const drag = useReorder("x", onReorder);
+  // The active tab in sight, also once tabs scroll.
+  useEffect(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }), [active.id]);
   return (
     <div className="tabs">
-      {ws.tabs.map((t, i) => (
-        <div
-          key={t.id}
-          data-reorder
-          style={drag.style(i)}
-          onPointerDown={(e) => drag.start(e, i)}
-          className={"tab reorder" + (t.id === active.id ? " active" : "")}
-          onClick={() => onSelect(t.id)}
-          onContextMenu={(e) => onMenu(e, t)}
-          // Middle click closes, as in a browser (no autoscroll on the press).
-          onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-          onAuxClick={(e) => e.button === 1 && onClose(t.id)}
-          // On the tab, not the name: the drag gesture captures the pointer on the tab.
-          onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(t.id)}
-        >
-          <span className="grip" aria-hidden>
-            <GripVertical size={14} />
-          </span>
-          <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
-          {renaming === t.id ? (
-            <Rename value={tabName(layout, panes, t)} onDone={onRename} />
-          ) : (
-            // The name is the tab's keyboard stop (the close button can't sit inside a button).
-            <span
-              className="tab-label"
-              title={`${tabName(layout, panes, t)} · Double-click to rename`}
-              {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
-            >
-              {tabName(layout, panes, t)}
+      {/* Tabs narrow as they add up, then scroll; the hints stay. */}
+      <div className="tab-list">
+        {ws.tabs.map((t, i) => (
+          <div
+            key={t.id}
+            data-reorder
+            style={drag.style(i)}
+            onPointerDown={(e) => drag.start(e, i)}
+            className={"tab reorder" + (t.id === active.id ? " active" : "")}
+            onClick={() => onSelect(t.id)}
+            onContextMenu={(e) => onMenu(e, t)}
+            // Middle click closes, as in a browser (no autoscroll on the press).
+            onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+            onAuxClick={(e) => e.button === 1 && onClose(t.id)}
+            // On the tab, not the name: the drag gesture captures the pointer on the tab.
+            onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(t.id)}
+          >
+            <span className="grip" aria-hidden>
+              <GripVertical size={14} />
             </span>
-          )}
-          {/* Out of the tab order: the tab's menu (menu key) and Ctrl+Shift+W close it from the keyboard. */}
-          <button className="x" tabIndex={-1} aria-label="Close tab" title="Close tab" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
-            <X size={13} aria-hidden />
-          </button>
-        </div>
-      ))}
-      <button className="tab-new" aria-label="New tab" title={`New tab (${K.tab})`} onClick={onNew}>
-        <Plus size={15} aria-hidden />
-      </button>
+            <Dot state={worst(leaves(t.root).map((p) => panes[p]?.state))} />
+            {renaming === t.id ? (
+              <Rename value={tabName(layout, panes, t)} onDone={onRename} />
+            ) : (
+              // The name is the tab's keyboard stop (the close button can't sit inside a button).
+              <span
+                className="tab-label"
+                title={`${tabName(layout, panes, t)} · Double-click to rename`}
+                {...rowKeys(() => onSelect(t.id), (e) => onMenu(e, t))}
+              >
+                {tabName(layout, panes, t)}
+              </span>
+            )}
+            {/* Out of the tab order: the tab's menu (menu key) and Ctrl+Shift+W close it from the keyboard. */}
+            <button className="x" tabIndex={-1} aria-label="Close tab" title="Close tab" onClick={(e) => (e.stopPropagation(), onClose(t.id))}>
+              <X size={13} aria-hidden />
+            </button>
+          </div>
+        ))}
+        <button className="tab-new" aria-label="New tab" title={`New tab (${K.tab})`} onClick={onNew}>
+          <Plus size={15} aria-hidden />
+        </button>
+      </div>
       <div className="grow" />
       <span className="hints">
         Commands <Keys k={K.palette} />

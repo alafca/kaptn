@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { client } from "./client";
 import { Dot, Modal, useEscape } from "./Palette";
 import type { NodeInfo, RunInfo } from "./protocol";
-import { parseTokens, tokens } from "./util";
+import { DECIDED, parseTokens, tokens } from "./util";
 
 /** Columns by step: a node goes one column after the last of the nodes it comes after. */
 export function columns(nodes: NodeInfo[]): NodeInfo[][] {
@@ -30,7 +30,7 @@ export const DOT: Record<string, string> = { running: "working", needs: "needs",
 export function Paused({ run }: { run: RunInfo }) {
   const [to, setTo] = useState(tokens(Math.max(run.spent * 2, (run.budget ?? 0) * 2)));
   const value = parseTokens(to);
-  const raise = () => client.request({ t: "flowbudget", run: run.id, tokens: value }).catch(() => {});
+  const raise = () => client.request({ t: "flowbudget", run: run.id, tokens: value }).catch(client.report);
   return (
     <div className="run-paused" role="status">
       <span>Paused: {run.paused}.</span>
@@ -40,7 +40,7 @@ export function Paused({ run }: { run: RunInfo }) {
       <button className="btn" disabled={!(value > run.spent)} onClick={raise}>
         Raise and go on
       </button>
-      <button onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>Stop the run</button>
+      <button onClick={() => client.request({ t: "flowstop", run: run.id }).catch(client.report)}>Stop the run</button>
     </div>
   );
 }
@@ -70,7 +70,7 @@ export function Conflicted({ run }: { run: RunInfo }) {
 
 /** A node in words: for its button's title, and its second line (who does it, what it is now). */
 function describe(n: NodeInfo, checkpoint: boolean) {
-  const decided = n.state === "done" && n.verdict ? `${n.verdict}d` : n.state;
+  const decided = n.state === "done" && n.verdict ? DECIDED[n.verdict] : n.state;
   const title = `${n.id}: ${decided}${n.round > 1 ? `, round ${n.round}` : ""}`;
   const who = n.agent ? `${n.agent} · ${n.role}` : checkpoint ? "you" : "kaptn";
   return { title: n.pane === null ? title : `${title}. Show its pane`, line: `${who} · ${decided}` };
@@ -79,7 +79,7 @@ function describe(n: NodeInfo, checkpoint: boolean) {
 /** A checkpoint's answer, given here, with a note of yours the steps after it get as yours. */
 function Decide({ run, node }: { run: string; node: string }) {
   const [note, setNote] = useState("");
-  const decide = (approve: boolean) => client.request({ t: "flowdecide", run, node, approve, note }).catch(() => {});
+  const decide = (approve: boolean) => client.request({ t: "flowdecide", run, node, approve, note }).catch(client.report);
   return (
     <span className="run-node-decide">
       <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the next steps (optional)" aria-label={`Note for the steps after ${node}`} />
@@ -134,7 +134,7 @@ export function RunHead({ run, className, title, more, end }: { run: RunInfo; cl
           {run.budget !== null && ` of ${tokens(run.budget)}`} tokens{more}
         </span>
         {!run.ended && (
-          <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(() => {})}>
+          <button className="link" onClick={() => client.request({ t: "flowstop", run: run.id }).catch(client.report)}>
             Stop
           </button>
         )}

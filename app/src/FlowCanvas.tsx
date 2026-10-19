@@ -31,7 +31,7 @@ import type { Choices } from "./FlowInspector";
 import { Dot, type MenuItem } from "./Palette";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { DOT } from "./Runs";
-import { tokens } from "./util";
+import { DECIDED, tokens } from "./util";
 
 type StepData = { n?: FlowNode; lines: string[]; run?: NodeInfo };
 const ICON: Record<Kind | "entry", typeof Bot> = { agent: Bot, check: FlaskConical, checkpoint: UserCheck, exit: Flag, entry: LogIn };
@@ -92,7 +92,7 @@ const nodeTypes = { step: Step, pin: Pin };
 
 /** A step's part in the run: its state, verdict, round, and why. */
 function RunLine({ run }: { run: NodeInfo }) {
-  const said = [run.verdict ? `${run.verdict}d` : run.state, run.round > 1 ? `round ${run.round}` : "", run.spent ? `${tokens(run.spent)} tokens` : ""].filter(Boolean).join(" · ");
+  const said = [run.verdict ? DECIDED[run.verdict] : run.state, run.round > 1 ? `round ${run.round}` : "", run.spent ? `${tokens(run.spent)} tokens` : ""].filter(Boolean).join(" · ");
   return (
     <>
       <div className={"fe-node-run " + (run.verdict ?? run.state)}>{said}</div>

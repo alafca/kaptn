@@ -14,7 +14,7 @@ import type { Account, Agent } from "./protocol";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
-import { useDaemon } from "./useDaemon";
+import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Runs } from "./Runs";
@@ -78,6 +78,19 @@ function UpdateNotice({ stale }: { stale: boolean }) {
   );
 }
 
+/** A note or a failure, bottom right; a click closes it. */
+function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
+  if (!status) return null;
+  return (
+    <div className={"status" + (status.error ? " error" : "")} role="status" onClick={onClose}>
+      {status.text}
+      <button className="x" aria-label="Dismiss">
+        <X size={14} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
 /** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
  *  Keeps the browser's own menu away. */
 const at = (e: React.MouseEvent | React.KeyboardEvent) => {
@@ -87,6 +100,11 @@ const at = (e: React.MouseEvent | React.KeyboardEvent) => {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   return { x: r.left, y: r.bottom };
 };
+
+/** The keyboard to a pane: its terminal, or what a view draws there (an orchestrator's editor). */
+function focusKeys(id: number) {
+  if (!client.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
+}
 
 /** The focused pane gets the keyboard (unless a pop-up has it), and looking at it while it's done
  *  acknowledges it: done → idle. */
@@ -100,7 +118,7 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
     return () => window.removeEventListener("focus", ack);
   }, [id, state]);
   useEffect(() => {
-    if (!popup && id !== undefined) setTimeout(() => client.focus(id), 0);
+    if (!popup && id !== undefined) setTimeout(() => focusKeys(id), 0);
   }, [tab?.id, id, popup]);
 }
 
@@ -429,9 +447,16 @@ export default function App() {
   const tab = ws && activeTab(ws);
   useFocusedPane(tab, panes, !!(modal || menu || renaming));
   // The pane a file lands on takes the keyboard (the terminal too: it may already be the focused pane).
-  useFileDrop(useLatest((id: number) => (focusPane(id), client.focus(id))));
+  useFileDrop(useLatest((id: number) => (focusPane(id), focusKeys(id))));
 
-  if (!layout || !ws || !tab) return <div className="boot">{status ?? "connecting to kaptn daemon…"}</div>;
+  if (!layout || !ws || !tab)
+    return (
+      <div className="boot">
+        <Toast status={status} onClose={() => setStatus(null)} />
+        Connecting to kaptn…
+        <UpdateNotice stale={stale} />
+      </div>
+    );
 
   const closeModal = () => setModal(null);
   const renderModal = () => {
@@ -444,6 +469,7 @@ export default function App() {
           agents={agentInfo.agents}
           accounts={agentInfo.accounts}
           commands={listed.filter((c) => c.label !== "Settings…")}
+          settings={settings}
           section={modal.section}
           addAccount={addAccount}
           removeAccount={removeAccount}
@@ -544,14 +570,7 @@ export default function App() {
           </div>
         )}
         <UpdateNotice stale={stale} />
-        {status && (
-          <div className="status" role="status" onClick={() => setStatus(null)}>
-            {status}
-            <button className="x" aria-label="Dismiss">
-              <X size={14} aria-hidden />
-            </button>
-          </div>
-        )}
+        <Toast status={status} onClose={() => setStatus(null)} />
       </main>
 
       {renderModal()}

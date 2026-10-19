@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { Msg, Reply, Req } from "./protocol";
 
@@ -83,7 +84,8 @@ export class Client {
   onEvent: (m: Msg) => void = () => {};
   /** Called after every (re)connect, once requests can be sent. */
   onOpen: () => void = () => {};
-  onStatus: (s: string | null) => void = () => {};
+  /** A note on the connection (`error`: a failure, shown as one). */
+  onStatus: (s: string | null, error?: boolean) => void = () => {};
   /** Whether the daemon runs an older build than this window's (kaptn was updated since it started). */
   onStale: (stale: boolean) => void = () => {};
 
@@ -97,7 +99,7 @@ export class Client {
     try {
       info = await invoke("daemon_info");
     } catch (e) {
-      this.onStatus(`daemon: ${e}`);
+      this.onStatus(`Can't start kaptn: ${e}`, false);
       return void setTimeout(() => this.connect(), 2000);
     } finally {
       this.connecting = false;
@@ -130,17 +132,20 @@ export class Client {
       // Their replies died with the connection.
       this.pending.forEach((done) => done({ t: "error", error: "daemon disconnected" }));
       this.pending.clear();
-      this.onStatus("daemon disconnected, reconnecting…");
+      this.onStatus("Reconnecting to kaptn…", false);
       setTimeout(() => this.connect(), 1000);
     };
   }
 
-  /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
+  /** A request that failed, told in the window's toast (for actions with nowhere better to say it). */
+  report = (e: Error) => this.onStatus(e.message, true);
+
   /** Ends the daemon (an older build's, after an update); the connection comes back to this build's. */
   restart() {
-    invoke("restart_daemon").catch((e) => this.onStatus(`couldn't restart kaptn: ${e}`));
+    invoke("restart_daemon").catch((e) => this.onStatus(`Couldn't restart kaptn: ${e}`, true));
   }
 
+  /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
   send(m: Req) {
     this.raw(m);
   }
@@ -170,6 +175,10 @@ export class Client {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    // Character widths as the pane's program and Windows' console count them (an emoji is 2 columns).
+    // xterm's own are Unicode 6's: after an emoji every redraw lands a column off.
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
     swallowQueries(term);
     const el = document.createElement("div");
     editingKeys(term, el, (data) => this.send({ t: "input", id, data }));
@@ -226,11 +235,14 @@ export class Client {
     this.terms.get(id)?.term.paste(text);
   }
 
+  /** Puts the keyboard in the pane's terminal; false when it has none (a view). */
   focus(id: number) {
     this.terms.get(id)?.term.focus();
+    return this.terms.has(id);
   }
 
   drop(id: number) {
+    clearTimeout(this.terms.get(id)?.resizeTimer);
     this.terms.get(id)?.term.dispose();
     this.terms.delete(id);
   }

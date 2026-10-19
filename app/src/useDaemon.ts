@@ -1,10 +1,11 @@
 // The connection to the daemon: what's running (panes, agents, accounts) and the events that change it.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent, Event, KaptnSettings, Msg, RunInfo } from "./protocol";
 
+export type Status = { text: string; error: boolean } | null;
 export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
 
@@ -12,7 +13,14 @@ export type AgentInfo = { agents: Agent[]; accounts: Account[] };
 export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: string) => void) {
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setShown] = useState<Status>(null);
+  /** The toast: an error goes away by itself after a while; a note (reconnecting…) stays until replaced. */
+  const setStatus = useCallback((text: string | null, error = true) => setShown(text === null ? null : { text, error }), []);
+  useEffect(() => {
+    if (!status?.error) return;
+    const t = setTimeout(() => setShown(null), 8000);
+    return () => clearTimeout(t);
+  }, [status]);
   const [stale, setStale] = useState(false);
   const [settings, setSettings] = useState<KaptnSettings | null>(null);
   /** Flow runs: the ones going, and the ones that ended while this window was open. */
@@ -37,27 +45,32 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
       settings: (m) => setSettings(m.settings),
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
-      error: (m) => setStatus(m.error),
+      // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
+      // exit event says so, and the error is only noise.
+      error: (m) => !/^no pane \d+$/.test(m.error) && setStatus(m.error),
     };
     client.onStatus = setStatus;
     client.onStale = setStale;
     client.onEvent = (m) => (on[m.t] as ((m: Msg) => void) | undefined)?.(m);
+    // The window needs the layout and the panes; the rest fills in as it comes (an older daemon may
+    // not know a request: that mustn't keep the window, and its "Restart now", from showing).
+    const fail = (e: Error) => setStatus(e.message);
     client.onOpen = async () => {
+      client.request({ t: "agents" }).then((am) => setAgentInfo({ agents: am.agents, accounts: am.accounts }), fail);
+      client.request({ t: "settings" }).then((sm) => setSettings(sm.settings), fail);
+      client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
       try {
-        const [lm, pm, am, sm, rm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" }), client.request({ t: "agents" }), client.request({ t: "settings" }), client.request({ t: "flowruns" })]);
-        setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) }));
-        setAgentInfo({ agents: am.agents, accounts: am.accounts });
-        setSettings(sm.settings);
+        const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
         // Sign-in panes belong to the settings pop-up, not the layout.
         const list: ({ id: number; login: boolean } & PaneInfo)[] = pm.panes.filter((p: { login: boolean }) => !p.login);
         setPanes(Object.fromEntries(list.map((p) => [p.id, { title: p.title, cwd: p.cwd, state: p.state, resume_at: p.resume_at, agent: p.agent }])));
         replace(lm.layout, lm.rev);
       } catch (e) {
-        setStatus((e as Error).message);
+        fail(e as Error);
       }
     };
     client.connect();
-  }, [replace, onState]);
+  }, [replace, onState, setStatus]);
 
   return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs };
 }

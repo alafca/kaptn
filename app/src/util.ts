@@ -25,6 +25,9 @@ export const store = (k: string, v: string) => {
   }
 };
 
+/** A checkpoint's or check's answer, said after the fact. */
+export const DECIDED = { approve: "approved", reject: "rejected" } as const;
+
 /** 1234567 → "1.2M", 45600 → "46k" (as the daemon writes them). */
 export function tokens(n: number) {
   return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);

@@ -253,6 +253,12 @@ step("files dropped on a pane are typed in as paths (quoted when they have space
   await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`'${file}'`)}))`, "the quoted path in the terminal");
   await t.key("Escape"); // PowerShell clears the line
 });
+step("an emoji takes two columns, as the pane's program and Windows count it", async (t) => {
+  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  // Drawn here only (the shell never hears of it), then cleared: cursor saved, emoji, cursor back, erase.
+  const moved = await t.js(`(async () => { const term = ${term}; const w = (s) => new Promise((r) => term.write(s, r)); await w("\x1b7"); const x = term.buffer.active.cursorX; await w("✅🚀"); const d = term.buffer.active.cursorX - x; await w("\x1b8\x1b[K"); return d; })()`);
+  assert.equal(moved, 4);
+});
 step("right-click on a terminal opens the pane menu and reaches no program (one reading the mouse pastes on it)", async (t) => {
   const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
   // A program asks for the mouse (as Claude Code does); its mouse reports (SGR) are recorded.
@@ -468,6 +474,7 @@ step("the orchestrator: from the picker, a flow drawn, saved to the folder, run,
   assert.ok(at >= 0, "Orchestrator in the new-pane picker");
   await t.click(`.palette li:nth-child(${at + 1})`);
   await t.until(`document.querySelectorAll(".flow-editor .fe-node").length === 2`, "the editor: the entry and a first step");
+  await t.until(`!!document.activeElement?.closest(".flow-editor")`, "the keyboard in the orchestrator (its pane is the focused one)");
   // Its folder: a scratch one (the workspace's is C:\Windows by now), set as a window sets a view's state.
   const folder = join(state, "flow-folder");
   mkdirSync(folder, { recursive: true });
