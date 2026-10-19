@@ -68,7 +68,9 @@ const FONT = '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
 type TermLook = { fontFamily: string; fontSize: number; scrollback: number };
 
 export class Client {
+  /** The one connection, from the moment it's opened (not only once it's open). */
   private ws?: WebSocket;
+  private connecting = false;
   private rid = 0;
   private pending = new Map<number, (m: Msg) => void>();
   private terms = new Map<number, Entry>();
@@ -80,18 +82,25 @@ export class Client {
   onOpen: () => void = () => {};
   onStatus: (s: string | null) => void = () => {};
 
+  /** Connects, once: a second connection would attach every pane again and write its output twice
+   *  (doubled letters). Called while connected (an effect run again, a hot reload), it resyncs. */
   async connect() {
+    if (this.ws) return void (this.ws.readyState === WebSocket.OPEN && this.onOpen());
+    if (this.connecting) return;
+    this.connecting = true;
     let info: { port: number; token: string };
     try {
       info = await invoke("daemon_info");
     } catch (e) {
       this.onStatus(`daemon: ${e}`);
       return void setTimeout(() => this.connect(), 2000);
+    } finally {
+      this.connecting = false;
     }
     const ws = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${info.token}`);
+    this.ws = ws;
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
-      this.ws = ws;
       this.onStatus(null);
       this.terms.forEach((e, id) => e.opened && this.attach(id));
       this.onOpen();
@@ -110,6 +119,7 @@ export class Client {
       } else this.onEvent(m);
     };
     ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.ws = undefined;
       // Their replies died with the connection.
       this.pending.forEach((done) => done({ t: "error", error: "daemon disconnected" }));

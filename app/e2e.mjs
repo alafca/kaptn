@@ -253,6 +253,17 @@ step("files dropped on a pane are typed in as paths (quoted when they have space
   await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`'${file}'`)}))`, "the quoted path in the terminal");
   await t.key("Escape"); // PowerShell clears the line
 });
+step("connecting again (a hot reload) doesn't draw a pane's output twice", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  await t.js(`(async () => { const c = ${c}; c.connect(); c.connect(); await new Promise((r) => setTimeout(r, 1500)); })()`); // a second one would be open by now
+  await t.js(`(async () => ${c}.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify('Write-Output ("kaptn-" + "once")' + String.fromCharCode(13))} }))()`);
+  const screen = `(async () => { const b = ${c}.terms.get(${panes}[0]).term.buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join(String.fromCharCode(10)); })()`;
+  // Its output once: drawn twice, it would be there twice (and typed letters doubled, in an agent).
+  const lines = `${screen}.then((s) => s.split(String.fromCharCode(10)).filter((l) => l.trim() === "kaptn-once").length)`;
+  await t.until(`${lines}.then((n) => n > 0)`, "the command's output");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await t.js(lines), 1, "output drawn twice");
+});
 step("cd in the focused shell moves the workspace's folder (where new panes start)", async (t) => {
   const dir = process.env.SystemRoot ?? "C:\\Windows";
   await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`cd ${dir}\r`)} }))()`);
@@ -537,6 +548,32 @@ step("a second workspace appears and workspaces reorder by dragging", async (t) 
   const before = await ids();
   await t.drag(".workspace:nth-child(3)", ".workspace:nth-child(4)", 0.5, 0.9);
   assert.deepEqual(await ids(), [before[1], before[0]]);
+});
+step("a workspace made on a folder: an agent opened in its middle, then a shell split beside it, both in that folder", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  const dir = join(state, "folder-ws");
+  mkdirSync(dir, { recursive: true });
+  // As "Choose folder…" does (its dialog can't be driven): a workspace on that folder, made active.
+  await t.js(`(async () => { const c = ${c}; await c.request({ t: "addaccount", agent: "fake", name: "e2e", existing: true });
+    const { layout, rev } = await c.request({ t: "layout" }); const tab = "t-folder";
+    layout.workspaces.push({ id: "w-folder", path: ${JSON.stringify(dir)}, tab, tabs: [{ id: tab, root: null }] });
+    await c.request({ t: "setlayout", layout, rev }); c.onOpen(); })()`); // its own edit isn't sent back to it: re-read
+  await t.until(`document.querySelectorAll(".workspace").length === 3`, "the folder's workspace");
+  await t.js(`[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("folder-ws")).dataset.e2e = "folder"`);
+  await t.click(".workspace[data-e2e=folder]");
+  await t.until(`!!document.querySelector(".empty")`, "the folder's empty tab");
+  await t.click(".empty");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("Fake"))?.click()`);
+  await t.until(`${panes}.length === 1`, "the agent's pane");
+  await t.key("Ctrl+Shift+D");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.key("1");
+  await t.until(`${panes}.length === 2`, "the shell beside it");
+  const cwds = `(async () => { const ids = ${panes}; return (await ${c}.request({ t: "list" })).panes.filter((p) => ids.includes(p.id)).map((p) => p.cwd.toLowerCase()).join("|"); })()`;
+  await t.until(`${cwds}.then((s) => s === ${JSON.stringify((dir + "|" + dir).toLowerCase())})`, "both in the folder").catch(async (e) => {
+    throw new Error(`${e.message}: ${await t.js(cwds)}`);
+  });
 });
 step("right-click on a workspace offers rename, change folder and close", async (t) => {
   await t.click(".workspace", "right");
