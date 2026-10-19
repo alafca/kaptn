@@ -212,11 +212,29 @@ if (process.env.KAPTN_STATE_DIR) {
   assert.deepEqual(tabs(after), tabs(saved), "the tabs as they were before the restart");
   // The restored shell works: kaptn pane drives it like any other.
   assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
+  assert.equal(again.stale, false, "a daemon of this build isn't stale");
+  // Restarted by a window (after an update): it answers, ends with its programs, and the next daemon
+  // brings the panes back.
+  c.send({ t: "restart", rid: 33 });
+  assert.equal((await c.until(() => c.msgs.find((m) => m.rid === 33))).t, "ok");
+  c.ws.close();
+  const ended3 = Date.now();
+  while (Date.now() - ended3 < 10000 && JSON.parse(execFileSync(exe, ["ensure"]).toString()).pid === again.pid) await new Promise((r) => setTimeout(r, 200));
+  const third = JSON.parse(execFileSync(exe, ["ensure"]).toString());
+  assert.notEqual(third.pid, again.pid, "restarted");
+  if (win) {
+    const left = execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${again.pid}").Count`]).toString().trim();
+    assert.equal(left, "0", "the old daemon's programs ended with it");
+  }
+  const d = await connect(third);
+  d.send({ t: "list", rid: 34 });
+  assert((await d.until(() => d.msgs.find((m) => m.rid === 34))).panes.some((p) => p.id === keep), "the pane came back after the restart");
+  assert.equal(cli("wait", String(keep), "--text", win ? ">" : "$", "--timeout", "30s").status, 0);
   for (const id of [keep, ended]) {
     assert.equal(cli("close", String(id)).status, 0);
-    await c.until(() => c.msgs.find((m) => m.t === "exit" && m.id === id));
+    await d.until(() => d.msgs.find((m) => m.t === "exit" && m.id === id));
   }
-  c.ws.close();
+  d.ws.close();
 } else {
   b.ws.close();
 }

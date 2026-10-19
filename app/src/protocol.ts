@@ -80,6 +80,7 @@ export type Req =
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
   | { t: "settings" }
+  | { t: "restart" }
   | { t: "setsetting"; key: string; value: unknown }
   | { t: "flowruns" }
   | { t: "flowrun"; flow: string; from?: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
@@ -134,7 +135,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; config: "config"; setconfig: "config"; openconfig: "ok";
-  settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
+  settings: "settings"; setsetting: "settings"; restart: "ok"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; newview: "viewed";
   models: "models"; roles: "roles";
 };

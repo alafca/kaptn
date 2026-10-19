@@ -31,13 +31,23 @@ struct DaemonInfo {
     port: u16,
     token: String,
     pid: u32,
+    /// The build it runs (see BUILD); empty from a daemon older than this field.
+    #[serde(default)]
+    version: String,
 }
 
-/// `KAPTN_STATE_DIR` runs a separate daemon with its own state (tests, a second setup).
+/// This build: what `node release.mjs` stamped (`git describe`), else the crate's version. A window
+/// finding a daemon of another build after an update offers to restart it.
+const BUILD: &str = match option_env!("KAPTN_BUILD") {
+    Some(b) => b,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// `KAPTN_STATE_DIR` runs a separate daemon with its own state (tests, a second setup). A development
+/// window sets `KAPTN_DEV`: its daemon and state (`kaptn-dev`) stay apart from the installed kaptn's.
 fn state_dir() -> PathBuf {
-    std::env::var_os("KAPTN_STATE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join("kaptn"))
+    let name = if std::env::var_os("KAPTN_DEV").is_some() { "kaptn-dev" } else { "kaptn" };
+    std::env::var_os("KAPTN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join(name))
 }
 
 /// Runs `cmd` (stdin closed) for at most `limit`: whether it exited well, what it printed on stdout
@@ -78,8 +88,13 @@ fn main() -> anyhow::Result<()> {
         Some("statusline") => statusline::run(&state_dir()),
         Some("pane") => std::process::exit(cli::run(&rest())),
         Some("flow") => std::process::exit(cli::flow(&rest())),
+        Some("--version" | "version") => {
+            println!("kaptn {BUILD}");
+            Ok(())
+        }
+        None => lifecycle::open_window(),
         _ => {
-            eprintln!("usage: kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }

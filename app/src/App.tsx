@@ -65,6 +65,19 @@ function chime() {
   setTimeout(() => void ctx.close(), 600);
 }
 
+/** kaptn was updated while its daemon ran: the old build serves this window until it restarts. */
+function UpdateNotice({ stale }: { stale: boolean }) {
+  if (!stale) return null;
+  return (
+    <div className="status update" role="status">
+      kaptn was updated. Restart it to finish: agents pick up their conversations again.
+      <button className="btn" onClick={() => client.send({ t: "restart" })}>
+        Restart now
+      </button>
+    </div>
+  );
+}
+
 /** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
  *  Keeps the browser's own menu away. */
 const at = (e: React.MouseEvent | React.KeyboardEvent) => {
@@ -98,7 +111,7 @@ export default function App() {
     if (settings?.notifications) void notify(paneName(ref.current, panes, id), state);
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters, runs } = useDaemon(replace, onState);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs } = useDaemon(replace, onState);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
@@ -530,6 +543,7 @@ export default function App() {
             {paneName(layout, panes, paneDrag.drag.src)}
           </div>
         )}
+        <UpdateNotice stale={stale} />
         {status && (
           <div className="status" role="status" onClick={() => setStatus(null)}>
             {status}

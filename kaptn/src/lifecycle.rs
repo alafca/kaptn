@@ -20,11 +20,17 @@ pub fn running() -> Option<DaemonInfo> {
     Some(info)
 }
 
-/// Prints the running daemon's info as JSON, starting the daemon first if needed.
+/// Prints the running daemon's info as JSON, starting the daemon first if needed. `stale`: it runs
+/// another build than this one (kaptn was updated since it started).
 pub fn ensure() -> anyhow::Result<()> {
+    let print = |info: &DaemonInfo| -> anyhow::Result<()> {
+        let mut v = serde_json::to_value(info)?;
+        v["stale"] = (info.version != crate::BUILD).into();
+        println!("{v}");
+        Ok(())
+    };
     if let Some(info) = running() {
-        println!("{}", serde_json::to_string(&info)?);
-        return Ok(());
+        return print(&info);
     }
     std::fs::create_dir_all(state_dir())?;
     let log = std::fs::File::create(state_dir().join("daemon.log"))?;
@@ -38,8 +44,7 @@ pub fn ensure() -> anyhow::Result<()> {
     for _ in 0..600 {
         std::thread::sleep(Duration::from_millis(100));
         if let Some(info) = running() {
-            println!("{}", serde_json::to_string(&info)?);
-            return Ok(());
+            return print(&info);
         }
         if daemon.try_wait()?.is_some() {
             left_for += 1;
@@ -49,6 +54,29 @@ pub fn ensure() -> anyhow::Result<()> {
         }
     }
     anyhow::bail!("daemon did not start; see {}", state_dir().join("daemon.log").display())
+}
+
+/// `kaptn` alone: opens the window (the app installed beside this binary). A second window focuses
+/// the first (the app is single-instance).
+pub fn open_window() -> anyhow::Result<()> {
+    let exe = std::env::current_exe()?;
+    let app = exe.with_file_name(format!("kaptn-app{}", std::env::consts::EXE_SUFFIX));
+    if !app.exists() {
+        anyhow::bail!("no kaptn app beside {}: run `kaptn pane help` for the CLI", exe.display());
+    }
+    detach(&mut std::process::Command::new(app))?;
+    Ok(())
+}
+
+/// Ends the daemon to start a newer build: its panes stay saved and come back with the next daemon,
+/// agents in their conversations (as after a reboot). Answered first, then the process ends.
+pub fn restart() {
+    ENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    eprintln!("restarting: panes stay saved");
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(300));
+        std::process::exit(0);
+    });
 }
 
 /// The daemon runs from its own copy of this binary (`<state>/bin/<stamp>/kaptn`), so rebuilding or
@@ -209,7 +237,7 @@ pub async fn daemon() -> anyhow::Result<()> {
     let token = secret();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id() };
+    let info = DaemonInfo { port: listener.local_addr()?.port(), token: token.clone(), pid: std::process::id(), version: crate::BUILD.into() };
 
     let (save, asks) = std::sync::mpsc::sync_channel(1);
     let st = Arc::new(St {

@@ -8,6 +8,9 @@ async fn daemon_info() -> Result<serde_json::Value, String> {
     cmd.arg("ensure");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
+    // A development window gets a daemon and state of its own, away from the installed kaptn's.
+    #[cfg(debug_assertions)]
+    cmd.env("KAPTN_DEV", "1");
     let out = cmd.output().map_err(|e| format!("{}: {e}", kaptn.display()))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
@@ -17,7 +20,18 @@ async fn daemon_info() -> Result<serde_json::Value, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Installed, one window: opening kaptn again (the icon, `kaptn`) brings it forward. Not in
+    // development, where it would hand over to the installed kaptn's window.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        use tauri::Manager;
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))

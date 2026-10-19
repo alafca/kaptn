@@ -166,6 +166,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   cursor: pointer;
 }
 
+.status.update { right: auto; left: 10px; display: flex; gap: var(--sp-5); align-items: center; border-color: var(--focus); cursor: default; }
+
 /* palette / picker. .overlay is a modal <dialog> (Modal in Palette.tsx) covering the window */
 .overlay {
   position: fixed;

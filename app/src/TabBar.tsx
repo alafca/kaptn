@@ -36,6 +36,9 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
           className={"tab reorder" + (t.id === active.id ? " active" : "")}
           onClick={() => onSelect(t.id)}
           onContextMenu={(e) => onMenu(e, t)}
+          // Middle click closes, as in a browser (no autoscroll on the press).
+          onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+          onAuxClick={(e) => e.button === 1 && onClose(t.id)}
           // On the tab, not the name: the drag gesture captures the pointer on the tab.
           onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(t.id)}
         >

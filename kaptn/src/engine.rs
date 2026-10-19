@@ -178,6 +178,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Ok(()) => Msg::Ok,
             Err(e) => Msg::error(e),
         },
+        Req::Restart if by.pane.is_some() => Msg::error("a pane can't restart kaptn"),
+        Req::Restart => (crate::lifecycle::restart(), Msg::Ok).1,
         Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
         Req::SetSetting { key, value } => crate::settings::set(st, &key, value),
         Req::Layout => {

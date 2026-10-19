@@ -18,11 +18,12 @@ a u32 LE pane id, then the bytes.
 | Path | What |
 |------|------|
 | `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation or start one with a prompt, the questions it asks before starting, its own background turns, how kaptn learns its conversation, its own env vars, what the usage view says about its limits, what undo / redo type (`[keys]`), and how a flow node's model, effort and read-only access are given to it (`model`, `effort`, `[read_only]`). Parsed once. Built into the daemon. |
-| `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`) and the state dir |
+| `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`, `flow`; none: open the window), the state dir, and `BUILD` (which build this is) |
 | `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
 | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
 | `kaptn/src/server.rs` | Transport only: the WebSocket for windows (plus streaming terminal bytes), `/cli` over HTTP for `kaptn pane` and `kaptn notify`, the token check |
-| `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`) and finding or starting it (`kaptn ensure`) |
+| `kaptn/src/lifecycle.rs` | Starting the daemon (`kaptn daemon`), finding or starting it (`kaptn ensure`, which says when it runs another build: `stale`), restarting it after an update, opening the window (`kaptn`) |
+| `release.mjs`, `app/src-tauri/windows/hooks.nsh`, `.github/workflows/release.yml` | The installer: `kaptn` built and stamped, bundled beside the app, the NSIS hooks that put it on PATH; the same on CI for macOS and Linux |
 | `kaptn/src/flow.rs`, `runner.rs`, `flows/*.toml`, `docs/FLOWS.md` | Flows: the format, its checker and the run rules as pure functions over an event log (flow.rs); running them with panes, typed results, restarts (runner.rs); the built-in templates; the format reference |
 | `app/src/Runs.tsx` | The flow runs view: each run's graph live, checkpoints, a node opens its pane |
 | `app/src/FlowEditor.tsx`, `FlowInspector.tsx`, `flowModel.ts` | The orchestrator: a view in the layout (not a pane), the flow drawn with React Flow and edited as JSON of its TOML (pure edits in flowModel.ts), checked, saved and run through the daemon |
@@ -51,6 +52,8 @@ a u32 LE pane id, then the bytes.
 | `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx` | The pop-ups |
 
 The daemon's state dir is `%LOCALAPPDATA%\kaptn` (Windows) or the platform equivalent, or `KAPTN_STATE_DIR`.
+A development window (`pnpm tauri dev`) uses `kaptn-dev` instead (`KAPTN_DEV`), so it never touches the
+installed kaptn's daemon, panes or accounts.
 It holds `daemon.json` (port, token, pid), `daemon.lock`, `layout.json`, `panes.json`, `accounts.json`, `accounts/<id>/`
 (each account's config dir), `limits/`, `daemon.log`, and `bin/` (the copy of the daemon that is running).
 
@@ -114,6 +117,17 @@ node check.mjs --e2e    # + the UI end to end: a real window driven over WebView
 Run it before every commit. Both the smoke test and the e2e run an isolated daemon (a temporary
 `KAPTN_STATE_DIR`, build output in `target/test`, CDP port 9334, Vite on 1430). They never touch a
 kaptn you are using. `E2E_KEEP=1` leaves the test window open to poke at.
+
+## Releasing
+
+```
+node release.mjs        # the installer for this OS, in target/release/bundle (Windows: nsis/*.exe)
+```
+
+Installed (per user, no admin): the app, `kaptn` beside it on PATH, a Start menu entry. Typing `kaptn`
+opens the window; a second launch focuses the first. Installing over a running kaptn is fine: the daemon
+runs from its own copy, and the window offers to restart it into the new build (panes come back).
+A version tag (`v0.2.0`) builds all three OSes on GitHub Actions, as a draft release.
 
 Don't drive the UI with synthesized OS keystrokes (SendKeys and the like): they go to whatever window
 has focus. Use the DevTools port, as `app/e2e.mjs` does.

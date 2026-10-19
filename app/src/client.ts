@@ -81,6 +81,8 @@ export class Client {
   /** Called after every (re)connect, once requests can be sent. */
   onOpen: () => void = () => {};
   onStatus: (s: string | null) => void = () => {};
+  /** Whether the daemon runs an older build than this window's (kaptn was updated since it started). */
+  onStale: (stale: boolean) => void = () => {};
 
   /** Connects, once: a second connection would attach every pane again and write its output twice
    *  (doubled letters). Called while connected (an effect run again, a hot reload), it resyncs. */
@@ -88,7 +90,7 @@ export class Client {
     if (this.ws) return void (this.ws.readyState === WebSocket.OPEN && this.onOpen());
     if (this.connecting) return;
     this.connecting = true;
-    let info: { port: number; token: string };
+    let info: { port: number; token: string; stale?: boolean };
     try {
       info = await invoke("daemon_info");
     } catch (e) {
@@ -102,6 +104,7 @@ export class Client {
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       this.onStatus(null);
+      this.onStale(!!info.stale);
       this.terms.forEach((e, id) => e.opened && this.attach(id));
       this.onOpen();
     };

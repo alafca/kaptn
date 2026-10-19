@@ -101,7 +101,7 @@ async function connect(url) {
   const center = (sel, fx = 0.5, fy = 0.5) =>
     js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`);
   const mouse = (type, [x, y], button = "left", clickCount = 1) =>
-    cmd("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0, clickCount });
+    cmd("Input.dispatchMouseEvent", { type, x, y, button, buttons: type === "mousePressed" ? { left: 1, right: 2, middle: 4 }[button] : 0, clickCount });
   /** Two clicks in a row on the same spot: the browser fires dblclick on the second. */
   const dblclick = async (sel) => {
     const at = await center(sel);
@@ -309,6 +309,14 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   const labels = () => t.js(`[...document.querySelectorAll(".tab-label")].map((e) => e.textContent)`);
   const before = await labels();
   await t.drag(".tab:nth-child(1)", ".tab:nth-child(2)", 0.9);
+  assert.deepEqual(await labels(), [before[1], before[0]]);
+  // A third, closed with a middle click.
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.key("1");
+  await t.until(`document.querySelectorAll(".tab").length === 3`, "three tabs");
+  await t.click(".tab:nth-child(3)", "middle");
+  await t.until(`document.querySelectorAll(".tab").length === 2`, "the middle-clicked tab closed");
   assert.deepEqual(await labels(), [before[1], before[0]]);
 });
 step("right-click anywhere on an empty tab offers New pane", async (t) => {

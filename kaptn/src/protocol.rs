@@ -60,6 +60,8 @@ pub enum Req {
     SetConfig { account: String, file: String, key: String, value: serde_json::Value },
     /// Opens one of the account's settings files in the system's default editor.
     OpenConfig { account: String, file: String },
+    /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
+    Restart,
     /// kaptn's own settings.
     Settings,
     SetSetting { key: String, value: serde_json::Value },

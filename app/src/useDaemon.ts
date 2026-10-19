@@ -13,6 +13,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setStatus] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const [settings, setSettings] = useState<KaptnSettings | null>(null);
   /** Flow runs: the ones going, and the ones that ended while this window was open. */
   const [runs, setRuns] = useState<Record<string, RunInfo>>({});
@@ -39,6 +40,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       error: (m) => setStatus(m.error),
     };
     client.onStatus = setStatus;
+    client.onStale = setStale;
     client.onEvent = (m) => (on[m.t] as ((m: Msg) => void) | undefined)?.(m);
     client.onOpen = async () => {
       try {
@@ -57,5 +59,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, exitWaiters, runs };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs };
 }
