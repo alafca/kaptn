@@ -518,7 +518,7 @@ export default function App() {
           onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
           renderView={(id) => {
             const v = layout.views?.[id];
-            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} confirm={(c) => setModal({ confirm: c })} /> : null;
+            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} confirm={(c) => setModal({ confirm: c })} focused={tab.focus === id && !modal && !menu} /> : null;
           }}
         />
       ) : (

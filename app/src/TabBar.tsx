@@ -27,7 +27,9 @@ type Props = {
 export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
   const drag = useReorder("x", onReorder);
   // The active tab in sight, also once tabs scroll.
-  useEffect(() => document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }), [active.id]);
+  useEffect(() => {
+    void document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); // a promise in newer Chromium: not a cleanup
+  }, [active.id]);
   return (
     <div className="tabs">
       {/* Tabs narrow as they add up, then scroll; the hints stay. */}

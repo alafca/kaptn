@@ -171,6 +171,8 @@ type Props = {
   report: (e: Error) => null;
   /** Asks the user before something that loses their work. */
   confirm: (c: { title: string; body: string; action: string; run: () => void }) => void;
+  /** Its pane is the focused one: the keyboard comes here (as a terminal takes it). */
+  focused: boolean;
 };
 
 /** The agent a new step gets: the first one with an account set up. */
@@ -192,6 +194,10 @@ export function FlowEditor(props: Props) {
   const [showProblems, setShowProblems] = useState(false);
   const [loose, setLoose] = useState<Loose | null>(null);
   const run = runs[view.run ?? ""];
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (props.focused && !root.current?.contains(document.activeElement)) root.current?.focus();
+  }, [props.focused, !!flow]); // the editor shows once the flow is read
   if (!flow) return <div className="fe-loading">Loading the flow…</div>;
   const dirty = isDirty({ ...view, draft: flow });
 
@@ -255,7 +261,7 @@ export function FlowEditor(props: Props) {
   // Clicking the canvas puts the keys here (React Flow's empty canvas takes no focus of its own).
   const onMouseDown = (e: React.MouseEvent) => !(e.target as HTMLElement).closest("input, textarea, select, button") && (e.currentTarget as HTMLElement).focus();
   return (
-    <div className="flow-editor" tabIndex={-1} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
+    <div ref={root} className="flow-editor" tabIndex={-1} onKeyDown={onKeyDown} onMouseDown={onMouseDown}>
       <Toolbar {...toolbar} />
       {run && <RunBar run={run} onClose={() => viewNow({ run: undefined })} />}
       <div className="fe-main">
