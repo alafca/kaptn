@@ -33,6 +33,9 @@ const LIGHT_ANSI: ITheme = {
   brightCyan: "#00796b", brightWhite: "#5a5a5a",
 };
 
+/** "dark brown" → "Dark brown". */
+const title = (s: string) => s[0].toUpperCase() + s.slice(1);
+
 /** Mixes two #rrggbb colors; t = share of `b`. */
 function mix(a: string, b: string, t: number) {
   const p = (c: string, i: number) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
@@ -88,14 +91,14 @@ function finish(t: Base): Theme {
 const BASE: Base[] = [
   {
     id: "dark",
-    label: "dark · navy",
+    label: "Navy (dark)",
     swatch: ["#071324", "#0a1a30", "#736860", "#c7bbb2"],
     ui: { bg: "#071324", panel: "#0a1a30", text: "#c7bbb2", line: "#363331", muted: "#736860", focus: "#3d7bff" },
     term: { background: "#071324", foreground: "#c7bbb2", cursor: "#c7bbb2", selectionBackground: "#363331" },
   },
   {
     id: "light",
-    label: "light · paper",
+    label: "Paper (light)",
     swatch: ["#fdfdfd", "#f3f3f1", "#7a7570", "#1a1a1a"],
     ui: { bg: "#fdfdfd", panel: "#f3f3f1", text: "#1a1a1a", line: "#d6d4d1", muted: "#7a7570", focus: "#0847c4" },
     term: { ...LIGHT_ANSI, background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea" },
@@ -107,7 +110,7 @@ const BASE: Base[] = [
     const focus = p.obj0[2] !== c2 ? p.obj0[2] : c2;
     return {
       id: "gbc-" + p.name.replace(/ /g, "-"),
-      label: "gbc · " + p.name,
+      label: title(p.name) + " (light)",
       swatch: p.bg,
       ui: { bg: c0, panel: mix(c0, c1, 0.14), text: c3, line: mix(c0, c1, 0.6), muted: c2, focus },
       term: {
@@ -126,7 +129,7 @@ const BASE: Base[] = [
     const accent = lum(p.obj0[1]) > 60 && p.obj0[1] !== light ? p.obj0[1] : mid;
     return {
       id: "gbc-" + p.name.replace(/ /g, "-") + "-dark",
-      label: "gbc · " + p.name + " · dark",
+      label: title(p.name) + " (dark)",
       swatch: [bg, deep, mid, light],
       ui: { bg, panel: mix(dark, deep, 0.24), text: light, line: mix(bg, mid, 0.45), muted: mix(light, bg, 0.45), focus: accent },
       term: { background: bg, foreground: light, cursor: accent, selectionBackground: mix(bg, mid, 0.5) },

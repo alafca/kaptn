@@ -10,7 +10,7 @@ import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
 import { addFloating, blank, find, isDirty, kindOf, nodes, toId, type Flow, type FlowView, type Kind } from "./flowModel";
 import { KIND_NAME, LINK_KINDS, LINK_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
-import { ContextMenu, Sheet, useEscape } from "./Palette";
+import { ContextMenu, Sheet, useEscape } from "./widgets";
 import type { FlowFile, RunInfo } from "./protocol";
 import { RunHead } from "./Runs";
 
@@ -64,18 +64,36 @@ function useProblems(flow: Flow | null, cwd: string) {
   return problems;
 }
 
+/** Each orchestrator's undo history, by its pane: kept while its tab isn't shown (the editor is
+ *  unmounted then). ponytail: never pruned, a few flows per closed orchestrator; prune on close if
+ *  it ever matters. */
+const HISTORIES = new Map<number, { past: Flow[]; future: Flow[]; file?: string }>();
+
+/** Where a toolbar button's menu opens: at the pointer, or under the button when the keyboard
+ *  pressed it (a click from the keyboard has no pointer position). */
+const below = (e: React.MouseEvent) => {
+  if (e.detail) return { x: e.clientX, y: e.clientY };
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
+};
+
 /** Undo and redo of the flow's edits. Typing in a field is one step per pause, not per key. */
-function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, file?: string) {
-  const past = useRef<Flow[]>([]);
-  const future = useRef<Flow[]>([]);
+function useHistory(id: number, flow: Flow | null, setFlow: (f: Flow) => void, file?: string) {
+  if (!HISTORIES.has(id)) HISTORIES.set(id, { past: [], future: [], file });
+  const h = HISTORIES.get(id)!;
   const last = useRef(0);
   // Another flow opened: its history starts there.
-  useEffect(() => void ((past.current = []), (future.current = [])), [file]);
+  useEffect(() => {
+    if (h.file === file) return;
+    h.file = file;
+    h.past.length = h.future.length = 0;
+  }, [file]);
   const edit = (f: Flow) => {
     if (!flow || f === flow) return;
-    if (Date.now() - last.current > 500) past.current = [...past.current.slice(-99), flow];
+    if (Date.now() - last.current > 500) h.past.push(flow);
+    h.past.splice(0, h.past.length - 100); // the last 100
     last.current = Date.now();
-    future.current = [];
+    h.future.length = 0;
     setFlow(f);
   };
   const step = (from: Flow[], to: Flow[]) => {
@@ -85,7 +103,7 @@ function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, file?: string
     last.current = 0;
     setFlow(f);
   };
-  return { edit, undo: () => step(past.current, future.current), redo: () => step(future.current, past.current) };
+  return { edit, undo: () => step(h.past, h.future), redo: () => step(h.future, h.past) };
 }
 
 /** Ctrl+Z / Ctrl+Y (and Ctrl+Shift+Z; Cmd+Z / Cmd+Shift+Z on macOS) outside a text field, which
@@ -178,6 +196,8 @@ type Props = {
   confirm: (c: { title: string; body: string; action: string; run: () => void }) => void;
   /** Its pane is the focused one: the keyboard comes here (as a terminal takes it). */
   focused: boolean;
+  /** Its pane's id. */
+  id: number;
 };
 
 /** The agent a new step gets: the first one with an account set up. */
@@ -190,7 +210,7 @@ export function FlowEditor(props: Props) {
   const { view, choices, runs, report } = props;
   const firstAgent = firstAgentOf(choices);
   const { flow, setFlow: setDraft, viewNow, replace } = useDraft(view, props.onView, firstAgent);
-  const { edit: setFlow, undo, redo } = useHistory(flow, setDraft, view.file);
+  const { edit: setFlow, undo, redo } = useHistory(props.id, flow, setDraft, view.file);
   const problems = useProblems(flow, view.cwd);
   const { roles, saveRole } = useRoles(view.cwd, report);
   const [selected, setSelected] = useState<string | null>(null);
@@ -214,7 +234,7 @@ export function FlowEditor(props: Props) {
     }, report);
   };
   const files = (e: React.MouseEvent) => {
-    const at = { x: e.clientX, y: e.clientY };
+    const at = below(e);
     const where: Record<FlowFile["from"], string> = { builtin: "built in", folder: "this folder", kaptn: "my flows" };
     // Another flow in this view: this one's unsaved changes go, so the user is asked first.
     const open = (file?: string, from?: string) => {
@@ -229,8 +249,7 @@ export function FlowEditor(props: Props) {
   };
   const saveMenu = (e: React.MouseEvent) =>
     setMenu({
-      x: e.clientX,
-      y: e.clientY,
+      ...below(e),
       items: [
         { label: "In this folder (.kaptn/flows, shared with the repo)", run: () => save(true) },
         { label: "In my flows (every folder)", run: () => save(false) },
@@ -243,7 +262,7 @@ export function FlowEditor(props: Props) {
     setSelected(added.id);
   };
   // A loose link of `kind` in the middle of the canvas, its ends to drag onto steps.
-  const addLink = (e: React.MouseEvent) => setMenu({ x: e.clientX, y: e.clientY, items: LINK_KINDS.map((k) => ({ label: LINK_NAME[k], run: () => setLoose({ kind: k, from: null, to: null }) })) });
+  const addLink = (e: React.MouseEvent) => setMenu({ ...below(e), items: LINK_KINDS.map((k) => ({ label: LINK_NAME[k], run: () => setLoose({ kind: k, from: null, to: null }) })) });
   // Another folder: the flow comes along as a draft (saving asks where again).
   const changeFolder = async () => {
     const cwd = await open({ directory: true, title: "The flow's folder", defaultPath: view.cwd || undefined });
@@ -377,6 +396,7 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
         <span className="fe-spacer" />
         <Problems problems={problems} show={showProblems} setShow={setShowProblems} />
         <span className="muted">{dirty ? "Unsaved" : "Saved"}</span>
+        {why && <span className="muted fe-why">{why}</span>}
         <button className="btn primary" disabled={!!why} title={why ?? "Start a run of it"} onClick={onRun}>
           Run
         </button>

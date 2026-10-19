@@ -65,8 +65,6 @@ pub enum Req {
     /// kaptn's own settings.
     Settings,
     SetSetting { key: String, value: serde_json::Value },
-    /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
-    /// and when it needs the user, what for.
     /// Starts a run of a flow (a name or a path, see runner::find) in `cwd`, on `input`.
     FlowRun {
         flow: String,
@@ -122,6 +120,8 @@ pub enum Req {
     },
     /// Ends a run now.
     FlowStop { run: String },
+    /// An agent's hook or notification (`kaptn notify`): the pane's state, the conversation it's in,
+    /// and when it needs the user, what for.
     Notify {
         pane: u32,
         state: PaneState,

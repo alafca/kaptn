@@ -7,6 +7,9 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // The window loads from disk, not a network: one ~800 kB chunk (xterm, React) costs a few ms of
+  // parsing. The orchestrator loads apart (App.tsx).
+  build: { chunkSizeWarningLimit: 1000 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

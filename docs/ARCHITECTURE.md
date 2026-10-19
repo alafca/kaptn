@@ -48,7 +48,7 @@ a u32 LE pane id, then the bytes.
 | `app/src/commands.ts` | Every command and shortcut, in one table: the palette, the keyboard and the keycaps all read it |
 | `app/src/App.tsx` | Wires the above to `Sidebar`, `TabBar` and `Panes` (split view, pane drag) |
 | `app/src/drag.ts` | `startDrag`, the one drag gesture (threshold, pointer capture, `body.dragging`, click swallowing), and reordering |
-| `app/src/Palette.tsx` | Small shared widgets: palette, keycaps, context menu, rename field, state dot, `useEscape` |
+| `app/src/widgets.tsx` | Small shared widgets: modal and sheet, palette, confirm, keycaps, context menu, rename and commit fields, state dot, `useEscape` |
 | `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx` | The pop-ups |
 
 The daemon's state dir is `%LOCALAPPDATA%\kaptn` (Windows) or the platform equivalent, or `KAPTN_STATE_DIR`.

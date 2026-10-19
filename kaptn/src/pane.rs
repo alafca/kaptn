@@ -185,6 +185,11 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
         // Parse and broadcast under one lock, so `attach` sees no gap or duplicate.
         let mut term = p.term.lock().unwrap();
         parser.advance(&mut *term, &buf[..n]);
+        // A synchronized update (DECSET 2026) left open ends at its timeout, as in a terminal: else the
+        // grid (what an attach is sent, `kaptn pane read`) stays as it was until the program closes it.
+        if parser.sync_timeout().sync_timeout().is_some_and(|t| Instant::now() >= t) {
+            parser.stop_sync(&mut *term);
+        }
         if let Some(tx) = &*p.tx.lock().unwrap() {
             let _ = tx.send(buf[..n].into());
         }

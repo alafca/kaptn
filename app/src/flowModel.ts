@@ -57,10 +57,10 @@ export const nodes = (f: Flow) => f.node ?? [];
 export const find = (f: Flow, id: string) => nodes(f).find((n) => n.id === id);
 
 /** A node id: what the format takes (letters, digits, - and _). */
-export const validId = (id: string) => /^[A-Za-z0-9_-]+$/.test(id);
+const validId = (id: string) => /^[A-Za-z0-9_-]+$/.test(id);
 
 /** The nodes `n` waits for: where its links of every kind come from (not the entry). */
-export const befores = (n: FlowNode) => INTOS.flatMap((k) => n[INTO[k]] ?? []).filter((b) => b !== ENTRY);
+const befores = (n: FlowNode) => INTOS.flatMap((k) => n[INTO[k]] ?? []).filter((b) => b !== ENTRY);
 
 /** Every link in the flow: into each node, by kind (the entry's too), and its loops back. */
 export function links(f: Flow): Link[] {

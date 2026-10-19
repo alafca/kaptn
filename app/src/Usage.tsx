@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
-import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./Palette";
+import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./widgets";
 import { tokens } from "./util";
 
 const total = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0);
@@ -63,6 +63,9 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
   const acct = data?.accounts.find((a) => a.id === sel);
   return (
     <Sheet title="Usage" className="usage" onClose={onClose} note="From the agents' own local records. Limits as each agent last reported them.">
+      {data && !data.accounts.length ? (
+        <EmptyAccounts what="Token use and limits show here for each agent account." onSetUp={onSetUp} />
+      ) : (
         <div className="vs">
           <nav className="vs-nav">
             {!data && <p className="settings-help">{error ?? "Reading…"}</p>}
@@ -75,13 +78,10 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
                 hint={(x) => tokens(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
               />
             )}
-
           </nav>
-          <section className="vs-body">
-            {data && !data.accounts.length && <EmptyAccounts what="Token use and limits show here for each agent account." onSetUp={onSetUp} />}
-            {acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} />}
-          </section>
+          <section className="vs-body">{acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} />}</section>
         </div>
+      )}
     </Sheet>
   );
 }

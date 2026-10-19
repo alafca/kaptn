@@ -28,7 +28,7 @@ import { Bot, Flag, FlaskConical, LogIn, UserCheck } from "lucide-react";
 import { COL, ENTRY, find, kindOf, link, links, nodes, patch, positions, relink, removeNode, ROW, unlink, whyNot, type Flow, type FlowNode, type Kind, type Link, type LinkKind } from "./flowModel";
 import { canvasMenu, linkMenu, linksFrom, linkTo, stepMenu } from "./flowMenus";
 import type { Choices } from "./FlowInspector";
-import { Dot, type MenuItem } from "./Palette";
+import { Dot, type MenuItem } from "./widgets";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { DOT } from "./Runs";
 import { DECIDED, tokens } from "./util";
@@ -132,7 +132,7 @@ function edgeOf(l: Link, flow: Flow): Edge {
   return { id: `${l.kind}:${l.from}>${l.to}`, source: l.from, target: l.to, sourceHandle: loop ? "again" : "out", targetHandle: loop ? "back" : "in", label, animated: loop, reconnectable: true, className: `fe-edge-${l.from === ENTRY ? "start" : l.kind}` };
 }
 
-export const linkOf = (edge: string): Link | null => {
+const linkOf = (edge: string): Link | null => {
   const m = edge.match(/^(then|approved|rejected|route|loop):(.+)>(.+)$/);
   return m ? { kind: m[1] as LinkKind, from: m[2], to: m[3] } : null;
 };
@@ -180,7 +180,7 @@ const FIT = { maxZoom: 1, minZoom: 0.75, padding: 0.15 };
 function FitWhen({ steps }: { steps: number }) {
   const rf = useReactFlow();
   useEffect(() => {
-    const t = setTimeout(() => void rf.fitView({ ...FIT, duration: 200 }), 50);
+    const t = setTimeout(() => void rf.fitView({ ...FIT, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 }), 50);
     return () => clearTimeout(t);
   }, [steps, rf]);
   return null;
@@ -247,21 +247,29 @@ function dropEnd(p: Props, rf: Instance, pin: Node, which: "from" | "to") {
 function useEdits(p: Props, setNodes: (f: (n: Node[]) => Node[]) => void, setEdges: (f: (e: Edge[]) => Edge[]) => void) {
   const { flow, edit } = p;
   const rf = useRef<Instance | null>(null);
+  // Deleting steps and links together comes as two changes in one go (links, then steps), before a
+  // render: the second builds on the first, not on the flow as it was.
+  const latest = useRef(flow);
+  latest.current = flow;
+  const editNow = (f: Flow) => {
+    latest.current = f;
+    edit(f);
+  };
   const onNodesChange = (changes: NodeChange[]) => {
     setNodes((n) => applyNodeChanges(changes, n));
-    let f = flow;
+    let f = latest.current;
     for (const c of changes.filter((c) => "id" in c && c.id !== ENTRY && !c.id.startsWith("__"))) {
       if (c.type === "select" && c.selected) p.setSelected(c.id);
       if (c.type === "remove") f = removeNode(f, c.id);
     }
-    if (f !== flow) edit(f);
+    if (f !== latest.current) editNow(f);
   };
   const onEdgesChange = (changes: EdgeChange[]) => {
     setEdges((e) => applyEdgeChanges(changes, e));
     const gone = changes.flatMap((c) => (c.type === "remove" ? [c.id] : []));
     if (gone.includes("__loose")) p.setLoose(null);
-    const f = gone.map(linkOf).reduce((f, l) => (l ? unlink(f, l) : f), flow);
-    if (f !== flow) edit(f);
+    const f = gone.map(linkOf).reduce((f, l) => (l ? unlink(f, l) : f), latest.current);
+    if (f !== latest.current) editNow(f);
   };
   // Placed where the drag ends: the flow (and its undo) changes once, not on every frame. A loose
   // link's free end dropped: on a step, or there.

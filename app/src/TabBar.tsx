@@ -5,7 +5,7 @@ import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
 import { GripVertical, Plus, X } from "lucide-react";
-import { Dot, Keys, Rename, rowKeys } from "./Palette";
+import { Dot, Keys, Rename, rowKeys } from "./widgets";
 
 type Props = {
   layout: Layout;

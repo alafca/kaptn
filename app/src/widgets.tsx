@@ -41,7 +41,7 @@ export function Sheet(props: { title: string; className?: string; onClose: () =>
             <>
               <span>{props.note}</span>
               <button onClick={props.onClose}>
-                <kbd>ESC</kbd> {props.closeText ?? "Close"}
+                <Keys k="Esc" /> {props.closeText ?? "Close"}
               </button>
             </>
           )}
@@ -159,11 +159,11 @@ export function rowKeys(activate: () => void, menu: (e: React.KeyboardEvent) => 
   };
 }
 
-/** A keycap, e.g. <Keys k="Ctrl+Shift+D" /> renders as CTRL⇧D. */
+/** A keycap, written as the shortcut is (words, one style everywhere): <Keys k="Ctrl+Shift+D" />;
+ *  arrows and page keys shortened. */
 export function Keys({ k }: { k: string }) {
-  const caps = k.replace("Ctrl+", "CTRL").replace("Shift+", "⇧").replace("Alt+", "ALT");
-  const named: Record<string, string> = { PageUp: " PGUP", PageDown: " PGDN", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
-  return <kbd>{caps.replace(/PageUp|PageDown|Arrow(Left|Right|Up|Down)/, (m) => named[m])}</kbd>;
+  const named: Record<string, string> = { PageUp: "PgUp", PageDown: "PgDn", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
+  return <kbd>{k.replace(/PageUp|PageDown|Arrow(Left|Right|Up|Down)/, (m) => named[m])}</kbd>;
 }
 
 /** Calls `onClose` on Escape while the component is mounted. Capture phase: a focused terminal

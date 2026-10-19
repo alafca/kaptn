@@ -4,7 +4,7 @@ import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
 import { BarChart3, GripVertical, Plus, Settings as SettingsIcon } from "lucide-react";
-import { Dot, Rename, rowKeys } from "./Palette";
+import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
   layout: Layout;

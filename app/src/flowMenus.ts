@@ -2,7 +2,7 @@
 // of the flow (flowModel.ts), or starts a link to draw (a loose one, whose free end is dragged onto
 // a step); one that can't be (a link that would go round in a circle) isn't offered.
 import { addNode, ENTRY, find, kindOf, link, links, newNode, nodes, relink, removeNode, retype, unlink, whyNot, type Flow, type Kind, type Link, type LinkKind } from "./flowModel";
-import type { MenuItem } from "./Palette";
+import type { MenuItem } from "./widgets";
 
 /** What a step of each kind is called. */
 export const KIND_NAME: Record<Kind, string> = { agent: "an agent", check: "a check", checkpoint: "a human in the loop", exit: "the exit" };

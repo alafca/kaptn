@@ -5,11 +5,11 @@ import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
 import { Hourglass, X } from "lucide-react";
-import { Dot, Rename } from "./Palette";
+import { Dot, Rename } from "./widgets";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
 export type Zone = Side | "center";
-export type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
+type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
 
 const paneEls = () => [...document.querySelectorAll<HTMLElement>(".stage [data-pane]")];
 const paneOf = (el: HTMLElement) => +el.dataset.pane!;

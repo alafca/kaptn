@@ -120,7 +120,6 @@ export const activeWs = (l: Layout) => l.workspaces.find((w) => w.id === l.works
 export const activeTab = (w: Workspace) => w.tabs.find((t) => t.id === w.tab) ?? w.tabs[0];
 /** The focused pane of the active tab. */
 export const focused = (l: Layout) => activeTab(activeWs(l)).focus;
-export const allPanes = (l: Layout) => l.workspaces.flatMap((w) => w.tabs.flatMap((t) => leaves(t.root)));
 export const mapWs = (l: Layout, f: (w: Workspace) => Workspace, id = activeWs(l).id): Layout => ({
   ...l,
   workspaces: l.workspaces.map((w) => (w.id === id ? f(w) : w)),

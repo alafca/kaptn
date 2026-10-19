@@ -27,7 +27,7 @@ export type KaptnSettings = {
 };
 export type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
-export type Limit = { label: string; used_percent: number; resets_at?: number };
+export type Limit = { label: string; used_percent: number; resets_at: number | null };
 /** One of an agent's models (from its own list) and the effort levels it takes. `free` on the
  * reply: other names are taken too. */
 export type ModelInfo = { id: string; efforts: string[]; default_effort?: string };
@@ -43,7 +43,7 @@ export type AccountUsage = {
   id: string;
   agent: string;
   name: string;
-  usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at?: number } | null;
+  usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at: number | null } | null;
 };
 
 /** A flow run's node (runner.rs). `state`: waiting, running, needs (its pane asks you, or a
@@ -83,6 +83,8 @@ export type Req =
   | { t: "settings" }
   | { t: "setsetting"; key: string; value: unknown }
   | { t: "flowruns" }
+  // flowshow and restart are the CLI's (`kaptn flow show`, `kaptn restart`): a window has the runs as
+  // events, and restarts through the app (client.restart).
   | { t: "flowrun"; flow: string; from?: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
   | { t: "flowfiles"; cwd: string }
   | { t: "flowget"; name: string; from?: string; cwd: string }

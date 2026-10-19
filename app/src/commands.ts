@@ -41,7 +41,7 @@ export function chordMatches(keys: string, e: KeyboardEvent) {
 }
 
 /** What the keyboard can do, given the actions; the order is the palette's. */
-export type CommandActions = {
+type CommandActions = {
   palette: () => void;
   split: (where: "right" | "down" | "tab") => void;
   closePane: () => void;

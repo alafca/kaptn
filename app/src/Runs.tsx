@@ -2,7 +2,7 @@
 // its state, round and verdict; clicking one brings its pane into view. Checkpoints are answered here.
 import { useState } from "react";
 import { client } from "./client";
-import { Dot, Sheet, useEscape } from "./Palette";
+import { Dot, Sheet, useEscape } from "./widgets";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { depthBy } from "./flowModel";
 import { DECIDED, parseTokens, tokens } from "./util";
@@ -23,7 +23,7 @@ export const DOT: Record<string, string> = { running: "working", needs: "needs",
 
 
 /** A run paused on a budget: raise it (the run goes on) or stop the run. */
-export function Paused({ run }: { run: RunInfo }) {
+function Paused({ run }: { run: RunInfo }) {
   const [to, setTo] = useState(tokens(Math.max(run.spent * 2, (run.budget ?? 0) * 2)));
   const value = parseTokens(to);
   const raise = () => client.request({ t: "flowbudget", run: run.id, tokens: value }).catch(client.report);
@@ -44,7 +44,7 @@ export function Paused({ run }: { run: RunInfo }) {
 }
 
 /** A node's work conflicts with the folder: resolve it in the merge folder, or leave it on its branch. */
-export function Conflicted({ run }: { run: RunInfo }) {
+function Conflicted({ run }: { run: RunInfo }) {
   const c = run.conflict!;
   const [error, setError] = useState("");
   const answer = (merged: boolean) =>

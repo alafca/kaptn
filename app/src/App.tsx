@@ -1,5 +1,5 @@
 // The window: wires the daemon, the layout and the keyboard to the sidebar, tabs and panes.
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -7,10 +7,10 @@ import { client } from "./client";
 import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
-import { Confirm, ContextMenu, Palette, type Item, type MenuItem } from "./Palette";
+import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent } from "./protocol";
+import type { Account, Agent, PaneState } from "./protocol";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -18,7 +18,8 @@ import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Runs } from "./Runs";
-import { FlowEditor } from "./FlowEditor";
+// The orchestrator (and React Flow, a third of the code) loads when one is first shown.
+const FlowEditor = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowEditor })));
 import { isDirty, type FlowView } from "./flowModel";
 import { store, stored, useLatest } from "./util";
 
@@ -42,10 +43,10 @@ async function mayNotify() {
 }
 
 /** An agent needs you or finished, and you're not looking at it. */
-const away = (l: Layout | null, id: number, state: string) => (state === "needs" || state === "done") && !(document.hasFocus() && l && focused(l) === id);
+const away = (l: Layout | null, id: number, state: PaneState) => (state === "needs" || state === "done") && !(document.hasFocus() && l && focused(l) === id);
 
 /** Desktop notification of that. */
-async function notify(name: string, state: string) {
+async function notify(name: string, state: PaneState) {
   if (await mayNotify()) sendNotification({ title: state === "needs" ? `${name} needs you` : `${name} is done`, body: "kaptn" });
 }
 
@@ -139,7 +140,7 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
   const [said, setSaid] = useState("");
-  const onState = useLatest((id: number, state: string) => {
+  const onState = useLatest((id: number, state: PaneState) => {
     // Screen readers hear it, wherever the agent is (a sound and a notification are opt-in).
     if (state === "needs" || state === "done") setSaid(`${paneName(ref.current, panes, id)} ${state === "needs" ? "needs you" : "is done"}`);
     if (!away(ref.current, id, state)) return;
@@ -224,7 +225,7 @@ export default function App() {
     return v ? { ...l, views: { ...l.views, [id]: v } } : l;
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
-    pickAgent("New pane · Enter repeats the last choice", (id) =>
+    pickAgent("New pane", (id) =>
       update((l) => placeNew(withView(l, id), id, where)),
     );
   const focusPane = (id: number) => update((l) => mapTab(l, (t) => ({ ...t, focus: id })));
@@ -417,9 +418,11 @@ export default function App() {
   });
   const listed = all.filter((c) => !c.hidden);
 
-  const emptyTabEnter = (e: KeyboardEvent) => e.key === "Enter" && !(e.target instanceof HTMLInputElement) && !!ref.current && !activeTab(activeWs(ref.current)).root;
+  // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
+  const emptyTabEnter = (e: KeyboardEvent) => e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
-    if (modal) return;
+    // Something open on top has the keyboard: a pop-up, a menu (the orchestrator's own too), a rename.
+    if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop")) return;
     const act = all.find((c) => c.keys && chordMatches(c.keys, e))?.run ?? (emptyTabEnter(e) ? () => spawnPane("here") : undefined);
     if (!act) return;
     e.preventDefault();
@@ -519,14 +522,18 @@ export default function App() {
           onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
           renderView={(id) => {
             const v = layout.views?.[id];
-            return v ? <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} confirm={(c) => setModal({ confirm: c })} focused={tab.focus === id && !modal && !menu} /> : null;
+            return v ? (
+              <Suspense fallback={<div className="fe-loading">Loading…</div>}>
+                <FlowEditor view={v} onView={(nv) => setView(id, nv)} choices={agentInfo} runs={runs} onPane={(p) => update((l) => reveal(l, p))} report={report} confirm={(c) => setModal({ confirm: c })} focused={tab.focus === id && !modal && !menu} id={id} />
+              </Suspense>
+            ) : null;
           }}
         />
       ) : (
         <div className="empty" onClick={() => spawnPane("here")}>
           <div className="empty-title">{wsName(ws)}</div>
           <div>
-            No panes here. New pane <kbd>ENTER</kbd>
+            No panes here. New pane <Keys k="Enter" />
           </div>
         </div>
       )}

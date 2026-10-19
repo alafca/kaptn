@@ -4,11 +4,11 @@ import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { Commit, Keys, Sheet, type Item } from "./Palette";
+import { Commit, Keys, Sheet, type Item } from "./widgets";
 import type { Account, Agent, KaptnSettings } from "./protocol";
 
 
-export const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
+const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
@@ -17,6 +17,12 @@ const SECTION_NAME: Record<Section, string> = {
   "agent-settings": "Agent settings",
   shortcuts: "Keyboard shortcuts",
 };
+
+/** kaptn's own themes, then the Game Boy Color's palettes. */
+const THEME_GROUPS: [string, typeof THEMES][] = [
+  ["kaptn", THEMES.filter((t) => !t.id.startsWith("gbc-"))],
+  ["Game Boy Color palettes", THEMES.filter((t) => t.id.startsWith("gbc-"))],
+];
 
 /** A running sign-in: the account being logged in and its terminal pane. */
 type Login = { account: Account; agentName: string; pane?: number; failed?: boolean };
@@ -74,14 +80,17 @@ export function Settings(props: {
   }, [section]);
 
   const beginLogin = async (account: Account, agentName: string) => {
-    setLogin({ account, agentName });
+    if (loginRef.current && !loginRef.current.failed) return; // one at a time (a double click)
+    setLogin((loginRef.current = { account, agentName }));
     const pane = await props.startLogin(account);
     if (pane === null) return setLogin({ account, agentName, failed: true });
+    // Cancelled while it started: it ends here.
+    if (loginRef.current?.account.id !== account.id) return client.send({ t: "kill", id: pane });
     setLogin({ account, agentName, pane });
+    // What this sign-in's pane ending means, for this sign-in only (another may have begun since).
     props.onPaneExit(pane, (ok) => {
       client.drop(pane);
-      if (ok) setLogin(null); // signed in: back to the list
-      else setLogin((l) => l && { ...l, failed: true });
+      setLogin((l) => (l?.pane !== pane ? l : ok ? null : { ...l, failed: true }));
     });
   };
   const endLogin = () => {
@@ -119,19 +128,28 @@ export function Settings(props: {
 
               {section === "theme" && (
                 <>
-                  <p className="settings-help">Colors for the window and the terminals. The GBC ones are a Game Boy Color's palettes.</p>
-                  <div className="themes" role="radiogroup" aria-label="Theme">
-                  {THEMES.map((t) => (
-                    <button key={t.id} role="radio" aria-checked={t.id === props.theme} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
-                      <span className="radio" aria-hidden>{t.id === props.theme ? "●" : "○"}</span>
-                      <span className="swatch">
-                        {t.swatch.map((c, i) => (
-                          <i key={i} style={{ background: c }} />
-                        ))}
-                      </span>
-                      <span className="label">{t.label}</span>
-                    </button>
-                  ))}
+                  <p className="settings-help">Colors for the window and the terminals.</p>
+                  <div role="radiogroup" aria-label="Theme">
+                    {THEME_GROUPS.map(([group, themes]) => (
+                      <div key={group}>
+                        <h3 className="settings-group">{group}</h3>
+                        <div className="themes">
+                          {themes.map((t) => (
+                            <button key={t.id} role="radio" aria-checked={t.id === props.theme} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
+                              <span className="radio" aria-hidden>
+                                {t.id === props.theme ? "●" : "○"}
+                              </span>
+                              <span className="swatch">
+                                {t.swatch.map((c, i) => (
+                                  <i key={i} style={{ background: c }} />
+                                ))}
+                              </span>
+                              <span className="label">{t.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </>
               )}

@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent, ConfigFile } from "./protocol";
-import { AccountNav, Commit, EmptyAccounts } from "./Palette";
+import { AccountNav, Commit, EmptyAccounts } from "./widgets";
 
 const get = (obj: unknown, key: string) => key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
 

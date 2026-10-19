@@ -3,14 +3,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
-import type { Account, Agent, Event, KaptnSettings, Msg, RunInfo } from "./protocol";
+import type { Account, Agent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
 
 export type Status = { text: string; error: boolean } | null;
-export type AgentInfo = { agents: Agent[]; accounts: Account[] };
+type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
 
 /** Its arguments must be stable (they're registered once). `onState`: a pane's state changed (working, needs, done…). */
-export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: string) => void) {
+export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: PaneState) => void) {
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setShown] = useState<Status>(null);

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { client } from "./client";
 import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type Flow, type FlowNode } from "./flowModel";
 import type { Account, Agent, ModelInfo, RoleDef } from "./protocol";
-import { Commit } from "./Palette";
+import { Commit } from "./widgets";
 import { parseTokens, tokens } from "./util";
 
 /** What a step can be set to. `saveRole`: a new role of the user's own, saved (the roles then). */

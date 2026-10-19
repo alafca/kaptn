@@ -7,9 +7,6 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { Msg, Reply, Req } from "./protocol";
 
-/** Terminal colors come from the active theme (themes.ts). */
-
-
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
 type Entry = {
   term: Terminal;
@@ -93,7 +90,7 @@ function dropGl(e: Entry) {
   e.gl = undefined;
 }
 
-export class Client {
+class Client {
   /** The one connection, from the moment it's opened (not only once it's open). */
   private ws?: WebSocket;
   private connecting = false;
@@ -168,11 +165,7 @@ export class Client {
   }
 
   /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
-  send(m: Req) {
-    this.raw(m);
-  }
-
-  private raw(m: Req & { rid?: number }) {
+  send(m: Req & { rid?: number }) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
@@ -182,7 +175,7 @@ export class Client {
     const rid = ++this.rid;
     return new Promise((resolve, reject) => {
       this.pending.set(rid, (reply) => (reply.t === "error" ? reject(new Error(reply.error)) : resolve(reply as Reply<R>)));
-      this.raw({ ...m, rid });
+      this.send({ ...m, rid });
     });
   }
 
