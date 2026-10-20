@@ -100,21 +100,27 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::WorktreeEnd { id, merge } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+            if let Err(e) = may_drive(st, by, &p) {
+                return Answer::Now(Msg::error(e));
+            }
             let Some(tree) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree"))) };
-            p.kill();
             return blocking(move || {
-                // Its program out of the folder first (Windows won't remove a folder in use).
-                for _ in 0..100 {
-                    if st2.pane(id).is_none() {
-                        break;
-                    }
+                // Merged while the pane is still open: on a conflict nothing changes, and it stays,
+                // to sort out there.
+                if let Err(e) = if merge { crate::worktrees::merge_back(&tree) } else { Ok(()) } {
+                    return Msg::error(e);
+                }
+                p.kill();
+                // Its program out of the folder before it goes (Windows won't remove a folder in use).
+                let ended = (0..100).any(|_| {
                     std::thread::sleep(std::time::Duration::from_millis(100));
+                    st2.pane(id).is_none()
+                });
+                if !ended {
+                    return Msg::error(format!("pane {id} didn't end: its worktree {} stays", tree.path.display()));
                 }
-                if !merge {
-                    crate::worktrees::discard(&tree);
-                    return Msg::Ok;
-                }
-                crate::worktrees::merge_back(&tree).map_or_else(Msg::error, |_| Msg::Ok)
+                crate::worktrees::discard(&tree);
+                Msg::Ok
             });
         }
         Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
@@ -428,14 +434,16 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     };
     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
     spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
-    let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
-    if s.worktree && s.tree.is_none() {
-        let here = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
-        match crate::worktrees::for_pane(&here, &format!("{}-{id}", s.agent.as_deref().unwrap_or("shell"))) {
-            Ok((tree, start)) => (s.cwd, s.tree) = (Some(start.to_string_lossy().into()), Some(Box::new(tree))),
-            Err(e) => return Msg::error(e),
-        }
+    // Two panes on one conversation would both write it.
+    if let Some(open) = s.session.as_deref().and_then(|id| open_in(st, id)).filter(|&o| Some(o) != s.id) {
+        return Msg::error(format!("that conversation is open in pane {open} already"));
     }
+    let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
+    // Undone if the pane doesn't start after all.
+    let mut made = match new_worktree(&mut s, id) {
+        Ok(m) => m,
+        Err(e) => return Msg::error(e),
+    };
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
         // A helper that ended on its own (not closed): the pane that started it hears of it.
@@ -467,14 +475,16 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         }
         st3.emit(0, &m)
     };
-    let start_dir = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let start_dir = start_of(&s);
     let mut resumed = None;
     if let Some((agent, config)) = &spec.agent {
-        // Two panes on one conversation would both write it.
-        if let Some(open) = s.session.as_deref().and_then(|id| st.all_panes().into_iter().find(|p| p.session().as_deref() == Some(id))) {
-            return Msg::error(format!("that conversation is open in pane {} already", open.id));
-        }
         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
+        // One the window asked for by name is that one or none (a pane brought back starts anew; an
+        // agent that can't resume one starts anew too).
+        let resumes = agents::agent(agent).is_some_and(|a| !a.resume.is_empty());
+        if let (Some(asked), None, None, true) = (&s.session, &resumed, s.id, resumes) {
+            return Msg::error(format!("conversation {asked} isn't there to continue any more"));
+        }
         if resumed.is_none() && !s.fresh && s.prompt.is_none() {
             resumed = resume_last_session(st, agent, config, &start_dir, &mut spec.cmd);
         }
@@ -498,6 +508,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
     };
+    made.0 = None; // started: the worktree is the pane's now
     if let Some(sess) = &resumed {
         p.set_session(sess);
     }
@@ -513,6 +524,38 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
     }
     Msg::Spawned(p.info())
+}
+
+/// The folder a pane starts in: the one asked for, else home.
+fn start_of(s: &SpawnReq) -> PathBuf {
+    s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into())
+}
+
+/// The pane that has conversation `session`, running or being brought back.
+fn open_in(st: &St, session: &str) -> Option<u32> {
+    let running = st.all_panes().into_iter().find(|p| p.session().as_deref() == Some(session)).map(|p| p.id);
+    running.or_else(|| st.held.lock().unwrap().iter().find(|(_, h)| h.session.as_deref() == Some(session)).map(|(&id, _)| id))
+}
+
+/// A worktree made for a pane that then didn't start: removed again when this goes.
+struct Unmade(Option<crate::worktrees::Tree>);
+impl Drop for Unmade {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            crate::worktrees::discard(&t);
+        }
+    }
+}
+
+/// A new pane asked to be in a worktree of its own: it's made, and the pane starts there.
+fn new_worktree(s: &mut SpawnReq, id: u32) -> anyhow::Result<Unmade> {
+    if !s.worktree || s.tree.is_some() {
+        return Ok(Unmade(None));
+    }
+    let (tree, start) = crate::worktrees::for_pane(&start_of(s), &format!("{}-{id}", s.agent.as_deref().unwrap_or("shell")))?;
+    s.cwd = Some(start.to_string_lossy().into());
+    s.tree = Some(Box::new(tree.clone()));
+    Ok(Unmade(Some(tree)))
 }
 
 /// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
@@ -541,8 +584,7 @@ fn resume_last_session(st: &St, agent: &str, config: &Path, cwd: &Path, cmd: &mu
         return None;
     }
     let id = sessions::last(a.store, config, &agents::expand(&a.default_dir), cwd)?;
-    let held = st.held.lock().unwrap().values().any(|h| h.session.as_deref() == Some(&id));
-    if held || panes.iter().any(|p| p.session().as_deref() == Some(&id)) {
+    if open_in(st, &id).is_some() {
         return None;
     }
     cmd.extend(a.resume.iter().map(|s| s.replace("{id}", &id)));
@@ -580,7 +622,16 @@ fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
 
 /// Every account's memory files and the folder's (a window's workspace: none is the home folder).
 fn memory_files(st: &St, cwd: &str) -> Vec<crate::memory::File> {
-    let accounts: Vec<_> = st.accounts.list().into_iter().filter_map(|a| agents::agent(&a.agent).map(|agent| (agent, st.accounts.resolved_dir(agent, &a), a))).map(|(agent, dir, a)| (agent, a, dir)).collect();
+    let accounts: Vec<_> = st
+        .accounts
+        .list()
+        .into_iter()
+        .filter_map(|a| {
+            let agent = agents::agent(&a.agent)?;
+            let dir = st.accounts.resolved_dir(agent, &a);
+            Some((agent, a, dir))
+        })
+        .collect();
     crate::memory::list(&accounts, &crate::flowfile::folder(cwd))
 }
 

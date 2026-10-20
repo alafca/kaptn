@@ -5,8 +5,8 @@ export type Line = { kind: "add" | "del" | "ctx"; text: string; old?: number; ne
 export type Hunk = { header: string; lines: Line[] };
 export type FileDiff = { path: string; from?: string; status: "added" | "deleted" | "modified" | "renamed"; binary: boolean; hunks: Hunk[]; adds: number; dels: number };
 
-/** `a/x` / `b/x` → `x`; `/dev/null` → undefined. */
-const side = (s: string) => (s === "/dev/null" ? undefined : s.replace(/^[ab]\//, ""));
+/** `a/x` / `b/x` → `x`; `/dev/null` → undefined. git ends a name with a space in it with a tab. */
+const side = (s: string) => (s === "/dev/null" ? undefined : s.replace(/^[ab]\//, "").replace(/\t$/, ""));
 
 /** git's `diff` output (no color, quotePath off) as its files. */
 export function parseDiff(text: string): FileDiff[] {

@@ -1,13 +1,14 @@
 // Review: what a pane changed (the daemon's diff: its worktree's branch since it branched off, or
 // what isn't committed), file by file. A click on a line comments on it; the comments go to the
 // pane's agent as one message (diff.ts).
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { client } from "./client";
 import { message, parseDiff, where, type Comment, type FileDiff, type Line } from "./diff";
 import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
 
-type Props = { id: number; name: string; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
+/** `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them). */
+type Props = { id: number; name: string; agent: boolean; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
 type Got = { files: FileDiff[]; against: string } | { error: string } | null;
 type Editing = { path: string; line: Line } | null;
 
@@ -33,38 +34,70 @@ function CommentBox({ onAdd, onCancel }: { onAdd: (text: string) => void; onCanc
   );
 }
 
-/** One file's diff: its hunks' lines, each one a button to comment on, its comments under it. */
-function FileView({ f, comments, editing, onEdit, onAdd, onRemove }: { f: FileDiff; comments: Comment[]; editing: Editing; onEdit: (e: Editing) => void; onAdd: (c: Comment) => void; onRemove: (c: Comment) => void }) {
-  if (f.binary) return <p className="settings-help">A binary file: nothing to show line by line.</p>;
-  if (!f.hunks.length) return <p className="settings-help">{f.status === "renamed" ? `Renamed from ${f.from}, its content as it was.` : "No lines changed."}</p>;
-  return f.hunks.map((h, i) => (
-    <div key={i} className="rv-hunk">
-      <div className="rv-head">{h.header}</div>
-      {h.lines.map((l, j) => (
-        <div key={j}>
-          <button className={"rv-line " + l.kind} title="Comment on this line" onClick={() => onEdit({ path: f.path, line: l })}>
-            <span className="rv-num">{l.old ?? ""}</span>
-            <span className="rv-num">{l.new ?? ""}</span>
-            <span className="rv-text">
-              {SIGN[l.kind]}
-              {l.text}
-            </span>
+type RowProps = { path: string; l: Line; mine: Comment[]; editing: boolean; onEdit: (e: Editing) => void; onAdd: (c: Comment) => void; onRemove: (c: Comment) => void };
+
+/** A line: a button to comment on it, its comments under it. Drawn again only when its own
+ *  comments or editing change (a file can have thousands of lines). */
+const Row = memo(function Row({ path, l, mine, editing, onEdit, onAdd, onRemove }: RowProps) {
+  return (
+    <div>
+      <button className={"rv-line " + l.kind} title="Comment on this line" onClick={() => onEdit({ path, line: l })}>
+        <span className="rv-num">{l.old ?? ""}</span>
+        <span className="rv-num">{l.new ?? ""}</span>
+        <span className="rv-text">
+          {SIGN[l.kind]}
+          {l.text}
+        </span>
+      </button>
+      {mine.map((c, k) => (
+        <div key={k} className="rv-comment">
+          <span>{c.text}</span>
+          <button className="link" onClick={() => onRemove(c)}>
+            Remove
           </button>
-          {comments
-            .filter((c) => c.line === l)
-            .map((c, k) => (
-              <div key={k} className="rv-comment">
-                <span>{c.text}</span>
-                <button className="link" onClick={() => onRemove(c)}>
-                  Remove
-                </button>
-              </div>
-            ))}
-          {editing?.line === l && <CommentBox onAdd={(text) => (onAdd({ path: f.path, line: l, text }), onEdit(null))} onCancel={() => onEdit(null)} />}
         </div>
       ))}
+      {editing && <CommentBox onAdd={(text) => (onAdd({ path, line: l, text }), onEdit(null))} onCancel={() => onEdit(null)} />}
     </div>
-  ));
+  );
+});
+
+const NONE: Comment[] = [];
+/** Lines shown of a file before "Show all": a lockfile can have tens of thousands. */
+const SHOWN = 2000;
+
+/** One file's diff: its hunks and their lines, the first SHOWN of them until asked for all. */
+function FileView({ f, comments, editing, ...rest }: { f: FileDiff; comments: Comment[]; editing: Editing } & Pick<RowProps, "onEdit" | "onAdd" | "onRemove">) {
+  const [all, setAll] = useState(false);
+  if (f.binary) return <p className="settings-help">A binary file: nothing to show line by line.</p>;
+  if (!f.hunks.length) return <p className="settings-help">{f.status === "renamed" ? `Renamed from ${f.from}, its content as it was.` : "No lines changed."}</p>;
+  const byLine = new Map<Line, Comment[]>();
+  for (const c of comments) byLine.set(c.line, [...(byLine.get(c.line) ?? []), c]);
+  const total = f.hunks.reduce((n, h) => n + h.lines.length, 0);
+  let left = all ? Infinity : SHOWN;
+  return (
+    <>
+      {f.hunks.map((h, i) => {
+        const lines = h.lines.slice(0, Math.max(0, left));
+        left -= h.lines.length;
+        return (
+          lines.length > 0 && (
+            <div key={i} className="rv-hunk">
+              <div className="rv-head">{h.header}</div>
+              {lines.map((l, j) => (
+                <Row key={j} path={f.path} l={l} mine={byLine.get(l) ?? NONE} editing={editing?.line === l} {...rest} />
+              ))}
+            </div>
+          )
+        );
+      })}
+      {left < 0 && (
+        <button className="btn rv-more" onClick={() => setAll(true)}>
+          Show all {total} lines
+        </button>
+      )}
+    </>
+  );
 }
 
 /** The changed files, and what they're compared against (or why they can't be read). */
@@ -85,17 +118,18 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
 }
 
 /** The foot: the comments so far, or (closing with some) whether to drop them; Send. */
-function Foot({ comments, leaving, name, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; onClose: () => void; close: () => void; send: () => void }) {
+function Foot({ comments, leaving, name, agent, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; agent: boolean; onClose: () => void; close: () => void; send: () => void }) {
   const n = comments.length;
   const some = `${n} comment${n > 1 ? "s" : ""}`;
+  const said = !agent ? "A shell runs in this pane: comments go to an agent's pane." : leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.";
   return (
     <>
-      <span>{leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it."}</span>
+      <span>{said}</span>
       <span className="fe-spacer" />
       <button className={"btn" + (leaving ? " danger" : "")} onClick={leaving ? onClose : close}>
         {leaving ? "Close without sending" : "Close"}
       </button>
-      <button className="btn primary" disabled={!n} onClick={send}>
+      <button className="btn primary" disabled={!n || !agent} onClick={send}>
         Send to {name}
       </button>
     </>
@@ -112,18 +146,21 @@ export function Review(p: Props) {
   // Escape: the comment being written goes first; comments not sent are asked about.
   const close = useLatest(() => (editing ? setEditing(null) : comments.length && !leaving ? setLeaving(true) : p.onClose()));
   useEscape(close);
+  // The same functions each time: the lines (memo) draw again only when theirs change.
+  const add = useCallback((c: Comment) => setComments((cs) => [...cs, c]), []);
+  const remove = useCallback((c: Comment) => setComments((cs) => cs.filter((x) => x !== c)), []);
   const send = () => client.request({ t: "send", id: p.id, text: message(comments) }).then(() => (p.onSent(comments.length), p.onClose()), p.report);
 
   const f = got && "files" in got ? got.files[sel] : undefined;
   return (
-    <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} onClose={p.onClose} close={close} send={send} />}>
+    <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} agent={p.agent} onClose={p.onClose} close={close} send={send} />}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Changed files">
           <FileList got={got} sel={sel} onSel={setSel} />
         </nav>
         {f && (
           <section className="vs-body rv-body">
-            <FileView f={f} comments={comments} editing={editing} onEdit={setEditing} onAdd={(c) => setComments([...comments, c])} onRemove={(c) => setComments(comments.filter((x) => x !== c))} />
+            <FileView key={f.path} f={f} comments={comments} editing={editing} onEdit={setEditing} onAdd={add} onRemove={remove} />
           </section>
         )}
       </div>

@@ -159,7 +159,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   overflow: hidden;
 }
 .leaf.focused { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.leaf.focused .leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
+.leaf.focused .leaf-head { background: var(--selected); }
+.leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-branch:hover { color: var(--text); background: var(--raised); }
 /* review: a pane's changes, line by line */
 .rv-body { padding: 0; font-family: var(--mono); }
@@ -172,11 +173,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .rv-line.del { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .rv-num { flex: none; width: 4em; padding-right: var(--sp-3); text-align: right; color: var(--muted); user-select: none; }
 .rv-text { flex: 1; min-width: 0; overflow-x: auto; padding-left: var(--sp-3); }
-.rv-comment { display: flex; gap: var(--sp-4); align-items: baseline; margin: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--focus); background: var(--panel); font-family: var(--sans, inherit); white-space: pre-wrap; }
+.rv-comment { display: flex; gap: var(--sp-4); align-items: baseline; margin: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--focus); background: var(--panel); white-space: pre-wrap; }
 .rv-comment span { flex: 1; }
 .rv-box { margin: var(--sp-2) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
 .rv-box-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
-.leaf-head { background: var(--selected); }
+.rv-more { margin: var(--sp-4); }
 .split .leaf:not(.focused) .leaf-body { opacity: 0.85; transition: opacity 120ms; }
 .leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); border-bottom: 1px solid var(--line); flex: none; }
 .leaf.focused .leaf-head { color: var(--text); }

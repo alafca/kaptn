@@ -16,7 +16,7 @@ diff --git a/new file.md b/new file.md
 new file mode 100644
 index 0000000..3333333
 --- /dev/null
-+++ b/new file.md
++++ b/new file.md\t
 @@ -0,0 +1 @@
 +hello
 diff --git a/gone.txt b/gone.txt

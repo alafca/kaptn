@@ -6,7 +6,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client } from "./client";
 import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
-import { paneInfo, paneName, wsName, type Panes } from "./names";
+import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
@@ -32,7 +32,8 @@ import { store, stored, useLatest } from "./util";
 type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean };
 
 type Modal =
-  | { title: string; items: Item[]; start?: number; filter?: boolean; commands?: boolean }
+  | { title: string; items: Item[]; start?: number; filter?: boolean }
+  | { commands: true }
   | { settings: true; section?: Section }
   | { usage: true }
   | { memory: true }
@@ -103,6 +104,9 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
 /** Showing `v` in the factory, where `cur` is open, is showing it as it is: the same file (not a
  *  new flow, nor a draft brought along). */
 const opensAs = (cur: FlowView, v: FlowView) => !!v.file && !v.draft && sameFile(cur, v);
+
+/** When a conversation last changed, as the Sessions list says it (one formatter for every row). */
+const WHEN = new Intl.DateTimeFormat([], { dateStyle: "medium", timeStyle: "short" });
 
 /** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
 const sameDir = (a: string, b: string) => {
@@ -265,10 +269,10 @@ export default function App() {
     const m = await client.request({ t: "sessions" }).catch(report);
     if (!m) return;
     const { agents, accounts } = agentInfo;
-    const name = (c: Conversation) => [agents.find((a) => a.id === c.agent)?.name ?? c.agent, accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
+    const name = (c: Conversation) => [agentName(agents, c.agent), accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
     const items = m.sessions.map((c) => ({
       label: c.title,
-      hint: `${name(c)} · ${c.cwd} · ${new Date(c.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`,
+      hint: `${name(c)} · ${c.cwd} · ${WHEN.format(c.updated)}`,
       run: () => resume(c),
     }));
     setModal({ title: m.sessions.length ? "Resume a conversation" : "No conversations yet", filter: true, items });
@@ -276,7 +280,7 @@ export default function App() {
   const resume = (c: Conversation) => {
     const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, c.cwd));
     if (at >= 0) gotoWorkspace(at);
-    runAgent({ label: agentInfo.agents.find((a) => a.id === c.agent)?.name ?? c.agent, agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
+    runAgent({ label: agentName(agentInfo.agents, c.agent), agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
       setFactory(false);
       update((l) => placeNew(l, id, "tab"));
     });
@@ -500,7 +504,7 @@ export default function App() {
   // ---- commands and keys ----
 
   const all = commands({
-    palette: () => setModal({ title: "Commands", filter: true, commands: true, items: [] }), // items filled at render
+    palette: () => setModal({ commands: true }),
     split: spawnPane,
     closePane: onStage(() => closePane(ref.current ? focused(ref.current) : undefined)),
     closeTab: onStage(() => closeTab(activeTab(activeWs(ref.current!)).id)),
@@ -627,14 +631,18 @@ export default function App() {
         </Suspense>
       );
     }
-    if ("review" in modal) return <Review id={modal.review} name={paneName(layout, panes, modal.review)} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${paneName(layout, panes, modal.review)}`, false)} report={report} />;
+    if ("review" in modal) {
+      const name = paneName(layout, panes, modal.review);
+      return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, false)} report={report} />;
+    }
     if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
     if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.commands ? listed : modal.items} onClose={closeModal} />;
+    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={listed} onClose={closeModal} />;
+    return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.items} onClose={closeModal} />;
   };
 
   const renderTabs = () => (

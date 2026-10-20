@@ -45,6 +45,11 @@ pub fn prefix(dir: &Path) -> anyhow::Result<String> {
 /// ignored ones not), on top of `parent` (default: HEAD), made with an index of its own: a copy of
 /// the repository's, so git rehashes only the files that changed.
 pub fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> anyhow::Result<String> {
+    snapshot_except(dir, parent, message, &[])
+}
+
+/// `snapshot`, leaving out what `exclude` names (`:(top,exclude)…` pathspecs).
+fn snapshot_except(dir: &Path, parent: Option<&str>, message: &str, exclude: &[String]) -> anyhow::Result<String> {
     let index = std::env::temp_dir().join(format!("kaptn-index-{}-{}", std::process::id(), crate::lifecycle::secret()));
     let indexed = || {
         let mut c = git(dir);
@@ -63,7 +68,7 @@ pub fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> anyhow::Resu
         {
             run(indexed().args(["read-tree", p]))?;
         }
-        run(indexed().args(["add", "-A"]))?;
+        run(indexed().args(["add", "-A"]).args(pathspecs(exclude)))?;
         let tree = run(indexed().args(["write-tree"]))?;
         let mut c = git(dir);
         c.args(["commit-tree", &tree, "-m", message]);
@@ -157,6 +162,10 @@ pub struct Tree {
     pub repo: PathBuf,
     pub path: PathBuf,
     pub branch: String,
+    /// The repository's branch when it was made: what it's reviewed against and merged into
+    /// (empty: a detached HEAD then, or a pane from before this was kept).
+    #[serde(default)]
+    pub base: String,
 }
 
 /// A new worktree for a pane, beside the repository `cwd` is in: `<repo>-<name>` on a new branch
@@ -172,44 +181,52 @@ pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
         .map(|n| (parent.join(format!("{}-{n}", stem.to_string_lossy())), format!("kaptn/{n}")))
         .find(free)
         .expect("a free name");
-    run(git(&repo).args(["worktree", "add", "-q", "-b", &branch]).arg(&path).arg("HEAD"))?;
-    if let Err(e) = setup(&repo, &path) {
-        eprintln!("setting up {}: {e}", path.display());
+    let base = run(git(&repo).args(["branch", "--show-current"]))?;
+    add(&repo, &path, "HEAD", Some(&branch))?;
+    for rel in copied(&repo) {
+        if let Err(e) = crate::sessions::copy_new(&repo.join(&rel), &path.join(&rel)) {
+            eprintln!("setting up {}: copying {}: {e}", path.display(), rel.display());
+        }
     }
     let at = prefix(cwd)?;
     let start = if at.is_empty() { path.clone() } else { path.join(at) };
-    Ok((Tree { repo, path, branch }, start))
+    Ok((Tree { repo, path, branch, base }, start))
 }
 
-/// What a pane's new worktree gets that git doesn't give it: `.env*` from the repository's root,
-/// and what its `.kaptn/worktree.toml` names (`copy = ["config/local.json", "certs/*"]`, from the
-/// root; a trailing `*`: every name in that folder starting so). What's there already stays.
-fn setup(repo: &Path, path: &Path) -> anyhow::Result<()> {
+/// What a pane's new worktree gets that git doesn't give it, named from the repository's root:
+/// `.env*`, and what its `.kaptn/worktree.toml` names (`copy = ["config/local.json", "certs/*"]`; a
+/// trailing `*`: every name in that folder starting so). Only what's there, and no links (one could
+/// point out of the repository). What's there in the worktree already stays.
+fn copied(repo: &Path) -> Vec<PathBuf> {
     #[derive(serde::Deserialize, Default)]
     struct Setup {
         #[serde(default)]
         copy: Vec<String>,
     }
-    let more: Setup = match std::fs::read_to_string(repo.join(".kaptn").join("worktree.toml")) {
-        Ok(t) => toml::from_str(&t)?,
-        Err(_) => Setup::default(),
-    };
-    for pattern in std::iter::once(".env*".to_string()).chain(more.copy).filter(|p| inside(p)) {
-        let names = match pattern.strip_suffix('*') {
-            Some(start) => {
-                let (dir, start) = start.rsplit_once('/').unwrap_or(("", start));
-                let entries = std::fs::read_dir(repo.join(dir)).into_iter().flatten().flatten();
-                entries.filter(|e| e.file_name().to_string_lossy().starts_with(start)).map(|e| Path::new(dir).join(e.file_name())).collect()
-            }
-            None => vec![PathBuf::from(&pattern)],
-        };
-        // A link isn't followed: it could point out of the repository.
-        let plain = |r: &&PathBuf| repo.join(r).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink());
-        for rel in names.iter().filter(plain) {
-            crate::sessions::copy_new(&repo.join(rel), &path.join(rel))?;
+    let more: Setup = std::fs::read_to_string(repo.join(".kaptn").join("worktree.toml")).ok().and_then(|t| toml::from_str(&t).map_err(|e| eprintln!("{}: {e}", repo.display())).ok()).unwrap_or_default();
+    let names = std::iter::once(".env*".to_string()).chain(more.copy).filter(|p| inside(p)).flat_map(|pattern| match pattern.strip_suffix('*') {
+        Some(start) => {
+            let (dir, start) = start.rsplit_once('/').unwrap_or(("", start));
+            let entries = std::fs::read_dir(repo.join(dir)).into_iter().flatten().flatten();
+            entries.filter(|e| e.file_name().to_string_lossy().starts_with(start)).map(|e| Path::new(dir).join(e.file_name())).collect()
         }
-    }
-    Ok(())
+        None => vec![PathBuf::from(&pattern)],
+    });
+    names.filter(|r| repo.join(r).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink())).collect()
+}
+
+/// What `copied` brings in that the repository neither tracks nor ignores (its `.env`, when it isn't
+/// in .gitignore), as pathspecs that leave it out: never committed by a merge, nor shown in a
+/// review. An ignored one git leaves out by itself (and refuses to be named in a pathspec).
+fn untracked_copies(repo: &Path) -> Vec<String> {
+    let names = copied(repo).into_iter().map(|p| p.to_string_lossy().replace('\\', "/"));
+    let loose = |n: &String| run(git(repo).args(["ls-files", "--others", "--exclude-standard", "--", n])).is_ok_and(|s| !s.is_empty());
+    names.filter(loose).map(|n| format!(":(top,exclude){n}")).collect()
+}
+
+/// `git add -A` of the whole repository but `exclude` (none: no pathspec, as `add -A` alone).
+fn pathspecs(exclude: &[String]) -> Vec<String> {
+    if exclude.is_empty() { vec![] } else { [vec!["--".into(), ":/".into()], exclude.to_vec()].concat() }
 }
 
 /// A name in the repository: no absolute path, drive, share or `..`. `.kaptn/worktree.toml` is the
@@ -218,27 +235,31 @@ fn inside(p: &str) -> bool {
     !p.is_empty() && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
 }
 
-/// The pane's work into the branch the repository has checked out: a merge, as the user would make
-/// it (their name on it, the pane's commits kept; what it left uncommitted is committed first, as
-/// kaptn). Then its worktree and branch go. A conflict changes nothing: the merge is undone, and its
-/// worktree and branch stay. The branch it went into.
-pub fn merge_back(t: &Tree) -> anyhow::Result<String> {
-    if !run(git(&t.path).args(["status", "--porcelain"]))?.is_empty() {
-        run(git(&t.path).args(["add", "-A"]))?;
-        run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
-    }
+/// The pane's work into the branch it branched from, which the repository must have checked out: a
+/// merge, as the user would make it (their name on it, the pane's commits kept; what it left
+/// uncommitted is committed first, as kaptn, without what setup copied in). A conflict changes
+/// nothing: the merge is undone, and its worktree and branch stay. Its worktree and branch are the
+/// caller's to remove (`discard`), once the pane is closed.
+pub fn merge_back(t: &Tree) -> anyhow::Result<()> {
     let into = run(git(&t.repo).args(["branch", "--show-current"]))?;
     anyhow::ensure!(!into.is_empty(), "{} has no branch checked out to merge into", t.repo.display());
+    anyhow::ensure!(t.base.is_empty() || t.base == into, "the repository is on {into} now, not {}, which {} branched from: switch back to {} to merge it there, or merge it yourself", t.base, t.branch, t.base);
+    if !run(git(&t.path).args(["status", "--porcelain"]))?.is_empty() {
+        run(git(&t.path).args(["add", "-A"]).args(pathspecs(&untracked_copies(&t.repo))))?;
+        let staged = run(git(&t.path).args(["diff", "--cached", "--name-only"]))?;
+        if !staged.is_empty() {
+            run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
+        }
+    }
     let mut merge = Command::new("git");
     merge.current_dir(&t.repo).args(["merge", "--no-edit", &t.branch]).stdin(Stdio::null());
     if let Err(e) = run(&mut merge) {
         let conflicts = run(git(&t.repo).args(["diff", "--name-only", "--diff-filter=U"])).unwrap_or_default();
         let _ = run(git(&t.repo).args(["merge", "--abort"]));
-        anyhow::ensure!(conflicts.is_empty(), "{} conflicts with {into} in {}: nothing was merged, and its branch and folder stay", t.branch, conflicts.lines().collect::<Vec<_>>().join(", "));
+        anyhow::ensure!(conflicts.is_empty(), "{} conflicts with {into} in {}: nothing was merged, and the pane stays open", t.branch, conflicts.lines().collect::<Vec<_>>().join(", "));
         return Err(e.context(format!("merging {} into {into}", t.branch)));
     }
-    discard(t);
-    Ok(into)
+    Ok(())
 }
 
 /// The most of a diff shown: past it, the review says it's too big.
@@ -252,12 +273,13 @@ pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, Strin
     anyhow::ensure!(is_repo(dir), "{} isn't in a git repository", dir.display());
     let (base, against) = match tree {
         Some(t) => {
-            let into = run(git(&t.repo).args(["branch", "--show-current"]))?;
-            (run(git(dir).args(["merge-base", "HEAD", &into]))?, format!("{} since it branched from {into}", t.branch))
+            let from = if t.base.is_empty() { run(git(&t.repo).args(["branch", "--show-current"]))? } else { t.base.clone() };
+            (run(git(dir).args(["merge-base", "HEAD", &from]))?, format!("{} since it branched from {from}", t.branch))
         }
         None => (run(git(dir).args(["rev-parse", "--verify", "HEAD"]))?, "what isn't committed yet".into()),
     };
-    let now = snapshot(dir, None, "kaptn: the changes to review")?;
+    let exclude = tree.map(|t| untracked_copies(&t.repo)).unwrap_or_default();
+    let now = snapshot_except(dir, None, "kaptn: the changes to review", &exclude)?;
     let text = run(git(dir).args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", &base, &now]))?;
     anyhow::ensure!(text.len() <= DIFF_MAX, "the changes are too big to show here ({} MB of diff)", text.len() >> 20);
     Ok((text, against))
@@ -301,13 +323,20 @@ mod tests {
         assert_eq!(against, "what isn't committed yet");
         assert!(sh(&repo, &["diff", "--cached", "--name-only"]).is_empty(), "the index untouched");
         sh(&repo, &["commit", "-q", "-am", "mine"]);
+        // A .env the repository ignores, copied in: git leaves it out by itself (naming it fails).
+        std::fs::write(repo.join(".gitignore"), ".env
+").unwrap();
+        sh(&repo, &["add", ".gitignore"]);
+        sh(&repo, &["commit", "-q", "-m", "ignore .env"]);
+        std::fs::write(repo.join(".env"), "SECRET=1
+").unwrap();
         // In its worktree: its commits and what it hasn't committed, since it branched off.
         let (t, _) = for_pane(&repo, "r").unwrap();
         std::fs::write(t.path.join("a.txt"), "ONE\nTWO\n").unwrap();
         sh(&t.path, &["commit", "-q", "-am", "its commit"]);
         std::fs::write(t.path.join("b.txt"), "b\n").unwrap();
         let (diff, against) = changes(&t.path, Some(&t)).unwrap();
-        assert!(diff.contains("+ONE") && diff.contains("+++ b/b.txt") && !diff.contains("+TWO"), "{diff}");
+        assert!(diff.contains("+ONE") && diff.contains("+++ b/b.txt") && !diff.contains("+TWO") && !diff.contains(".env"), "{diff}");
         assert_eq!(against, "kaptn/r since it branched from main");
         discard(&t);
         assert!(changes(&base, None).is_err(), "not a repository");
@@ -336,7 +365,7 @@ mod tests {
         std::fs::create_dir_all(repo.join("app")).unwrap();
         std::fs::create_dir_all(repo.join(".kaptn")).unwrap();
         sh(&repo, &["init", "-q", "-b", "main"]);
-        std::fs::write(repo.join(".gitignore"), ".env*\n.kaptn/\nlocal/\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), ".kaptn/\n").unwrap(); // .env and local/: untracked, not ignored
         std::fs::write(repo.join("app/a.txt"), "one\n").unwrap();
         sh(&repo, &["add", "-A"]);
         sh(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
@@ -359,17 +388,17 @@ mod tests {
 
         // The agent's work: a commit, and a change left uncommitted. Merged with the user's name.
         std::fs::write(t.path.join("app/a.txt"), "ONE\n").unwrap();
-        sh(&t.path, &["add", "-A"]);
+        sh(&t.path, &["add", "app"]);
         sh(&t.path, &["commit", "-q", "-m", "the agent's commit"]);
         std::fs::write(t.path.join("app/b.txt"), "new\n").unwrap();
-        let mut c = Command::new("git");
-        c.current_dir(&repo).args(["config", "user.name", "the user"]);
-        run(&mut c).unwrap();
-        run(Command::new("git").current_dir(&repo).args(["config", "user.email", "u@u"])).unwrap();
-        assert_eq!(merge_back(&t).unwrap(), "main");
+        sh(&repo, &["config", "user.name", "the user"]);
+        sh(&repo, &["config", "user.email", "u@u"]);
+        merge_back(&t).unwrap();
+        discard(&t);
         assert_eq!(std::fs::read_to_string(repo.join("app/a.txt")).unwrap().replace('\r', ""), "ONE\n");
         assert!(repo.join("app/b.txt").exists(), "what it left uncommitted came too");
         assert!(sh(&repo, &["log", "--format=%s"]).contains("the agent's commit"), "its commits kept");
+        assert!(sh(&repo, &["ls-files", ".env", "local"]).is_empty(), "what setup copied in isn't committed");
         assert!(!t.path.exists() && sh(&repo, &["branch", "--list", "kaptn/*"]).is_empty(), "its worktree and branch gone");
 
         // A conflict: nothing merged, both stay.
@@ -381,6 +410,8 @@ mod tests {
         assert!(e.contains("app/a.txt"), "{e}");
         assert_eq!(std::fs::read_to_string(repo.join("app/a.txt")).unwrap().replace('\r', ""), "mine\n");
         assert!(t3.path.exists() && !repo.join(".git/MERGE_HEAD").exists(), "the merge undone, its worktree kept");
+        sh(&repo, &["checkout", "-q", "-b", "other"]);
+        assert!(merge_back(&t3).unwrap_err().to_string().contains("on other now, not main"), "only into the branch it came from");
         discard(&t3);
         let _ = std::fs::remove_dir_all(&base);
     }

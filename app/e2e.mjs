@@ -701,7 +701,7 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   await t.click(".memory .btn.danger");
   await t.until(`!document.querySelector(".memory")`, "closed");
 });
-step("worktree: a shell in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent; closing it merges its work back", async (t) => {
+step("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent; closing it merges its work back", async (t) => {
   // A repo, and a workspace on it (as "Choose folder…" would make).
   const repo = join(state, "wt-repo");
   mkdirSync(repo, { recursive: true });
@@ -723,8 +723,8 @@ step("worktree: a shell in a new worktree of the repo, its branch shown, .env co
   await t.until(`!!document.querySelector(".palette")`, "the picker");
   await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("In a new worktree"))?.click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "New pane in a worktree"`, "asked again: what, in the worktree");
-  await t.key("1"); // Shell
-  await t.until(`(document.querySelector(".leaf-branch")?.textContent.trim() ?? "").startsWith("kaptn/shell-")`, "its branch, in its header");
+  await t.key("2"); // the fake agent (comments are sent to an agent, not a shell)
+  await t.until(`(document.querySelector(".leaf-branch")?.textContent.trim() ?? "").startsWith("kaptn/fake-")`, "its branch, in its header");
   const branch = await t.js(`document.querySelector(".leaf-branch").textContent.trim()`);
   const tree = join(state, `wt-repo-${branch.slice("kaptn/".length)}`);
   assert.equal(readFileSync(join(tree, ".env"), "utf8"), "KEY=1\n", ".env copied in");

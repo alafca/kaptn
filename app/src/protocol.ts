@@ -10,12 +10,12 @@ export type PaneInfo = { id: number; title: string; cwd: string; state: PaneStat
 /** `limits_help`: what the usage view says before the agent reported any limits. */
 export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
+export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
 export type Conversation = { agent: string; account: string; id: string; cwd: string; title: string; updated: number };
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
  *  account of it). */
 export type MemoryFile = { path: string; name: string; group: string; text: string; exists: boolean };
-export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;

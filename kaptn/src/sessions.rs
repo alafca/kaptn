@@ -91,8 +91,10 @@ pub struct Found {
 /// How many conversations an account lists: its newest. ponytail: older ones aren't browsable; a
 /// search over all of them (an index) if that's ever missed.
 const NEWEST: usize = 200;
-/// Lines of a transcript read for its folder and opening message (both come near the top).
+/// Lines of a transcript read for its folder and opening message (both come near the top), and at
+/// most this many bytes of it (a line can be a whole tool output, or an image).
 const HEAD: usize = 400;
+const HEAD_BYTES: u64 = 1 << 20;
 
 /// An account's newest conversations (`dir`: its config dir), newest first.
 pub fn browse(source: Store, dir: &Path) -> Vec<Found> {
@@ -122,7 +124,7 @@ fn heads(files: Vec<PathBuf>, head: fn(&Path) -> Option<(String, String, String)
 
 /// The first HEAD lines of a JSONL file, parsed (lines that aren't JSON skipped).
 fn first_lines(path: &Path) -> impl Iterator<Item = serde_json::Value> {
-    let lines = std::fs::File::open(path).map(|f| BufReader::new(f).lines().take(HEAD).map_while(Result::ok));
+    let lines = std::fs::File::open(path).map(|f| BufReader::new(std::io::Read::take(f, HEAD_BYTES)).lines().take(HEAD).map_while(Result::ok));
     lines.into_iter().flatten().filter_map(|l| serde_json::from_str(&l).ok())
 }
 

@@ -16,4 +16,7 @@ export const paneName = (l: Layout | null, panes: Panes, id: number) => {
 
 export const tabName = (l: Layout, panes: Panes, t: Tab) => t.name || leaves(t.root).map((id) => paneName(l, panes, id)).join(" · ") || "empty";
 
+/** An agent's name, by its id (the id when it isn't known). */
+export const agentName = (agents: { id: string; name: string }[], id: string) => agents.find((a) => a.id === id)?.name ?? id;
+
 export const wsName = (w: Workspace) => w.name || (w.path ? basename(w.path) : "home");

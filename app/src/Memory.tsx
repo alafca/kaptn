@@ -4,21 +4,23 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import { basename } from "./layout";
+import { agentName } from "./names";
 import type { Account, Agent, MemoryFile } from "./protocol";
 import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
 
 type Props = { cwd: string; agents: Agent[]; accounts: Account[]; onClose: () => void };
-type Drafts = Record<string, string>;
+/** A file's edit not saved: its text, and the file's as it was when the edit began (what saving
+ *  checks is still there: reading the files again mustn't make an old edit look current). */
+type Drafts = Record<string, { text: string; was: string }>;
 
-const changed = (f: MemoryFile, drafts: Drafts) => f.path in drafts && drafts[f.path] !== f.text;
+const changed = (f: MemoryFile, drafts: Drafts) => !!drafts[f.path] && drafts[f.path].text !== f.text;
 
 /** Whose a group of files is, as the list says it: the folder, an account, or every account of an agent. */
 function groupName(group: string, p: Props) {
   if (group === "folder") return `This folder · ${basename(p.cwd) || "home"}`;
   const account = p.accounts.find((a) => a.id === group);
-  const agent = (id: string) => p.agents.find((a) => a.id === id)?.name ?? id;
-  return account ? `${agent(account.agent)} · ${account.name}` : `${agent(group)} · every account`;
+  return account ? `${agentName(p.agents, account.agent)} · ${account.name}` : `${agentName(p.agents, group)} · every account`;
 }
 
 /** The files, the folder's first, then each account's in the order they came. */
@@ -109,11 +111,12 @@ export function Memory(p: Props) {
 
   const f = files?.find((x) => x.path === sel);
   const save = (f: MemoryFile) => {
-    const text = drafts[f.path];
-    client.request({ t: "memorysave", path: f.path, was: f.text, text, cwd: p.cwd }).then(
-      () => (setFiles((all) => all!.map((x) => (x.path === f.path ? { ...x, text, exists: true } : x))), setError(undefined)),
-      (e: Error) => setError(e.message),
-    );
+    const { text, was } = drafts[f.path];
+    client.request({ t: "memorysave", path: f.path, was, text, cwd: p.cwd }).then(() => {
+      setFiles((all) => all!.map((x) => (x.path === f.path ? { ...x, text, exists: true } : x)));
+      setDrafts((d) => ({ ...d, [f.path]: { text, was: text } }));
+      setError(undefined);
+    }, (e: Error) => setError(e.message));
   };
   const reread = (path: string) => {
     setDrafts(Object.fromEntries(Object.entries(drafts).filter(([k]) => k !== path)));
@@ -125,7 +128,7 @@ export function Memory(p: Props) {
         <nav className="vs-nav" aria-label="Memory files">
           {files ? <FileNav {...p} files={files} sel={sel} onSel={setSel} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}
         </nav>
-        {f && <FileEdit f={f} draft={drafts[f.path]} onDraft={(t) => setDrafts({ ...drafts, [f.path]: t })} error={error} onSave={() => save(f)} onReread={() => reread(f.path)} />}
+        {f && <FileEdit f={f} draft={drafts[f.path]?.text} onDraft={(t) => setDrafts({ ...drafts, [f.path]: { text: t, was: drafts[f.path]?.was ?? f.text } })} error={error} onSave={() => save(f)} onReread={() => reread(f.path)} />}
       </div>
     </Sheet>
   );

@@ -47,7 +47,7 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
             onMouseDown={(e) => e.button === 1 && e.preventDefault()}
             onAuxClick={(e) => e.button === 1 && onClose(t.id)}
             // On the tab, not the name: the drag gesture captures the pointer on the tab.
-            onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(t.id)}
+            onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, button") && onStartRename(t.id)}
           >
             <span className="grip" aria-hidden>
               <GripVertical size={14} />

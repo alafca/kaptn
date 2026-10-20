@@ -196,7 +196,7 @@ function LeafHead({ id, pane, name, state, resumeAt, branch, onReview, renaming,
       onPointerDown={(e) => onDragStart(e, id)}
       onContextMenu={onHeadMenu}
       // On the header, not the title: the drag gesture captures the pointer on the header.
-      onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x, .leaf-branch") && onStartRename(id)}
+      onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, button") && onStartRename(id)}
       title="Double-click to rename · Drag to move"
     >
       {pane && <Dot state={state(id)} />}

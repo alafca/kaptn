@@ -84,7 +84,6 @@ fn notes(dir: &Path) -> Vec<PathBuf> {
 pub fn save(files: &[File], path: &Path, was: &str, text: &str) -> anyhow::Result<()> {
     let f = files.iter().find(|f| crate::sessions::same_dir(&f.path, path)).ok_or_else(|| anyhow::anyhow!("{} isn't a memory file kaptn knows", path.display()))?;
     anyhow::ensure!(f.text == was, "{} changed since you opened it (an agent may have written it): read it again to see what's there now", f.path.display());
-    std::fs::create_dir_all(f.path.parent().unwrap_or(Path::new(".")))?;
     crate::files::write_atomic(&f.path, text.as_bytes())?;
     Ok(())
 }
