@@ -194,7 +194,7 @@ fn setup(repo: &Path, path: &Path) -> anyhow::Result<()> {
         Ok(t) => toml::from_str(&t)?,
         Err(_) => Setup::default(),
     };
-    for pattern in std::iter::once(".env*".to_string()).chain(more.copy).filter(|p| !p.split(['/', '\\']).any(|c| c == "..")) {
+    for pattern in std::iter::once(".env*".to_string()).chain(more.copy).filter(|p| inside(p)) {
         let names = match pattern.strip_suffix('*') {
             Some(start) => {
                 let (dir, start) = start.rsplit_once('/').unwrap_or(("", start));
@@ -203,11 +203,19 @@ fn setup(repo: &Path, path: &Path) -> anyhow::Result<()> {
             }
             None => vec![PathBuf::from(&pattern)],
         };
-        for rel in names.iter().filter(|r| repo.join(r).exists()) {
+        // A link isn't followed: it could point out of the repository.
+        let plain = |r: &&PathBuf| repo.join(r).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink());
+        for rel in names.iter().filter(plain) {
             crate::sessions::copy_new(&repo.join(rel), &path.join(rel))?;
         }
     }
     Ok(())
+}
+
+/// A name in the repository: no absolute path, drive, share or `..`. `.kaptn/worktree.toml` is the
+/// repository's (a cloned one's too): it must not read or write elsewhere.
+fn inside(p: &str) -> bool {
+    !p.is_empty() && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
 }
 
 /// The pane's work into the branch the repository has checked out: a merge, as the user would make
@@ -254,6 +262,20 @@ mod tests {
     }
 
     #[test]
+    fn setup_copies_only_from_inside_the_repository() {
+        for ok in [".env*", "local/*", "config/local.json", "./a"] {
+            assert!(inside(ok), "{ok}");
+        }
+        let mut out = vec!["", "../x", "local/../../x", "/etc/passwd"];
+        if cfg!(windows) {
+            out.extend([r"C:\Windows\win.ini", "C:/Windows", "C:foo", r"\\server\share\x"]);
+        }
+        for bad in out {
+            assert!(!inside(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_panes_worktree_set_up_then_merged_back_or_discarded() {
         let base = std::env::temp_dir().join(format!("kaptn-panewt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -268,7 +290,10 @@ mod tests {
         std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
         std::fs::create_dir_all(repo.join("local")).unwrap();
         std::fs::write(repo.join("local/conf.json"), "{}").unwrap();
-        std::fs::write(repo.join(".kaptn/worktree.toml"), "copy = [\"local/*\", \"../outside\"]\n").unwrap();
+        let outside = base.join("outside.txt");
+        std::fs::write(&outside, "not the repo's").unwrap();
+        let toml = format!("copy = [\"local/*\", \"../outside.txt\", {:?}]\n", outside.to_string_lossy().replace('\\', "/"));
+        std::fs::write(repo.join(".kaptn/worktree.toml"), toml).unwrap();
 
         let (t, start) = for_pane(&repo.join("app"), "claude-1").unwrap();
         assert_eq!((t.path.file_name().unwrap().to_str().unwrap(), t.branch.as_str()), ("repo-claude-1", "kaptn/claude-1"));
