@@ -241,6 +241,28 @@ pub fn merge_back(t: &Tree) -> anyhow::Result<String> {
     Ok(into)
 }
 
+/// The most of a diff shown: past it, the review says it's too big.
+const DIFF_MAX: usize = 4 << 20;
+
+/// What a pane changed, to review, as a unified diff, and against what: in its own worktree, its
+/// branch and what it hasn't committed, since it branched from the repository's branch; elsewhere in
+/// a repository, what isn't committed. New files count; the pane's index is never touched (a
+/// snapshot's commit is diffed, see `snapshot`).
+pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, String)> {
+    anyhow::ensure!(is_repo(dir), "{} isn't in a git repository", dir.display());
+    let (base, against) = match tree {
+        Some(t) => {
+            let into = run(git(&t.repo).args(["branch", "--show-current"]))?;
+            (run(git(dir).args(["merge-base", "HEAD", &into]))?, format!("{} since it branched from {into}", t.branch))
+        }
+        None => (run(git(dir).args(["rev-parse", "--verify", "HEAD"]))?, "what isn't committed yet".into()),
+    };
+    let now = snapshot(dir, None, "kaptn: the changes to review")?;
+    let text = run(git(dir).args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", &base, &now]))?;
+    anyhow::ensure!(text.len() <= DIFF_MAX, "the changes are too big to show here ({} MB of diff)", text.len() >> 20);
+    Ok((text, against))
+}
+
 /// Removes a pane's worktree and its branch, whatever they hold.
 pub fn discard(t: &Tree) {
     remove(&t.repo, &t.path);
@@ -259,6 +281,37 @@ mod tests {
 
     fn sh(dir: &Path, args: &[&str]) -> String {
         run(git(dir).args(args)).unwrap()
+    }
+
+    #[test]
+    fn a_panes_changes_to_review() {
+        let base = std::env::temp_dir().join(format!("kaptn-review-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-q", "-m", "init"]);
+        // Not in a worktree: what isn't committed, new files too; the index as it was.
+        std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+        let (diff, against) = changes(&repo, None).unwrap();
+        assert!(diff.contains("+TWO") && diff.contains("+++ b/new.txt"), "{diff}");
+        assert_eq!(against, "what isn't committed yet");
+        assert!(sh(&repo, &["diff", "--cached", "--name-only"]).is_empty(), "the index untouched");
+        sh(&repo, &["commit", "-q", "-am", "mine"]);
+        // In its worktree: its commits and what it hasn't committed, since it branched off.
+        let (t, _) = for_pane(&repo, "r").unwrap();
+        std::fs::write(t.path.join("a.txt"), "ONE\nTWO\n").unwrap();
+        sh(&t.path, &["commit", "-q", "-am", "its commit"]);
+        std::fs::write(t.path.join("b.txt"), "b\n").unwrap();
+        let (diff, against) = changes(&t.path, Some(&t)).unwrap();
+        assert!(diff.contains("+ONE") && diff.contains("+++ b/b.txt") && !diff.contains("+TWO"), "{diff}");
+        assert_eq!(against, "kaptn/r since it branched from main");
+        discard(&t);
+        assert!(changes(&base, None).is_err(), "not a repository");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -105,6 +105,8 @@ type SplitProps = {
   resumeAt: (id: number) => number | undefined;
   /** The branch of a pane's own worktree, if it has one. */
   branch: (id: number) => string | undefined;
+  /** Opens what the pane changed, to review. */
+  onReview: (id: number) => void;
   renaming?: number;
   onRename: (v: string | null) => void;
   /** Double-click on a pane's title: edit it in place. */
@@ -187,22 +189,22 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
-function LeafHead({ id, pane, name, state, resumeAt, branch, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
       onPointerDown={(e) => onDragStart(e, id)}
       onContextMenu={onHeadMenu}
       // On the header, not the title: the drag gesture captures the pointer on the header.
-      onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x") && onStartRename(id)}
+      onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename, .x, .leaf-branch") && onStartRename(id)}
       title="Double-click to rename · Drag to move"
     >
       {pane && <Dot state={state(id)} />}
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
       {pane && branch(id) && (
-        <span className="leaf-branch" title="It works in a worktree of its own, on this branch">
+        <button className="leaf-branch" tabIndex={-1} title="Its own worktree's branch · Click to review its changes" onMouseDown={(e) => e.stopPropagation()} onClick={() => onReview(id)}>
           <GitBranch size={11} aria-hidden /> {branch(id)}
-        </span>
+        </button>
       )}
       {pane && <ResumeBadge at={resumeAt(id)} />}
       <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>

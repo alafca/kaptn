@@ -93,6 +93,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
+        Req::Diff { id } => {
+            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+            let (dir, tree) = (p.tree.as_ref().map_or_else(|| PathBuf::from(&*p.cwd.lock().unwrap()), |t| t.path.clone()), p.tree.clone());
+            return blocking(move || crate::worktrees::changes(&dir, tree.as_ref()).map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
+        }
         Req::WorktreeEnd { id, merge } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             let Some(tree) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree"))) };

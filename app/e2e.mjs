@@ -701,7 +701,7 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   await t.click(".memory .btn.danger");
   await t.until(`!document.querySelector(".memory")`, "closed");
 });
-step("worktree: a shell in a new worktree of the repo, its branch shown, .env copied; closing it merges its work back", async (t) => {
+step("worktree: a shell in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent; closing it merges its work back", async (t) => {
   // A repo, and a workspace on it (as "Choose folder…" would make).
   const repo = join(state, "wt-repo");
   mkdirSync(repo, { recursive: true });
@@ -729,6 +729,21 @@ step("worktree: a shell in a new worktree of the repo, its branch shown, .env co
   const tree = join(state, `wt-repo-${branch.slice("kaptn/".length)}`);
   assert.equal(readFileSync(join(tree, ".env"), "utf8"), "KEY=1\n", ".env copied in");
   writeFileSync(join(tree, "work.txt"), "the pane's work\n"); // left uncommitted: committed when merged
+  // Its changes reviewed (from its branch, in its header): a comment on a line goes to the pane.
+  await t.click(".leaf-branch");
+  await t.until(`[...document.querySelectorAll(".review .vs-account .rv-path")].some((e) => e.textContent === "work.txt")`, "its changes: the new file");
+  await axe(t, "review");
+  await t.js(`[...document.querySelectorAll(".review .vs-account")].find((e) => e.textContent.includes("work.txt")).click()`);
+  await t.until(`!!document.querySelector(".review .rv-line.add")`, "its lines");
+  await t.click(".review .rv-line.add");
+  await t.until(`document.activeElement?.matches(".rv-box textarea")`, "a comment, under the line");
+  await t.type("E2E-REVIEW: say more");
+  await t.key("Ctrl+Enter");
+  await t.until(`document.querySelector(".review .rv-comment span")?.textContent === "E2E-REVIEW: say more"`, "the comment, kept");
+  await t.click(".review .settings-foot .btn.primary"); // Send
+  await t.until(`!document.querySelector(".review") && (document.querySelector(".status")?.textContent ?? "").startsWith("Sent 1 comment")`, "sent");
+  const paneId = await t.js(`+document.querySelector(".stage [data-pane]").dataset.pane`);
+  await t.until(`(async () => { const r = await ${c}.request({ t: "read", id: ${paneId}, lines: 80 }); return r.text.includes("E2E-REVIEW: say more") && r.text.includes("work.txt:1"); })()`, "the pane got it, where it is");
   await t.click(".stage [data-pane] .leaf-head .x");
   await t.until(`document.querySelector(".palette-title")?.textContent.includes("its worktree, ${branch}")`, "asked: keep, merge or delete");
   await t.key("2"); // merge

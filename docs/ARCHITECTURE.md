@@ -50,7 +50,7 @@ a u32 LE pane id, then the bytes.
 | `app/src/App.tsx` | Wires the above to `Sidebar`, `TabBar` and `Panes` (split view, pane drag) |
 | `app/src/drag.ts` | `startDrag`, the one drag gesture (threshold, pointer capture, `body.dragging`, click swallowing), and reordering |
 | `app/src/widgets.tsx` | Small shared widgets: modal and sheet, palette, confirm, keycaps, context menu, rename and commit fields, state dot, `useEscape` |
-| `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx` | The pop-ups |
+| `app/src/Settings.tsx`, `AgentSettings.tsx`, `Usage.tsx`, `Memory.tsx`, `Review.tsx` | The pop-ups (Review: a pane's changes, comments on lines sent to its agent; the diff parsed in `diff.ts`) |
 
 The daemon's state dir is `%LOCALAPPDATA%\kaptn` (Windows) or the platform equivalent, or `KAPTN_STATE_DIR`.
 A development window (`pnpm tauri dev`) uses `kaptn-dev` instead (`KAPTN_DEV`), so it never touches the

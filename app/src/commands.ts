@@ -62,6 +62,8 @@ type CommandActions = {
   factory: () => void;
   sessions: () => void;
   memory: () => void;
+  /** The focused pane's changes, to review and comment on. */
+  review: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
   moveFocus: (dx: number, dy: number) => void;
@@ -90,6 +92,7 @@ export function commands(a: CommandActions): Command[] {
     { label: "Flow factory", run: a.factory },
     { label: "Resume a conversation…", run: a.sessions },
     { label: "Memory…", run: a.memory },
+    { label: "Review the pane's changes…", run: a.review },
     { label: "Agent accounts…", run: () => a.settings("accounts") },
     { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
     { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },

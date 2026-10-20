@@ -159,7 +159,23 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   overflow: hidden;
 }
 .leaf.focused { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.leaf.focused .leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); }
+.leaf.focused .leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
+.leaf-branch:hover { color: var(--text); background: var(--raised); }
+/* review: a pane's changes, line by line */
+.rv-body { padding: 0; font-family: var(--mono); }
+.rv-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
+.rv-hunk + .rv-hunk { margin-top: var(--sp-4); }
+.rv-head { padding: var(--sp-2) var(--sp-4); color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
+.rv-line { display: flex; width: 100%; text-align: left; font: var(--text-sm)/1.5 var(--mono); white-space: pre; }
+.rv-line:hover, .rv-line:focus-visible { background: var(--raised); }
+.rv-line.add { background: color-mix(in srgb, var(--success) 14%, transparent); }
+.rv-line.del { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.rv-num { flex: none; width: 4em; padding-right: var(--sp-3); text-align: right; color: var(--muted); user-select: none; }
+.rv-text { flex: 1; min-width: 0; overflow-x: auto; padding-left: var(--sp-3); }
+.rv-comment { display: flex; gap: var(--sp-4); align-items: baseline; margin: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--focus); background: var(--panel); font-family: var(--sans, inherit); white-space: pre-wrap; }
+.rv-comment span { flex: 1; }
+.rv-box { margin: var(--sp-2) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
+.rv-box-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
 .leaf-head { background: var(--selected); }
 .split .leaf:not(.focused) .leaf-body { opacity: 0.85; transition: opacity 120ms; }
 .leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); border-bottom: 1px solid var(--line); flex: none; }
@@ -236,7 +252,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .fi-row input,
 .fe-run-body textarea,
 .fe-run-body input,
-.memory-text {
+.memory-text,
+.rv-box textarea {
   font: inherit;
   color: var(--text);
   background: var(--bg);
@@ -259,7 +276,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .fi-row input:focus,
 .fe-run-body textarea:focus,
 .fe-run-body input:focus,
-.memory-text:focus { border-color: var(--focus); }
+.memory-text:focus,
+.rv-box textarea:focus { border-color: var(--focus); }
 /* memory: a file's text fills the panel */
 .memory-body { display: flex; flex-direction: column; gap: var(--sp-4); }
 .memory-text { flex: 1; min-height: 0; width: 100%; resize: none; font: var(--text-sm)/1.5 var(--mono); }

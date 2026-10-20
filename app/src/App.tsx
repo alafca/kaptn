@@ -18,6 +18,7 @@ import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Memory } from "./Memory";
+import { Review } from "./Review";
 import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
 const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowFactory })));
@@ -35,6 +36,7 @@ type Modal =
   | { settings: true; section?: Section }
   | { usage: true }
   | { memory: true }
+  | { review: number }
   | { runs: true }
   | { flows: (id: number) => void }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
@@ -467,6 +469,7 @@ export default function App() {
       items: [
         { label: "Rename pane", run: () => setRenaming({ kind: "pane", id: String(id) }) },
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
+        { label: "Review its changes…", run: () => setModal({ review: id }) },
         { label: "Split right", run: () => spawnPane("right") },
         { label: "Split down", run: () => spawnPane("down") },
         { label: "Close pane", danger: true, run: () => closePane(id) },
@@ -517,6 +520,10 @@ export default function App() {
     factory: () => showFactory(),
     sessions: pickSession,
     memory: () => setModal({ memory: true }),
+    review: onStage(() => {
+      const id = ref.current ? focused(ref.current) : undefined;
+      if (id !== undefined && !ref.current?.views?.[id]) setModal({ review: id });
+    }),
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
@@ -620,6 +627,7 @@ export default function App() {
         </Suspense>
       );
     }
+    if ("review" in modal) return <Review id={modal.review} name={paneName(layout, panes, modal.review)} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${paneName(layout, panes, modal.review)}`, false)} report={report} />;
     if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
     if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
@@ -675,6 +683,7 @@ export default function App() {
           state={(id) => panes[id]?.state}
           resumeAt={(id) => panes[id]?.resume_at ?? undefined}
           branch={(id) => panes[id]?.worktree}
+          onReview={(id) => setModal({ review: id })}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
           onRename={onRename}
           onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}

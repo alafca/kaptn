@@ -82,6 +82,7 @@ export type Req =
   | { t: "sessions" }
   | { t: "memory"; cwd: string }
   | { t: "worktreeend"; id: number; merge: boolean }
+  | { t: "diff"; id: number }
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
@@ -128,6 +129,7 @@ export type Msg =
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "sessions"; sessions: Conversation[] }
   | { t: "memory"; files: MemoryFile[] }
+  | { t: "diff"; text: string; against: string }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   | { t: "roles"; roles: RoleDef[] }
   | { t: "viewed"; id: number }
@@ -149,7 +151,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; config: "config"; setconfig: "config"; openconfig: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

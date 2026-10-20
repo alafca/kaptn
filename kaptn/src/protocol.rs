@@ -66,6 +66,8 @@ pub enum Req {
     Memory { cwd: String },
     /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).
     MemorySave { path: PathBuf, was: String, text: String, cwd: String },
+    /// What a pane changed, to review (worktrees.rs `changes`).
+    Diff { id: u32 },
     /// Closes a pane that has a worktree of its own, then merges its branch into the repository's
     /// (or deletes it, `merge: false`): its folder and branch go either way, unless the merge fails.
     WorktreeEnd { id: u32, merge: bool },
@@ -355,6 +357,8 @@ pub enum Msg {
     /// Newest first.
     Sessions { sessions: Vec<Conversation> },
     Memory { files: Vec<crate::memory::File> },
+    /// A unified diff, and what it's against ("kaptn/claude-3 since it branched from main").
+    Diff { text: String, against: String },
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
     Roles { roles: Vec<crate::roles::RoleDef> },

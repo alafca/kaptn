@@ -18,6 +18,7 @@ const steps = [
   ["ui lint", "npx eslint .", join(root, "app")],
   ["layout check", "node src/layout.check.ts", join(root, "app")],
   ["flow model check", "node src/flowModel.check.ts", join(root, "app")],
+  ["diff check", "node src/diff.check.ts", join(root, "app")],
   ["theme contrast", "node src/themes.check.ts", join(root, "app")],
   ["style tokens", "node src/styles.check.ts", join(root, "app")],
   ["build", "cargo build -q --workspace --bin kaptn", root],

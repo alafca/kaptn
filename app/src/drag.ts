@@ -24,10 +24,10 @@ type Gesture = {
 
 /** Starts a drag from a primary-button press. While dragging, `body.dragging` is set (terminals stop
  *  taking the pointer, no text selection) and the pointer is captured (a release outside the window
- *  still ends it); the click that follows the release is swallowed. Presses on text fields and close
- *  buttons are left alone. */
+ *  still ends it); the click that follows the release is swallowed. Presses on text fields and
+ *  buttons (close, a pane's branch) are left alone. */
 export function startDrag(e: React.PointerEvent, g: Gesture) {
-  if (e.button !== 0 || (e.target as HTMLElement).closest("input, .x")) return;
+  if (e.button !== 0 || (e.target as HTMLElement).closest("input, button")) return;
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   const [x0, y0] = [e.clientX, e.clientY];
   let dragged = false;
