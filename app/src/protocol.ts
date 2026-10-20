@@ -15,7 +15,7 @@ export type Account = { id: string; agent: string; name: string; existing?: bool
 export type Conversation = { agent: string; account: string; id: string; cwd: string; title: string; updated: number };
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
  *  account of it). */
-export type MemoryFile = { path: string; name: string; group: string; text: string; exists: boolean };
+export type MemoryFile = { path: string; name: string; about: string; group: string; text: string; exists: boolean };
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;

@@ -49,5 +49,6 @@ command = ["opencode", "models"]
 # Memory files (the Memory view): opencode's own (every account's) and the folder's.
 [[memory]]
 name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
 paths = ["~/.config/opencode/AGENTS.md"]
 folder = ["AGENTS.md"]

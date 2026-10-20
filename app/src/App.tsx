@@ -18,6 +18,7 @@ import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Memory } from "./Memory";
+import { Sessions } from "./Sessions";
 import { Review } from "./Review";
 import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
@@ -37,6 +38,7 @@ type Modal =
   | { settings: true; section?: Section }
   | { usage: true }
   | { memory: true }
+  | { sessions: true }
   | { review: number }
   | { runs: true }
   | { flows: (id: number) => void }
@@ -104,9 +106,6 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
 /** Showing `v` in the factory, where `cur` is open, is showing it as it is: the same file (not a
  *  new flow, nor a draft brought along). */
 const opensAs = (cur: FlowView, v: FlowView) => !!v.file && !v.draft && sameFile(cur, v);
-
-/** When a conversation last changed, as the Sessions list says it (one formatter for every row). */
-const WHEN = new Intl.DateTimeFormat([], { dateStyle: "medium", timeStyle: "short" });
 
 /** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
 const sameDir = (a: string, b: string) => {
@@ -263,20 +262,7 @@ export default function App() {
 
   // ---- past conversations ----
 
-  /** Every account's recent conversations, newest first: one picked continues in a new tab, in the
-   *  workspace for its folder if there is one. */
-  const pickSession = async () => {
-    const m = await client.request({ t: "sessions" }).catch(report);
-    if (!m) return;
-    const { agents, accounts } = agentInfo;
-    const name = (c: Conversation) => [agentName(agents, c.agent), accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
-    const items = m.sessions.map((c) => ({
-      label: c.title,
-      hint: `${name(c)} · ${c.cwd} · ${WHEN.format(c.updated)}`,
-      run: () => resume(c),
-    }));
-    setModal({ title: m.sessions.length ? "Resume a conversation" : "No conversations yet", filter: true, items });
-  };
+  /** A past conversation continues in a new tab, in the workspace for its folder if there is one. */
   const resume = (c: Conversation) => {
     const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, c.cwd));
     if (at >= 0) gotoWorkspace(at);
@@ -522,7 +508,7 @@ export default function App() {
     usage: () => setModal({ usage: true }),
     runs: () => setModal({ runs: true }),
     factory: () => showFactory(),
-    sessions: pickSession,
+    sessions: () => setModal({ sessions: true }),
     memory: () => setModal({ memory: true }),
     review: onStage(() => {
       const id = ref.current ? focused(ref.current) : undefined;
@@ -635,6 +621,7 @@ export default function App() {
       const name = paneName(layout, panes, modal.review);
       return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, false)} report={report} />;
     }
+    if ("sessions" in modal) return <Sessions agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onClose={closeModal} report={report} />;
     if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
     if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
@@ -735,7 +722,7 @@ export default function App() {
         onNew={onStage(startWorkspace)}
         factory={factory}
         onFactory={() => showFactory()}
-        onSessions={pickSession}
+        onSessions={() => setModal({ sessions: true })}
         onMemory={() => setModal({ memory: true })}
         onUsage={() => setModal({ usage: true })}
         onSettings={() => setModal({ settings: true })}

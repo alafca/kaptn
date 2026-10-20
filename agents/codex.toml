@@ -43,5 +43,6 @@ cache = "models_cache.json"
 # Memory files (the Memory view): the account's own and the folder's.
 [[memory]]
 name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
 paths = ["AGENTS.md"]
 folder = ["AGENTS.md"]

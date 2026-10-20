@@ -56,13 +56,16 @@ efforts = ["low", "medium", "high", "xhigh", "max"]
 # Memory files (the Memory view): the account's own, the folder's, and Claude's notes for the folder.
 [[memory]]
 name = "CLAUDE.md"
+about = "Instructions Claude follows"
 paths = ["CLAUDE.md"]
 folder = ["CLAUDE.md", ".claude/CLAUDE.md"]
 
 [[memory]]
 name = "CLAUDE.local.md"
+about = "Your own instructions here, kept out of git"
 folder = ["CLAUDE.local.md"]
 
 [[memory]]
 name = "Auto memory"
+about = "Notes Claude keeps on this folder"
 auto = "projects/{slug}/memory"

@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 #[derive(Deserialize, Clone)]
 pub struct Spec {
     pub name: String,
+    /// What it's for, as the window says it under the file's name.
+    #[serde(default)]
+    pub about: String,
     /// The account's own: relative to its config dir, or `~/…` (every account's, then).
     #[serde(default)]
     pub paths: Vec<String>,
@@ -27,6 +30,7 @@ pub struct Spec {
 pub struct File {
     pub path: PathBuf,
     pub name: String,
+    pub about: String,
     /// Whose: "folder", an account's id, or an agent's id (a file each of its accounts reads).
     pub group: String,
     pub text: String,
@@ -42,7 +46,7 @@ fn first(candidates: Vec<PathBuf>) -> Option<PathBuf> {
 /// once (agents share a folder's AGENTS.md; an agent's `~/…` file is every account's).
 pub fn list(accounts: &[(&Agent, Account, PathBuf)], cwd: &Path) -> Vec<File> {
     let mut out: Vec<File> = vec![];
-    let mut add = |path: PathBuf, name: String, group: &str| {
+    let mut add = |path: PathBuf, name: String, about: &str, group: &str| {
         if out.iter().any(|f| crate::sessions::same_dir(&f.path, &path)) {
             return;
         }
@@ -52,20 +56,20 @@ pub fn list(accounts: &[(&Agent, Account, PathBuf)], cwd: &Path) -> Vec<File> {
         if text.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
             return;
         }
-        out.push(File { path, name, group: group.into(), text: text.unwrap_or_default(), exists });
+        out.push(File { path, name, about: about.into(), group: group.into(), text: text.unwrap_or_default(), exists });
     };
     for (agent, account, dir) in accounts {
         for s in &agent.memory {
             let shared = s.paths.iter().any(|p| p.starts_with("~/"));
             if let Some(p) = first(s.paths.iter().map(|p| if p.starts_with("~/") { crate::agents::expand(p) } else { dir.join(p) }).collect()) {
-                add(p, s.name.clone(), if shared { &agent.id } else { &account.id });
+                add(p, s.name.clone(), &s.about, if shared { &agent.id } else { &account.id });
             }
             if let Some(p) = first(s.folder.iter().map(|f| cwd.join(f)).collect()) {
-                add(p, s.name.clone(), "folder");
+                add(p, s.name.clone(), &s.about, "folder");
             }
             for p in s.auto.as_deref().map(|a| notes(&dir.join(a.replace("{slug}", &crate::sessions::claude_slug(cwd))))).unwrap_or_default() {
                 let file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                add(p, format!("{} · {file}", s.name), &account.id);
+                add(p, file, &s.about, &account.id);
             }
         }
     }
@@ -108,7 +112,7 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| (f.name.as_str(), f.group.as_str(), f.exists)).collect();
         assert_eq!(
             names,
-            [("CLAUDE.md", "a1", false), ("CLAUDE.md", "folder", true), ("CLAUDE.local.md", "folder", false), ("Auto memory · MEMORY.md", "a1", true), ("CLAUDE.md", "a2", false)],
+            [("CLAUDE.md", "a1", false), ("CLAUDE.md", "folder", true), ("CLAUDE.local.md", "folder", false), ("MEMORY.md", "a1", true), ("CLAUDE.md", "a2", false)],
             "each account's, the folder's once (the one there is), its notes"
         );
         assert_eq!(files[1].path, cwd.join(".claude/CLAUDE.md"));

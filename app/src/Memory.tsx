@@ -16,40 +16,59 @@ type Drafts = Record<string, { text: string; was: string }>;
 
 const changed = (f: MemoryFile, drafts: Drafts) => !!drafts[f.path] && drafts[f.path].text !== f.text;
 
-/** Whose a group of files is, as the list says it: the folder, an account, or every account of an agent. */
-function groupName(group: string, p: Props) {
-  if (group === "folder") return `This folder · ${basename(p.cwd) || "home"}`;
+/** Whose a group of files is, as the list heads it: the folder, an account, or every account of an
+ *  agent; and which (the folder's name, the account's). */
+function groupName(group: string, p: Props): [string, string] {
+  if (group === "folder") return ["This folder", basename(p.cwd) || "home"];
   const account = p.accounts.find((a) => a.id === group);
-  return account ? `${agentName(p.agents, account.agent)} · ${account.name}` : `${agentName(p.agents, group)} · every account`;
+  return account ? [agentName(p.agents, account.agent), account.name] : [agentName(p.agents, group), "every account"];
 }
 
 /** The files, the folder's first, then each account's in the order they came. */
 function FileNav({ files, sel, onSel, drafts, ...p }: Props & { files: MemoryFile[]; sel?: string; onSel: (path: string) => void; drafts: Drafts }) {
   const groups = [...new Set(files.map((x) => x.group))].sort((a, b) => +(b === "folder") - +(a === "folder"));
   if (!files.length) return <p className="settings-help">No agent accounts yet: their memory files show here.</p>;
-  return groups.map((g) => (
-    <div key={g}>
-      <div className="vs-agent">{groupName(g, p)}</div>
-      {files
-        .filter((x) => x.group === g)
-        .map((x) => (
-          <button key={x.path} className={"vs-account" + (x.path === sel ? " on" : "")} aria-current={x.path === sel} title={x.path} onClick={() => onSel(x.path)}>
-            {x.name}
-            <span className="vs-hint">{changed(x, drafts) ? "unsaved" : x.exists ? "" : "none yet"}</span>
-          </button>
-        ))}
-    </div>
-  ));
+  return groups.map((g) => {
+    const [name, which] = groupName(g, p);
+    return (
+      <div key={g} className="nav-group">
+        <div className="nav-head">
+          {name} <span>{which}</span>
+        </div>
+        {files
+          .filter((x) => x.group === g)
+          .map((x) => (
+            <button key={x.path} className={"nav-item" + (x.path === sel ? " on" : "") + (x.exists ? "" : " none")} aria-current={x.path === sel} title={x.path} onClick={() => onSel(x.path)}>
+              <span className="nav-name">{x.name}</span>
+              <span className="nav-count">{changed(x, drafts) ? "unsaved" : x.exists ? "" : "not made"}</span>
+              <span className="nav-sub">{x.about}</span>
+            </button>
+          ))}
+      </div>
+    );
+  });
 }
 
 /** One file: its path, its text to edit, Save; a refused save says why, and can read it again. */
 function FileEdit({ f, draft, onDraft, error, onSave, onReread }: { f: MemoryFile; draft?: string; onDraft: (t: string) => void; error?: string; onSave: () => void; onReread: () => void }) {
   return (
     <section className="vs-body memory-body">
-      <div className="vs-file">
-        <span title={f.path}>{f.path}</span>
-      </div>
-      <textarea className="memory-text" aria-label={f.name} spellCheck={false} value={draft ?? f.text} placeholder={f.exists ? "" : "Empty: saving makes the file."} onChange={(e) => onDraft(e.target.value)} />
+      <header className="memory-head">
+        <h3>{f.name}</h3>
+        <span>{f.about}</span>
+        <div className="vs-file">
+          <span title={f.path}>{f.path}</span>
+        </div>
+      </header>
+      <textarea
+        className="memory-text"
+        aria-label={f.name}
+        spellCheck={false}
+        value={draft ?? f.text}
+        placeholder={f.exists ? "" : "Not made yet: what you write here makes it when saved."}
+        onChange={(e) => onDraft(e.target.value)}
+        onKeyDown={(e) => e.key === "s" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), draft !== undefined && draft !== f.text && onSave())}
+      />
       <div className="memory-actions">
         {error && <span className="vs-warn">{error}</span>}
         <span className="fe-spacer" />
@@ -58,7 +77,7 @@ function FileEdit({ f, draft, onDraft, error, onSave, onReread }: { f: MemoryFil
             Read it again (drops your changes)
           </button>
         )}
-        <button className="btn primary" disabled={draft === undefined || draft === f.text} onClick={onSave}>
+        <button className="btn primary" title="Save (Ctrl+S)" disabled={draft === undefined || draft === f.text} onClick={onSave}>
           Save
         </button>
       </div>

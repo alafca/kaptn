@@ -661,12 +661,14 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.click(".workspace[data-e2e=first]"); // from another workspace
   const tabs = `[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("folder-ws")) && document.querySelectorAll(".tabs .tab").length`;
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Sessions").click()`);
-  const row = `[...document.querySelectorAll(".palette li")].find((e) => e.querySelector(".label")?.textContent === "E2E past conversation")`;
+  const row = `[...document.querySelectorAll(".sessions .ses-row")].find((e) => e.querySelector(".ses-title")?.textContent === "E2E past conversation")`;
   await t.until(`!!${row}`, "the conversation, by what was typed first");
-  assert.match(await t.js(`${row}.querySelector(".hint").textContent`), /^Fake · e2e · .*folder-ws · /, "its agent, account, folder and when");
+  assert.equal(await t.js(`${row}.querySelector(".ses-meta").textContent`), "Fake · e2e · folder-ws", "its agent, account and folder");
+  assert.match(await t.js(`${row}.closest("[role=group]").getAttribute("aria-label")`), /^Today$/, "under today");
+  assert.ok(await t.js(`[...document.querySelectorAll(".sessions .nav-item .nav-name")].some((e) => e.textContent === "folder-ws")`), "its folder among the folders");
   await axe(t, "sessions");
   await t.type("folder-ws");
-  await t.until(`document.querySelectorAll(".palette li").length === 1 && !!${row}`, "found by its folder");
+  await t.until(`document.querySelectorAll(".sessions .ses-row").length === 1 && !!${row}`, "found by its folder");
   await t.key("Enter");
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
   await t.until(`${panes}.length === 1`, "its pane");
@@ -674,10 +676,10 @@ step("sessions: a past conversation listed, found by its folder, continued in it
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Memory").click()`);
-  const nav = `[...document.querySelectorAll(".memory .vs-nav .vs-agent")].map((e) => e.textContent).join("|")`;
-  await t.until(`${nav} === "This folder · folder-ws|Fake · e2e"`, "the folder's group, then the account's");
+  const nav = `[...document.querySelectorAll(".memory .nav-head")].map((e) => e.textContent).join("|")`;
+  await t.until(`${nav} === "This folder folder-ws|Fake e2e"`, "the folder's group, then the account's");
   await axe(t, "memory");
-  const pick = (i) => t.js(`document.querySelectorAll(".memory .vs-account")[${i}].click()`);
+  const pick = (i) => t.js(`document.querySelectorAll(".memory .nav-item")[${i}].click()`);
   const type = (text) =>
     t.js(`(() => { const e = document.querySelector(".memory-text"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(e, ${JSON.stringify(text)}); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
   const save = ".memory-actions .btn.primary";

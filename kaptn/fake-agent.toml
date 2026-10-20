@@ -13,5 +13,6 @@ limits_help = "A fake agent has no limits."
 
 [[memory]]
 name = "FAKE.md"
+about = "Instructions the fake agent follows"
 paths = ["FAKE.md"]
 folder = ["FAKE.md"]
