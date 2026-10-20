@@ -50,6 +50,13 @@ function shutdown() {
   try {
     execFileSync("taskkill", ["/T", "/F", "/PID", String(app.pid)], { stdio: "ignore" });
   } catch {}
+  // The window can outlive the tree (an intermediate of `pnpm tauri dev` exited first, leaving it
+  // parentless) and would start the daemon again: stop what runs from this test's own build folder
+  // and its dev server, before the daemon.
+  try {
+    const own = `$_.ExecutablePath -like '${TARGET.replace(/\//g, "\\")}\\*' -or $_.CommandLine -like '*vite*--port ${VITE} *'`;
+    execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { ${own} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: "ignore" });
+  } catch {}
   try {
     const { pid } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
     process.kill(pid);
