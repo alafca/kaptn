@@ -93,6 +93,25 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
+        Req::WorktreeEnd { id, merge } => {
+            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+            let Some(tree) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree"))) };
+            p.kill();
+            return blocking(move || {
+                // Its program out of the folder first (Windows won't remove a folder in use).
+                for _ in 0..100 {
+                    if st2.pane(id).is_none() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                if !merge {
+                    crate::worktrees::discard(&tree);
+                    return Msg::Ok;
+                }
+                crate::worktrees::merge_back(&tree).map_or_else(Msg::error, |_| Msg::Ok)
+            });
+        }
         Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
         Req::MemorySave { path, was, text, cwd } => return blocking(move || crate::memory::save(&memory_files(&st2, &cwd), &path, &was, &text).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
@@ -394,7 +413,7 @@ fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Result<Op
 
 /// Starts a pane. Blocking (it may look up conversations and start a process): from the blocking
 /// pool, or at startup.
-pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
+pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     if s.prompt.as_deref().is_some_and(|p| p.trim().is_empty()) {
         return Msg::error("the prompt is empty");
     }
@@ -405,6 +424,13 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
     spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
+    if s.worktree && s.tree.is_none() {
+        let here = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+        match crate::worktrees::for_pane(&here, &format!("{}-{id}", s.agent.as_deref().unwrap_or("shell"))) {
+            Ok((tree, start)) => (s.cwd, s.tree) = (Some(start.to_string_lossy().into()), Some(Box::new(tree))),
+            Err(e) => return Msg::error(e),
+        }
+    }
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
         // A helper that ended on its own (not closed): the pane that started it hears of it.
@@ -462,7 +488,7 @@ pub fn spawn_pane(st: &Arc<St>, s: SpawnReq, from: u64) -> Msg {
     let tail = std::mem::take(&mut spec.tail);
     spec.cmd.extend(tail);
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone() };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned() };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),

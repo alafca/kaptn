@@ -6,7 +6,7 @@ export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
 /** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the
  *  pane whose agent started it (none: the user did). `asking`: what it needs the user for. */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null; asking?: string };
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
 /** `limits_help`: what the usage view says before the agent reported any limits. */
 export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
@@ -62,7 +62,7 @@ export type Conflict = { node: string; folder: string; files: string[]; branch: 
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string; worktree?: boolean }
   | { t: "send"; id: number; text: string; enter?: boolean }
   | { t: "read"; id: number; lines?: number }
   | { t: "wait"; id: number; text?: string; timeout?: number }
@@ -81,6 +81,7 @@ export type Req =
   | { t: "usage" }
   | { t: "sessions" }
   | { t: "memory"; cwd: string }
+  | { t: "worktreeend"; id: number; merge: boolean }
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
@@ -148,7 +149,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; config: "config"; setconfig: "config"; openconfig: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

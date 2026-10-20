@@ -16,6 +16,8 @@ kaptn pane list                                   # every pane: id, state, agent
 kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
          [--name reviewer] [--tab]                #   its name in the window; a tab of its own
+         [--worktree]                             #   its own worktree beside the repo (branch kaptn/<agent>-<id>):
+                                                  #   it edits apart from you; the user merges it when closing the pane
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane wait <id> <id>… [--any]                # several: a line per pane; --any: just the first to end

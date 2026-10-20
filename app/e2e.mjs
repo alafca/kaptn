@@ -701,6 +701,44 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   await t.click(".memory .btn.danger");
   await t.until(`!document.querySelector(".memory")`, "closed");
 });
+step("worktree: a shell in a new worktree of the repo, its branch shown, .env copied; closing it merges its work back", async (t) => {
+  // A repo, and a workspace on it (as "Choose folder…" would make).
+  const repo = join(state, "wt-repo");
+  mkdirSync(repo, { recursive: true });
+  const git = (...a) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@e2e", ...a], { cwd: repo, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, ".gitignore"), ".env\n");
+  writeFileSync(join(repo, "README.md"), "hi\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "init");
+  writeFileSync(join(repo, ".env"), "KEY=1\n");
+  const c = `(await import("/src/client.ts")).client`;
+  await t.js(`(async () => { const c = ${c}; const { layout, rev } = await c.request({ t: "layout" }); const tab = "t-repo";
+    layout.workspaces.push({ id: "w-repo", path: ${JSON.stringify(repo)}, tab, tabs: [{ id: tab, root: null }] });
+    await c.request({ t: "setlayout", layout, rev }); c.onOpen(); })()`);
+  await t.until(`[...document.querySelectorAll(".workspace")].some((e) => e.textContent.includes("wt-repo"))`, "the repo's workspace");
+  await t.js(`[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("wt-repo")).click()`);
+  await t.until(`!!document.querySelector(".empty")`, "its empty tab");
+  await t.click(".empty");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("In a new worktree"))?.click()`);
+  await t.until(`document.querySelector(".palette-title")?.textContent === "New pane in a worktree"`, "asked again: what, in the worktree");
+  await t.key("1"); // Shell
+  await t.until(`(document.querySelector(".leaf-branch")?.textContent.trim() ?? "").startsWith("kaptn/shell-")`, "its branch, in its header");
+  const branch = await t.js(`document.querySelector(".leaf-branch").textContent.trim()`);
+  const tree = join(state, `wt-repo-${branch.slice("kaptn/".length)}`);
+  assert.equal(readFileSync(join(tree, ".env"), "utf8"), "KEY=1\n", ".env copied in");
+  writeFileSync(join(tree, "work.txt"), "the pane's work\n"); // left uncommitted: committed when merged
+  await t.click(".stage [data-pane] .leaf-head .x");
+  await t.until(`document.querySelector(".palette-title")?.textContent.includes("its worktree, ${branch}")`, "asked: keep, merge or delete");
+  await t.key("2"); // merge
+  await t.until(`!document.querySelector(".stage [data-pane]") && (document.querySelector(".status")?.textContent ?? "").startsWith("Merged ")`, "merged, the pane closed");
+  assert.equal(readFileSync(join(repo, "work.txt"), "utf8").replace(/\r/g, ""), "the pane's work\n", "its work in the repo");
+  assert.ok(!existsSync(tree), "its folder gone");
+  assert.equal(git("branch", "--list", "kaptn/*").trim(), "", "its branch gone");
+  await t.js(`document.querySelector(".workspace").click()`); // back where the panes are, for the steps after
+  await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
 step("right-click on a workspace offers rename, change folder and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Move down", "Close"]);

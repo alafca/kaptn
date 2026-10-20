@@ -39,7 +39,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
         client.drop(m.id);
       },
       cwd: (m) => patch(m.id, { cwd: m.cwd }),
-      pane: (m) => !m.login && patch(m.id, { title: m.title, cwd: m.cwd, state: m.state, agent: m.agent }),
+      pane: (m) => !m.login && patch(m.id, paneInfo(m)),
       state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),

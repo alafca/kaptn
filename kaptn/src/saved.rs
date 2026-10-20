@@ -31,6 +31,9 @@ pub struct Saved {
     /// A flow node's model, effort and read-only access.
     #[serde(default, skip_serializing_if = "crate::protocol::AgentOpts::is_default")]
     pub opts: crate::protocol::AgentOpts,
+    /// Its own worktree, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<crate::worktrees::Tree>,
 }
 
 fn path() -> PathBuf {
@@ -128,7 +131,7 @@ pub fn restore(st: &Arc<St>) {
             st.held.lock().unwrap().remove(&id);
             continue;
         }
-        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent, opts: p.opts, ..Default::default() };
+        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent, opts: p.opts, tree: p.tree.map(Box::new), ..Default::default() };
         match spawn_pane(st, req, 0) {
             Msg::Error { error } => eprintln!("bringing back pane {id} next time: {error}"),
             _ => drop(st.held.lock().unwrap().remove(&id)),
@@ -153,7 +156,7 @@ mod tests {
     fn roundtrip() {
         let path = std::env::temp_dir().join(format!("kaptn-saved-{}.json", std::process::id()));
         assert_eq!(load(&path), vec![], "no file yet: nothing to restore");
-        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), cols: 120, rows: 32, parent: None, opts: Default::default() }];
+        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), cols: 120, rows: 32, parent: None, opts: Default::default(), tree: None }];
         store(&path, &panes);
         assert_eq!(load(&path), panes);
         std::fs::remove_file(&path).unwrap();

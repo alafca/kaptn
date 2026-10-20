@@ -6,7 +6,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client } from "./client";
 import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
-import { paneName, wsName, type Panes } from "./names";
+import { paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
@@ -28,7 +28,7 @@ import { store, stored, useLatest } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
  *  A conversation resumed: its folder and id. */
-type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string };
+type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean };
 
 type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean; commands?: boolean }
@@ -190,25 +190,26 @@ export default function App() {
 
   /** New pane picker: the shell, then each agent that has an account (set up in settings).
    *  An agent with several accounts asks a second time: which account. Enter repeats the last pick at each step. */
-  const pickAgent = (title: string, then: (id: number) => void) => {
+  const pickAgent = (title: string, then: (id: number) => void, worktree = false) => {
     const { agents, accounts } = agentInfo;
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const items: Item[] = [
-      { label: "Shell", hint: "Default shell", run: () => runAgent(SHELL, then) },
-      { label: "Orchestrator", hint: "Run a flow: a team of agents", run: () => setModal({ flows: then }) },
+      { label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) },
+      ...(worktree ? [] : [{ label: "Orchestrator", hint: "Run a flow: a team of agents", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
           label: a.name,
           hint: mine.length === 1 ? mine[0].name : `${mine.length} accounts`,
-          run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id }, then) : pickAccount(a, mine, then)),
+          run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, worktree }, then) : pickAccount(a, mine, then, worktree)),
         };
       }),
+      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "Its own branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, true) }]),
       { label: ready.length ? "Agent accounts…" : "Set up an agent account…", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
   };
-  const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void) => {
+  const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void, worktree: boolean) => {
     const last = stored(`account:${a.id}`, "");
     setModal({
       title: `${a.name} · Which account?`,
@@ -218,7 +219,7 @@ export default function App() {
         hint: x.existing ? "Your existing login" : "",
         run: () => {
           store(`account:${a.id}`, x.id);
-          runAgent({ label: a.name, agent: a.id, account: x.id }, then);
+          runAgent({ label: a.name, agent: a.id, account: x.id, worktree }, then);
         },
       })),
     });
@@ -226,9 +227,9 @@ export default function App() {
   const runAgent = async (c: Choice, then: (id: number) => void) => {
     store("agent", c.label);
     const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
-    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, cols: 80, rows: 24 }).catch(report);
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
-    setPanes((p) => ({ ...p, [m.id]: { title: m.title, cwd: m.cwd, state: "idle", agent: m.agent } }));
+    setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
   };
   /** An orchestrator in a pane of its own, running `state`'s flow: the daemon hands out its id, the
@@ -328,7 +329,22 @@ export default function App() {
     const view = ref.current?.views?.[id];
     if (view && isDirty(view))
       return setModal({ confirm: { title: "Close this orchestrator?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
+    const branch = panes[id]?.worktree;
+    if (branch) return closeWorktree(id, branch);
     askClose([id], "Close this pane?", "Close pane", () => killPane(id));
+  };
+  /** A pane with a worktree of its own closes keeping it, merging it back, or deleting it. */
+  const closeWorktree = (id: number, branch: string) => {
+    const end = (merge: boolean) =>
+      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch}; its worktree is gone` : `Deleted ${branch} and its worktree`, false), report);
+    setModal({
+      title: `Close ${paneName(ref.current, panes, id)} · its worktree, ${branch}`,
+      items: [
+        { label: "Keep its branch and folder", hint: "To come back to, or merge yourself", run: () => killPane(id) },
+        { label: "Merge it into the repo's branch", hint: "Its commits kept; then its branch and folder go", run: () => end(true) },
+        { label: "Delete its branch and folder…", hint: "Its work is lost", run: () => setModal({ confirm: { title: `Delete ${branch}?`, body: "Its folder and branch go, with everything in them not merged.", action: "Delete", run: () => end(false) } }) },
+      ],
+    });
   };
   const moveFocus = (dx: number, dy: number) => {
     const id = nearestPane(ref.current ? focused(ref.current) : undefined, dx, dy);
@@ -658,6 +674,7 @@ export default function App() {
           name={(id) => paneName(layout, panes, id)}
           state={(id) => panes[id]?.state}
           resumeAt={(id) => panes[id]?.resume_at ?? undefined}
+          branch={(id) => panes[id]?.worktree}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
           onRename={onRename}
           onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}

@@ -185,7 +185,7 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
 
 /// Copies a file or folder tree, keeping whatever already exists at `to`. Each file is copied whole
 /// or not at all (an interrupted copy would otherwise be kept as is from then on).
-fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)? {

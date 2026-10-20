@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { Hourglass, X } from "lucide-react";
+import { GitBranch, Hourglass, X } from "lucide-react";
 import { Dot, Rename } from "./widgets";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
@@ -103,6 +103,8 @@ type SplitProps = {
   name: (id: number) => string;
   state: (id: number) => string | undefined;
   resumeAt: (id: number) => number | undefined;
+  /** The branch of a pane's own worktree, if it has one. */
+  branch: (id: number) => string | undefined;
   renaming?: number;
   onRename: (v: string | null) => void;
   /** Double-click on a pane's title: edit it in place. */
@@ -185,7 +187,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
-function LeafHead({ id, pane, name, state, resumeAt, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, branch, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -197,6 +199,11 @@ function LeafHead({ id, pane, name, state, resumeAt, renaming, onRename, onStart
     >
       {pane && <Dot state={state(id)} />}
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+      {pane && branch(id) && (
+        <span className="leaf-branch" title="It works in a worktree of its own, on this branch">
+          <GitBranch size={11} aria-hidden /> {branch(id)}
+        </span>
+      )}
       {pane && <ResumeBadge at={resumeAt(id)} />}
       <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
         <X size={13} aria-hidden />

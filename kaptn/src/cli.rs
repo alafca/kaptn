@@ -47,6 +47,9 @@ enum Cmd {
         /// In a new tab, instead of beside the pane that asked.
         #[arg(long)]
         tab: bool,
+        /// In a new worktree of the folder's repository, on a branch of its own (kaptn/<agent>-<id>).
+        #[arg(long)]
+        worktree: bool,
     },
     /// Types text into the pane, then Enter.
     Send {
@@ -112,10 +115,10 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
     let field = |k: &'static str| move |r: &Value| r[k].as_str().unwrap_or_default().trim_end().to_string();
     match cmd {
         Cmd::List => out(&ask(json!({"t": "list"}))?, &list_text),
-        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab } => {
+        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree } => {
             let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()));
             let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
-            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab});
+            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree});
             out(&ask(req)?, &|r| r["id"].to_string());
         }
         Cmd::Send { id, text, no_enter } => quiet(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, as_json),

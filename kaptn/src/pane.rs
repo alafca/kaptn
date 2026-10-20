@@ -103,6 +103,8 @@ pub struct Pane {
     sent: Mutex<Option<(String, String)>>,
     /// A flow node's model, effort and read-only access: it comes back with them.
     pub opts: crate::protocol::AgentOpts,
+    /// Its own worktree (a pane started in one), kept when it comes back after a restart.
+    pub tree: Option<crate::worktrees::Tree>,
 }
 
 /// A pane's state as `Pane::watch` sees it change.
@@ -136,6 +138,7 @@ pub struct Spawn<'a> {
     pub parent: Option<u32>,
     pub token: String,
     pub opts: crate::protocol::AgentOpts,
+    pub tree: Option<crate::worktrees::Tree>,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
@@ -215,7 +218,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
@@ -259,6 +262,7 @@ impl Pane {
             asking: Mutex::new(None),
             sent: Mutex::new(None),
             opts,
+            tree,
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -291,6 +295,7 @@ impl Pane {
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
             parent: self.parent,
             asking: self.asking(),
+            worktree: self.tree.as_ref().map(|t| t.branch.clone()),
         }
     }
 
@@ -392,6 +397,7 @@ impl Pane {
             rows,
             parent: self.parent,
             opts: self.opts.clone(),
+            tree: self.tree.clone(),
         }
     }
 

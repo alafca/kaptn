@@ -1,4 +1,10 @@
-//! Worktrees for flow nodes that edit at the same time (runner.rs). Each such node works in a
+//! Worktrees for panes and for flow nodes.
+//!
+//! A pane started "in a worktree" works beside the repository, in `<repo>-<name>` on a branch of
+//! its own (`kaptn/<name>`), from HEAD; closing it keeps it, merges it back (a real merge, its
+//! commits kept), or deletes it (`for_pane`, `merge_back`, `discard`).
+//!
+//! Flow nodes that edit at the same time (runner.rs): each such node works in a
 //! worktree of its own, made from a snapshot of the flow's folder as it is (uncommitted changes and
 //! new files included); when it's done its work is applied to the folder as uncommitted changes, as
 //! a single node's edits are. Only git plumbing: the user's index, branch and hooks are never
@@ -145,6 +151,94 @@ pub fn unresolved(path: &Path, files: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A pane's own worktree: the repository it's of, its folder, its branch.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Tree {
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    pub branch: String,
+}
+
+/// A new worktree for a pane, beside the repository `cwd` is in: `<repo>-<name>` on a new branch
+/// `kaptn/<name>` from HEAD (or `<name>-2`, `-3`… when that's taken), with what git doesn't give it
+/// copied in (`setup`). Also where in it to start: where `cwd` is in the repository.
+pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
+    anyhow::ensure!(is_repo(cwd), "{} isn't in a git repository", cwd.display());
+    let repo = root(cwd)?;
+    let (Some(parent), Some(stem)) = (repo.parent(), repo.file_name()) else { anyhow::bail!("{} has no folder beside it", repo.display()) };
+    let free = |(path, branch): &(PathBuf, String)| !path.exists() && run(git(&repo).args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])).is_err();
+    let (path, branch) = (1..)
+        .map(|n| if n == 1 { name.to_string() } else { format!("{name}-{n}") })
+        .map(|n| (parent.join(format!("{}-{n}", stem.to_string_lossy())), format!("kaptn/{n}")))
+        .find(free)
+        .expect("a free name");
+    run(git(&repo).args(["worktree", "add", "-q", "-b", &branch]).arg(&path).arg("HEAD"))?;
+    if let Err(e) = setup(&repo, &path) {
+        eprintln!("setting up {}: {e}", path.display());
+    }
+    let at = prefix(cwd)?;
+    let start = if at.is_empty() { path.clone() } else { path.join(at) };
+    Ok((Tree { repo, path, branch }, start))
+}
+
+/// What a pane's new worktree gets that git doesn't give it: `.env*` from the repository's root,
+/// and what its `.kaptn/worktree.toml` names (`copy = ["config/local.json", "certs/*"]`, from the
+/// root; a trailing `*`: every name in that folder starting so). What's there already stays.
+fn setup(repo: &Path, path: &Path) -> anyhow::Result<()> {
+    #[derive(serde::Deserialize, Default)]
+    struct Setup {
+        #[serde(default)]
+        copy: Vec<String>,
+    }
+    let more: Setup = match std::fs::read_to_string(repo.join(".kaptn").join("worktree.toml")) {
+        Ok(t) => toml::from_str(&t)?,
+        Err(_) => Setup::default(),
+    };
+    for pattern in std::iter::once(".env*".to_string()).chain(more.copy).filter(|p| !p.split(['/', '\\']).any(|c| c == "..")) {
+        let names = match pattern.strip_suffix('*') {
+            Some(start) => {
+                let (dir, start) = start.rsplit_once('/').unwrap_or(("", start));
+                let entries = std::fs::read_dir(repo.join(dir)).into_iter().flatten().flatten();
+                entries.filter(|e| e.file_name().to_string_lossy().starts_with(start)).map(|e| Path::new(dir).join(e.file_name())).collect()
+            }
+            None => vec![PathBuf::from(&pattern)],
+        };
+        for rel in names.iter().filter(|r| repo.join(r).exists()) {
+            crate::sessions::copy_new(&repo.join(rel), &path.join(rel))?;
+        }
+    }
+    Ok(())
+}
+
+/// The pane's work into the branch the repository has checked out: a merge, as the user would make
+/// it (their name on it, the pane's commits kept; what it left uncommitted is committed first, as
+/// kaptn). Then its worktree and branch go. A conflict changes nothing: the merge is undone, and its
+/// worktree and branch stay. The branch it went into.
+pub fn merge_back(t: &Tree) -> anyhow::Result<String> {
+    if !run(git(&t.path).args(["status", "--porcelain"]))?.is_empty() {
+        run(git(&t.path).args(["add", "-A"]))?;
+        run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
+    }
+    let into = run(git(&t.repo).args(["branch", "--show-current"]))?;
+    anyhow::ensure!(!into.is_empty(), "{} has no branch checked out to merge into", t.repo.display());
+    let mut merge = Command::new("git");
+    merge.current_dir(&t.repo).args(["merge", "--no-edit", &t.branch]).stdin(Stdio::null());
+    if let Err(e) = run(&mut merge) {
+        let conflicts = run(git(&t.repo).args(["diff", "--name-only", "--diff-filter=U"])).unwrap_or_default();
+        let _ = run(git(&t.repo).args(["merge", "--abort"]));
+        anyhow::ensure!(conflicts.is_empty(), "{} conflicts with {into} in {}: nothing was merged, and its branch and folder stay", t.branch, conflicts.lines().collect::<Vec<_>>().join(", "));
+        return Err(e.context(format!("merging {} into {into}", t.branch)));
+    }
+    discard(t);
+    Ok(into)
+}
+
+/// Removes a pane's worktree and its branch, whatever they hold.
+pub fn discard(t: &Tree) {
+    remove(&t.repo, &t.path);
+    delete_branch(&t.repo, &t.branch);
+}
+
 /// Where a run's node works: `<folder>/.kaptn/worktrees/<run>-<node>` (inside the folder, so
 /// agents that trust the folder trust it too; .kaptn is out of git).
 pub fn path_for(cwd: &Path, run: &str, node: &str) -> PathBuf {
@@ -157,6 +251,60 @@ mod tests {
 
     fn sh(dir: &Path, args: &[&str]) -> String {
         run(git(dir).args(args)).unwrap()
+    }
+
+    #[test]
+    fn a_panes_worktree_set_up_then_merged_back_or_discarded() {
+        let base = std::env::temp_dir().join(format!("kaptn-panewt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        std::fs::create_dir_all(repo.join(".kaptn")).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), ".env*\n.kaptn/\nlocal/\n").unwrap();
+        std::fs::write(repo.join("app/a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::create_dir_all(repo.join("local")).unwrap();
+        std::fs::write(repo.join("local/conf.json"), "{}").unwrap();
+        std::fs::write(repo.join(".kaptn/worktree.toml"), "copy = [\"local/*\", \"../outside\"]\n").unwrap();
+
+        let (t, start) = for_pane(&repo.join("app"), "claude-1").unwrap();
+        assert_eq!((t.path.file_name().unwrap().to_str().unwrap(), t.branch.as_str()), ("repo-claude-1", "kaptn/claude-1"));
+        assert!(start.ends_with("app") && start.join("a.txt").exists(), "it starts where the pane was, in the worktree");
+        assert!(t.path.join(".env").exists() && t.path.join("local/conf.json").exists(), "what git doesn't give it, copied");
+        let (t2, _) = for_pane(&repo, "claude-1").unwrap();
+        assert_eq!(t2.branch, "kaptn/claude-1-2", "a name taken: the next one");
+        discard(&t2);
+        assert!(!t2.path.exists() && sh(&repo, &["branch", "--list", "kaptn/claude-1-2"]).is_empty());
+
+        // The agent's work: a commit, and a change left uncommitted. Merged with the user's name.
+        std::fs::write(t.path.join("app/a.txt"), "ONE\n").unwrap();
+        sh(&t.path, &["add", "-A"]);
+        sh(&t.path, &["commit", "-q", "-m", "the agent's commit"]);
+        std::fs::write(t.path.join("app/b.txt"), "new\n").unwrap();
+        let mut c = Command::new("git");
+        c.current_dir(&repo).args(["config", "user.name", "the user"]);
+        run(&mut c).unwrap();
+        run(Command::new("git").current_dir(&repo).args(["config", "user.email", "u@u"])).unwrap();
+        assert_eq!(merge_back(&t).unwrap(), "main");
+        assert_eq!(std::fs::read_to_string(repo.join("app/a.txt")).unwrap().replace('\r', ""), "ONE\n");
+        assert!(repo.join("app/b.txt").exists(), "what it left uncommitted came too");
+        assert!(sh(&repo, &["log", "--format=%s"]).contains("the agent's commit"), "its commits kept");
+        assert!(!t.path.exists() && sh(&repo, &["branch", "--list", "kaptn/*"]).is_empty(), "its worktree and branch gone");
+
+        // A conflict: nothing merged, both stay.
+        let (t3, _) = for_pane(&repo, "x").unwrap();
+        std::fs::write(t3.path.join("app/a.txt"), "theirs\n").unwrap();
+        std::fs::write(repo.join("app/a.txt"), "mine\n").unwrap();
+        sh(&repo, &["commit", "-q", "-am", "mine"]);
+        let e = merge_back(&t3).unwrap_err().to_string();
+        assert!(e.contains("app/a.txt"), "{e}");
+        assert_eq!(std::fs::read_to_string(repo.join("app/a.txt")).unwrap().replace('\r', ""), "mine\n");
+        assert!(t3.path.exists() && !repo.join(".git/MERGE_HEAD").exists(), "the merge undone, its worktree kept");
+        discard(&t3);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
