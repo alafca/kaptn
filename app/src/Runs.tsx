@@ -191,7 +191,7 @@ export function Runs({ runs, onPane, onDesign }: { runs: Record<string, RunInfo>
       {!shown.length && (
         <div className="empty-state">
           <p className="empty-state-title">No flow runs</p>
-          <p className="settings-help">Run a flow from the designer, or from a flow pane: its graph shows here as it goes.</p>
+          <p className="settings-help">Run a flow from Flows or from a flow pane. The run's graph shows here as it goes.</p>
           <button className="btn" onClick={onDesign}>
             Open the designer
           </button>

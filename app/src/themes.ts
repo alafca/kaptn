@@ -42,6 +42,10 @@ export type Theme = {
     dangerSubtle: string;
     warningSubtle: string;
     successSubtle: string;
+    /** An agent's state, one language everywhere (dots, pane edges, Home): working, needs you, done. */
+    stateWorking: string;
+    stateNeeds: string;
+    stateDone: string;
     shadowPop: string;
     shadowModal: string;
   };
@@ -143,6 +147,11 @@ function finish(t: Base): Theme {
     dangerSubtle,
     warningSubtle: tint(STATUS.warning),
     successSubtle: tint(STATUS.success),
+    // The status roles, already fitted to every surface: the calm accent while busy, amber when it
+    // waits for you (it's asking, not failing), green when done.
+    stateWorking: accent,
+    stateNeeds: warning,
+    stateDone: success,
   };
   return { ...t, ui };
 }
@@ -159,8 +168,9 @@ const BASE: Base[] = [
   {
     id: "light",
     label: "Paper (light)",
-    swatch: ["#fdfdfd", "#f3f3f1", "#7a7570", "#1a1a1a"],
-    ui: { bg: "#fdfdfd", panel: "#f3f3f1", text: "#1a1a1a", line: "#d6d4d1", muted: "#7a7570", focus: "#0847c4" },
+    swatch: ["#fdfdfd", "#f2f4f8", "#1d3461", "#141a24"],
+    // Navy is the brand in light mode too: the accent, and lines and muted text on its hue.
+    ui: { bg: "#fdfdfd", panel: "#f2f4f8", text: "#141a24", line: "#d2d9e5", muted: "#5b6880", focus: "#1d3461" },
     term: { ...LIGHT_ANSI, background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea" },
   },
   ...GBC.map((p): Base => {

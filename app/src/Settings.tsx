@@ -220,7 +220,7 @@ function Accounts(props: {
       {agent && (
         <section className="vs-body">
           <div className="vs-group-name">{agent.name}</div>
-          {!mine.length && <p className="settings-help">No account yet: use your existing login, or add one kaptn keeps in its own folder.</p>}
+          {!mine.length && <p className="settings-help">No accounts yet. Use your existing login, or add an account kaptn keeps in a folder of its own.</p>}
           {mine.map((x) => (
             <div key={x.id} className="account-card">
               <div className="account-text">
@@ -235,7 +235,7 @@ function Accounts(props: {
                 </button>
               )}
               {confirm === x.id ? (
-                <button className="btn danger" title={x.existing ? "Your login is untouched" : "Its login stays on disk"} onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
+                <button className="btn danger" title={x.existing ? "Your login is untouched" : "The account's login stays on disk"} onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
                   Remove?
                 </button>
               ) : (
@@ -370,15 +370,15 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
   return (
     <div className="set-cards">
       <Group title="Agents">
-        <OnOff {...p} k="resume_last" title="Resume the folder's last conversation" help="New agent panes pick up their newest conversation in that folder." />
+        <OnOff {...p} k="resume_last" title="Resume the folder's last conversation" help="A new agent pane picks up the agent's newest conversation in that folder." />
         <OnOff {...p} k="kaptn_skill" title="Agents can call other agents" help="They can open other agents beside them and hand them work." />
-        <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, its previous pane closes." />
+        <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, the step's previous pane closes." />
       </Group>
       <Group title="Captain">
         <CaptainSettings {...p} agents={agents} accounts={accounts} />
       </Group>
       <Group title="Notifications">
-        <Row title="When an agent needs you or finishes" help="While you're not looking at it. The Captain asking for something too.">
+        <Row title="When an agent needs you or finishes" help="Only while you're not looking at the agent. The Captain asking for something counts too.">
           <Choice
             label="When an agent needs you or finishes"
             value={settings.notifications ? (settings.sound ? "both" : "note") : "none"}
@@ -399,7 +399,7 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
       </Group>
       <Group title="Startup and windows">
         <StartWithSystem />
-        <OnOff {...p} k="confirm_close" title="Ask before closing an agent" help="Closing its pane, tab or workspace asks first." />
+        <OnOff {...p} k="confirm_close" title="Ask before closing an agent" help="Closing the agent's pane, tab or workspace asks first." />
       </Group>
       <Group title="Accessibility">
         <OnOff {...p} k="screen_reader" title="Screen reader support" help="Terminals keep their text where screen readers find it." />
@@ -423,7 +423,7 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
   };
   return (
     <>
-      <Row title="When an account runs out" help="An agent stopped on its account's usage limit.">
+      <Row title="When an account runs out" help="An agent stopped because the account hit its usage limit.">
         <Choice
           label="When an account runs out"
           value={mode}
@@ -439,7 +439,7 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
       {mode === "switch" && (
         <>
           <SwitchAccounts settings={settings} agents={agents} accounts={accounts} set={set} />
-          <Row title="Order" help="Best first: always the highest account with usage left, back to it once it resets. In turn: the next one, until that runs out too.">
+          <Row title="Order" help="Best first uses the highest account with usage left, and goes back to it once it resets. In turn uses the next account until that one runs out too.">
             <Choice
               label="Order"
               value={settings.switch_prefer_first ? "best" : "turn"}
@@ -468,7 +468,7 @@ function SwitchAccounts({ settings, agents, accounts, set }: { settings: KaptnSe
   };
   return (
     <div className="switch-list" role="group" aria-label="Accounts to switch between, best first">
-      {!accounts.length && <p className="settings-help">No accounts yet: add them under Accounts.</p>}
+      {!accounts.length && <p className="settings-help">No accounts yet. Add them under Accounts.</p>}
       {shown.map((a) => {
         const i = list.indexOf(a.id);
         return (
@@ -506,7 +506,7 @@ function CaptainSettings({ settings, set, agents, accounts }: { settings: KaptnS
       <Row title="Agent" help="Which of your agents the Captain is.">
         <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v).then(() => set("captain_account", ""))} />
       </Row>
-      <Row title="Account" help="Its messages use this account's usage.">
+      <Row title="Account" help="The Captain's messages count against this account's usage.">
         <Choice label="Captain's account" value={settings.captain_account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(v) => void set("captain_account", v)} />
       </Row>
       <Row title="Model" help="Sonnet is enough for running kaptn, and cheaper.">
@@ -524,7 +524,7 @@ function Terminals({ settings, set }: { settings: KaptnSettings; set: SetFn }) {
   const with_ = (list: number[], v: number) => [...new Set([...list, v])].sort((a, b) => a - b);
   return (
     <>
-      <Row title="Font" help="Any font installed on this computer. Empty: the built-in one.">
+      <Row title="Font" help="Any font installed on this computer. Leave it empty for the built-in one.">
         <Commit aria-label="Font" list="term-fonts" value={settings.font_family} placeholder="JetBrains Mono" onCommit={(v) => void set("font_family", v)} />
         <datalist id="term-fonts">
           {["Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", "Fira Code", "Menlo", "SF Mono"].map((f) => (

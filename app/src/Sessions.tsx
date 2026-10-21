@@ -85,9 +85,9 @@ export function Conversations(p: Props) {
   };
 
   const today = startOfDay(Date.now());
-  const empty = !all ? "Reading…" : !all.length ? "No conversations yet: the ones your agents have show here." : "No conversation matches.";
+  const empty = !all ? "Reading…" : !all.length ? "No conversations yet. Start an agent in a pane, and the conversation shows here." : "No conversation matches. Try other words, or another folder.";
   return (
-    <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick one to continue it in a new tab, in its folder's workspace.</span>}>
+    <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder.</span>}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Folders">
           <button className={"nav-item" + (folder ? "" : " on")} aria-current={!folder} onClick={() => setFolder(undefined)}>

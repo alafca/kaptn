@@ -728,7 +728,10 @@ step("Home: a recent project's card; the Captain answers, runs a kaptn command, 
   await t.until(`document.querySelector(".cap-ask")?.textContent.includes("Close pane 99999")`, "it asks first");
   await axe(t, "the Captain asking");
   await t.js(`[...document.querySelectorAll(".cap-ask button")].find((b) => b.textContent === "Deny").click()`);
-  await t.until(`document.querySelector(".cap-ask .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
+  await t.until(`document.querySelector(".cap-ask.answered .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
+  await t.until(`document.querySelector(".msg-steps.failed")?.open && document.querySelector(".msg-steps.failed summary").textContent.trim().startsWith("Failed: ")`, "the failed step open by itself, saying why");
+  assert.equal(await t.js(`document.querySelectorAll(".chat .turn-mark").length`), 3, "the anchor once per Captain turn");
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "home-chat.png"));
   // Below the chat: scrolled to, as scrolling on past it does.
   await t.js(`document.querySelector(${JSON.stringify(card)}).scrollIntoView()`);
   await t.click(card);
@@ -830,7 +833,7 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   const paneId = await t.js(`+document.querySelector(".stage [data-pane]").dataset.pane`);
   await t.until(`(async () => { const r = await ${c}.request({ t: "read", id: ${paneId}, lines: 80 }); return r.text.includes("E2E-REVIEW: say more") && r.text.includes("work.txt:1"); })()`, "the pane got it, where it is");
   await t.click(".stage [data-pane] .leaf-head .x");
-  await t.until(`document.querySelector(".palette-title")?.textContent.includes("its worktree, ${branch}")`, "asked: keep, merge or delete");
+  await t.until(`document.querySelector(".palette-title")?.textContent.includes("the worktree on ${branch}")`, "asked: keep, merge or delete");
   await t.key("2"); // merge
   await t.until(`!document.querySelector(".stage [data-pane]") && (document.querySelector(".status")?.textContent ?? "").startsWith("Merged ")`, "merged, the pane closed");
   assert.equal(readFileSync(join(repo, "work.txt"), "utf8").replace(/\r/g, ""), "the pane's work\n", "its work in the repo");

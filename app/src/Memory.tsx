@@ -27,7 +27,7 @@ function groupName(group: string, p: Props): [string, string] {
 /** The files, the folder's first, then each account's in the order they came. */
 function FileNav({ files, sel, onSel, drafts, ...p }: Props & { files: MemoryFile[]; sel?: string; onSel: (path: string) => void; drafts: Drafts }) {
   const groups = [...new Set(files.map((x) => x.group))].sort((a, b) => +(b === "folder") - +(a === "folder"));
-  if (!files.length) return <p className="settings-help">No agent accounts yet: their memory files show here.</p>;
+  if (!files.length) return <p className="settings-help">No agent accounts yet. Set one up in Settings, and the agent's memory files show here.</p>;
   return groups.map((g) => {
     const [name, which] = groupName(g, p);
     return (
@@ -67,7 +67,7 @@ function FileEdit({ f, draft, onDraft, error, saving, onSave, onReread }: { f: M
         aria-label={f.name}
         spellCheck={false}
         value={draft ?? f.text}
-        placeholder={f.exists ? "" : "Not made yet: what you write here makes it when saved."}
+        placeholder={f.exists ? "" : "This file doesn't exist yet. Saving what you write here creates it."}
         onChange={(e) => onDraft(e.target.value)}
         onKeyDown={(e) => e.key === "s" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), saving !== "saving" && !unchanged && onSave())}
       />
@@ -132,7 +132,7 @@ export function Memory(p: Props) {
     void read();
   };
   return (
-    <Page title={`Memory · ${basename(p.cwd) || "home"}`} className="memory" actions={<span className="page-note">What agents read before they start: their instructions, and the notes they keep.</span>}>
+    <Page title={`Memory · ${basename(p.cwd) || "home"}`} className="memory" actions={<span className="page-note">The instructions agents read before they start, and the notes they keep.</span>}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Memory files">
           {files ? <FileNav {...p} files={files} sel={sel} onSel={(path) => (setSel(path), setSaving(undefined))} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}

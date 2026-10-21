@@ -199,7 +199,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
-      className="leaf-head"
+      className={"leaf-head" + (pane && state(id) ? " " + state(id) : "")}
       onPointerDown={(e) => onDragStart(e, id)}
       onContextMenu={onHeadMenu}
       // On the header, not the title: the drag gesture captures the pointer on the header.
@@ -209,13 +209,13 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
       {pane && <Dot state={state(id)} />}
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
       {pane && branch(id) && (
-        <button className="leaf-branch" tabIndex={-1} title="Its own worktree's branch · Click to review its changes" onMouseDown={(e) => e.stopPropagation()} onClick={() => onReview(id)}>
+        <button className="leaf-branch" tabIndex={-1} title="The branch of this pane's worktree. Click to review the changes." onMouseDown={(e) => e.stopPropagation()} onClick={() => onReview(id)}>
           <GitBranch size={11} aria-hidden /> {branch(id)}
         </button>
       )}
       {pane && <ResumeBadge at={resumeAt(id)} />}
       {pane && switchTo(id) && (
-        <button className="leaf-switch" tabIndex={-1} title="Its account is out of usage · Go on with this conversation in another account, here" onMouseDown={(e) => e.stopPropagation()} onClick={() => onSwitch(id)}>
+        <button className="leaf-switch" tabIndex={-1} title="This account is out of usage. Click to continue the conversation in another account, in this pane." onMouseDown={(e) => e.stopPropagation()} onClick={() => onSwitch(id)}>
           <ArrowRightLeft size={11} aria-hidden /> Continue in {switchTo(id)}
         </button>
       )}
@@ -255,7 +255,7 @@ function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) 
 function ResumeBadge({ at }: { at?: number }) {
   if (!at) return null;
   return (
-    <span className="resume-badge" title="Usage limit: kaptn types “continue” then. Typing here cancels it.">
+    <span className="resume-badge" title="Out of usage. kaptn types “continue” when the limit resets. Type here to cancel.">
       <Hourglass size={11} aria-hidden /> Continues at {time(at * 1000)}
     </span>
   );

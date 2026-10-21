@@ -86,7 +86,7 @@ function Toasts({ stale, status, onClose }: { stale: boolean; status: Status; on
     <div className="toasts">
       {stale && (
         <div className="status update" role="status">
-          kaptn was updated. Restart it to finish: agents pick up their conversations again.
+          kaptn was updated. Restart it to finish; agents pick up their conversations again.
           <button className="btn" onClick={() => client.restart()}>
             Restart now
           </button>
@@ -236,7 +236,7 @@ export default function App() {
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const items: Item[] = [
       { label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) },
-      ...(worktree ? [] : [{ label: "Flow pane", hint: "Run a flow: a team of agents", run: () => setModal({ flows: then }) }]),
+      ...(worktree ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
@@ -245,7 +245,7 @@ export default function App() {
           run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, worktree }, then) : pickAccount(a, mine, then, worktree)),
         };
       }),
-      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "Its own branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, true) }]),
+      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "A new branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, true) }]),
       { label: ready.length ? "Agent accounts" : "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
@@ -321,7 +321,7 @@ export default function App() {
       then?.();
     };
     if (keep || !cur || !isDirty(cur)) return show();
-    setModal({ confirm: { title: "Open another flow?", body: "The designer's flow has unsaved changes, and they'll be lost.", action: "Open", run: show } });
+    setModal({ confirm: { title: "Open another flow?", body: "The flow you're drawing has unsaved changes. Opening another loses them.", action: "Open", run: show } });
   };
   /** A new flow in the designer, for the active workspace's folder. */
   const newFlow = () => showFactory({ kind: "flow", cwd: activeWs(ref.current!).path });
@@ -350,13 +350,13 @@ export default function App() {
     const risky = ids.filter((id) => panes[id]?.agent || panes[id]?.state === "working" || panes[id]?.state === "needs");
     if (!risky.length || settings?.confirm_close === false) return run();
     const names = risky.map((id) => paneName(ref.current, panes, id)).join(", ");
-    setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation; a new pane in this folder continues it.`, action, run } });
+    setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation, so a new pane in this folder can continue it.`, action, run } });
   };
   const closePane = (id?: number) => {
     if (id === undefined) return;
     const view = ref.current?.views?.[id];
     if (view && isDirty(view))
-      return setModal({ confirm: { title: "Close this flow pane?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
+      return setModal({ confirm: { title: "Close this flow pane?", body: "The flow in this pane has unsaved changes. Closing the pane loses them.", action: "Close", run: () => killPane(id) } });
     const branch = panes[id]?.worktree;
     if (branch) return closeWorktree(id, branch);
     askClose([id], "Close this pane?", "Close pane", () => killPane(id));
@@ -364,13 +364,13 @@ export default function App() {
   /** A pane with a worktree of its own closes keeping it, merging it back, or deleting it. */
   const closeWorktree = (id: number, branch: string) => {
     const end = (merge: boolean) =>
-      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch}; its worktree is gone` : `Deleted ${branch} and its worktree`, "note"), report);
+      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch} and removed the worktree` : `Deleted ${branch} and the worktree`, "note"), report);
     setModal({
-      title: `Close ${paneName(ref.current, panes, id)} · its worktree, ${branch}`,
+      title: `Close ${paneName(ref.current, panes, id)}. What happens to the worktree on ${branch}?`,
       items: [
-        { label: "Keep its branch and folder", hint: "To come back to, or merge yourself", run: () => killPane(id) },
-        { label: "Merge it into the repo's branch", hint: "Its commits kept; then its branch and folder go", run: () => end(true) },
-        { label: "Delete its branch and folder…", hint: "Its work is lost", run: () => setModal({ confirm: { title: `Delete ${branch}?`, body: "Its folder and branch go, with everything in them not merged.", action: "Delete", run: () => end(false) } }) },
+        { label: "Keep the branch and folder", hint: "Come back to them later, or merge them yourself", run: () => killPane(id) },
+        { label: "Merge into the repo's branch", hint: "Keeps the commits, then removes the branch and folder", run: () => end(true) },
+        { label: "Delete the branch and folder…", hint: "Work that isn't merged is lost", run: () => setModal({ confirm: { title: `Delete ${branch}?`, body: "The branch and folder are removed. Anything not merged is lost.", action: "Delete", run: () => end(false) } }) },
       ],
     });
   };
@@ -788,7 +788,7 @@ export default function App() {
         <div className="empty" onClick={() => spawnPane("here")}>
           <div className="empty-title">{wsName(ws)}</div>
           <div>
-            No panes here. New pane <Keys k="Enter" />
+            No panes here. Press <Keys k="Enter" /> or click to open one.
           </div>
         </div>
       )}

@@ -195,7 +195,7 @@ function FactoryList({ view, flow, setFlow, viewNow, openFlow, setMenu, confirm,
           ? []
           : [
               { label: "Rename", run: () => setRenaming(f) },
-              { label: "Delete…", danger: true, run: () => confirm({ title: `Delete ${f.name}?`, body: `Its file goes${f.path ? ` (${f.path})` : ""}. Flow panes showing it can't run it after.`, action: "Delete", run: () => remove(f) }) },
+              { label: "Delete…", danger: true, run: () => confirm({ title: `Delete ${f.name}?`, body: `The flow's file is deleted${f.path ? ` (${f.path})` : ""}. Flow panes showing this flow can't run it any more.`, action: "Delete", run: () => remove(f) }) },
             ]),
       ],
     });
@@ -240,7 +240,7 @@ export function FlowFactory(props: Props) {
     if (file && sameFile(view, { ...view, file, from })) return;
     const go = () => (setSelected(null), clearHistory(), replace({ kind: "flow", cwd: view.cwd, file, from }));
     if (!dirty) return go();
-    props.confirm({ title: "Open another flow?", body: "This one has unsaved changes, and they'll be lost.", action: "Open", run: go });
+    props.confirm({ title: "Open another flow?", body: "This flow has unsaved changes. Opening another loses them.", action: "Open", run: go });
   };
   const saveMenu = (e: React.MouseEvent) =>
     setMenu({
@@ -357,7 +357,7 @@ function AddStep({ flow, onAdd, onAddLink }: { flow: Flow; onAdd: (k: Kind) => v
           {label}
         </button>
       ))}
-      <button onClick={onAddLink} aria-haspopup="menu" title="A link to draw: pick its kind, then drag its ends onto steps">
+      <button onClick={onAddLink} aria-haspopup="menu" title="Add a link. Pick the kind, then drag the link's ends onto steps.">
         + Link ▾
       </button>
     </span>
@@ -366,7 +366,7 @@ function AddStep({ flow, onAdd, onAddLink }: { flow: Flow; onAdd: (k: Kind) => v
 
 function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onSave, onRun, onAdd, onAddLink }: ToolbarProps) {
   // A run takes the flow as saved.
-  const cantRun = dirty || !view.file ? "Save it first: a run takes the saved flow" : undefined;
+  const cantRun = dirty || !view.file ? "Save the flow first. A run uses the saved version." : undefined;
   return (
     <div className="fe-toolbar-wrap">
       <div className="fe-toolbar">
@@ -374,7 +374,7 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
         <button className="btn" onClick={onSave}>
           {savedAs(view, flow.name) ? "Save" : "Save…"}
         </button>
-        <button className="btn" disabled={!!cantRun} title={cantRun ?? "Start a run of it"} onClick={onRun}>
+        <button className="btn" disabled={!!cantRun} title={cantRun ?? "Run this flow"} onClick={onRun}>
           Run…
         </button>
         <AddStep flow={flow} onAdd={onAdd} onAddLink={onAddLink} />

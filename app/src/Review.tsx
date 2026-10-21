@@ -121,7 +121,7 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
 function Foot({ comments, leaving, name, agent, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; agent: boolean; onClose: () => void; close: () => void; send: () => void }) {
   const n = comments.length;
   const some = `${n} comment${n > 1 ? "s" : ""}`;
-  const said = !agent ? "A shell runs in this pane: comments go to an agent's pane." : leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.";
+  const said = !agent ? "A shell runs in this pane. Comments only go to an agent's pane." : leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.";
   return (
     <>
       <span>{said}</span>

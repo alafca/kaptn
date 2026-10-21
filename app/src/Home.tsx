@@ -2,8 +2,8 @@
 // your recent folders. It fills the window's right side, as the flow factory does. Before a
 // conversation, the message box sits in the middle with the rest under it; in one, the chat fills
 // the view (messages rising from the box at the bottom) and scrolling on past it brings up the rest.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Anchor, ArrowDown, ArrowUp, ChevronDown, FolderOpen, Plus, Square } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Anchor, ArrowDown, ArrowUp, ChevronDown, CircleAlert, FolderOpen, Plus, Square } from "lucide-react";
 import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { Markdown } from "./md";
@@ -74,7 +74,9 @@ type Threads = { threads: Thread[]; loadThreads: () => void };
 
 /** A thread's events read as messages, tool steps, approval cards and notes. */
 type Item =
-  | { kind: "user" | "say" | "note"; text: string }
+  | { kind: "user"; text: string }
+  | { kind: "say"; text: string }
+  | { kind: "note"; text: string; error?: boolean }
   | { kind: "tool"; id: string; what: string; result?: string; error?: boolean }
   | { kind: "ask"; id: number; what: string; allow?: boolean; gone?: boolean };
 
@@ -103,13 +105,13 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
       if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error });
     }
   },
-  result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", text: `It stopped: ${String(e.result ?? e.subtype)}` })),
+  result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", error: true, text: `The Captain stopped. ${String(e.result ?? e.subtype)}` })),
   kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what) }),
   kaptn_decided: (items, e) => {
     const a = items.find((i): i is Extract<Item, { kind: "ask" }> => i.kind === "ask" && i.id === e.id);
     if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow });
   },
-  kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", text: `The Captain ended with an error${e.error ? `: ${String(e.error)}` : "."}` })),
+  kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", error: true, text: `The Captain ended with an error.${e.error ? ` ${String(e.error)}` : ""}` })),
   kaptn_stopped: (items) => items.push({ kind: "note", text: "Stopped." }),
 };
 
@@ -150,6 +152,29 @@ function fold(items: Item[]): Shown[] {
   return out;
 }
 
+/** A turn: your message and what the Captain did after it (the first turn may have no message). */
+type Turn = { user?: string; captain: Shown[] };
+function turns(shown: Shown[]): Turn[] {
+  const out: Turn[] = [];
+  for (const it of shown) {
+    if (it.kind === "user" || !out.length) out.push({ user: it.kind === "user" ? it.text : undefined, captain: [] });
+    if (it.kind !== "user") out[out.length - 1].captain.push(it);
+  }
+  return out;
+}
+
+const firstLine = (s = "") => s.trim().split("\n")[0];
+
+/** The first line of the Captain's last finished reply: what the chat announces. */
+function lastReply(ts: Turn[], busy: boolean) {
+  const done = busy ? ts.slice(0, -1) : ts;
+  const say = done
+    .flatMap((t) => t.captain)
+    .reverse()
+    .find((it): it is Extract<Item, { kind: "say" }> => it.kind === "say");
+  return firstLine(say?.text);
+}
+
 // ---- the message box ----
 
 /** The message box: what's typed, the agent and its model (for a new conversation; a conversation
@@ -188,7 +213,7 @@ function Composer({ agents, settings, report, locked, busy, onSend, onStop, auto
       <div className="composer-bar">
         <label className="composer-pick">
           Agent
-          <select value={agent} disabled={!!locked} title={locked ? "A conversation stays with its agent: start a new one for another" : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
+          <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
             {captains.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -198,7 +223,7 @@ function Composer({ agents, settings, report, locked, busy, onSend, onStop, auto
         </label>
         <label className="composer-pick">
           Model
-          <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="Its model: a change applies from the next message">
+          <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="The Captain's model. A change applies from the next message.">
             <option value="">Default</option>
             {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
               <option key={m} value={m}>
@@ -248,7 +273,7 @@ function Start(p: Props & Threads) {
           </button>
         </p>
       ) : (
-        <p className="home-hint">The Captain runs kaptn for you: it looks into your projects, then hands work to agents in panes.</p>
+        <p className="home-hint">The Captain runs kaptn for you. It looks into your projects, then gets the crew (agents in panes) working.</p>
       )}
       <Conversations threads={p.threads} open={p.setThread} />
     </section>
@@ -276,6 +301,7 @@ function Conversations({ threads, open }: { threads: Thread[]; open: (id: number
 function Chat(p: Props & Threads & { onBelow: () => void }) {
   const events = p.log[p.thread!] ?? [];
   const items = useMemo(() => fold(read(events)), [events]);
+  const ts = useMemo(() => turns(items), [items]);
   const busy = working(events);
   const list = useRef<HTMLDivElement>(null);
   // In braces: scrollTo returns a promise in newer Chromium, and an effect may return only a cleanup.
@@ -294,10 +320,25 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
         </button>
       </PageHead>
       <NeedsYou {...p} compact />
-      <div className="chat-log" ref={list} aria-live="polite">
+      {/* Only a finished reply is read out, not every re-render of the log. Keyed by the thread:
+          one opened isn't announced, only replies that come while it's open. */}
+      <p key={p.thread} className="sr-only" aria-live="polite">
+        {lastReply(ts, busy)}
+      </p>
+      <div className="chat-log" ref={list}>
         <div className="chat-col">
-          {items.map((it, i) => (
-            <ChatItem key={i} item={it} open={open} approve={approve} />
+          {ts.map((turn, i) => (
+            <Fragment key={i}>
+              {turn.user !== undefined && <div className="msg-user">{turn.user}</div>}
+              {turn.captain.length > 0 && (
+                <div className="turn">
+                  <Anchor size={14} className="turn-mark" aria-label="Captain" />
+                  {turn.captain.map((it, j) => (
+                    <ChatItem key={j} item={it} open={open} approve={approve} />
+                  ))}
+                </div>
+              )}
+            </Fragment>
           ))}
           {busy && (
             <div className="typing" role="status" aria-label="The Captain is working">
@@ -348,7 +389,7 @@ function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?:
                 <span className="convo-when">{ago(t.updated)}</span>
               </button>
             ))}
-            {!found.length && <p className="muted">None found.</p>}
+            {!found.length && <p className="muted">No Captain chat matches.</p>}
           </div>
         </div>
       )}
@@ -356,33 +397,48 @@ function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?:
   );
 }
 
+/** One thing in the Captain's part of a turn: a reply as plain text in the column; boxes only for
+ *  what asks for you (approvals) and errors. */
 function ChatItem({ item, open, approve }: { item: Shown; open: (url: string) => void; approve: (id: number, allow: boolean) => void }) {
   switch (item.kind) {
-    case "user":
-      return <div className="msg-user">{item.text}</div>;
     case "say":
       return (
         <div className="msg-captain">
-          <Anchor size={14} className="msg-mark" aria-label="Captain" />
           <Markdown text={item.text} open={open} />
         </div>
       );
     case "note":
-      return <div className="msg-note">{item.text}</div>;
+      return item.error ? (
+        <div className="msg-error">
+          <CircleAlert size={14} aria-hidden /> {item.text}
+        </div>
+      ) : (
+        <div className="msg-note">{item.text}</div>
+      );
     case "steps":
       return <Steps steps={item.steps} />;
-    case "tool":
-      return null; // folded into steps
     case "ask":
       return <Ask item={item} approve={approve} />;
+    default:
+      return null; // a message of yours (the turn shows it) or a tool step (in steps)
   }
 }
 
-/** A turn's tool steps: one quiet line, each command and what it printed when opened. */
+/** A turn's tool steps: one quiet line, each command and what it printed when opened. One that
+ *  failed opens them by itself and says why. */
 function Steps({ steps }: { steps: Extract<Item, { kind: "tool" }>[] }) {
+  const failed = steps.find((s) => s.error);
   return (
-    <details className={"msg-steps" + (steps.some((s) => s.error) ? " failed" : "")}>
-      <summary>Ran {steps.length === 1 ? <code>{steps[0].what}</code> : `${steps.length} commands`}</summary>
+    <details className={"msg-steps" + (failed ? " failed" : "")} open={!!failed}>
+      <summary>
+        {failed ? (
+          <>
+            <CircleAlert size={13} aria-hidden /> Failed: {firstLine(failed.result) || failed.what}
+          </>
+        ) : (
+          <>Ran {steps.length === 1 ? <code>{steps[0].what}</code> : `${steps.length} commands`}</>
+        )}
+      </summary>
       {steps.map((s) => (
         <div key={s.id} className={"cap-tool" + (s.error ? " failed" : "")}>
           <code>{s.what}</code>
@@ -397,7 +453,7 @@ function Steps({ steps }: { steps: Extract<Item, { kind: "tool" }>[] }) {
 function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve: (id: number, allow: boolean) => void }) {
   const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.allow ? "Allowed" : "Denied";
   return (
-    <div className="cap-ask" role="group" aria-label="The Captain asks">
+    <div className={"cap-ask" + (answer ? " answered" : "")} role="group" aria-label="The Captain asks">
       <span>{item.what}?</span>
       {answer ? (
         <span className="muted">{answer}</span>
@@ -421,7 +477,7 @@ function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve:
  *  when it's long, so the chat keeps the room. */
 function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact }: Props & { compact?: boolean }) {
   const rows: { key: string; text: string; go: () => void }[] = [];
-  for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks: ${a.what}`, go: () => setThread(a.thread) });
+  for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks “${a.what}?”`, go: () => setThread(a.thread) });
   for (const [id, p] of Object.entries(panes)) {
     const go = () => onPane(+id);
     if (p.state === "needs") rows.push({ key: `n${id}`, text: `${name(+id)} needs you`, go });
@@ -526,18 +582,18 @@ function Recent({ agents, onProject, opens, menu, report, note }: Props) {
               }}
             />
           ) : (
-            <button className="chip" onClick={() => setNaming(true)} title="A group of projects: add projects to it from their right-click menu">
+            <button className="chip" onClick={() => setNaming(true)} title="Make a group of projects. Add a project to the group from the card's right-click menu.">
               + Group
             </button>
           )}
           {groups.hidden.length > 0 && (
-            <button className="chip" aria-haspopup="menu" title="Projects you hid: show one again" onClick={hiddenMenu}>
+            <button className="chip" aria-haspopup="menu" title="Projects you hid. Pick one to show it again." onClick={hiddenMenu}>
               Hidden ({groups.hidden.length})
             </button>
           )}
         </div>
       </div>
-      {projects && !shown.length && <p className="muted">{group ? `No projects in ${group} yet: add them from a project's right-click menu.` : "No projects yet: the folders you work in show here."}</p>}
+      {projects && !shown.length && <p className="muted">{group ? `No projects in ${group} yet. Add one from a card's right-click menu.` : "No folders yet. Open a workspace on a folder, and the folder shows here."}</p>}
       <div className="recent">
         {shown.map((pr) => (
           <button key={pr.path} className="project" data-path={pr.path} onClick={() => onProject(pr.path)} onContextMenu={(e) => (e.preventDefault(), cardMenu(e, pr))} title={pr.path}>

@@ -3,7 +3,7 @@
 import assert from "node:assert";
 import { contrast, MIN_CONTRAST, MIN_EDGE_CONTRAST, SURFACES, THEMES } from "./themes.ts";
 
-const TEXT = ["text", "muted", "accent", "danger", "warning", "success"] as const;
+const TEXT = ["text", "muted", "accent", "danger", "warning", "success", "stateWorking", "stateNeeds", "stateDone"] as const;
 // [foreground, background, minimum] pairs beyond text on the surfaces.
 const PAIRS = [
   ["onAccent", "accent", MIN_CONTRAST], // primary buttons

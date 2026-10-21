@@ -28,8 +28,8 @@ type Props = {
 
 /** The views under the workspaces: each row's icon, name and what it's for. */
 const VIEWS = [
-  ["conversations", History, "Conversations", `Past conversations of every account, to continue one (${K.conversations})`],
-  ["memory", Brain, "Memory", `What agents read before they start: their instructions and notes (${K.memory})`],
+  ["conversations", History, "Conversations", `Past conversations from every account. Open one to continue it (${K.conversations})`],
+  ["memory", Brain, "Memory", `The instructions and notes agents read before they start (${K.memory})`],
   ["flows", Workflow, "Flows", "Make flows (teams of agents), run them, and follow their runs"],
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;

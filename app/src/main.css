@@ -14,6 +14,8 @@
   --z-menu: 110;
   --z-drag: 120;
   --dur-fast: 120ms;
+  /* Home's one content width: the start, the chat's column and header, and what's below */
+  --column: 720px;
   /* type scale: the only font sizes (nothing under 12px) */
   --text-xs: 12px;
   --text-sm: 13px;
@@ -36,7 +38,8 @@
   --radius-lg: 6px;
   --radius-pill: 999px;
   /* Which font where: --ui for the window's own words; --mono only for machine output (terminals,
-     paths, commands, keys, branches, ids, code); --display only for big figures. */
+     paths, commands, keys, branches, ids, code); --display only for the wordmark, headlines and big
+     figures. */
   --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
   --display: "Barlow Condensed", "Arial Narrow", sans-serif;
   --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -137,7 +140,8 @@ kbd {
   background: var(--panel);
   line-height: 1.3;
 }
-.brand { font: 700 var(--text-sm)/1 var(--ui); letter-spacing: 0.14em; padding: var(--sp-2) var(--sp-4) var(--sp-7); }
+/* the wordmark: the display face at the head of the sidebar, well apart from the section labels */
+.brand { font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.04em; color: var(--text); padding: var(--sp-2) var(--sp-4) var(--sp-7); }
 .section { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 /* Plain square rows, names dim until active or hovered. Only the active one (none while Home or the
    flow factory fills the main side) is outlined, tinted, with a bar. */
@@ -250,16 +254,20 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .rv-box { margin: var(--sp-2) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
 .rv-box-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
 .rv-more { margin: var(--sp-4); }
-/* A pane's header: the raised surface; the focused pane's gets an accent edge at its top. */
-.leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); flex: none; }
-.leaf.focused .leaf-head { box-shadow: inset 0 2px 0 var(--accent); }
+/* A pane's header: the raised surface. Two edges that never share a side: the agent's state on the
+   left (the dots' colours), focus on the top (the accent, the focused pane only). */
+.leaf-head { --state-edge: transparent; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); flex: none; box-shadow: inset 2px 0 0 var(--state-edge); }
+.leaf-head.working { --state-edge: var(--state-working); }
+.leaf-head.needs { --state-edge: var(--state-needs); }
+.leaf-head.done { --state-edge: var(--state-done); }
+.leaf.focused .leaf-head { box-shadow: inset 2px 0 0 var(--state-edge), inset 0 2px 0 var(--accent); }
 .leaf-title { flex: 1; color: var(--muted); }
 .leaf.focused .leaf-title { color: var(--text); }
 .leaf-body { flex: 1; min-height: 0; padding: var(--sp-2) 0 0 var(--sp-3); }
 .term { width: 100%; height: 100%; }
 
 .empty { margin: auto; text-align: center; color: var(--muted); cursor: pointer; }
-.empty-title { font: 600 var(--text-2xl)/1.2 var(--ui); color: var(--text); margin-bottom: var(--sp-4); }
+.empty-title { font: 600 var(--text-2xl)/1.2 var(--display); color: var(--text); margin-bottom: var(--sp-4); }
 
 /* toasts, stacked bottom right: the update notice, a note, an error */
 .toasts {
@@ -404,9 +412,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 
 /* pane state marks, told apart by shape as well as color: working = ring, needs you = diamond, done = dot */
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.dot.working { border: 2px solid var(--warning); animation: pulse 1.2s ease-in-out infinite; }
-.dot.needs { background: var(--danger); border-radius: 0; transform: rotate(45deg) scale(0.9); box-shadow: 0 0 0 3px var(--danger-subtle); }
-.dot.done { background: var(--success); }
+.dot.working { border: 2px solid var(--state-working); animation: pulse 1.2s ease-in-out infinite; }
+.dot.needs { background: var(--state-needs); border-radius: 0; transform: rotate(45deg) scale(0.9); box-shadow: 0 0 0 3px var(--danger-subtle); }
+.dot.done { background: var(--state-done); }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
   .dot.working, .flow-editor .react-flow__edge.animated path { animation: none; }
@@ -619,13 +627,13 @@ label.set-row { cursor: pointer; }
 .home > section, .home-below { scroll-snap-align: start; }
 .home-title { margin-bottom: var(--sp-4); }
 /* one content width for the start, the chat and everything below */
-.home-start, .home-below { max-width: 720px; margin: 0 auto; padding: var(--sp-7) var(--sp-6); display: flex; flex-direction: column; }
+.home-start, .home-below { max-width: var(--column); margin: 0 auto; padding: var(--sp-7) var(--sp-6); display: flex; flex-direction: column; }
 .home-start { min-height: 72%; justify-content: center; gap: var(--sp-5); }
-.home-hello { margin: 0; text-align: center; font: 600 var(--text-lg)/1.2 var(--ui); }
-.home-hint { margin: 0; text-align: center; color: var(--muted); }
+.home-hello { margin: 0; font: 600 var(--text-2xl)/1.1 var(--display); letter-spacing: 0.01em; }
+.home-hint { margin: 0; color: var(--muted); }
 .home-hint .btn { margin-left: var(--sp-3); }
 /* in a chat: what needs you, over the messages, folding */
-.needs-top { flex: none; width: 100%; max-width: 720px; margin: 0 auto; padding: var(--sp-4) var(--sp-6) 0; }
+.needs-top { flex: none; width: 100%; max-width: var(--column); margin: 0 auto; padding: var(--sp-4) var(--sp-6) 0; }
 .needs-top summary { cursor: pointer; padding: var(--sp-2) 0; }
 .needs-top .needs { max-height: 30vh; overflow-y: auto; }
 .home-below { gap: var(--sp-7); }
@@ -645,25 +653,35 @@ label.set-row { cursor: pointer; }
 
 /* in a conversation: the chat fills the view, messages rise from the box at the bottom */
 .chat { height: 100%; display: flex; flex-direction: column; }
+/* The header's switcher and New line up with the message column (the switcher's text with its edge). */
+.chat > .page-head { padding-inline: max(var(--sp-6), calc((100% - var(--column)) / 2 + var(--sp-6))); }
+.chat .switch-btn { margin-left: calc(-1 * var(--sp-3)); }
 .chat-new { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); padding: var(--sp-2) var(--sp-4); border-radius: var(--radius); }
 .chat-new:hover { color: var(--text); background: var(--hover); }
 .chat-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-.chat-col { margin-top: auto; width: 100%; max-width: 720px; margin-left: auto; margin-right: auto; padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-5); }
-.chat-dock { flex: none; width: 100%; max-width: 720px; margin: 0 auto; padding: 0 var(--sp-6) var(--sp-4); }
+.chat-col { margin-top: auto; width: 100%; max-width: var(--column); margin-left: auto; margin-right: auto; padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-5); }
+.chat-dock { flex: none; width: 100%; max-width: var(--column); margin: 0 auto; padding: 0 var(--sp-6) var(--sp-4); }
 .to-below { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-3) auto 0; color: var(--muted); font-size: var(--text-xs); }
 .to-below:hover { color: var(--text); }
 .msg-user { align-self: flex-end; max-width: 80%; white-space: pre-wrap; background: var(--raised); border-radius: var(--radius-lg); padding: var(--sp-4) var(--sp-5); }
-.msg-captain { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-5) var(--sp-6) var(--sp-5) calc(var(--sp-7) + var(--sp-5)); }
-.msg-mark { position: absolute; left: var(--sp-5); top: calc(var(--sp-5) + var(--sp-1)); color: var(--accent); }
-.msg-note { color: var(--muted); font-size: var(--text-xs); text-align: center; }
+/* The Captain's part of a turn: plain text in the column on a quiet accent rule, the anchor once at
+   its top (over the rule). Only approvals and errors are boxed. */
+.turn { position: relative; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-1) 0 var(--sp-1) var(--sp-6); border-left: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.turn-mark { position: absolute; left: -8px; top: 0; padding-bottom: var(--sp-1); background: var(--bg); color: var(--accent); }
+.msg-note { color: var(--muted); font-size: var(--text-xs); }
+.msg-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--danger); background: var(--danger-subtle); border-radius: var(--radius-lg); }
+.msg-error svg { flex: none; margin-top: var(--sp-1); color: var(--danger); }
 .msg-steps summary { cursor: pointer; color: var(--muted); font-size: var(--text-xs); }
 .msg-steps summary code { font-family: var(--mono); }
 .msg-steps.failed summary { color: var(--danger); }
+.msg-steps.failed summary svg { vertical-align: -2px; }
 .cap-tool { margin-top: var(--sp-3); font-size: var(--text-xs); }
 .cap-tool code { font-family: var(--mono); color: var(--muted); }
 .cap-tool.failed code { color: var(--danger); }
 .cap-tool pre { margin: var(--sp-2) 0 0; max-height: 240px; overflow: auto; font: var(--text-xs)/1.4 var(--mono); background: var(--panel); padding: var(--sp-3); border-radius: var(--radius); }
 .cap-ask { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); border: 1px solid var(--warning); background: var(--warning-subtle); border-radius: var(--radius-lg); padding: var(--sp-4) var(--sp-5); }
+/* answered: no longer a warning, just what was said */
+.cap-ask.answered { border-color: var(--border); background: transparent; }
 .cap-ask-btns { display: flex; gap: var(--sp-3); flex: none; }
 .typing { display: flex; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: typing 1.2s infinite ease-in-out; }

@@ -53,7 +53,7 @@ export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; 
                   <button className="link" onClick={() => client.request({ t: "openconfig", account: sel, file: file.id }).catch((e) => setError(e.message))}>
                     Open file
                   </button>
-                  {!file.editable && <span className="vs-warn">Has comments: read-only here</span>}
+                  {!file.editable && <span className="vs-warn">The file has comments, so it's read-only here.</span>}
                 </div>
               ))}
               {error && <div className="vs-warn">{error}</div>}
@@ -86,7 +86,7 @@ export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; 
  *  lists no options of. */
 function NoOptions({ agents, account }: { agents: Agent[]; account?: Account }) {
   const name = account && (agents.find((a) => a.id === account.agent)?.name ?? account.agent);
-  return <p className="settings-help">{name ? `kaptn lists no options for ${name} yet: change them in its own files.` : "Pick an account: its agent's options show here, written to the agent's own files as you change them."}</p>;
+  return <p className="settings-help">{name ? `kaptn lists no options for ${name} yet. Change them in ${name}'s own files.` : "Pick an account to see the agent's options. Changes are written to the agent's own files."}</p>;
 }
 
 /** One setting: name and help on the left, its control on the right. Unset = the agent's default. */

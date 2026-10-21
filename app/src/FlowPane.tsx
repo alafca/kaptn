@@ -226,8 +226,8 @@ type Props = {
 /** Why Run is off, if it is: a draft from before the flow factory, never saved; no flow; its file
  *  gone (renamed, deleted). */
 function cantRun(v: FlowView, error?: string) {
-  if (isDirty(v)) return "Unsaved: save it in Flows";
-  if (!v.file) return "No flow: make one in Flows";
+  if (isDirty(v)) return "Unsaved. Save the flow in Flows to run it.";
+  if (!v.file) return "No flow yet. Make one in Flows.";
   return error ? `Can't read its flow: ${error}` : null;
 }
 
