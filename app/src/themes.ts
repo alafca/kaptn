@@ -6,21 +6,44 @@ export type Theme = {
   id: string;
   label: string;
   swatch: string[];
-  /** Window colors by role. Surfaces: bg, panel, raised (hovered and current rows), selected (the
-   *  chosen item in a list). Text-like ones (muted, focus, danger, warning, success) are kept readable
-   *  on every surface: see `readable` and themes.check.ts. */
+  /** Window colors by role, set as CSS variables (camelCase → --kebab-case). The base roles come
+   *  from the theme; the rest `finish` derives, so components never mix colors of their own.
+   *  Text-like ones (muted, accent, danger, warning, success) are kept readable on every surface:
+   *  see `readable` and themes.check.ts. */
   ui: {
     bg: string;
     panel: string;
+    /** a raised surface: pane headers, cards on a panel */
     raised: string;
-    selected: string;
     text: string;
     line: string;
     muted: string;
+    /** focus rings only */
     focus: string;
+    /** the theme's colour: primary buttons, the selected row's bar, links */
+    accent: string;
+    /** text on an accent or danger fill */
+    onAccent: string;
+    onDanger: string;
     danger: string;
     warning: string;
     success: string;
+    /** fields and the message box */
+    surfaceSunken: string;
+    /** menus, pop-ups, modals and toasts */
+    surfaceOverlay: string;
+    /** a hovered row or button */
+    hover: string;
+    border: string;
+    /** a field's or an outlined button's edge: 3:1 against the background */
+    borderStrong: string;
+    textDisabled: string;
+    accentSubtle: string;
+    dangerSubtle: string;
+    warningSubtle: string;
+    successSubtle: string;
+    shadowPop: string;
+    shadowModal: string;
   };
   term: ITheme;
 };
@@ -63,28 +86,64 @@ export function contrast(a: string, b: string) {
 /** Text and small marks: WCAG AA for normal-size text. */
 export const MIN_CONTRAST = 4.5;
 
-/** `fg`, moved toward the theme's text color just enough to read on every one of `on`. */
-function readable(fg: string, on: string[], text: string) {
+/** Edges that must be seen (fields, outlined buttons): WCAG's 3:1 for non-text marks. */
+export const MIN_EDGE_CONTRAST = 3;
+
+/** `fg`, moved toward the theme's text color just enough to reach `min` on every one of `on`. */
+function readable(fg: string, on: string[], text: string, min = MIN_CONTRAST) {
   for (let t = 0; t <= 1; t += 0.05) {
     const c = mix(fg, text, t);
-    if (on.every((b) => contrast(c, b) >= MIN_CONTRAST)) return c;
+    if (on.every((b) => contrast(c, b) >= min)) return c;
   }
   return text;
 }
+
+/** Whichever of `a` and `b` reads better on `fill`. */
+const onFill = (fill: string, a: string, b: string) => (contrast(a, fill) >= contrast(b, fill) ? a : b);
 
 /** Status colors every theme starts from, before `readable` fits them to its background. */
 const STATUS = { danger: "#fb2c36", warning: "#ffcd42", success: "#2e7d5b" };
 
 type Base = Omit<Theme, "ui"> & { ui: Pick<Theme["ui"], "bg" | "panel" | "text" | "line" | "muted" | "focus"> };
 
-export const SURFACES = ["bg", "panel", "raised", "selected"] as const;
+/** Every surface text sits on. */
+export const SURFACES = ["bg", "panel", "raised", "hover", "surfaceOverlay", "accentSubtle"] as const;
+
+const SHADOWS = {
+  dark: { shadowPop: "0 8px 24px rgb(0 0 0 / 0.45)", shadowModal: "0 16px 48px rgb(0 0 0 / 0.55)" },
+  light: { shadowPop: "0 4px 16px rgb(0 0 0 / 0.12)", shadowModal: "0 12px 40px rgb(0 0 0 / 0.2)" },
+};
 
 function finish(t: Base): Theme {
-  const { bg, panel, text, line, focus } = t.ui;
-  const raised = mix(panel, line, 0.4);
-  const selected = mix(panel, focus, 0.22);
-  const fit = (c: string) => readable(c, [bg, panel, raised, selected], text);
-  const ui = { ...t.ui, raised, selected, muted: fit(t.ui.muted), focus: fit(focus), danger: fit(STATUS.danger), warning: fit(STATUS.warning), success: fit(STATUS.success) };
+  const { bg, panel, text, line } = t.ui;
+  const surfaces = { bg, panel, raised: mix(panel, line, 0.4), hover: mix(panel, text, 0.06), surfaceOverlay: mix(panel, text, 0.04), accentSubtle: mix(bg, t.ui.focus, 0.14) };
+  // Tints of the roles as given (before fitting): the stronger hue.
+  const tint = (c: string) => mix(bg, c, 0.14);
+  const dangerSubtle = tint(STATUS.danger);
+  const fit = (c: string, more: string[] = []) => readable(c, [...Object.values(surfaces), ...more], text);
+  const [muted, accent, warning, success] = [t.ui.muted, t.ui.focus, STATUS.warning, STATUS.success].map((c) => fit(c));
+  // A danger menu item stays readable when hovered.
+  const danger = fit(STATUS.danger, [dangerSubtle]);
+  const ui = {
+    ...t.ui,
+    ...surfaces,
+    ...SHADOWS[isLight(bg) ? "light" : "dark"],
+    muted,
+    focus: accent,
+    accent,
+    onAccent: onFill(accent, bg, text),
+    danger,
+    onDanger: onFill(danger, bg, text),
+    warning,
+    success,
+    surfaceSunken: bg,
+    border: line,
+    borderStrong: readable(line, [bg, panel], text, MIN_EDGE_CONTRAST),
+    textDisabled: mix(muted, bg, 0.4),
+    dangerSubtle,
+    warningSubtle: tint(STATUS.warning),
+    successSubtle: tint(STATUS.success),
+  };
   return { ...t, ui };
 }
 
@@ -92,9 +151,10 @@ const BASE: Base[] = [
   {
     id: "dark",
     label: "Navy (dark)",
-    swatch: ["#071324", "#0a1a30", "#736860", "#c7bbb2"],
-    ui: { bg: "#071324", panel: "#0a1a30", text: "#c7bbb2", line: "#363331", muted: "#736860", focus: "#3d7bff" },
-    term: { background: "#071324", foreground: "#c7bbb2", cursor: "#c7bbb2", selectionBackground: "#363331" },
+    swatch: ["#071324", "#0a1a30", "#8a97b2", "#c7bbb2"],
+    // line and muted on the navy's own hue, at the lightness the warm greys had
+    ui: { bg: "#071324", panel: "#0a1a30", text: "#c7bbb2", line: "#2b3445", muted: "#8a97b2", focus: "#3d7bff" },
+    term: { background: "#071324", foreground: "#c7bbb2", cursor: "#c7bbb2", selectionBackground: "#2b3445" },
   },
   {
     id: "light",
@@ -144,6 +204,6 @@ export const themeById = (id: string) => THEMES.find((t) => t.id === id) ?? THEM
 /** Applies a theme's window colors (the terminals take `theme.term` separately). */
 export function applyUi(t: Theme) {
   const s = document.documentElement.style;
-  for (const [k, v] of Object.entries(t.ui)) s.setProperty("--" + k, v);
+  for (const [k, v] of Object.entries(t.ui)) s.setProperty("--" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), v);
   document.documentElement.style.colorScheme = isLight(t.ui.bg) ? "light" : "dark";
 }

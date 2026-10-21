@@ -18,7 +18,6 @@ type Props = {
   onGoto: (i: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
-  /** The flow factory is shown (no workspace is, then). */
   /** What fills the right side instead of a workspace, if anything. */
   main: "home" | "factory" | null;
   /** The Captain: working, or waiting for the user (the Home row's dot). */
