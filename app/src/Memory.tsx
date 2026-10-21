@@ -6,10 +6,9 @@ import { client } from "./client";
 import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, MemoryFile } from "./protocol";
-import { Keys, Sheet, useEscape } from "./widgets";
-import { useLatest } from "./util";
+import { Page } from "./widgets";
 
-type Props = { cwd: string; agents: Agent[]; accounts: Account[]; onClose: () => void };
+type Props = { cwd: string; agents: Agent[]; accounts: Account[] };
 /** A file's edit not saved: its text, and the file's as it was when the edit began (what saving
  *  checks is still there: reading the files again mustn't make an old edit look current). */
 type Drafts = Record<string, { text: string; was: string }>;
@@ -92,48 +91,21 @@ function FileEdit({ f, draft, onDraft, error, saving, onSave, onReread }: { f: M
   );
 }
 
-/** The sheet's foot: what this is, or, closing with changes not saved, whether to. */
-function Foot({ unsaved, leaving, onStay, onClose, close }: { unsaved: number; leaving: boolean; onStay: () => void; onClose: () => void; close: () => void }) {
-  if (!leaving)
-    return (
-      <>
-        <span>What agents read before they start: their instructions, and the notes they keep.</span>
-        <button onClick={close}>
-          <Keys k="Esc" /> Close
-        </button>
-      </>
-    );
-  return (
-    <>
-      <span>
-        {unsaved} file{unsaved > 1 ? "s" : ""} not saved.
-      </span>
-      <span className="fe-spacer" />
-      <button className="btn" onClick={onStay}>
-        Keep editing
-      </button>
-      <button className="btn danger" onClick={onClose}>
-        Close without saving
-      </button>
-    </>
-  );
-}
+/** Edits not saved, kept while the view isn't shown (going elsewhere is no reason to lose them). */
+let kept: Drafts = {};
 
 export function Memory(p: Props) {
   const [files, setFiles] = useState<MemoryFile[] | null>(null);
   const [error, setError] = useState<string>();
   const [sel, setSel] = useState<string>();
-  const [drafts, setDrafts] = useState<Drafts>({});
-  const [leaving, setLeaving] = useState(false);
+  const [drafts, setKept] = useState(kept);
+  const setDrafts = (f: Drafts | ((d: Drafts) => Drafts)) => setKept((d) => (kept = typeof f === "function" ? f(d) : f));
   const read = () =>
     client.request({ t: "memory", cwd: p.cwd }).then(
       (m) => (setFiles(m.files), setSel((s) => s ?? m.files[0]?.path), setError(undefined)),
       (e: Error) => setError(e.message),
     );
   useEffect(() => void read(), []);
-  const unsaved = files?.filter((f) => changed(f, drafts)).length ?? 0;
-  const close = useLatest(() => (unsaved ? setLeaving(true) : p.onClose()));
-  useEscape(close);
 
   const f = files?.find((x) => x.path === sel);
   const [saving, setSaving] = useState<Saving>();
@@ -160,13 +132,13 @@ export function Memory(p: Props) {
     void read();
   };
   return (
-    <Sheet title="Memory" className="memory" onClose={close} foot={<Foot unsaved={unsaved} leaving={leaving} onStay={() => setLeaving(false)} onClose={p.onClose} close={close} />}>
+    <Page title={`Memory · ${basename(p.cwd) || "home"}`} className="memory" actions={<span className="page-note">What agents read before they start: their instructions, and the notes they keep.</span>}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Memory files">
           {files ? <FileNav {...p} files={files} sel={sel} onSel={(path) => (setSel(path), setSaving(undefined))} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}
         </nav>
         {f && <FileEdit f={f} draft={drafts[f.path]?.text} onDraft={(t) => setDrafts({ ...drafts, [f.path]: { text: t, was: drafts[f.path]?.was ?? f.text } })} error={error} saving={saving} onSave={() => save(f)} onReread={() => reread(f.path)} />}
       </div>
-    </Sheet>
+    </Page>
   );
 }

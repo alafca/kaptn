@@ -1,6 +1,6 @@
-// Flows to run: an orchestrator pane (a view in the layout) shows the flow it was given, drawn and
+// Flows to run: a flow pane (a view in the layout) shows the flow it was given, drawn and
 // not edited, runs it, and shows the run's state on its steps; the picker a new one starts from
-// lists the saved flows and previews the one clicked. Flows are made in the flow factory
+// lists the saved flows and previews the one clicked. Flows are made in the designer, Flows' Design tab
 // (FlowEditor.tsx).
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
@@ -100,8 +100,8 @@ function FlowRow({ f, on, onSel, onPick, onMenu }: ListProps & { f: FlowFile; on
   );
 }
 
-/** The flow a new orchestrator pane runs: one clicked is previewed, Select (or a double-click) takes
- *  it; New flow goes to the factory. */
+/** The flow a new flow pane runs: one clicked is previewed, Select (or a double-click) takes
+ *  it; New flow goes to the designer. */
 export function FlowPicker(props: { cwd: string; agents: Choices["agents"]; version: number; onSelect: (f: FlowRef) => void; onNew: () => void; onClose: () => void }) {
   useEscape(props.onClose);
   const [sel, setSel] = useState<FlowFile>();
@@ -114,7 +114,7 @@ export function FlowPicker(props: { cwd: string; agents: Choices["agents"]; vers
       foot={
         <>
           <button className="btn" onClick={props.onNew}>
-            New flow…
+            New flow
           </button>
           <span className="fe-spacer" />
           <button className="btn" onClick={props.onClose}>
@@ -143,12 +143,17 @@ export function FlowPicker(props: { cwd: string; agents: Choices["agents"]; vers
   );
 }
 
-/** Starting a run: its task (or a file), and its values. */
-function RunDialog({ flow, onRun, onClose }: { flow: Flow; onRun: (input: string, file: string, set: Record<string, string>) => void; onClose: () => void }) {
+/** Starting a run of `view`'s saved flow (a flow pane's, the designer's): its task (or a file), and
+ *  its values. Start closes it; `onStarted` gets the run's id. */
+export function RunDialog({ flow, view, onStarted, onClose, report }: { flow: Flow; view: FlowView; onStarted: (run: string) => void; onClose: () => void; report: (e: Error) => null }) {
   useEscape(onClose);
   const [input, setInput] = useState("");
   const [file, setFile] = useState(flow.input_file ?? "");
   const [set, setSet] = useState<Record<string, string>>({ ...(flow.vars ?? {}) });
+  const onRun = () => {
+    onClose();
+    client.request({ t: "flowrun", flow: view.file!, from: view.from, input, input_file: file || undefined, cwd: view.cwd, set }).then((r) => onStarted(r.id), report);
+  };
   return (
     <Sheet
       title={`Run ${flow.name}`}
@@ -159,7 +164,7 @@ function RunDialog({ flow, onRun, onClose }: { flow: Flow; onRun: (input: string
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!input.trim() && !file.trim()} onClick={() => onRun(input, file, set)}>
+          <button className="btn primary" disabled={!input.trim() && !file.trim()} onClick={onRun}>
             Start
           </button>
         </>
@@ -221,8 +226,8 @@ type Props = {
 /** Why Run is off, if it is: a draft from before the flow factory, never saved; no flow; its file
  *  gone (renamed, deleted). */
 function cantRun(v: FlowView, error?: string) {
-  if (isDirty(v)) return "Unsaved: save it in the flow factory";
-  if (!v.file) return "No flow: make one in the flow factory";
+  if (isDirty(v)) return "Unsaved: save it in Flows";
+  if (!v.file) return "No flow: make one in Flows";
   return error ? `Can't read its flow: ${error}` : null;
 }
 
@@ -231,7 +236,7 @@ function cantRun(v: FlowView, error?: string) {
 function useShown(view: FlowView, version: number) {
   const got = useFlow(view.file ? { name: view.file, from: view.from as FlowFile["from"] } : undefined, view.cwd, version);
   if (isDirty(view)) return { flow: view.draft! };
-  return { flow: got?.flow ?? null, error: got?.error, waiting: !!view.file && !got ? "Loading the flow…" : "This orchestrator has no flow." };
+  return { flow: got?.flow ?? null, error: got?.error, waiting: !!view.file && !got ? "Loading the flow…" : "This flow pane has no flow." };
 }
 
 /** The pane's toolbar: the flow's name and what it does, editing it, running it. */
@@ -245,7 +250,7 @@ function PaneBar({ flow, view, error, onEdit, onRun }: { flow: Flow | null; view
         <span className="fe-spacer" />
         {why && <span className="muted fe-why">{why}</span>}
         <button className="btn" onClick={onEdit}>
-          Edit in flow factory
+          Edit in Flows
         </button>
         <button className="btn primary" disabled={!!why || !flow} title={why ?? "Start a run of it"} onClick={onRun}>
           Run
@@ -255,7 +260,7 @@ function PaneBar({ flow, view, error, onEdit, onRun }: { flow: Flow | null; view
   );
 }
 
-/** An orchestrator pane: its flow, Run, and the run's state on the steps. */
+/** A flow pane: its flow, Run, and the run's state on the steps. */
 export function FlowPane({ view, onView, agents, runs, onPane, onEdit, report, version, focused }: Props) {
   const { flow, error, waiting } = useShown(view, version);
   const [running, setRunning] = useState(false);
@@ -264,16 +269,12 @@ export function FlowPane({ view, onView, agents, runs, onPane, onEdit, report, v
     if (focused && !root.current?.contains(document.activeElement)) root.current?.focus();
   }, [focused]);
   const run = runs[view.run ?? ""];
-  const start = (input: string, file: string, set: Record<string, string>) => {
-    setRunning(false);
-    client.request({ t: "flowrun", flow: view.file!, from: view.from, input, input_file: file || undefined, cwd: view.cwd, set }).then((r) => onView({ ...view, run: r.id }), report);
-  };
   return (
     <div ref={root} className="flow-editor" tabIndex={-1}>
       <PaneBar flow={flow} view={view} error={error} onEdit={onEdit} onRun={() => setRunning(true)} />
       {run && <RunBar run={run} onClose={() => onView({ ...view, run: undefined })} />}
       <div className="fe-main">{flow ? <FlowPreview flow={flow} agents={agents} run={run} onPane={onPane} /> : <p className="fe-loading">{error ?? waiting}</p>}</div>
-      {running && flow && <RunDialog flow={flow} onRun={start} onClose={() => setRunning(false)} />}
+      {running && flow && <RunDialog flow={flow} view={view} onStarted={(id) => onView({ ...view, run: id })} onClose={() => setRunning(false)} report={report} />}
     </div>
   );
 }

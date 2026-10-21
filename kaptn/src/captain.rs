@@ -279,7 +279,7 @@ fn now_block(st: &St) -> String {
     let l = st.layout.lock().unwrap().layout.clone();
     let mut out = vec!["<kaptn-now>".to_string(), "Workspaces:".into()];
     for w in &l.workspaces {
-        let name = w.name.clone().unwrap_or_else(|| Path::new(&w.path).file_name().map_or("home".into(), |n| n.to_string_lossy().into()));
+        let name = w.name.clone().unwrap_or_else(|| Path::new(&w.path).file_name().map_or("Scratch".into(), |n| n.to_string_lossy().into()));
         out.push(format!("- {name}: {}{}", if w.path.is_empty() { "~" } else { &w.path }, if w.id == l.workspace { " (the user is here)" } else { "" }));
     }
     let mut panes = st.all_panes();

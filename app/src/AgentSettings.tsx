@@ -1,4 +1,4 @@
-// "Agent settings": VS Code-style editor. Accounts (grouped by agent) on the left,
+// "Agent options": VS Code-style editor. Accounts (grouped by agent) on the left,
 // that account's settings on the right. Each change is written to the agent's own file at once.
 import { useEffect, useId, useState } from "react";
 import { client } from "./client";
@@ -42,6 +42,7 @@ export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; 
         <AccountNav agents={agents} accounts={accounts} sel={sel} onSel={setSel} />
       </nav>
       <section className="vs-body">
+        {!spec && <NoOptions agents={agents} account={account} />}
         {account && spec && (
           <>
             <div className="vs-head">
@@ -79,6 +80,13 @@ export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; 
       </section>
     </div>
   );
+}
+
+/** What the right side is for, while it has nothing to show: no account picked, or an agent kaptn
+ *  lists no options of. */
+function NoOptions({ agents, account }: { agents: Agent[]; account?: Account }) {
+  const name = account && (agents.find((a) => a.id === account.agent)?.name ?? account.agent);
+  return <p className="settings-help">{name ? `kaptn lists no options for ${name} yet: change them in its own files.` : "Pick an account: its agent's options show here, written to the agent's own files as you change them."}</p>;
 }
 
 /** One setting: name and help on the left, its control on the right. Unset = the agent's default. */

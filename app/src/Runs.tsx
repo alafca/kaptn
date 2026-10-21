@@ -2,7 +2,7 @@
 // its state, round and verdict; clicking one brings its pane into view. Checkpoints are answered here.
 import { useState } from "react";
 import { client } from "./client";
-import { Dot, Sheet, useEscape } from "./widgets";
+import { Dot } from "./widgets";
 import { time } from "./format";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { depthBy } from "./flowModel";
@@ -174,32 +174,32 @@ function RunView({ run, onPane }: { run: RunInfo; onPane: (pane: number) => void
   );
 }
 
-export function Runs({ runs, onPane, onClose }: { runs: Record<string, RunInfo>; onPane: (pane: number) => void; onClose: () => void }) {
-  useEscape(onClose);
+/** Flows' Runs tab: every run kaptn has had since it started, newest first. `onDesign`: to the
+ *  Design tab, where a flow is run from. */
+export function Runs({ runs, onPane, onDesign }: { runs: Record<string, RunInfo>; onPane: (pane: number) => void; onDesign: () => void }) {
   const all = Object.values(runs).sort((a, b) => b.id.localeCompare(a.id));
   const [showEnded, setShowEnded] = useState(true);
   const shown = all.filter((r) => showEnded || !r.ended);
   return (
-    <Sheet title="Flow runs" className="runs" onClose={onClose} note="Runs started while this window was open, and the ones going.">
-        <div className="runs-body">
-          {all.some((r) => r.ended) && (
-            <label className="check">
-              <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} />
-              <span>Show runs that ended</span>
-            </label>
-          )}
-          {!shown.length && (
-            <div className="empty-state">
-              <p className="empty-state-title">No flow runs</p>
-              <p className="settings-help">
-                Start one from a terminal or an agent: <code>kaptn flow run review &lt;task&gt;</code>. Its graph shows here as it goes.
-              </p>
-            </div>
-          )}
-          {shown.map((r) => (
-            <RunView key={r.id} run={r} onPane={onPane} />
-          ))}
+    <div className="runs runs-body">
+      {all.some((r) => r.ended) && (
+        <label className="check">
+          <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} />
+          <span>Show runs that ended</span>
+        </label>
+      )}
+      {!shown.length && (
+        <div className="empty-state">
+          <p className="empty-state-title">No flow runs</p>
+          <p className="settings-help">Run a flow from the designer, or from a flow pane: its graph shows here as it goes.</p>
+          <button className="btn" onClick={onDesign}>
+            Open the designer
+          </button>
         </div>
-    </Sheet>
+      )}
+      {shown.map((r) => (
+        <RunView key={r.id} run={r} onPane={onPane} />
+      ))}
+    </div>
   );
 }

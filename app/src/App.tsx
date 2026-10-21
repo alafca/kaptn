@@ -4,10 +4,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
-import { chordMatches, commands, type Command } from "./commands";
+import { chordMatches, commands, type Command, type Main } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
-import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
+import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
 import type { Account, Agent, CaptainEvent, Conversation, PaneState } from "./protocol";
@@ -19,7 +19,7 @@ import { useDaemon, type Status } from "./useDaemon";
 import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Memory } from "./Memory";
-import { Sessions } from "./Sessions";
+import { Conversations } from "./Sessions";
 import { Review } from "./Review";
 import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
@@ -37,11 +37,7 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { commands: true }
   | { settings: true; section?: Section }
-  | { usage: true }
-  | { memory: true }
-  | { sessions: true }
   | { review: number }
-  | { runs: true }
   | { flows: (id: number) => void }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
   | null;
@@ -49,6 +45,10 @@ type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
 
 const SHELL: Choice = { label: "Shell" };
+const FLOW_TABS = [
+  ["design", "Design"],
+  ["runs", "Runs"],
+] as const;
 
 async function mayNotify() {
   return (await isPermissionGranted()) || (await requestPermission()) === "granted";
@@ -137,7 +137,7 @@ const at = (e: React.MouseEvent | React.KeyboardEvent) => {
   return { x: r.left, y: r.bottom };
 };
 
-/** The keyboard to a pane: its terminal, or what a view draws there (an orchestrator's editor). */
+/** The keyboard to a pane: its terminal, or what a view draws there (a flow pane's graph). */
 function focusKeys(id: number) {
   if (!client.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
 }
@@ -157,7 +157,8 @@ const AREAS: [string, string][] = [
   [".sidebar", ".sidebar .workspace.active, .sidebar .action.on"],
   [".tabs", ".tabs .tab.active .tab-label"],
   [".stage", ""],
-  [".factory", ".factory"],
+  // A main view (the first control in its body; the designer itself).
+  [".page", ".page-body .factory, .page-body input, .page-body button, .page-body textarea"],
 ];
 
 /** The focused pane gets the keyboard (unless a pop-up has it), and looking at it while it's done
@@ -206,9 +207,15 @@ export default function App() {
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
-  // Home or the flow factory fill the window instead of the tabs (this window's; the factory's draft
-  // is the layout's). kaptn starts on Home when no workspace has a pane.
-  const [main, setMain] = useState<"home" | "factory" | null>(null);
+  // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
+  // draft is the layout's). kaptn starts on Home when no workspace has a pane.
+  const [main, setMain] = useState<Main>(null);
+  const [flowsTab, setFlowsTab] = useState<"design" | "runs">("design");
+  /** A main view shown; "runs": Flows, on its Runs tab. */
+  const go = (to: Exclude<Main, null> | "runs") => {
+    if (to === "runs") setFlowsTab("runs");
+    setMain(to === "runs" ? "flows" : to);
+  };
   useStartHome(layout, () => setMain("home"));
   // Bumped when a flow is saved: lists of flows, and panes showing one, read them again.
   const [flowsSaved, setFlowsSaved] = useState(0);
@@ -229,7 +236,7 @@ export default function App() {
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const items: Item[] = [
       { label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) },
-      ...(worktree ? [] : [{ label: "Orchestrator", hint: "Run a flow: a team of agents", run: () => setModal({ flows: then }) }]),
+      ...(worktree ? [] : [{ label: "Flow pane", hint: "Run a flow: a team of agents", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
@@ -239,7 +246,7 @@ export default function App() {
         };
       }),
       ...(worktree ? [] : [{ label: "In a new worktree…", hint: "Its own branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, true) }]),
-      { label: ready.length ? "Agent accounts…" : "Set up an agent account…", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
+      { label: ready.length ? "Agent accounts" : "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
   };
@@ -266,10 +273,9 @@ export default function App() {
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
   };
-  /** An orchestrator in a pane of its own, running `state`'s flow: the daemon hands out its id, the
-   *  window places it. */
+  /** A flow pane, running `state`'s flow: the daemon hands out its id, the window places it. */
   const newView = async (state: FlowView, then: (id: number) => void) => {
-    store("agent", "Orchestrator");
+    store("agent", "Flow pane");
     const m = await client.request({ t: "newview" }).catch(report);
     if (!m) return;
     viewsMade.current.set(m.id, state);
@@ -301,37 +307,38 @@ export default function App() {
     });
   };
 
-  // ---- the flow factory ----
+  // ---- the flow designer ----
 
-  /** The factory shown, with flow `v` open (none: the one open there, as it is; that file open
+  /** The designer shown, with flow `v` open (none: the one open there, as it is; that file open
    *  already: it, as it is). Replacing one with unsaved changes asks first. */
   const showFactory = (v?: FlowView, then?: () => void) => {
     const cur = ref.current?.factory;
     const keep = !v || (!!cur && opensAs(cur, v));
-    const go = () => {
+    const show = () => {
       if (!keep) update((l) => ({ ...l, factory: v }));
-      setMain("factory");
+      setFlowsTab("design");
+      setMain("flows");
       then?.();
     };
-    if (keep || !cur || !isDirty(cur)) return go();
-    setModal({ confirm: { title: "Open another flow?", body: "The flow factory's flow has unsaved changes, and they'll be lost.", action: "Open", run: go } });
+    if (keep || !cur || !isDirty(cur)) return show();
+    setModal({ confirm: { title: "Open another flow?", body: "The designer's flow has unsaved changes, and they'll be lost.", action: "Open", run: show } });
   };
-  /** A new flow in the factory, for the active workspace's folder. */
+  /** A new flow in the designer, for the active workspace's folder. */
   const newFlow = () => showFactory({ kind: "flow", cwd: activeWs(ref.current!).path });
-  /** An orchestrator's flow, in the factory (a draft it has from before goes there). */
+  /** A flow pane's flow, in the designer (a draft it has from before goes there). */
   const editFlow = (id: number, v: FlowView) => {
     const { draft, saved, run, ...file } = v;
     if (!isDirty(v)) return showFactory(file);
     showFactory({ ...file, draft, saved }, () => setView(id, { ...file, run }));
   };
-  /** Commands that act on the tabs and panes: the factory gives way, so what they do shows. */
+  /** Commands that act on the tabs and panes: a main view gives way, so what they do shows. */
   const onStage =
     <A extends unknown[]>(f: (...a: A) => void) =>
     (...a: A) => {
       setMain(null);
       f(...a);
     };
-  /** A pane in view (a step's, a run's), the factory put away. */
+  /** A pane in view (a step's, a run's), a main view put away. */
   const revealPane = (id: number) => {
     setMain(null);
     update((l) => reveal(l, id));
@@ -349,7 +356,7 @@ export default function App() {
     if (id === undefined) return;
     const view = ref.current?.views?.[id];
     if (view && isDirty(view))
-      return setModal({ confirm: { title: "Close this orchestrator?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
+      return setModal({ confirm: { title: "Close this flow pane?", body: "Its flow has unsaved changes, and they'll be lost.", action: "Close", run: () => killPane(id) } });
     const branch = panes[id]?.worktree;
     if (branch) return closeWorktree(id, branch);
     askClose([id], "Close this pane?", "Close pane", () => killPane(id));
@@ -544,11 +551,7 @@ export default function App() {
     closeWorkspace: () => closeWorkspace(activeWs(ref.current!).id),
     gotoWorkspace,
     settings: (section) => setModal({ settings: true, section }),
-    usage: () => setModal({ usage: true }),
-    runs: () => setModal({ runs: true }),
-    factory: () => showFactory(),
-    sessions: () => setModal({ sessions: true }),
-    memory: () => setModal({ memory: true }),
+    go,
     review: onStage(() => {
       const id = ref.current ? focused(ref.current) : undefined;
       if (id !== undefined && !ref.current?.views?.[id]) setModal({ review: id });
@@ -567,7 +570,7 @@ export default function App() {
   // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
   const emptyTabEnter = (e: KeyboardEvent) => !elsewhere && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
-    // Something open on top has the keyboard: a pop-up, a menu (the orchestrator's own too), a rename.
+    // Something open on top has the keyboard: a pop-up, a menu (the designer's own too), a rename.
     if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop")) return;
     const act = all.find((c) => c.keys && chordMatches(c.keys, e))?.run ?? (emptyTabEnter(e) ? () => spawnPane("here") : undefined);
     if (!act) return;
@@ -595,7 +598,7 @@ export default function App() {
 
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
-  // The factory has the keyboard, as a pop-up would.
+  // A main view has the keyboard, as a pop-up would.
   const elsewhere = main !== null || !!(modal || menu || renaming);
   useFocusedPane(tab, panes, elsewhere);
   // The pane a file lands on takes the keyboard (the terminal too: it may already be the focused pane).
@@ -619,24 +622,13 @@ export default function App() {
           setTheme={setTheme}
           agents={agentInfo.agents}
           accounts={agentInfo.accounts}
-          commands={listed.filter((c) => c.label !== "Settings…")}
+          commands={all.filter((c) => c.keys && (!c.hidden || c === cmd.palette))}
           settings={settings}
           section={modal.section}
           addAccount={addAccount}
           removeAccount={removeAccount}
           startLogin={startLogin}
           onPaneExit={(id, cb) => exitWaiters.current.set(id, cb)}
-          onClose={closeModal}
-        />
-      );
-    if ("runs" in modal)
-      return (
-        <Runs
-          runs={runs}
-          onPane={(id) => {
-            revealPane(id);
-            closeModal();
-          }}
           onClose={closeModal}
         />
       );
@@ -660,14 +652,11 @@ export default function App() {
       const name = paneName(layout, panes, modal.review);
       return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, "note")} report={report} />;
     }
-    if ("sessions" in modal) return <Sessions agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onClose={closeModal} report={report} />;
-    if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
-    if ("usage" in modal) return <Usage agents={agentInfo.agents} onClose={closeModal} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...continueIn(focused(layout)), ...listed]} onClose={closeModal} />;
+    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...continueIn(focused(layout)).map((c) => ({ ...c, group: "Pane" })), ...listed]} onClose={closeModal} />;
     return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.items} onClose={closeModal} />;
   };
 
@@ -691,9 +680,11 @@ export default function App() {
     </>
   );
 
-  /** A project's workspace (Home's Recent): the one for its folder, else a new one, an agent picked for it. */
+  /** The workspace on a folder, if there's one. */
+  const wsAt = (path: string) => ref.current!.workspaces.findIndex((w) => sameDir(w.path, path));
+  /** A project's workspace (Home's recent folders): the one for its folder, else a new one, an agent picked for it. */
   const openProject = (path: string) => {
-    const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, path));
+    const at = wsAt(path);
     if (at >= 0) return gotoWorkspace(at);
     setMain(null);
     addWorkspace(path, () => spawnPane("here"));
@@ -711,7 +702,10 @@ export default function App() {
       setThread={setCaptainThread}
       onProject={openProject}
       onPane={revealPane}
-      onRuns={() => setModal({ runs: true })}
+      onRuns={() => go("runs")}
+      accounts={agentInfo.accounts}
+      onSetUp={() => setModal({ settings: true, section: "accounts" })}
+      opens={(path) => layout.workspaces[wsAt(path)]}
       menu={(e, items) => setMenu({ ...at(e), items })}
       report={report}
       note={(text, undo) => setStatus(text, "note", undo)}
@@ -729,9 +723,34 @@ export default function App() {
         focused={!modal && !menu}
         version={flowsSaved}
         onSaved={() => setFlowsSaved((n) => n + 1)}
+        onRan={(id) => (setFlowsTab("runs"), setStatus(`Started run ${id}`, "note"))}
       />
     </Suspense>
   );
+
+  /** Flows: the designer, and the runs. */
+  const renderFlows = () => (
+    <Page
+      title="Flows"
+      className="flows"
+      actions={
+        <div className="page-tabs" role="tablist" aria-label="Flows">
+          {FLOW_TABS.map(([t, name]) => (
+            <button key={t} role="tab" aria-selected={flowsTab === t} className={flowsTab === t ? "active" : ""} onClick={() => setFlowsTab(t)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {flowsTab === "design" ? renderFactory() : <Runs runs={runs} onPane={revealPane} onDesign={() => setFlowsTab("design")} />}
+    </Page>
+  );
+
+  /** The main views but Home and Flows. */
+  const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} report={report} />;
+  const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
+  const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
 
   const renderStage = (tab: Tab) => (
     <div className="stage" onContextMenu={(e) => !tab.root && setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}>
@@ -790,16 +809,12 @@ export default function App() {
         onNew={onStage(startWorkspace)}
         main={main}
         captain={captainState(captainLog)}
-        onFactory={() => showFactory()}
-        onHome={() => setMain("home")}
-        onSessions={() => setModal({ sessions: true })}
-        onMemory={() => setModal({ memory: true })}
-        onUsage={() => setModal({ usage: true })}
+        onMain={go}
         onSettings={() => setModal({ settings: true })}
       />
 
       <main>
-        {{ factory: renderFactory, home: renderHome, tabs: renderTabs }[main ?? "tabs"]()}
+        {{ home: renderHome, conversations: renderConversations, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
             {paneName(layout, panes, paneDrag.drag.src)}

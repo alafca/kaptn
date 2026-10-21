@@ -1,11 +1,11 @@
-// The active workspace's tabs, plus the one hint that leads to everything else: the palette.
+// The active workspace's tabs, plus the palette's hint (every main view has it).
 import { useEffect } from "react";
 import { K } from "./commands";
 import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
 import { GripVertical, Plus, X } from "lucide-react";
-import { Dot, Keys, Rename, rowKeys } from "./widgets";
+import { Dot, PaletteHint, Rename, rowKeys } from "./widgets";
 
 type Props = {
   layout: Layout;
@@ -77,9 +77,7 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
         <Plus size={15} aria-hidden />
       </button>
       <div className="grow" />
-      <span className="hints">
-        Commands <Keys k={K.palette} />
-      </span>
+      <PaletteHint />
     </div>
   );
 }

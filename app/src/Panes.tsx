@@ -226,7 +226,7 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
   );
 }
 
-/** A leaf: a pane (its terminal), or a view of the window's own (`view`: the orchestrator), which
+/** A leaf: a pane (its terminal), or a view of the window's own (`view`: a flow pane), which
  *  has its own right-click menus (only its header has the pane's). */
 function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) {
   const { id, view, focus, onFocus, onMenu, drag } = props;

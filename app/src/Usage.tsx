@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
-import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./widgets";
+import { AccountNav, EmptyAccounts, Page } from "./widgets";
 import { tokens } from "./util";
 import { dateTime, longDay, weekday } from "./format";
 
@@ -56,7 +56,7 @@ function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: stri
 }
 
 /** `onSetUp`: open agent accounts in settings (shown when there are none yet). */
-export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: () => void; onSetUp: () => void }) {
+export function Usage({ agents, onSetUp }: { agents: Agent[]; onSetUp: () => void }) {
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
   const [sel, setSel] = useState<string>();
   const [error, setError] = useState<string>();
@@ -71,11 +71,10 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
       (e: Error) => setError(e.message),
     );
   }, []);
-  useEscape(onClose);
 
   const acct = data?.accounts.find((a) => a.id === sel);
   return (
-    <Sheet title="Usage" className="usage" onClose={onClose} note="From the agents' own local records. Limits as each agent last reported them.">
+    <Page title="Usage" className="usage" actions={<span className="page-note">From the agents' own local records. Limits as each agent last reported them.</span>}>
       {data && !data.accounts.length ? (
         <EmptyAccounts what="Token use and limits show here for each agent account." onSetUp={onSetUp} />
       ) : (
@@ -95,7 +94,7 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
           <section className="vs-body">{acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} cache={cache} setCache={setCache} />}</section>
         </div>
       )}
-    </Sheet>
+    </Page>
   );
 }
 
@@ -121,7 +120,7 @@ function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; day
         <Tile label="Today" value={tokens(sum(1), true)} />
         <Tile label="Last 7 days" value={tokens(sum(7), true)} />
         <Tile label={`Last ${days} days`} value={tokens(sum(days), true)} />
-        <Tile label={u.sessions === 1 ? "Session" : "Sessions"} value={String(u.sessions)} />
+        <Tile label={u.sessions === 1 ? "Conversation" : "Conversations"} value={String(u.sessions)} />
       </div>
 
       <div className="vs-group-name">Tokens per day</div>

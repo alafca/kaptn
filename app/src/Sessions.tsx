@@ -1,4 +1,4 @@
-// Sessions: every account's recent conversations, to find one and continue it. Folders on the left
+// Conversations: every account's recent conversations, to find one and continue it. Folders on the left
 // (newest first), the conversations on the right by day, a search over what was typed, the folder
 // and the account, and the agents to narrow to.
 import { useEffect, useId, useRef, useState } from "react";
@@ -6,10 +6,10 @@ import { client } from "./client";
 import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, Conversation } from "./protocol";
-import { Sheet, useEscape } from "./widgets";
+import { Page } from "./widgets";
 import { date, day, month, time } from "./format";
 
-type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; onClose: () => void; report: (e: Error) => void };
+type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; report: (e: Error) => void };
 
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
@@ -53,7 +53,7 @@ function byDay(shown: Conversation[], today: number) {
   return groups;
 }
 
-export function Sessions(p: Props) {
+export function Conversations(p: Props) {
   const [all, setAll] = useState<Conversation[] | null>(null);
   const [q, setQ] = useState("");
   const [folder, setFolder] = useState<string>();
@@ -70,13 +70,12 @@ export function Sessions(p: Props) {
     return words.every((w) => text.includes(w));
   });
   useEffect(() => setSel(0), [q, folder, agent]);
-  useEscape(p.onClose);
   const agentsHere = [...new Set((all ?? []).map((c) => c.agent))];
 
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
   useEffect(() => void list.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" }), [sel]);
-  const resume = (c: Conversation | undefined) => c && (p.onClose(), p.onResume(c));
+  const resume = (c: Conversation | undefined) => c && p.onResume(c);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") setSel((s) => Math.min(shown.length - 1, s + 1));
     else if (e.key === "ArrowUp") setSel((s) => Math.max(0, s - 1));
@@ -88,7 +87,7 @@ export function Sessions(p: Props) {
   const today = startOfDay(Date.now());
   const empty = !all ? "Reading…" : !all.length ? "No conversations yet: the ones your agents have show here." : "No conversation matches.";
   return (
-    <Sheet title="Sessions" className="sessions" onClose={p.onClose} note="Pick one to continue it in a new tab, in its folder's workspace.">
+    <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick one to continue it in a new tab, in its folder's workspace.</span>}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Folders">
           <button className={"nav-item" + (folder ? "" : " on")} aria-current={!folder} onClick={() => setFolder(undefined)}>
@@ -106,7 +105,7 @@ export function Sessions(p: Props) {
         <section className="sessions-body">
           <div className="sessions-bar">
             <input
-              data-autofocus
+              autoFocus
               type="search"
               role="combobox"
               aria-label="Search conversations"
@@ -152,6 +151,6 @@ export function Sessions(p: Props) {
           </div>
         </section>
       </div>
-    </Sheet>
+    </Page>
   );
 }

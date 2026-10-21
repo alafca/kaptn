@@ -344,7 +344,7 @@ function Parts({ nodes, edits }: { nodes: Node[]; edits?: boolean }) {
   );
 }
 
-/** The flow drawn and not edited (an orchestrator pane's, a flow picked): its run's states on it. */
+/** The flow drawn and not edited (a flow pane's, a flow picked): its run's states on it. */
 export function FlowPreview(p: { flow: Flow; agents: Choices["agents"]; run?: RunInfo; onPane?: (pane: number) => void }) {
   const g = useMemo(() => graph(p.flow, p.agents, p.run, null, null), [p.flow, p.agents, p.run]);
   const [rfNodes, setNodes] = useCopy(g.nodes, keepNode);

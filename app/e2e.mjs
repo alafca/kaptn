@@ -435,8 +435,8 @@ step("no serious accessibility issues: main window, palette, every settings tab,
   await t.key("Ctrl+Shift+U");
   await t.until(`!!document.querySelector(".usage")`, "usage");
   await axe(t, "usage");
-  await t.key("Escape");
-  await t.until(`!document.querySelector(".usage")`, "usage to close");
+  await t.key("Ctrl+Shift+1");
+  await t.until(`!document.querySelector(".usage")`, "back to the workspace");
 });
 step("settings opens on General, switches tabs, keeps its size, closes with Escape", async (t) => {
   await t.key("Ctrl+Shift+,");
@@ -515,7 +515,10 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
     await t.until(found, `${text} in ${sel}`);
     return "[data-e2e]";
   };
-  await t.click(await mark(".sidebar .action", "Flow factory"));
+  await t.click(await mark(".sidebar .action", "Flows"));
+  // Flows opens on the tab it was left on (the runs, by the step before).
+  await t.until(`!!document.querySelector(".flows .runs")`, "Flows, on its Runs tab");
+  await t.click(await mark(".page-tabs [role=tab]", "Design"));
   await t.until(`document.querySelectorAll(".factory .fe-node").length === 2 && !document.querySelector(".tabs")`, "the factory in place of the tabs: the entry and a first step");
   await t.until(`!!document.activeElement?.closest(".factory")`, "the keyboard in the factory");
   await t.until(`document.querySelector(".fe-folder")?.textContent === ${JSON.stringify(folder)}`, "the flow's folder: the scratch one (never the real home)");
@@ -567,10 +570,13 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await axe(t, "the flow factory");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-edit.png"));
   assert.equal((await daemon({ t: "layout" })).layout.factory.cwd, folder, "saving goes to the scratch folder");
+  const runBtn = `[...document.querySelectorAll(".factory .fe-toolbar .btn")].find((b) => b.textContent === "Run…")`;
+  assert.equal(await t.js(`${runBtn}.disabled`), true, "Run… waits for the flow to be saved");
   await t.click(".fe-toolbar .btn:nth-child(2)"); // Save…
   await t.click(".menu li:nth-child(1)"); // in this folder
   const file = join(folder, ".kaptn", "flows", "e2e-drawn.toml");
   await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "saved");
+  await t.until(`${runBtn}.disabled === false`, "Run… once saved");
   const toml = readFileSync(file, "utf8");
   assert.match(toml, /^name = "e2e-drawn"/m);
   assert.match(toml, /\[\[node\]\]\nid = "done"\nexit = "The change"\nafter = \["agent"\]/, "the exit after the step, as TOML a person reads");
@@ -583,7 +589,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   // The orchestrator: the picker asks which flow, previews the one clicked, and Select opens it.
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the new-pane picker");
-  await t.click(await mark(".palette li .label", "Orchestrator"));
+  await t.click(await mark(".palette li .label", "Flow pane"));
   await t.until(`!!document.querySelector(".flow-picker")`, "the flow picker");
   assert.ok(await t.js(`document.querySelector(".flow-picker .btn.primary").disabled`), "Select waits for a flow");
   await t.click(await mark(".flow-picker .vs-account", "e2e-drawn"));
@@ -601,7 +607,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   assert.equal(await t.js(`document.querySelectorAll(".fe-node .fe-node-run").length`), 2, "each step shows its part in the run");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "orchestrator-run.png"));
   // Its flow, edited in the factory; a workspace puts the factory away.
-  await t.click(await mark(".leaf.view .fe-toolbar .btn", "Edit in flow factory"));
+  await t.click(await mark(".leaf.view .fe-toolbar .btn", "Edit in Flows"));
   await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-drawn"`, "the factory, with its flow");
   const row = `.sidebar .workspace[data-path=${JSON.stringify(folder)}]`;
   await t.until(`!!document.querySelector(${JSON.stringify(row)})`, "the folder's workspace");
@@ -610,7 +616,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.click(".leaf.view .leaf-head .x");
   await t.until(`!document.querySelector(".leaf.view")`, "the orchestrator closed");
   // The factory kept its flow; renamed there, then deleted (what's drawn stays, not saved).
-  await t.click(await mark(".sidebar .action", "Flow factory"));
+  await t.click(await mark(".sidebar .action", "Flows"));
   await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-drawn"`, "the factory, its flow kept");
   await t.click(".fe-row:has(.on) .fe-more");
   await pickWhenThere("Rename");
@@ -632,14 +638,16 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.click(row);
   await setPath(home);
 });
-step("usage opens and closes with Escape while a terminal has focus", async (t) => {
+step("usage opens from a terminal as a view: Escape leaves it be, its workspace's row goes back", async (t) => {
   await t.click(".tab:nth-child(1)");
   await t.until(`${panes}.length > 0`, "a tab with panes");
   await t.click(".stage [data-pane] .leaf-body");
   await t.key("Ctrl+Shift+U");
-  await t.until(`!!document.querySelector(".usage")`, "usage");
+  await t.until(`!!document.querySelector(".usage") && document.querySelector(".sidebar .action.on")?.textContent.trim() === "Usage"`, "usage, its row marked");
   await t.key("Escape");
-  await t.until(`!document.querySelector(".usage")`, "usage to close");
+  assert.ok(await t.js(`!!document.querySelector(".usage")`), "Escape doesn't close a view");
+  await t.js(`document.querySelector(".sidebar .workspace").click()`);
+  await t.until(`!document.querySelector(".usage") && ${panes}.length > 0`, "back to the workspace");
 });
 step("a second workspace appears and workspaces reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+N");
@@ -688,7 +696,7 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.js(`document.querySelector(".workspace").dataset.e2e = "first"`);
   await t.click(".workspace[data-e2e=first]"); // from another workspace
   const tabs = `[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("folder-ws")) && document.querySelectorAll(".tabs .tab").length`;
-  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Sessions").click()`);
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Conversations").click()`);
   const row = `[...document.querySelectorAll(".sessions .ses-row")].find((e) => e.querySelector(".ses-title")?.textContent === "E2E past conversation")`;
   await t.until(`!!${row}`, "the conversation, by what was typed first");
   assert.equal(await t.js(`${row}.querySelector(".ses-meta").textContent`), "Fake · e2e · folder-ws", "its agent, account and folder");
@@ -751,10 +759,18 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   await t.click(save);
   await t.until(`/changed since you opened it/.test(document.querySelector(".memory .vs-warn")?.textContent ?? "")`, "refused: it changed");
   assert.equal(readFileSync(mine, "utf8"), "the agent's note", "not saved over");
-  await t.key("Escape");
-  await t.until(`!!document.querySelector(".memory .btn.danger")`, "asked: close without saving?");
-  await t.click(".memory .btn.danger");
-  await t.until(`!document.querySelector(".memory")`, "closed");
+  const row = `.sidebar .workspace[data-path=${JSON.stringify(dir)}]`;
+  await t.click(row);
+  await t.until(`!document.querySelector(".memory")`, "the workspace instead");
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Memory").click()`);
+  await t.until(`document.querySelectorAll(".memory .nav-item")[1]?.querySelector(".nav-count")?.textContent === "unsaved"`, "the edit kept while away");
+  await pick(1);
+  await t.click(save);
+  await t.until(`/changed since you opened it/.test(document.querySelector(".memory .vs-warn")?.textContent ?? "")`, "still refused");
+  await t.click(".memory-actions .btn:not(.primary)"); // Read it again
+  await t.until(`document.querySelector(".memory-text")?.value === "the agent's note"`, "read again: the agent's note, the edit dropped");
+  await t.click(row);
+  await t.until(`!document.querySelector(".memory")`, "back to the workspace");
 });
 step("usage limits: switching accounts lists them to tick and order", async (t) => {
   const set = (key, v) => t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "setsetting", key: "${key}", value: ${JSON.stringify(v)} }))()`);

@@ -5,7 +5,7 @@ import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { Commit, Keys, Sheet, type Item } from "./widgets";
+import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
 import type { Account, Agent, KaptnSettings } from "./protocol";
 import { count } from "./format";
 
@@ -15,15 +15,15 @@ export type Section = (typeof SECTIONS)[number];
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
-  accounts: "Agent accounts",
-  "agent-settings": "Agent settings",
+  accounts: "Accounts",
+  "agent-settings": "Agent options",
   shortcuts: "Keyboard shortcuts",
 };
 
 /** kaptn's own themes, then the Game Boy Color's palettes. */
 const THEME_GROUPS: [string, typeof THEMES][] = [
   ["kaptn", THEMES.filter((t) => !t.id.startsWith("gbc-"))],
-  ["Game Boy Color palettes", THEMES.filter((t) => t.id.startsWith("gbc-"))],
+  ["Retro palettes", THEMES.filter((t) => t.id.startsWith("gbc-"))],
 ];
 
 /** A running sign-in: the account being logged in and its terminal pane. */
@@ -36,6 +36,7 @@ export function Settings(props: {
   setTheme: (id: string) => void;
   agents: Agent[];
   accounts: Account[];
+  /** The commands that have a shortcut (the Shortcuts tab lists them). */
   commands: Item[];
   /** kaptn's settings, as the daemon last sent them (null until it has). */
   settings: KaptnSettings | null;
@@ -137,17 +138,15 @@ export function Settings(props: {
                         <h3 className="settings-group">{group}</h3>
                         <div className="themes">
                           {themes.map((t) => (
-                            <button key={t.id} role="radio" aria-checked={t.id === props.theme} className={"choice" + (t.id === props.theme ? " on" : "")} onClick={() => props.setTheme(t.id)}>
-                              <span className="radio" aria-hidden>
-                                {t.id === props.theme ? "●" : "○"}
-                              </span>
+                            <label key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")}>
+                              <input type="radio" name="theme" checked={t.id === props.theme} onChange={() => props.setTheme(t.id)} />
                               <span className="swatch">
                                 {t.swatch.map((c, i) => (
                                   <i key={i} style={{ background: c }} />
                                 ))}
                               </span>
                               <span className="label">{t.label}</span>
-                            </button>
+                            </label>
                           ))}
                         </div>
                       </div>
@@ -162,18 +161,22 @@ export function Settings(props: {
 
               {section === "agent-settings" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
 
-              {section === "shortcuts" && (
-                <ul className="settings-commands">
-                  {props.commands.map((c) => (
-                    <li key={c.label}>
-                      <button onClick={() => run(c)}>
-                        <span className="label">{c.label}</span>
-                        {c.keys && <Keys k={c.keys} />}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {section === "shortcuts" &&
+                grouped(props.commands).map(([group, rows]) => (
+                  <section key={group} aria-label={group}>
+                    <h3 className="settings-group">{group}</h3>
+                    <ul className="settings-commands">
+                      {rows.map(([c]) => (
+                        <li key={c.label}>
+                          <button onClick={() => run(c)}>
+                            <span className="label">{c.label}</span>
+                            {c.keys && <Keys k={c.keys} />}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
             </>
           )}
         </div>
@@ -366,14 +369,13 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
   const p = { settings, set };
   return (
     <div className="set-cards">
-      <Group title="Startup and windows">
-        <StartWithSystem />
-        <OnOff {...p} k="confirm_close" title="Ask before closing an agent" help="Closing its pane, tab or workspace asks first." />
-      </Group>
       <Group title="Agents">
         <OnOff {...p} k="resume_last" title="Resume the folder's last conversation" help="New agent panes pick up their newest conversation in that folder." />
         <OnOff {...p} k="kaptn_skill" title="Agents can call other agents" help="They can open other agents beside them and hand them work." />
         <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, its previous pane closes." />
+      </Group>
+      <Group title="Captain">
+        <CaptainSettings {...p} agents={agents} accounts={accounts} />
       </Group>
       <Group title="Notifications">
         <Row title="When an agent needs you or finishes" help="While you're not looking at it. The Captain asking for something too.">
@@ -381,7 +383,7 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
             label="When an agent needs you or finishes"
             value={settings.notifications ? (settings.sound ? "both" : "note") : "none"}
             options={[
-              ["none", "Nothing"],
+              ["none", "Do nothing"],
               ["note", "Notification"],
               ["both", "Notification and sound"],
             ]}
@@ -392,11 +394,12 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
       <Group title="Usage limits">
         <Limits {...p} agents={agents} accounts={accounts} />
       </Group>
-      <Group title="Captain">
-        <CaptainSettings {...p} agents={agents} accounts={accounts} />
-      </Group>
       <Group title="Terminals">
         <Terminals {...p} />
+      </Group>
+      <Group title="Startup and windows">
+        <StartWithSystem />
+        <OnOff {...p} k="confirm_close" title="Ask before closing an agent" help="Closing its pane, tab or workspace asks first." />
       </Group>
       <Group title="Accessibility">
         <OnOff {...p} k="screen_reader" title="Screen reader support" help="Terminals keep their text where screen readers find it." />
@@ -425,7 +428,7 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
           label="When an account runs out"
           value={mode}
           options={[
-            ["none", "Nothing"],
+            ["none", "Do nothing"],
             ["wait", "Wait, then continue"],
             ["offer", "Offer another account"],
             ["switch", "Switch accounts automatically"],
@@ -465,7 +468,7 @@ function SwitchAccounts({ settings, agents, accounts, set }: { settings: KaptnSe
   };
   return (
     <div className="switch-list" role="group" aria-label="Accounts to switch between, best first">
-      {!accounts.length && <p className="settings-help">No accounts yet: add them under Agent accounts.</p>}
+      {!accounts.length && <p className="settings-help">No accounts yet: add them under Accounts.</p>}
       {shown.map((a) => {
         const i = list.indexOf(a.id);
         return (

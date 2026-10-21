@@ -5,6 +5,9 @@
  *  they work on every keyboard layout. */
 export const K = {
   palette: "Ctrl+Shift+P",
+  home: "Ctrl+Shift+H",
+  conversations: "Ctrl+Shift+O",
+  memory: "Ctrl+Shift+M",
   right: "Ctrl+Shift+D",
   down: "Ctrl+Shift+E",
   tab: "Ctrl+Shift+T",
@@ -21,8 +24,16 @@ export const K = {
   prevWs: "Ctrl+Alt+PageUp",
 } as const;
 
-/** `hidden`: runs from the keyboard but isn't listed (e.g. the palette itself, workspace 1–9). */
-export type Command = { label: string; keys?: string; run: () => void; hidden?: boolean };
+/** What fills the window beside the sidebar instead of a workspace's tabs (null: the tabs). */
+export type Main = "home" | "conversations" | "memory" | "usage" | "flows" | null;
+
+/** The palette's sections, in its order (the shortcuts list in settings follows it). */
+export const GROUPS = ["Go to", "Pane", "Tab", "Workspace", "App"] as const;
+export type Group = (typeof GROUPS)[number];
+
+/** `hidden`: runs from the keyboard but isn't listed (e.g. the palette itself, workspace 1–9).
+ *  A label ends in "…" only when the command asks for something before it acts. */
+export type Command = { label: string; group?: Group; keys?: string; run: () => void; hidden?: boolean };
 
 const CODE: Record<string, string> = { ",": "Comma" };
 
@@ -40,7 +51,7 @@ export function chordMatches(keys: string, e: KeyboardEvent) {
   return mods && e.code === codeOf(key);
 }
 
-/** What the keyboard can do, given the actions; the order is the palette's. */
+/** What the keyboard can do, given the actions. */
 type CommandActions = {
   palette: () => void;
   split: (where: "right" | "down" | "tab") => void;
@@ -57,11 +68,8 @@ type CommandActions = {
   cycleWorkspace: (d: number) => void;
   pickWorkspace: () => void;
   settings: (section?: "accounts") => void;
-  usage: () => void;
-  runs: () => void;
-  factory: () => void;
-  sessions: () => void;
-  memory: () => void;
+  /** A main view; "runs": Flows, on its Runs tab. */
+  go: (to: Exclude<Main, null> | "runs") => void;
   /** The focused pane's changes, to review and comment on. */
   review: () => void;
   cycleTab: (d: number) => void;
@@ -76,43 +84,45 @@ type CommandActions = {
 /** The commands by name, in the palette's order. Menus show the same entry (its label and keys),
  *  with a `run` of their own where they act on what was right-clicked. */
 export function commands(a: CommandActions) {
+  const [go, pane, tab, ws, app] = GROUPS;
   return {
-    splitRight: { label: "Split right", keys: K.right, run: () => a.split("right") },
-    splitDown: { label: "Split down", keys: K.down, run: () => a.split("down") },
-    newTab: { label: "New tab", keys: K.tab, run: () => a.split("tab") },
-    closePane: { label: "Close pane", keys: K.close, run: a.closePane },
-    closeTab: { label: "Close tab", run: a.closeTab },
-    newWorkspace: { label: "New workspace…", keys: K.workspace, run: a.newWorkspace },
-    renameWorkspace: { label: "Rename workspace", run: a.renameWorkspace },
-    changeFolder: { label: "Change workspace folder…", run: a.changeFolder },
-    renameTab: { label: "Rename tab", run: a.renameTab },
-    renamePane: { label: "Rename pane", run: a.renamePane },
-    closeWorkspace: { label: "Close workspace", run: a.closeWorkspace },
-    settings: { label: "Settings…", keys: K.settings, run: () => a.settings() },
-    usage: { label: "Usage…", keys: K.usage, run: a.usage },
-    runs: { label: "Flow runs…", run: a.runs },
-    factory: { label: "Flow factory", run: a.factory },
-    sessions: { label: "Resume a conversation…", run: a.sessions },
-    memory: { label: "Memory…", run: a.memory },
-    review: { label: "Review changes…", run: a.review },
-    accounts: { label: "Agent accounts…", run: () => a.settings("accounts") },
-    nextTab: { label: "Next tab", keys: K.nextTab, run: () => a.cycleTab(1) },
-    prevTab: { label: "Previous tab", keys: K.prevTab, run: () => a.cycleTab(-1) },
-    nextWs: { label: "Next workspace", keys: K.nextWs, run: () => a.cycleWorkspace(1) },
-    prevWs: { label: "Previous workspace", keys: K.prevWs, run: () => a.cycleWorkspace(-1) },
-    pickWorkspace: { label: "Go to workspace…", run: a.pickWorkspace },
-    nextTheme: { label: "Next theme", keys: K.theme, run: a.nextTheme },
-    focusLeft: { label: "Focus pane left", keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
-    focusRight: { label: "Focus pane right", keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },
-    focusUp: { label: "Focus pane up", keys: "Ctrl+Shift+ArrowUp", run: () => a.moveFocus(0, -1) },
-    focusDown: { label: "Focus pane down", keys: "Ctrl+Shift+ArrowDown", run: () => a.moveFocus(0, 1) },
-    moveLeft: { label: "Move pane left", keys: "Ctrl+Shift+Alt+ArrowLeft", run: () => a.movePane(-1, 0) },
-    moveRight: { label: "Move pane right", keys: "Ctrl+Shift+Alt+ArrowRight", run: () => a.movePane(1, 0) },
-    moveUp: { label: "Move pane up", keys: "Ctrl+Shift+Alt+ArrowUp", run: () => a.movePane(0, -1) },
-    moveDown: { label: "Move pane down", keys: "Ctrl+Shift+Alt+ArrowDown", run: () => a.movePane(0, 1) },
-    nextArea: { label: "Focus the next area (sidebar, tabs, panes)", keys: K.nextArea, run: () => a.cycleArea(1) },
-    prevArea: { label: "Focus the previous area", keys: K.prevArea, run: () => a.cycleArea(-1) },
-    palette: { label: "Command palette", keys: K.palette, run: a.palette, hidden: true },
+    home: { label: "Home", group: go, keys: K.home, run: () => a.go("home") },
+    conversations: { label: "Conversations", group: go, keys: K.conversations, run: () => a.go("conversations") },
+    memory: { label: "Memory", group: go, keys: K.memory, run: () => a.go("memory") },
+    usage: { label: "Usage", group: go, keys: K.usage, run: () => a.go("usage") },
+    flows: { label: "Flows", group: go, run: () => a.go("flows") },
+    runs: { label: "Flow runs", group: go, run: () => a.go("runs") },
+    pickWorkspace: { label: "Go to workspace…", group: go, run: a.pickWorkspace },
+    splitRight: { label: "Split right", group: pane, keys: K.right, run: () => a.split("right") },
+    splitDown: { label: "Split down", group: pane, keys: K.down, run: () => a.split("down") },
+    renamePane: { label: "Rename pane", group: pane, run: a.renamePane },
+    review: { label: "Review changes…", group: pane, run: a.review },
+    closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },
+    focusLeft: { label: "Focus pane left", group: pane, keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
+    focusRight: { label: "Focus pane right", group: pane, keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },
+    focusUp: { label: "Focus pane up", group: pane, keys: "Ctrl+Shift+ArrowUp", run: () => a.moveFocus(0, -1) },
+    focusDown: { label: "Focus pane down", group: pane, keys: "Ctrl+Shift+ArrowDown", run: () => a.moveFocus(0, 1) },
+    moveLeft: { label: "Move pane left", group: pane, keys: "Ctrl+Shift+Alt+ArrowLeft", run: () => a.movePane(-1, 0) },
+    moveRight: { label: "Move pane right", group: pane, keys: "Ctrl+Shift+Alt+ArrowRight", run: () => a.movePane(1, 0) },
+    moveUp: { label: "Move pane up", group: pane, keys: "Ctrl+Shift+Alt+ArrowUp", run: () => a.movePane(0, -1) },
+    moveDown: { label: "Move pane down", group: pane, keys: "Ctrl+Shift+Alt+ArrowDown", run: () => a.movePane(0, 1) },
+    newTab: { label: "New tab", group: tab, keys: K.tab, run: () => a.split("tab") },
+    renameTab: { label: "Rename tab", group: tab, run: a.renameTab },
+    nextTab: { label: "Next tab", group: tab, keys: K.nextTab, run: () => a.cycleTab(1) },
+    prevTab: { label: "Previous tab", group: tab, keys: K.prevTab, run: () => a.cycleTab(-1) },
+    closeTab: { label: "Close tab", group: tab, run: a.closeTab },
+    newWorkspace: { label: "New workspace…", group: ws, keys: K.workspace, run: a.newWorkspace },
+    renameWorkspace: { label: "Rename workspace", group: ws, run: a.renameWorkspace },
+    changeFolder: { label: "Change workspace folder…", group: ws, run: a.changeFolder },
+    nextWs: { label: "Next workspace", group: ws, keys: K.nextWs, run: () => a.cycleWorkspace(1) },
+    prevWs: { label: "Previous workspace", group: ws, keys: K.prevWs, run: () => a.cycleWorkspace(-1) },
+    closeWorkspace: { label: "Close workspace", group: ws, run: a.closeWorkspace },
+    settings: { label: "Settings", group: app, keys: K.settings, run: () => a.settings() },
+    accounts: { label: "Agent accounts", group: app, run: () => a.settings("accounts") },
+    nextTheme: { label: "Next theme", group: app, keys: K.theme, run: a.nextTheme },
+    nextArea: { label: "Focus the next area (sidebar, tabs, panes)", group: app, keys: K.nextArea, run: () => a.cycleArea(1) },
+    prevArea: { label: "Focus the previous area", group: app, keys: K.prevArea, run: () => a.cycleArea(-1) },
+    palette: { label: "Command palette", group: app, keys: K.palette, run: a.palette, hidden: true },
     ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`ws${i + 1}`, { label: `Workspace ${i + 1}`, keys: `Ctrl+Shift+${i + 1}`, run: () => a.gotoWorkspace(i), hidden: true }])),
   } satisfies Record<string, Command>;
 }

@@ -1,16 +1,16 @@
 // Home: the Captain to talk to (an agent that runs kaptn for you, captain.rs), what needs you, and
-// your recent projects. It fills the window's right side, as the flow factory does. Before a
+// your recent folders. It fills the window's right side, as the flow factory does. Before a
 // conversation, the message box sits in the middle with the rest under it; in one, the chat fills
 // the view (messages rising from the box at the bottom) and scrolling on past it brings up the rest.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Anchor, ArrowDown, ArrowUp, ChevronDown, FolderOpen, Plus, Square } from "lucide-react";
 import { client, MAC } from "./client";
-import { basename } from "./layout";
+import { basename, type Workspace } from "./layout";
 import { Markdown } from "./md";
-import { agentName, type Panes } from "./names";
-import type { Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Project, RunInfo, Thread } from "./protocol";
+import { agentName, wsName, type Panes } from "./names";
+import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Project, RunInfo, Thread } from "./protocol";
 import type { MenuItem } from "./widgets";
-import { Dot, useEscape } from "./widgets";
+import { Dot, PageHead, useEscape } from "./widgets";
 import { useLatest } from "./util";
 
 type Props = {
@@ -18,6 +18,11 @@ type Props = {
   name: (id: number) => string;
   runs: Record<string, RunInfo>;
   agents: Agent[];
+  /** None at all (a first run): the message box leads to setting one up (`onSetUp`). */
+  accounts: Account[];
+  onSetUp: () => void;
+  /** The workspace a recent folder's card opens, if it has one (else a new one). */
+  opens: (path: string) => Workspace | undefined;
   settings: KaptnSettings | null;
   /** Each Captain thread's events this window has (`setLog`: a thread's, read back in full). */
   log: Record<number, CaptainEvent[]>;
@@ -47,9 +52,15 @@ export function Home(p: Props) {
   const chatting = p.thread !== null;
   return (
     <div className={"home" + (chatting ? " chatting" : "")}>
-      {chatting ? <Chat {...p} threads={threads} loadThreads={loadThreads} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} /> : <Start {...p} threads={threads} loadThreads={loadThreads} />}
+      {chatting ? (
+        <Chat {...p} threads={threads} loadThreads={loadThreads} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} />
+      ) : (
+        <>
+          <PageHead title="Home" />
+          <Start {...p} threads={threads} loadThreads={loadThreads} />
+        </>
+      )}
       <div className="home-below" ref={below}>
-        <NeedsYou {...p} />
         {chatting && <Conversations threads={threads} open={p.setThread} />}
         <Recent {...p} />
       </div>
@@ -175,21 +186,27 @@ function Composer({ agents, settings, report, locked, busy, onSend, onStop, auto
         }}
       />
       <div className="composer-bar">
-        <select aria-label="Agent" value={agent} disabled={!!locked} title={locked ? "A conversation stays with its agent: start a new one for another" : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
-          {captains.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Model" value={model} onChange={(e) => void set("captain_model", e.target.value)} title="Its model: a change applies from the next message">
-          <option value="">Default model</option>
-          {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
+        <label className="composer-pick">
+          Agent
+          <select value={agent} disabled={!!locked} title={locked ? "A conversation stays with its agent: start a new one for another" : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
+            {captains.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="composer-pick">
+          Model
+          <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="Its model: a change applies from the next message">
+            <option value="">Default</option>
+            {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
         <span className="grow" />
         {busy ? (
           <button className="composer-go" aria-label="Stop" title="Stop" onClick={onStop}>
@@ -220,20 +237,30 @@ function Start(p: Props & Threads) {
   const send = useSend(p);
   return (
     <section className="home-start" aria-label="Captain">
-      <h1 className="home-hello">What should the crew work on?</h1>
+      <h2 className="home-hello">What should the crew work on?</h2>
+      <NeedsYou {...p} />
       <Composer {...p} busy={false} onSend={send} onStop={() => {}} autoFocus />
-      <p className="home-hint">The Captain runs kaptn for you: it looks into your projects, then hands work to agents in panes.</p>
+      {p.agents.length > 0 && !p.accounts.length ? (
+        <p className="home-hint">
+          Set up an agent account to start.{" "}
+          <button className="btn" onClick={p.onSetUp}>
+            Set up an account
+          </button>
+        </p>
+      ) : (
+        <p className="home-hint">The Captain runs kaptn for you: it looks into your projects, then hands work to agents in panes.</p>
+      )}
       <Conversations threads={p.threads} open={p.setThread} />
     </section>
   );
 }
 
-/** The newest conversations, to pick one up again. */
+/** The newest Captain chats, to pick one up again. */
 function Conversations({ threads, open }: { threads: Thread[]; open: (id: number) => void }) {
   if (!threads.length) return null;
   return (
-    <section className="convos" aria-label="Conversations">
-      <h2 className="home-title">Conversations</h2>
+    <section className="convos" aria-label="Captain chats">
+      <h2 className="home-title">Captain chats</h2>
       {threads.slice(0, 5).map((t) => (
         <button key={t.id} className="convo" onClick={() => open(t.id)}>
           <span className="convo-title">{t.title}</span>
@@ -261,12 +288,12 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
   const approve = (id: number, allow: boolean) => void client.request({ t: "approve", id, allow }).catch(p.report);
   return (
     <section className="chat" aria-label="Captain">
-      <header className="chat-head">
-        <ThreadSwitch threads={p.threads} current={t} open={p.setThread} />
-        <button className="chat-new" onClick={() => p.setThread(null)} title="A new conversation">
+      <PageHead title={<ThreadSwitch threads={p.threads} current={t} open={p.setThread} />}>
+        <button className="chat-new" onClick={() => p.setThread(null)} title="A new Captain chat">
           <Plus size={14} aria-hidden /> New
         </button>
-      </header>
+      </PageHead>
+      <NeedsYou {...p} compact />
       <div className="chat-log" ref={list} aria-live="polite">
         <div className="chat-col">
           {items.map((it, i) => (
@@ -309,11 +336,11 @@ function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?:
   return (
     <div className="switch" ref={box}>
       <button className="switch-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>
-        {current?.title ?? "Conversation"} <ChevronDown size={13} aria-hidden />
+        {current?.title ?? "Captain chat"} <ChevronDown size={13} aria-hidden />
       </button>
       {shown && (
-        <div className="switch-pop" role="dialog" aria-label="Conversations">
-          <input autoFocus aria-label="Find a conversation" placeholder="Find…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="switch-pop" role="dialog" aria-label="Captain chats">
+          <input autoFocus aria-label="Find a Captain chat" placeholder="Find a Captain chat…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="switch-items">
             {found.map((t) => (
               <button key={t.id} className={"convo" + (t.id === current?.id ? " on" : "")} onClick={() => (open(t.id), hide())}>
@@ -390,7 +417,9 @@ function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve:
 
 // ---- needs you ----
 
-function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread }: Props) {
+/** What waits for the user, above the message box. `compact` (in a chat): one that folds, folded
+ *  when it's long, so the chat keeps the room. */
+function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact }: Props & { compact?: boolean }) {
   const rows: { key: string; text: string; go: () => void }[] = [];
   for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks: ${a.what}`, go: () => setThread(a.thread) });
   for (const [id, p] of Object.entries(panes)) {
@@ -402,16 +431,26 @@ function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread }: Props) 
     if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
   if (!rows.length) return null;
+  const list = (
+    <div className="needs">
+      {rows.map((r) => (
+        <button key={r.key} className="needs-row" onClick={r.go}>
+          <Dot state="needs" /> {r.text}
+        </button>
+      ))}
+    </div>
+  );
+  if (compact)
+    return (
+      <details className="needs-top" open={rows.length <= 3} aria-label="Needs you">
+        <summary className="home-title">Needs you ({rows.length})</summary>
+        {list}
+      </details>
+    );
   return (
     <section aria-label="Needs you">
       <h2 className="home-title">Needs you</h2>
-      <div className="needs">
-        {rows.map((r) => (
-          <button key={r.key} className="needs-row" onClick={r.go}>
-            <Dot state="needs" /> {r.text}
-          </button>
-        ))}
-      </div>
+      {list}
     </section>
   );
 }
@@ -430,7 +469,7 @@ function ago(ms: number) {
 }
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-function Recent({ agents, onProject, menu, report, note }: Props) {
+function Recent({ agents, onProject, opens, menu, report, note }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [groups, setGroups] = useState<Groups>({ groups: [], hidden: [] });
   const [group, setGroup] = useState<string | null>(null);
@@ -463,9 +502,9 @@ function Recent({ agents, onProject, menu, report, note }: Props) {
   const shown = (projects ?? []).filter((pr) => !group || pr.groups.includes(group));
 
   return (
-    <section aria-label="Recent">
+    <section aria-label="Recent folders">
       <div className="recent-head">
-        <h2 className="home-title">Recent</h2>
+        <h2 className="home-title">Recent folders</h2>
         <div className="chips" role="group" aria-label="Groups">
           {[null, ...groups.groups.map((g) => g.name)].map((g) => (
             <button key={g ?? ""} className="chip" aria-pressed={group === g} onClick={() => setGroup(g)}>
@@ -510,9 +549,15 @@ function Recent({ agents, onProject, menu, report, note }: Props) {
             <span className="project-meta">
               {[ago(pr.updated), pr.branch, pr.panes ? `${pr.panes} open` : "", pr.agents.map((a) => agentName(agents, a)).join(", ")].filter(Boolean).join(" · ")}
             </span>
+            <Opens w={opens(pr.path)} />
           </button>
         ))}
       </div>
     </section>
   );
+}
+
+/** What a recent folder's card opens: its workspace, or a new one. */
+function Opens({ w }: { w?: Workspace }) {
+  return <span className="project-opens">{w ? `Opens workspace ${wsName(w)}` : "Opens a new workspace"}</span>;
 }

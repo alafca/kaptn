@@ -1,13 +1,13 @@
-// The flow factory: where flows are made (docs/FLOWS.md). It fills the window beside the sidebar:
-// the saved flows on the left, the one open drawn as a graph (its draft kept in the layout). It
+// The flow designer (Flows' Design tab): where flows are made (docs/FLOWS.md). The saved flows on
+// the left, the one open drawn as a graph (its draft kept in the layout). It
 // edits the flow file's TOML as JSON (flowModel.ts), asks the daemon's checker what's wrong as it
 // goes, and saves to the folder or to the user's own flows. Its edits undo and redo (Ctrl+Z,
-// Ctrl+Y) outside a text field. Flows run in orchestrator panes (FlowPane.tsx).
+// Ctrl+Y) outside a text field. Flows run in flow panes (FlowPane.tsx), or from here.
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { client, MAC } from "./client";
 import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
-import { FlowList, same, type FlowRef } from "./FlowPane";
+import { FlowList, RunDialog, same, type FlowRef } from "./FlowPane";
 import { addFloating, blank, find, isDirty, kindOf, nodes, sameFile, toId, type Flow, type FlowView, type Kind } from "./flowModel";
 import { KIND_NAME, LINK_KINDS, LINK_NAME } from "./flowMenus";
 import { FlowInspector, NodeInspector, type Choices } from "./FlowInspector";
@@ -141,6 +141,8 @@ type Props = {
   /** Bumped when a flow is saved: the list is read again. */
   version: number;
   onSaved: () => void;
+  /** A run of the flow started from here. */
+  onRan: (run: string) => void;
 };
 
 /** The agent a new step gets: the first one with an account set up. */
@@ -193,7 +195,7 @@ function FactoryList({ view, flow, setFlow, viewNow, openFlow, setMenu, confirm,
           ? []
           : [
               { label: "Rename", run: () => setRenaming(f) },
-              { label: "Delete…", danger: true, run: () => confirm({ title: `Delete ${f.name}?`, body: `Its file goes${f.path ? ` (${f.path})` : ""}. Orchestrator panes showing it can't run it after.`, action: "Delete", run: () => remove(f) }) },
+              { label: "Delete…", danger: true, run: () => confirm({ title: `Delete ${f.name}?`, body: `Its file goes${f.path ? ` (${f.path})` : ""}. Flow panes showing it can't run it after.`, action: "Delete", run: () => remove(f) }) },
             ]),
       ],
     });
@@ -217,6 +219,7 @@ export function FlowFactory(props: Props) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [showProblems, setShowProblems] = useState(false);
   const [loose, setLoose] = useState<Loose | null>(null);
+  const [running, setRunning] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (props.focused && !root.current?.contains(document.activeElement)) root.current?.focus();
@@ -261,7 +264,7 @@ export function FlowFactory(props: Props) {
     if (typeof cwd === "string") viewNow({ cwd, from: view.from === "builtin" ? "builtin" : undefined, saved: view.from === "builtin" ? view.saved : undefined });
   };
   const onSave = (e: React.MouseEvent) => (savedAs(view, flow.name) ? save(view.from === "folder") : saveMenu(e));
-  const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onSave, onAdd: add, onAddLink: addLink };
+  const toolbar = { flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onSave, onRun: () => setRunning(true), onAdd: add, onAddLink: addLink };
   const node = selected ? find(flow, selected) : undefined;
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && loose) return setLoose(null);
@@ -300,6 +303,7 @@ export function FlowFactory(props: Props) {
         </div>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {running && <RunDialog flow={flow} view={view} onStarted={props.onRan} onClose={() => setRunning(false)} report={report} />}
     </div>
   );
 }
@@ -313,6 +317,7 @@ type ToolbarProps = {
   showProblems: boolean;
   setShowProblems: (v: boolean) => void;
   onSave: (e: React.MouseEvent) => void;
+  onRun: () => void;
   onAdd: (k: Kind) => void;
   onAddLink: (e: React.MouseEvent) => void;
 };
@@ -359,13 +364,18 @@ function AddStep({ flow, onAdd, onAddLink }: { flow: Flow; onAdd: (k: Kind) => v
   );
 }
 
-function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onSave, onAdd, onAddLink }: ToolbarProps) {
+function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowProblems, onSave, onRun, onAdd, onAddLink }: ToolbarProps) {
+  // A run takes the flow as saved.
+  const cantRun = dirty || !view.file ? "Save it first: a run takes the saved flow" : undefined;
   return (
     <div className="fe-toolbar-wrap">
       <div className="fe-toolbar">
         <input className="fe-name" value={flow.name ?? ""} onChange={(e) => setFlow({ ...flow, name: toId(e.target.value) })} placeholder="name-it" aria-label="Flow name" />
         <button className="btn" onClick={onSave}>
           {savedAs(view, flow.name) ? "Save" : "Save…"}
+        </button>
+        <button className="btn" disabled={!!cantRun} title={cantRun ?? "Start a run of it"} onClick={onRun}>
+          Run…
         </button>
         <AddStep flow={flow} onAdd={onAdd} onAddLink={onAddLink} />
         <span className="fe-spacer" />

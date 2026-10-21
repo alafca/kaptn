@@ -1,8 +1,57 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { GROUPS, K } from "./commands";
 import { useLatest } from "./util";
 
-export type Item = { label: string; hint?: string; keys?: string; run: () => void };
+/** `group`: its section in a list that has them (the palette's: commands.ts GROUPS). */
+export type Item = { label: string; hint?: string; keys?: string; group?: string; run: () => void };
+
+/** `items` in their sections, in GROUPS' order (those without one first), each item with its
+ *  place in the whole list (what the keys move through). */
+export function grouped<I extends { group?: string }>(items: I[]) {
+  const at = (i: I) => GROUPS.indexOf(i.group as (typeof GROUPS)[number]);
+  const sorted = items.map((i, n) => [i, n] as const).sort(([a, x], [b, y]) => at(a) - at(b) || x - y);
+  const out: [string, [I, number][]][] = [];
+  sorted.forEach(([i], n) => {
+    const name = i.group ?? "";
+    if (out[out.length - 1]?.[0] !== name) out.push([name, []]);
+    out[out.length - 1][1].push([i, n]);
+  });
+  return out;
+}
+
+/** The one hint that leads to everything else: the palette. */
+export function PaletteHint() {
+  return (
+    <span className="hints">
+      Commands <Keys k={K.palette} />
+    </span>
+  );
+}
+
+/** A main view's head (Home's, Conversations', Flows'…): its title (a string: the view's heading),
+ *  what's beside it, and the palette's hint at the end. */
+export function PageHead({ title, children }: { title: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <header className="page-head">
+      {typeof title === "string" ? <h1 className="page-title">{title}</h1> : <div className="page-title">{title}</div>}
+      {children}
+      <span className="grow" />
+      <PaletteHint />
+    </header>
+  );
+}
+
+/** A main view: it fills the window beside the sidebar (a place, not a pop-up: Escape leaves it be;
+ *  the sidebar and the palette go elsewhere). `actions`: in its head, after the title. */
+export function Page({ title, className, actions, children }: { title: string; className?: string; actions?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className={"page" + (className ? " " + className : "")} aria-label={title}>
+      <PageHead title={title}>{actions}</PageHead>
+      <div className="page-body">{children}</div>
+    </section>
+  );
+}
 
 /** A modal pop-up on the native <dialog>: it takes the keyboard (focus moves in, everything behind
  *  is inert, so keys never reach a terminal underneath) and gives focus back when it closes.
@@ -66,7 +115,9 @@ export function Sheet(props: { title: string; className?: string; onClose: () =>
 export function Palette(props: { title: string; items: Item[]; start?: number; filter?: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(props.start ?? 0);
-  const items = props.items.filter((i) => `${i.label} ${i.hint ?? ""}`.toLowerCase().includes(q.toLowerCase()));
+  // In their sections; a section none of whose items match goes, its head too.
+  const groups = grouped(props.items.filter((i) => `${i.label} ${i.hint ?? ""}`.toLowerCase().includes(q.toLowerCase())));
+  const items = groups.flatMap(([, rows]) => rows.map(([i]) => i));
   useEffect(() => setSel(q ? 0 : (props.start ?? 0)), [q]);
   const list = useRef<HTMLUListElement>(null);
   // A combobox over a listbox: the field keeps focus, screen readers follow the selected option.
@@ -111,22 +162,25 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
         />
         {!items.length && <p className="palette-none">{q ? `Nothing matches “${q}”` : "Nothing here yet."}</p>}
         <ul ref={list} id={id} role="listbox" aria-label={props.title}>
-          {items.map((i, n) => (
-            <li
-              key={n}
-              id={`${id}-${n}`}
-              role="option"
-              aria-selected={n === sel}
-              className={n === sel ? "sel" : ""}
-              onMouseEnter={() => setSel(n)}
-              onClick={() => pick(i)}
-            >
-              {!props.filter && <span className="num">{n + 1}</span>}
-              <span className="label">{i.label}</span>
-              {i.hint && <span className="hint">{i.hint}</span>}
-              {i.keys && <Keys k={i.keys} />}
-            </li>
-          ))}
+          {groups.map(([group, rows]) => {
+            const options = rows.map(([i, n]) => (
+              <li key={n} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={n === sel ? "sel" : ""} onMouseEnter={() => setSel(n)} onClick={() => pick(i)}>
+                {!props.filter && <span className="num">{n + 1}</span>}
+                <span className="label">{i.label}</span>
+                {i.hint && <span className="hint">{i.hint}</span>}
+                {i.keys && <Keys k={i.keys} />}
+              </li>
+            ));
+            if (!group) return options;
+            return (
+              <li key={group} role="group" aria-label={group}>
+                <div className="palette-group" aria-hidden>
+                  {group}
+                </div>
+                <ul role="none">{options}</ul>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </Modal>

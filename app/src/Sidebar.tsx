@@ -1,5 +1,5 @@
 // The workspace list on the left, and the app-wide buttons under it.
-import { K } from "./commands";
+import { K, type Main } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
@@ -19,29 +19,42 @@ type Props = {
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
   /** What fills the right side instead of a workspace, if anything. */
-  main: "home" | "factory" | null;
+  main: Main;
   /** The Captain: working, or waiting for the user (the Home row's dot). */
   captain: { busy: boolean; asks: unknown[] };
-  onFactory: () => void;
-  onHome: () => void;
-  onSessions: () => void;
-  onMemory: () => void;
-  onUsage: () => void;
+  onMain: (m: Exclude<Main, null>) => void;
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, onFactory, onHome, onSessions, onMemory, onUsage, onSettings }: Props) {
+/** The views under the workspaces: each row's icon, name and what it's for. */
+const VIEWS = [
+  ["conversations", History, "Conversations", `Past conversations of every account, to continue one (${K.conversations})`],
+  ["memory", Brain, "Memory", `What agents read before they start: their instructions and notes (${K.memory})`],
+  ["flows", Workflow, "Flows", "Make flows (teams of agents), run them, and follow their runs"],
+  ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
+] as const;
+
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, onMain, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
-  const [home, factory] = [main === "home", main === "factory"];
   const active = main ? undefined : activeWs(layout).id;
+  /** A row that shows a main view, marked while it's the one shown. */
+  const row = (m: Exclude<Main, null>, title: string, children: React.ReactNode) => (
+    <button key={m} className={"action" + (main === m ? " on" : "")} aria-current={main === m} title={title} onClick={() => onMain(m)}>
+      {children}
+    </button>
+  );
   return (
     <aside className="sidebar">
       <div className="brand">KAPTN</div>
-      <button className={"action" + (home ? " on" : "")} aria-current={home} title="The Captain, what needs you, and your recent projects" onClick={onHome}>
-        <House size={14} aria-hidden /> Home
-        <span className="grow" />
-        <Dot state={captain.asks.length ? "needs" : captain.busy ? "working" : undefined} />
-      </button>
+      {row(
+        "home",
+        `The Captain, what needs you, and your recent folders (${K.home})`,
+        <>
+          <House size={14} aria-hidden /> Home
+          <span className="grow" />
+          <Dot state={captain.asks.length ? "needs" : captain.busy ? "working" : undefined} />
+        </>,
+      )}
       <hr className="side-rule" />
       <h2 className="section">Workspaces</h2>
       {layout.workspaces.map((w, i) => (
@@ -78,18 +91,15 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         <Plus size={14} aria-hidden /> New workspace
       </button>
       <div className="grow" />
-      <button className="action" title="Past conversations of every account, to continue one" onClick={onSessions}>
-        <History size={14} aria-hidden /> Sessions
-      </button>
-      <button className="action" title="What agents read before they start: their instructions and notes" onClick={onMemory}>
-        <Brain size={14} aria-hidden /> Memory
-      </button>
-      <button className={"action" + (factory ? " on" : "")} aria-current={factory} title="Make and save flows: teams of agents to run" onClick={onFactory}>
-        <Workflow size={14} aria-hidden /> Flow factory
-      </button>
-      <button className="action" title={`Usage (${K.usage})`} onClick={onUsage}>
-        <BarChart3 size={14} aria-hidden /> Usage
-      </button>
+      {VIEWS.map(([m, Icon, name, title]) =>
+        row(
+          m,
+          title,
+          <>
+            <Icon size={14} aria-hidden /> {name}
+          </>,
+        ),
+      )}
       <button className="action" title={`Settings (${K.settings})`} onClick={onSettings}>
         <SettingsIcon size={14} aria-hidden /> Settings
       </button>
