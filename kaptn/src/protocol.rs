@@ -41,8 +41,12 @@ pub enum Req {
     RemoveAccount { id: String },
     /// The user looked at the pane: "done" becomes "idle".
     Seen { id: u32 },
-    /// Token use and limits per account, from the agents' own local files.
-    Usage,
+    /// Token use and limits per account, from the agents' own local files. `offset`: the asker's
+    /// minutes east of UTC, so its days are local ones (none: UTC's).
+    Usage {
+        #[serde(default)]
+        offset: i32,
+    },
     /// Every account's recent conversations, to resume one (sessions.rs `browse`).
     Sessions,
     /// The models an agent offers (for an account: its own list), with their effort levels.

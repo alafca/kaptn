@@ -13,6 +13,7 @@ type Props = { cwd: string; agents: Agent[]; accounts: Account[]; onClose: () =>
 /** A file's edit not saved: its text, and the file's as it was when the edit began (what saving
  *  checks is still there: reading the files again mustn't make an old edit look current). */
 type Drafts = Record<string, { text: string; was: string }>;
+type Saving = "saving" | "saved";
 
 const changed = (f: MemoryFile, drafts: Drafts) => !!drafts[f.path] && drafts[f.path].text !== f.text;
 
@@ -38,7 +39,7 @@ function FileNav({ files, sel, onSel, drafts, ...p }: Props & { files: MemoryFil
         {files
           .filter((x) => x.group === g)
           .map((x) => (
-            <button key={x.path} className={"nav-item" + (x.path === sel ? " on" : "") + (x.exists ? "" : " none")} aria-current={x.path === sel} title={x.path} onClick={() => onSel(x.path)}>
+            <button key={x.path} className={"nav-item" + (x.path === sel ? " on" : "") + (x.exists ? "" : " none")} aria-current={x.path === sel} data-autofocus={x.path === sel || undefined} title={x.path} onClick={() => onSel(x.path)}>
               <span className="nav-name">{x.name}</span>
               <span className="nav-count">{changed(x, drafts) ? "unsaved" : x.exists ? "" : "not made"}</span>
               <span className="nav-sub">{x.about}</span>
@@ -49,8 +50,10 @@ function FileNav({ files, sel, onSel, drafts, ...p }: Props & { files: MemoryFil
   });
 }
 
-/** One file: its path, its text to edit, Save; a refused save says why, and can read it again. */
-function FileEdit({ f, draft, onDraft, error, onSave, onReread }: { f: MemoryFile; draft?: string; onDraft: (t: string) => void; error?: string; onSave: () => void; onReread: () => void }) {
+/** One file: its path, its text to edit, Save (saying "Saving…", then "Saved" a moment); a refused
+ *  save says why, and can read it again. */
+function FileEdit({ f, draft, onDraft, error, saving, onSave, onReread }: { f: MemoryFile; draft?: string; onDraft: (t: string) => void; error?: string; saving?: Saving; onSave: () => void; onReread: () => void }) {
+  const unchanged = draft === undefined || draft === f.text;
   return (
     <section className="vs-body memory-body">
       <header className="memory-head">
@@ -67,18 +70,22 @@ function FileEdit({ f, draft, onDraft, error, onSave, onReread }: { f: MemoryFil
         value={draft ?? f.text}
         placeholder={f.exists ? "" : "Not made yet: what you write here makes it when saved."}
         onChange={(e) => onDraft(e.target.value)}
-        onKeyDown={(e) => e.key === "s" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), draft !== undefined && draft !== f.text && onSave())}
+        onKeyDown={(e) => e.key === "s" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), saving !== "saving" && !unchanged && onSave())}
       />
       <div className="memory-actions">
-        {error && <span className="vs-warn">{error}</span>}
+        {error && (
+          <span className="vs-warn" role="alert">
+            {error}
+          </span>
+        )}
         <span className="fe-spacer" />
         {error && (
           <button className="btn" onClick={onReread}>
             Read it again (drops your changes)
           </button>
         )}
-        <button className="btn primary" title="Save (Ctrl+S)" disabled={draft === undefined || draft === f.text} onClick={onSave}>
-          Save
+        <button className="btn primary" title="Save (Ctrl+S)" disabled={saving === "saving" || unchanged} onClick={onSave}>
+          {saving === "saving" ? "Saving…" : saving === "saved" && unchanged ? "Saved" : "Save"}
         </button>
       </div>
     </section>
@@ -129,13 +136,24 @@ export function Memory(p: Props) {
   useEscape(close);
 
   const f = files?.find((x) => x.path === sel);
+  const [saving, setSaving] = useState<Saving>();
+  useEffect(() => {
+    if (saving !== "saved") return;
+    const t = setTimeout(() => setSaving(undefined), 1500);
+    return () => clearTimeout(t);
+  }, [saving]);
   const save = (f: MemoryFile) => {
     const { text, was } = drafts[f.path];
-    client.request({ t: "memorysave", path: f.path, was, text, cwd: p.cwd }).then(() => {
-      setFiles((all) => all!.map((x) => (x.path === f.path ? { ...x, text, exists: true } : x)));
-      setDrafts((d) => ({ ...d, [f.path]: { text, was: text } }));
-      setError(undefined);
-    }, (e: Error) => setError(e.message));
+    setSaving("saving");
+    client.request({ t: "memorysave", path: f.path, was, text, cwd: p.cwd }).then(
+      () => {
+        setFiles((all) => all!.map((x) => (x.path === f.path ? { ...x, text, exists: true } : x)));
+        setDrafts((d) => ({ ...d, [f.path]: { text, was: text } }));
+        setError(undefined);
+        setSaving("saved");
+      },
+      (e: Error) => (setError(e.message), setSaving(undefined)),
+    );
   };
   const reread = (path: string) => {
     setDrafts(Object.fromEntries(Object.entries(drafts).filter(([k]) => k !== path)));
@@ -145,9 +163,9 @@ export function Memory(p: Props) {
     <Sheet title="Memory" className="memory" onClose={close} foot={<Foot unsaved={unsaved} leaving={leaving} onStay={() => setLeaving(false)} onClose={p.onClose} close={close} />}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Memory files">
-          {files ? <FileNav {...p} files={files} sel={sel} onSel={setSel} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}
+          {files ? <FileNav {...p} files={files} sel={sel} onSel={(path) => (setSel(path), setSaving(undefined))} drafts={drafts} /> : <p className="settings-help">{error ?? "Reading…"}</p>}
         </nav>
-        {f && <FileEdit f={f} draft={drafts[f.path]?.text} onDraft={(t) => setDrafts({ ...drafts, [f.path]: { text: t, was: drafts[f.path]?.was ?? f.text } })} error={error} onSave={() => save(f)} onReread={() => reread(f.path)} />}
+        {f && <FileEdit f={f} draft={drafts[f.path]?.text} onDraft={(t) => setDrafts({ ...drafts, [f.path]: { text: t, was: drafts[f.path]?.was ?? f.text } })} error={error} saving={saving} onSave={() => save(f)} onReread={() => reread(f.path)} />}
       </div>
     </Sheet>
   );

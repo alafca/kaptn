@@ -4,9 +4,21 @@ import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
 import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./widgets";
 import { tokens } from "./util";
+import { dateTime, longDay, weekday } from "./format";
 
-const total = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0);
-const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+/** The kinds of tokens a day's bar is made of, bottom up: what was written, what was read, then the
+ *  cache's (shown with "Show cache"; reads are most of the total and drown the rest). */
+const KINDS = [
+  ["output", "Output", "k-out"],
+  ["input", "Input", "k-in"],
+  ["cache_write", "Cache write", "k-cw"],
+  ["cache_read", "Cache read", "k-cr"],
+] as const;
+/** The kinds counted, with the cache's or without: the chart and the figures above it agree. */
+const kindsOf = (cache: boolean) => KINDS.filter(([k]) => cache || !k.startsWith("cache"));
+const counted = (cache: boolean) => (t?: Tokens) => (t ? kindsOf(cache).reduce((s, [k]) => s + t[k], 0) : 0);
+/** "YYYY-MM-DD" of the local day (the daemon's days are this window's, by its UTC offset). */
+const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 /** "resets in 3h 31m" / "resets in 5d 17h" / "resets in 12m". */
 const resetsIn = (unix: number) => {
   if (unix * 1000 <= Date.now()) return "reset since (waiting for the agent's next report)";
@@ -38,7 +50,7 @@ function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: stri
       ) : (
         <p className="settings-help">{limitsHelp}</p>
       )}
-      {u.limits_at && <div className="limit-reset">As of {new Date(u.limits_at * 1000).toLocaleString()}</div>}
+      {u.limits_at && <div className="limit-reset">As of {dateTime(u.limits_at * 1000)}</div>}
     </div>
   );
 }
@@ -48,9 +60,10 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
   const [sel, setSel] = useState<string>();
   const [error, setError] = useState<string>();
+  const [cache, setCache] = useState(false);
 
   useEffect(() => {
-    client.request({ t: "usage" }).then(
+    client.request({ t: "usage", offset: -new Date().getTimezoneOffset() }).then(
       (m) => {
         setData({ days: m.days, accounts: m.accounts });
         setSel((s) => s ?? m.accounts[0]?.id);
@@ -75,42 +88,44 @@ export function Usage({ agents, onClose, onSetUp }: { agents: Agent[]; onClose: 
                 accounts={data.accounts}
                 sel={sel}
                 onSel={setSel}
-                hint={(x) => tokens(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + total(t), 0))}
+                hint={(x) => tokens(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + counted(cache)(t), 0))}
               />
             )}
           </nav>
-          <section className="vs-body">{acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} />}</section>
+          <section className="vs-body">{acct && <AccountView a={acct} days={data!.days} agent={agents.find((x) => x.id === acct.agent)} cache={cache} setCache={setCache} />}</section>
         </div>
       )}
     </Sheet>
   );
 }
 
-function AccountView({ a, days, agent }: { a: AccountUsage; days: number; agent?: Agent }) {
+function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; days: number; agent?: Agent; cache: boolean; setCache: (on: boolean) => void }) {
   const agentName = agent?.name ?? a.agent;
   const u = a.usage;
   if (!u) return <p className="settings-help">No usage recorded for this account yet.</p>;
-  // The last `days` UTC days, oldest first, including days with no use.
+  // The last `days` local days, oldest first, including days with no use (each at noon: a day
+  // away is then always the day before, summer time or not).
   const series = Array.from({ length: days }, (_, i) => {
-    const d = utcDay(new Date(Date.now() - (days - 1 - i) * 86400000));
-    return { day: d, t: u.days[d] };
+    const date = new Date();
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() - (days - 1 - i));
+    return { day: dayKey(date), date, t: u.days[dayKey(date)] };
   });
-  const sum = (n: number) => series.slice(-n).reduce((s, x) => s + total(x.t), 0);
+  const sum = (n: number) => series.slice(-n).reduce((s, x) => s + counted(cache)(x.t), 0);
   const models = Object.entries(u.models).sort((x, y) => y[1] - x[1]).slice(0, 5);
 
   return (
     <div className="usage-body">
       <Limits a={a} agentName={agentName} limitsHelp={agent?.limits_help ?? ""} />
       <div className="tiles">
-        <Tile label="Today" value={tokens(sum(1))} />
-        <Tile label="Last 7 days" value={tokens(sum(7))} />
-        <Tile label={`Last ${days} days`} value={tokens(sum(days))} />
-        <Tile label="Sessions" value={String(u.sessions)} />
+        <Tile label="Today" value={tokens(sum(1), true)} />
+        <Tile label="Last 7 days" value={tokens(sum(7), true)} />
+        <Tile label={`Last ${days} days`} value={tokens(sum(days), true)} />
+        <Tile label={u.sessions === 1 ? "Session" : "Sessions"} value={String(u.sessions)} />
       </div>
 
-
       <div className="vs-group-name">Tokens per day</div>
-      <DailyBars series={series} />
+      <DailyBars series={series} cache={cache} setCache={setCache} />
 
       {models.length > 0 && (
         <>
@@ -140,17 +155,6 @@ function Tile({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** The kinds of tokens a day's bar is made of, bottom up: what was written, what was read, then the
- *  cache's (shown with "Show cache"; reads are most of the total and drown the rest). */
-const KINDS = [
-  ["output", "Output", "k-out"],
-  ["input", "Input", "k-in"],
-  ["cache_write", "Cache write", "k-cw"],
-  ["cache_read", "Cache read", "k-cr"],
-] as const;
-const DAY = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric", timeZone: "UTC" });
-const LONG_DAY = new Intl.DateTimeFormat([], { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
-
 /** A round step for about three gridlines up to `max` (1, 2 or 5 times a power of ten). */
 function step(max: number) {
   const raw = max / 3;
@@ -172,12 +176,13 @@ function useWidth() {
 
 /** Tokens per day, stacked by kind on one axis, with gridlines; point at (or Tab to) a day for its
  *  breakdown. */
-function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
+function DailyBars({ series, cache, setCache }: { series: { day: string; date: Date; t?: Tokens }[]; cache: boolean; setCache: (on: boolean) => void }) {
   const [hover, setHover] = useState<number | null>(null);
-  const [cache, setCache] = useState(false);
   const [box, W] = useWidth();
-  const kinds = KINDS.filter(([k]) => cache || !k.startsWith("cache"));
-  const value = (t?: Tokens) => (t ? kinds.reduce((s, [k]) => s + t[k], 0) : 0);
+  const kinds = kindsOf(cache);
+  // The legend and the tip list the kinds top down, as the bars stack them.
+  const topDown = [...kinds].reverse();
+  const value = counted(cache);
   const peak = Math.max(1, ...series.map((x) => value(x.t)));
   const s = step(peak);
   const top = Math.ceil(peak / s) * s;
@@ -186,12 +191,12 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
   const slot = plot / series.length;
   const bw = Math.max(2, slot * 0.65);
   const y = (v: number) => H - (v / top) * H;
-  const today = utcDay(new Date());
+  const today = dayKey(new Date());
   const h = series[hover ?? -1];
   return (
     <div className="bars" ref={box} onMouseLeave={() => setHover(null)}>
       <div className="bars-legend">
-        {kinds.map(([k, label, cls]) => (
+        {topDown.map(([k, label, cls]) => (
           <span key={k}>
             <i className={cls} aria-hidden /> {label}
           </span>
@@ -218,7 +223,7 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
             base += v;
             return seg;
           }).filter((g) => g.y1 > g.y0);
-          const label = `${LONG_DAY.format(new Date(x.day))}: ${tokens(value(x.t))} tokens`;
+          const label = `${longDay(x.date)}: ${tokens(value(x.t))} tokens`;
           return (
             <g key={x.day} className={hover !== null && hover !== i ? "dim" : undefined} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} role="img" aria-label={label}>
               <rect x={left + i * slot} y={0} width={slot} height={H} className="hit" />
@@ -233,7 +238,7 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
               {x.day === today && <circle cx={x0 + bw / 2} cy={H + 6} r={2} className="today" />}
               {(i % 7 === (series.length - 1) % 7 || i === series.length - 1) && (
                 <text x={x0 + bw / 2} y={H + 16} className="tick" textAnchor={i === series.length - 1 ? "end" : "middle"}>
-                  {DAY.format(new Date(x.day))}
+                  {weekday(x.date)}
                 </text>
               )}
             </g>
@@ -243,9 +248,9 @@ function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
       {!series.some((x) => value(x.t)) && <p className="bars-empty">No use in these days.</p>}
       {h && (
         <div className="bars-tip" role="status" style={{ left: Math.min(W - 220, Math.max(0, left + hover! * slot + slot / 2 - 110)) }}>
-          <b>{LONG_DAY.format(new Date(h.day))}</b>
+          <b>{longDay(h.date)}</b>
           {h.t ? (
-            KINDS.map(([k, label, cls]) => (
+            [...KINDS].reverse().map(([k, label, cls]) => (
               <span key={k}>
                 <i className={cls} aria-hidden /> {label} <b>{tokens(h.t![k])}</b>
               </span>

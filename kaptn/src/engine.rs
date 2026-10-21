@@ -93,7 +93,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             }
             return blocking(move || spawn_pane(&st2, s, from));
         }
-        Req::Usage => return blocking(move || usage_msg(&st2)),
+        Req::Usage { offset } => return blocking(move || usage_msg(&st2, offset)),
         Req::Projects => return blocking(move || projects_msg(&st2)),
         Req::WorkspaceOpen { path, name } => Msg::Workspace { id: crate::layout::open_workspace(st, &path, name.as_deref()) },
         Req::CaptainSend { thread, text } => return blocking(move || crate::captain::send(&st2, thread, &text).map_or_else(Msg::error, |thread| Msg::Thread { thread })),
@@ -707,13 +707,13 @@ fn sessions_msg(st: &St) -> Msg {
     Msg::Sessions { sessions: conversations(st) }
 }
 
-fn usage_msg(st: &St) -> Msg {
+fn usage_msg(st: &St, offset: i32) -> Msg {
     let accounts = st
         .accounts
         .list()
         .into_iter()
         .map(|a| {
-            let usage = agents::agent(&a.agent).map(|agent| usage::read(agent.store, &st.accounts.resolved_dir(agent, &a), &crate::state_dir()));
+            let usage = agents::agent(&a.agent).map(|agent| usage::read(agent.store, &st.accounts.resolved_dir(agent, &a), &crate::state_dir(), offset));
             AccountUsage { id: a.id, agent: a.agent, name: a.name, usage }
         })
         .collect();

@@ -250,16 +250,24 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .empty { margin: auto; text-align: center; color: var(--muted); cursor: pointer; }
 .empty-title { font: 600 var(--text-2xl)/1.2 var(--ui); color: var(--text); margin-bottom: var(--sp-4); }
 
-/* toasts: a note, an error, the update notice */
-.status {
+/* toasts, stacked bottom right: the update notice, a note, an error */
+.toasts {
   position: absolute;
   z-index: var(--z-menu);
   bottom: var(--sp-6);
   right: var(--sp-6);
+  max-width: 60%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-4);
+  pointer-events: none;
+}
+.status {
+  pointer-events: auto;
   display: flex;
   gap: var(--sp-4);
   align-items: center;
-  max-width: 60%;
   padding: var(--sp-3) var(--sp-5);
   border: 1px solid var(--border);
   background: var(--surface-overlay);
@@ -269,7 +277,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 
 .status.error { background: var(--danger-subtle); border-color: var(--danger); }
-.status.update { right: auto; left: var(--sp-6); gap: var(--sp-5); border-color: var(--accent); cursor: default; }
+.status.update { gap: var(--sp-5); border-color: var(--accent); cursor: default; }
 
 /* palette / picker. .overlay is a modal <dialog> (Modal in widgets.tsx) covering the window */
 .overlay {
@@ -289,6 +297,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   align-items: flex-start;
 }
 .overlay[open] { display: flex; }
+/* It holds the keyboard only until its content names where that goes (Modal in widgets.tsx). */
+.overlay:focus { outline: none; }
 .overlay::backdrop { background: transparent; }
 .palette { display: flex; flex-direction: column; max-height: 100%; width: min(520px, 90vw); background: var(--surface-overlay); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-5); box-shadow: var(--shadow-modal); }
 .palette-title { color: var(--muted); padding: var(--sp-1) var(--sp-3) var(--sp-4); }
@@ -352,8 +362,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   max-height: calc(100vh - 16px);
   overflow-y: auto;
 }
-.menu button { display: block; width: 100%; text-align: left; padding: var(--sp-3) var(--sp-5); }
-.menu-more { float: right; margin-left: var(--sp-5); color: var(--muted); }
+.menu button { display: flex; align-items: center; gap: var(--sp-5); width: 100%; text-align: left; padding: var(--sp-3) var(--sp-5); }
+.menu-more, .menu kbd { margin-left: auto; }
+.menu-more { color: var(--muted); }
 /* The keyboard's item also gets the bar: a hover tint alone is faint on some themes. */
 .menu button:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--accent); }
 .menu button.danger { color: var(--danger); }
@@ -442,12 +453,16 @@ body.dragging .leaf-body { pointer-events: none; }
 .drop-zone {
   position: absolute;
   z-index: 4;
+  display: grid;
+  place-items: center;
   pointer-events: none;
   background: color-mix(in srgb, var(--accent-subtle) 70%, transparent);
   border: 2px solid var(--accent);
   border-radius: var(--radius);
   transition: left var(--dur-fast) ease, top var(--dur-fast) ease, width var(--dur-fast) ease, height var(--dur-fast) ease;
 }
+/* what the drop does: "Split right of …", "Swap with …" */
+.drop-zone span { padding: var(--sp-2) var(--sp-5); background: var(--surface-overlay); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
 .drop-zone.left { left: 0; top: 0; width: 50%; height: 100%; }
 .drop-zone.right { left: 50%; top: 0; width: 50%; height: 100%; }
 .drop-zone.top { left: 0; top: 0; width: 100%; height: 50%; }
@@ -557,6 +572,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .set-head { margin: var(--sp-4) 0 var(--sp-2); }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); padding: var(--sp-4) 0; border-top: 1px solid var(--border); }
 .set-head + .set-row { border-top: 0; }
+label.set-row { cursor: pointer; }
 .set-row b { display: block; font-weight: 600; }
 .set-row select, .set-row input { flex: none; width: 220px; }
 /* off: a strong-edged track; on: the accent. The thumb keeps one colour. */

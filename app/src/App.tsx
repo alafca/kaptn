@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
-import { chordMatches, commands } from "./commands";
+import { chordMatches, commands, type Command } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
@@ -78,28 +78,35 @@ function chime() {
   setTimeout(() => void ctx.close(), 600);
 }
 
-/** kaptn was updated while its daemon ran: the old build serves this window until it restarts. */
-function UpdateNotice({ stale }: { stale: boolean }) {
-  if (!stale) return null;
+/** Bottom right: that kaptn was updated while its daemon ran (the old build serves this window until
+ *  it restarts), and under it a note or a failure, which a click closes. The note's live region is
+ *  always there, so a screen reader hears each new text. */
+function Toasts({ stale, status, onClose }: { stale: boolean; status: Status; onClose: () => void }) {
   return (
-    <div className="status update" role="status">
-      kaptn was updated. Restart it to finish: agents pick up their conversations again.
-      <button className="btn" onClick={() => client.restart()}>
-        Restart now
-      </button>
-    </div>
-  );
-}
-
-/** A note or a failure, bottom right; a click closes it. */
-function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
-  if (!status) return null;
-  return (
-    <div className={"status" + (status.error ? " error" : "")} role="status" onClick={onClose}>
-      {status.text}
-      <button className="x" aria-label="Dismiss">
-        <X size={14} aria-hidden />
-      </button>
+    <div className="toasts">
+      {stale && (
+        <div className="status update" role="status">
+          kaptn was updated. Restart it to finish: agents pick up their conversations again.
+          <button className="btn" onClick={() => client.restart()}>
+            Restart now
+          </button>
+        </div>
+      )}
+      <div role={status?.kind === "error" ? "alert" : "status"}>
+        {status && (
+          <div className={"status" + (status.kind === "error" ? " error" : "")} onClick={onClose}>
+            {status.text}
+            {status.undo && (
+              <button className="btn" onClick={status.undo}>
+                Undo
+              </button>
+            )}
+            <button className="x" aria-label="Dismiss">
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -120,12 +127,12 @@ function moveItems(list: { id: string }[], item: { id: string }, back: string, o
   return [...(i > 0 ? [{ label: back, run: () => move(i, i - 1) }] : []), ...(i < list.length - 1 ? [{ label: on, run: () => move(i, i + 1) }] : [])];
 }
 
-/** Where a context menu opens: at the pointer, or under the row when opened from the keyboard.
- *  Keeps the browser's own menu away. */
+/** Where a context menu opens: at the pointer, or under the row when opened from the keyboard (a
+ *  click from the keyboard has no pointer: 0, 0). Keeps the browser's own menu away. */
 const at = (e: React.MouseEvent | React.KeyboardEvent) => {
   e.preventDefault();
   e.stopPropagation();
-  if ("clientX" in e) return { x: e.clientX, y: e.clientY };
+  if ("clientX" in e && (e.clientX || e.clientY)) return { x: e.clientX, y: e.clientY };
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   return { x: r.left, y: r.bottom };
 };
@@ -350,7 +357,7 @@ export default function App() {
   /** A pane with a worktree of its own closes keeping it, merging it back, or deleting it. */
   const closeWorktree = (id: number, branch: string) => {
     const end = (merge: boolean) =>
-      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch}; its worktree is gone` : `Deleted ${branch} and its worktree`, false), report);
+      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch}; its worktree is gone` : `Deleted ${branch} and its worktree`, "note"), report);
     setModal({
       title: `Close ${paneName(ref.current, panes, id)} · its worktree, ${branch}`,
       items: [
@@ -359,6 +366,14 @@ export default function App() {
         { label: "Delete its branch and folder…", hint: "Its work is lost", run: () => setModal({ confirm: { title: `Delete ${branch}?`, body: "Its folder and branch go, with everything in them not merged.", action: "Delete", run: () => end(false) } }) },
       ],
     });
+  };
+  /** Stopped on a usage limit, a pane can offer another account to go on in. */
+  const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
+  const switchAccount = (id: number) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report);
+  /** That offer, for the pane's menu and the palette (its header has a button). */
+  const continueIn = (id: number | undefined): { label: string; run: () => void }[] => {
+    const to = id === undefined ? undefined : switchTarget(id);
+    return to ? [{ label: `Continue in ${to.name}`, run: () => switchAccount(id!) }] : [];
   };
   const moveFocus = (dx: number, dy: number) => {
     const id = nearestPane(ref.current ? focused(ref.current) : undefined, dx, dy);
@@ -479,12 +494,13 @@ export default function App() {
     setMenu({
       ...at(e),
       items: [
-        { label: "Rename pane", run: () => setRenaming({ kind: "pane", id: String(id) }) },
+        { ...cmd.renamePane, run: () => setRenaming({ kind: "pane", id: String(id) }) },
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
-        { label: "Review its changes…", run: () => setModal({ review: id }) },
-        { label: "Split right", run: () => spawnPane("right") },
-        { label: "Split down", run: () => spawnPane("down") },
-        { label: "Close pane", danger: true, run: () => closePane(id) },
+        ...continueIn(id),
+        { ...cmd.review, run: () => setModal({ review: id }) },
+        cmd.splitRight,
+        cmd.splitDown,
+        { ...cmd.closePane, danger: true, run: () => closePane(id) },
       ],
     });
   };
@@ -492,27 +508,27 @@ export default function App() {
     setMenu({
       ...at(e),
       items: [
-        { label: "New tab", run: () => spawnPane("tab") },
-        { label: "Rename", run: () => setRenaming({ kind: "tab", id: t.id }) },
+        cmd.newTab,
+        { ...cmd.renameTab, run: () => setRenaming({ kind: "tab", id: t.id }) },
         ...moveItems(activeWs(ref.current!).tabs, t, "Move left", "Move right", (from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))),
-        { label: "Close", danger: true, run: () => closeTab(t.id) },
+        { ...cmd.closeTab, danger: true, run: () => closeTab(t.id) },
       ],
     });
   const wsMenu = (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) =>
     setMenu({
       ...at(e),
       items: [
-        { label: "Rename", run: () => setRenaming({ kind: "ws", id: w.id }) },
-        { label: "Change folder…", run: () => changeFolder(w) },
+        { ...cmd.renameWorkspace, run: () => setRenaming({ kind: "ws", id: w.id }) },
+        { ...cmd.changeFolder, run: () => changeFolder(w) },
         { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: w.path }).catch(report) },
         ...moveItems(ref.current!.workspaces, w, "Move up", "Move down", (from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))),
-        { label: "Close", danger: true, run: () => closeWorkspace(w.id) },
+        { ...cmd.closeWorkspace, danger: true, run: () => closeWorkspace(w.id) },
       ],
     });
 
   // ---- commands and keys ----
 
-  const all = commands({
+  const cmd = commands({
     palette: () => setModal({ commands: true }),
     split: spawnPane,
     closePane: onStage(() => closePane(ref.current ? focused(ref.current) : undefined)),
@@ -545,6 +561,7 @@ export default function App() {
     movePane: onStage(movePane),
     cycleArea,
   });
+  const all: Command[] = Object.values(cmd);
   const listed = all.filter((c) => !c.hidden);
 
   // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
@@ -587,9 +604,8 @@ export default function App() {
   if (!layout || !ws || !tab)
     return (
       <div className="boot">
-        <Toast status={status} onClose={() => setStatus(null)} />
         Connecting to kaptn…
-        <UpdateNotice stale={stale} />
+        <Toasts stale={stale} status={status} onClose={() => setStatus(null)} />
       </div>
     );
 
@@ -642,7 +658,7 @@ export default function App() {
     }
     if ("review" in modal) {
       const name = paneName(layout, panes, modal.review);
-      return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, false)} report={report} />;
+      return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, "note")} report={report} />;
     }
     if ("sessions" in modal) return <Sessions agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onClose={closeModal} report={report} />;
     if ("memory" in modal) return <Memory cwd={activeWs(layout).path} agents={agentInfo.agents} accounts={agentInfo.accounts} onClose={closeModal} />;
@@ -651,7 +667,7 @@ export default function App() {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={listed} onClose={closeModal} />;
+    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...continueIn(focused(layout)), ...listed]} onClose={closeModal} />;
     return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.items} onClose={closeModal} />;
   };
 
@@ -698,6 +714,7 @@ export default function App() {
       onRuns={() => setModal({ runs: true })}
       menu={(e, items) => setMenu({ ...at(e), items })}
       report={report}
+      note={(text, undo) => setStatus(text, "note", undo)}
     />
   );
 
@@ -726,8 +743,8 @@ export default function App() {
           name={(id) => paneName(layout, panes, id)}
           state={(id) => panes[id]?.state}
           resumeAt={(id) => panes[id]?.resume_at ?? undefined}
-          switchTo={(id) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to)?.name}
-          onSwitch={(id) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report)}
+          switchTo={(id) => switchTarget(id)?.name}
+          onSwitch={switchAccount}
           branch={(id) => panes[id]?.worktree}
           onReview={(id) => setModal({ review: id })}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
@@ -788,8 +805,7 @@ export default function App() {
             {paneName(layout, panes, paneDrag.drag.src)}
           </div>
         )}
-        <UpdateNotice stale={stale} />
-        <Toast status={status} onClose={() => setStatus(null)} />
+        <Toasts stale={stale} status={status} onClose={() => setStatus(null)} />
       </main>
 
       <div className="sr-only" aria-live="polite">

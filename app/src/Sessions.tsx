@@ -7,12 +7,10 @@ import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, Conversation } from "./protocol";
 import { Sheet, useEscape } from "./widgets";
+import { date, day, month, time } from "./format";
 
 type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; onClose: () => void; report: (e: Error) => void };
 
-const TIME = new Intl.DateTimeFormat([], { timeStyle: "short" });
-const DAY = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
-const MONTH = new Intl.DateTimeFormat([], { month: "long", year: "numeric" });
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
 /** Which day group a time falls in, as the list heads it. */
@@ -22,7 +20,7 @@ function dayGroup(t: number, today: number) {
   if (days === 1) return "Yesterday";
   if (days < 7) return "Previous 7 days";
   if (days < 30) return "Previous 30 days";
-  return MONTH.format(t);
+  return month(t);
 }
 
 /** The folder a conversation was in, as one key (the OS's case and separators aside). */
@@ -40,8 +38,8 @@ function foldersOf(all: Conversation[]) {
 
 /** When a conversation last changed, as its row says it (its day group says the rest). */
 function when(t: number, today: number) {
-  if (startOfDay(t) >= today - 86400000) return TIME.format(t);
-  return new Date(t).getFullYear() === new Date(today).getFullYear() ? DAY.format(t) : new Date(t).toLocaleDateString();
+  if (startOfDay(t) >= today - 86400000) return time(t);
+  return new Date(t).getFullYear() === new Date(today).getFullYear() ? day(t) : date(t);
 }
 
 /** `shown` in its day groups, each row with its place in `shown` (what the keys move through). */

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { client } from "./client";
 import { Dot, Sheet, useEscape } from "./widgets";
+import { time } from "./format";
 import type { NodeInfo, RunInfo } from "./protocol";
 import { depthBy } from "./flowModel";
 import { DECIDED, parseTokens, tokens } from "./util";
@@ -113,7 +114,7 @@ function NodeCard({ run, n, onPane }: { run: RunInfo; n: NodeInfo; onPane: (pane
         {n.why && <span className={n.state === "failed" ? "run-node-why failed" : "run-node-why"}>{n.why}</span>}
         {n.limited !== null && (
           <span className="run-node-why">
-            Its account is out of usage: it carries on after {new Date(n.limited * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (this time doesn't count).
+            Its account is out of usage: it carries on after {time(n.limited * 1000)} (this time doesn't count).
           </span>
         )}
       </button>

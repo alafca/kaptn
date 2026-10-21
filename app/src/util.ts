@@ -28,11 +28,13 @@ export const store = (k: string, v: string) => {
 /** A checkpoint's or check's answer, said after the fact. */
 export const DECIDED = { approve: "approved", reject: "rejected" } as const;
 
-/** 1234567 → "1.2M", 45600 → "45.6k", 456000 → "456k", 2e9 → "2B" (what `parseTokens` reads back). */
-export function tokens(n: number) {
+/** 1234567 → "1.2M", 45600 → "45.6k", 456000 → "456k", 2e9 → "2B" (what `parseTokens` reads back).
+ *  `fixed`: always one decimal ("1.0M", "456.0k"), for figures shown side by side. */
+export function tokens(n: number, fixed = false) {
   const [unit, s] = n >= 1e9 ? [1e9, "B"] : n >= 1e6 ? [1e6, "M"] : n >= 1e3 ? [1e3, "k"] : [1, ""];
   const v = n / unit;
-  return s ? `${v >= 100 ? Math.round(v) : +v.toFixed(1)}${s}` : String(n);
+  if (!s) return String(n);
+  return `${fixed ? v.toFixed(1) : v >= 100 ? Math.round(v) : +v.toFixed(1)}${s}`;
 }
 
 /** "5M", "500k", "2.5m" or a plain number → tokens; NaN when it's none of those. */

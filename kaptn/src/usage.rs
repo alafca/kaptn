@@ -41,7 +41,7 @@ pub struct Limit {
 
 #[derive(Serialize, Default)]
 pub struct Usage {
-    /// UTC day "YYYY-MM-DD" → tokens.
+    /// Local day "YYYY-MM-DD" (by the asker's UTC offset) → tokens.
     pub days: BTreeMap<String, Tokens>,
     pub models: BTreeMap<String, u64>,
     pub sessions: usize,
@@ -56,12 +56,13 @@ fn since() -> SystemTime {
     SystemTime::now() - Duration::from_secs(DAYS * 86400)
 }
 
-/// Token use and limits for an account whose config (or data) dir is `dir`.
-pub fn read(source: Store, dir: &Path, state_dir: &Path) -> Usage {
+/// Token use and limits for an account whose config (or data) dir is `dir`, by the days of a
+/// place `offset` minutes east of UTC.
+pub fn read(source: Store, dir: &Path, state_dir: &Path, offset: i32) -> Usage {
     match source {
-        Store::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir)),
-        Store::CodexRollouts => codex(dir),
-        Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db")),
+        Store::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir), offset),
+        Store::CodexRollouts => codex(dir, offset),
+        Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), offset),
     }
 }
 
@@ -135,7 +136,8 @@ fn jsonl_files(dir: &Path, out: &mut Vec<Seen>) {
 struct Entry {
     /// Claude logs a streamed message more than once; its id counts it once.
     id: Option<String>,
-    day: String,
+    /// Unix seconds (its day depends on who asks: `add_up`).
+    at: i64,
     tokens: Tokens,
     model: Option<String>,
 }
@@ -189,26 +191,27 @@ fn lines<'a>(p: &Path, needles: &'a [&'a str]) -> impl Iterator<Item = serde_jso
         .filter_map(|l| serde_json::from_str(&l).ok())
 }
 
-fn day(ts: &serde_json::Value) -> Option<String> {
-    ts.as_str().filter(|s| s.len() >= 10).map(|s| s[..10].to_string())
+fn at(ts: &serde_json::Value) -> Option<i64> {
+    parse_unix(ts.as_str()?)
 }
 
 fn n(v: &serde_json::Value, k: &str) -> u64 {
     v.get(k).and_then(|x| x.as_u64()).unwrap_or(0)
 }
 
-/// Adds up the entries of the last DAYS days, each message id once.
-fn add_up(summaries: &[Arc<Summary>]) -> Usage {
+/// Adds up the entries of the last DAYS days (`offset`'s), each message id once.
+fn add_up(summaries: &[Arc<Summary>], offset: i32) -> Usage {
     let mut u = Usage::default();
-    let cutoff = chrono_day(since());
+    let cutoff = local_day(unix(since()), offset);
     let mut seen = HashSet::new();
     for s in summaries {
         let mut counted = false;
         for e in &s.entries {
-            if e.day < cutoff || e.id.as_ref().is_some_and(|id| !seen.insert(id)) {
+            let day = local_day(e.at, offset);
+            if day < cutoff || e.id.as_ref().is_some_and(|id| !seen.insert(id)) {
                 continue;
             }
-            u.days.entry(e.day.clone()).or_default().add(e.tokens);
+            u.days.entry(day).or_default().add(e.tokens);
             if let Some(m) = &e.model {
                 *u.models.entry(m.clone()).or_default() += e.tokens.total();
             }
@@ -220,11 +223,11 @@ fn add_up(summaries: &[Arc<Summary>]) -> Usage {
 }
 
 /// `config`: the account's Claude config dir; `limits_file`: what `kaptn statusline` saved for it.
-fn claude(config: &Path, limits_file: &Path) -> Usage {
+fn claude(config: &Path, limits_file: &Path, offset: i32) -> Usage {
     let root = config.join("projects");
     let mut files = vec![];
     jsonl_files(&root, &mut files);
-    let mut u = add_up(&summaries(&root, &files, claude_file));
+    let mut u = add_up(&summaries(&root, &files, claude_file), offset);
     (u.limits_at, u.limits) = claude_limits(limits_file);
     u
 }
@@ -241,7 +244,7 @@ fn claude_file(f: &Path) -> Summary {
             };
             let id = v.pointer("/message/id").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
             let model = v.pointer("/message/model").and_then(|x| x.as_str()).map(String::from);
-            Some(Entry { id, day: day(&v["timestamp"])?, tokens, model })
+            Some(Entry { id, at: at(&v["timestamp"])?, tokens, model })
         })
         .collect();
     Summary { entries, limits: None }
@@ -262,7 +265,7 @@ fn claude_limits(file: &Path) -> (Option<i64>, Vec<Limit>) {
 
 /// `db`: opencode's `<data>/opencode/opencode.db`. Reads only the per-session totals table
 /// (the same database holds credentials; those tables are never touched).
-fn opencode(db: &Path) -> Usage {
+fn opencode(db: &Path, offset: i32) -> Usage {
     let mut u = Usage::default();
     let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return u };
     let since_ms = since().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
@@ -284,7 +287,7 @@ fn opencode(db: &Path) -> Usage {
     for (created, model, [input, output, reasoning, cache_read, cache_write]) in rows.unwrap_or_default() {
         // ponytail: a session's tokens count on the day it started.
         let t = Tokens { input, output: output + reasoning, cache_read, cache_write };
-        u.days.entry(chrono_day(SystemTime::UNIX_EPOCH + Duration::from_millis(created as u64))).or_default().add(t);
+        u.days.entry(local_day(created / 1000, offset)).or_default().add(t);
         let m = model.and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok()).and_then(|m| m["id"].as_str().map(String::from));
         *u.models.entry(m.unwrap_or_else(|| "unknown".into())).or_default() += t.total();
         u.sessions += 1;
@@ -293,12 +296,12 @@ fn opencode(db: &Path) -> Usage {
 }
 
 /// `home`: the account's CODEX_HOME.
-fn codex(home: &Path) -> Usage {
+fn codex(home: &Path, offset: i32) -> Usage {
     let root = home.join("sessions");
     let mut files = vec![];
     jsonl_files(&root, &mut files);
     let summaries = summaries(&root, &files, codex_file);
-    let mut u = add_up(&summaries);
+    let mut u = add_up(&summaries, offset);
     let latest = summaries.iter().filter_map(|s| s.limits.as_ref()).max_by(|a, b| a.0.cmp(&b.0));
     if let Some((ts, rl)) = latest {
         u.limits_at = parse_unix(ts);
@@ -320,8 +323,8 @@ fn codex_file(f: &Path) -> Summary {
             continue;
         }
         let ts = v["timestamp"].as_str().unwrap_or_default().to_string();
-        if let (Some(tokens), Some(day)) = (p.pointer("/info/last_token_usage").map(codex_tokens), day(&v["timestamp"])) {
-            s.entries.push(Entry { id: None, day, tokens, model: model.clone() });
+        if let (Some(tokens), Some(at)) = (p.pointer("/info/last_token_usage").map(codex_tokens), at(&v["timestamp"])) {
+            s.entries.push(Entry { id: None, at, tokens, model: model.clone() });
         }
         if p["rate_limits"].is_object() && s.limits.as_ref().is_none_or(|(t, _)| ts > *t) {
             s.limits = Some((ts, p["rate_limits"].clone()));
@@ -379,6 +382,17 @@ fn window_label(mins: u64) -> String {
     }
 }
 
+fn unix(t: SystemTime) -> i64 {
+    t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
+/// The day "YYYY-MM-DD" a unix time falls on, `offset` minutes east of UTC.
+/// ponytail: today's offset for all DAYS days, so across a summer-time change an hour's use can
+/// land on the day beside; per-day offsets from the window if that ever matters.
+fn local_day(unix: i64, offset: i32) -> String {
+    chrono_day(SystemTime::UNIX_EPOCH + Duration::from_secs((unix + offset as i64 * 60).max(0) as u64))
+}
+
 /// "YYYY-MM-DD" for a time (UTC), without a date crate.
 fn chrono_day(t: SystemTime) -> String {
     let days = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() / 86400;
@@ -417,6 +431,9 @@ mod tests {
     fn dates_and_windows() {
         assert_eq!(chrono_day(SystemTime::UNIX_EPOCH + Duration::from_secs(1_792_020_000)), "2026-10-14");
         assert_eq!(parse_unix("2026-10-14T23:20:00.5Z"), Some(1_792_020_000));
+        assert_eq!(local_day(1_792_020_000, 0), "2026-10-14");
+        assert_eq!(local_day(1_792_020_000, 60), "2026-10-15", "23:20 UTC is past midnight an hour east");
+        assert_eq!(local_day(1_792_020_000, -330), "2026-10-14");
         assert_eq!(window_label(300), "Session (5h)");
         assert_eq!(window_label(10080), "Weekly");
         assert_eq!(window_label(43200), "30-day window");
@@ -433,12 +450,12 @@ mod tests {
         std::fs::write(project.join("a.jsonl"), line("m1", 10) + &line("m1", 10)).unwrap();
         std::fs::write(project.join("b.jsonl"), line("m1", 10)).unwrap();
         let total = |u: &Usage| u.days.values().map(Tokens::total).sum::<u64>();
-        let u = claude(&dir, &dir.join("no-limits.json"));
+        let u = claude(&dir, &dir.join("no-limits.json"), 0);
         assert_eq!((total(&u), u.sessions), (11, 1), "a message counts once, wherever it's logged");
         std::fs::write(project.join("a.jsonl"), line("m1", 10) + &line("m2", 5)).unwrap();
-        assert_eq!(total(&claude(&dir, &dir.join("no-limits.json"))), 17, "a changed file is read again");
+        assert_eq!(total(&claude(&dir, &dir.join("no-limits.json"), 0)), 17, "a changed file is read again");
         std::fs::remove_file(project.join("b.jsonl")).unwrap();
-        claude(&dir, &dir.join("no-limits.json"));
+        claude(&dir, &dir.join("no-limits.json"), 0);
         assert!(!SUMMARIES.lock().unwrap().keys().any(|p| p.ends_with("b.jsonl")), "a gone file leaves the cache");
         std::fs::remove_dir_all(dir).unwrap();
     }

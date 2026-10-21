@@ -7,6 +7,7 @@ import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Commit, Keys, Sheet, type Item } from "./widgets";
 import type { Account, Agent, KaptnSettings } from "./protocol";
+import { count } from "./format";
 
 
 const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
@@ -58,27 +59,27 @@ export function Settings(props: {
     props.onClose();
   };
 
+  // Escape closes from anywhere but a field that uses it itself (data-own-escape).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Escape closes from anywhere but a field that uses it itself (data-own-escape); arrows stay
-      // with text fields and dropdowns. The sign-in terminal's textarea gets no arrows either.
-      const t = e.target as HTMLElement;
-      const editing = t.matches?.("textarea, select, input:not([type=checkbox], [type=radio])");
-      if (e.key === "Escape" ? t.closest?.("[data-own-escape]") : editing) return;
-      if (e.key === "Escape") {
-        if (loginRef.current) endLogin();
-        else close();
-      }
-      else if (!loginRef.current && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
-        const i = SECTIONS.indexOf(section) + (e.key === "ArrowRight" ? 1 : -1);
-        setSection(SECTIONS[(i + SECTIONS.length) % SECTIONS.length]);
-      } else return;
+      if (e.key !== "Escape" || (e.target as HTMLElement).closest?.("[data-own-escape]")) return;
+      if (loginRef.current) endLogin();
+      else close();
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [section]);
+  }, []);
+  // ← → on the tabs switch sections, the keyboard going along (one tab stop: the selected tab).
+  const tabKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const i = (SECTIONS.indexOf(section) + d + SECTIONS.length) % SECTIONS.length;
+    setSection(SECTIONS[i]);
+    (e.currentTarget.children[i] as HTMLElement).focus();
+  };
 
   const beginLogin = async (account: Account, agentName: string) => {
     if (loginRef.current && !loginRef.current.failed) return; // one at a time (a double click)
@@ -112,9 +113,9 @@ export function Settings(props: {
       note={login ? "Follow the sign-in below. This closes by itself once you're logged in." : "← → switch sections"}
       closeText={login ? "Cancel" : "Close"}
     >
-        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={tabKeys}>
           {SECTIONS.map((s) => (
-            <button key={s} role="tab" aria-selected={s === section} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
+            <button key={s} role="tab" aria-selected={s === section} tabIndex={s === section ? 0 : -1} data-autofocus={s === section || undefined} className={s === section ? "active" : ""} disabled={!!login} onClick={() => setSection(s)}>
               {SECTION_NAME[s]}
             </button>
           ))}
@@ -197,7 +198,7 @@ function Accounts(props: {
   const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
   const agent = props.agents.find((a) => a.id === sel);
   const mine = props.accounts.filter((x) => x.agent === sel);
-  const count = (id: string) => props.accounts.filter((x) => x.agent === id).length;
+  const accountsOf = (id: string) => props.accounts.filter((x) => x.agent === id).length;
   const add = async (name: string) => {
     setAdding(false);
     const acct = await props.addAccount(agent!.id, name, false);
@@ -209,7 +210,7 @@ function Accounts(props: {
         {props.agents.map((a) => (
           <button key={a.id} className={"vs-account" + (a.id === sel ? " on" : "")} onClick={() => (setSel(a.id), setAdding(false), setConfirm(null))}>
             {a.name}
-            <span className="vs-hint">{accountsIn(count(a.id))}</span>
+            <span className="vs-hint">{accountsIn(accountsOf(a.id))}</span>
           </button>
         ))}
       </nav>
@@ -313,16 +314,18 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-/** One setting: its name and a line of help, its control on the right. */
-function Row({ title, help, children }: { title: string; help?: string; children: React.ReactNode }) {
+/** One setting: its name and a line of help, its control on the right. `label`: the whole row is
+ *  the control's label, so a click anywhere on it works the control (a switch). */
+function Row({ title, help, label, children }: { title: string; help?: string; label?: boolean; children: React.ReactNode }) {
+  const Box = label ? "label" : "div";
   return (
-    <div className="set-row">
+    <Box className="set-row">
       <span>
         <b>{title}</b>
         {help && <span className="vs-help">{help}</span>}
       </span>
       {children}
-    </div>
+    </Box>
   );
 }
 
@@ -347,7 +350,7 @@ function Choice({ label, value, options, set }: { label: string; value: string; 
 /** An on/off setting of kaptn's. */
 function OnOff({ settings, set, k, title, help }: { settings: KaptnSettings; set: SetFn; k: keyof KaptnSettings; title: string; help: string }) {
   return (
-    <Row title={title} help={help}>
+    <Row title={title} help={help} label>
       <Toggle on={!!settings[k]} label={title} set={(v) => void set(k, v)} />
     </Row>
   );
@@ -530,7 +533,7 @@ function Terminals({ settings, set }: { settings: KaptnSettings; set: SetFn }) {
         <Choice label="Font size" value={String(settings.font_size)} options={with_(SIZES, settings.font_size).map((n) => [String(n), `${n} px`])} set={(v) => void set("font_size", Number(v))} />
       </Row>
       <Row title="Scrollback" help="Lines each terminal keeps above its screen.">
-        <Choice label="Scrollback" value={String(settings.scrollback)} options={with_(SCROLLBACK, settings.scrollback).map((n) => [String(n), `${n.toLocaleString()} lines`])} set={(v) => void set("scrollback", Number(v))} />
+        <Choice label="Scrollback" value={String(settings.scrollback)} options={with_(SCROLLBACK, settings.scrollback).map((n) => [String(n), `${count(n)} lines`])} set={(v) => void set("scrollback", Number(v))} />
       </Row>
     </>
   );
@@ -548,7 +551,7 @@ function StartWithSystem() {
     setOn(await isEnabled());
   };
   return (
-    <Row title="Open kaptn when you log in">
+    <Row title="Open kaptn when you log in" label>
       <Toggle on={on} label="Open kaptn when you log in" set={(v) => void toggle(v)} />
     </Row>
   );

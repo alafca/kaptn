@@ -20,19 +20,22 @@ type Gesture = {
   move: (ev: PointerEvent) => void;
   /** On release; `dragged` = false means it was a plain click. */
   end?: (dragged: boolean) => void;
+  /** Escape while dragging: put back what `move` showed. Nothing else happens on release. */
+  cancel: () => void;
 };
 
 /** Starts a drag from a primary-button press. While dragging, `body.dragging` is set (terminals stop
  *  taking the pointer, no text selection) and the pointer is captured (a release outside the window
- *  still ends it); the click that follows the release is swallowed. Presses on text fields and
- *  buttons (close, a pane's branch) are left alone. */
+ *  still ends it); the click that follows the release is swallowed. Escape cancels it. Presses on
+ *  text fields and buttons (close, a pane's branch) are left alone. */
 export function startDrag(e: React.PointerEvent, g: Gesture) {
   if (e.button !== 0 || (e.target as HTMLElement).closest("input, button")) return;
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   const [x0, y0] = [e.clientX, e.clientY];
   let dragged = false;
+  let cancelled = false;
   const move = (ev: PointerEvent) => {
-    if (!dragged && Math.hypot(ev.clientX - x0, ev.clientY - y0) < (g.threshold ?? THRESHOLD)) return;
+    if (cancelled || (!dragged && Math.hypot(ev.clientX - x0, ev.clientY - y0) < (g.threshold ?? THRESHOLD))) return;
     if (!dragged) {
       dragged = true;
       document.body.style.setProperty("--drag-cursor", g.cursor);
@@ -40,17 +43,28 @@ export function startDrag(e: React.PointerEvent, g: Gesture) {
     }
     g.move(ev);
   };
+  // Capture phase, before anything else that takes Escape (a terminal, a pop-up's close).
+  const esc = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape" || !dragged || cancelled) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cancelled = true;
+    document.body.classList.remove("dragging");
+    g.cancel();
+  };
   const up = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", up);
+    window.removeEventListener("keydown", esc, true);
     document.body.classList.remove("dragging");
     if (dragged) swallowNextClick();
-    g.end?.(dragged);
+    if (!cancelled) g.end?.(dragged);
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", up);
+  window.addEventListener("keydown", esc, true);
 }
 
 // ---- reorder a row or column of items (tabs, workspaces): the item follows the pointer
@@ -93,7 +107,8 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
       setDrag({ ...d, settling: true, delta: d.delta - (d.to - d.from) * d.size });
       requestAnimationFrame(() => requestAnimationFrame(() => setDrag(null)));
     };
-    startDrag(e, { cursor: "grabbing", move, end });
+    const cancel = () => ((live.current = null), setDrag(null));
+    startDrag(e, { cursor: "grabbing", move, end, cancel });
   };
 
   /** Inline style for the item at `index` (its index in the current order). */

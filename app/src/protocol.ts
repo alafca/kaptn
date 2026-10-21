@@ -68,6 +68,7 @@ export type AccountUsage = {
   id: string;
   agent: string;
   name: string;
+  /** `days`: local day "YYYY-MM-DD" (by the request's `offset`) → tokens. */
   usage: { days: Record<string, Tokens>; models: Record<string, number>; sessions: number; limits: Limit[]; limits_at: number | null } | null;
 };
 
@@ -98,7 +99,8 @@ export type Req =
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
   | { t: "seen"; id: number }
-  | { t: "usage" }
+  /** `offset`: minutes east of UTC, so the days are this window's local ones. */
+  | { t: "usage"; offset?: number }
   | { t: "sessions" }
   | { t: "projects" }
   | { t: "projectssave"; groups: Groups }

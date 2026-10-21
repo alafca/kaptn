@@ -77,7 +77,8 @@ export function FlowList(props: ListProps) {
   );
 }
 
-/** A saved flow in the list: a click selects it; its menu, where the list has one. */
+/** A saved flow in the list: a click selects it; its menu, where the list has one. In a dialog
+ *  (choosing a flow), the first one takes the keyboard. */
 function FlowRow({ f, on, onSel, onPick, onMenu }: ListProps & { f: FlowFile; on: boolean }) {
   // Right-click: at the pointer; the ⋯ button: under it.
   const menu = (e: React.MouseEvent, under: boolean) => {
@@ -87,7 +88,7 @@ function FlowRow({ f, on, onSel, onPick, onMenu }: ListProps & { f: FlowFile; on
   };
   return (
     <div className="fe-row">
-      <button className={"vs-account" + (on ? " on" : "")} aria-current={on} title={f.description || undefined} onClick={() => onSel(f)} onDoubleClick={() => onPick?.(f)} onContextMenu={onMenu && ((e) => menu(e, false))}>
+      <button className={"vs-account" + (on ? " on" : "")} aria-current={on} data-autofocus title={f.description || undefined} onClick={() => onSel(f)} onDoubleClick={() => onPick?.(f)} onContextMenu={onMenu && ((e) => menu(e, false))}>
         {f.name}
       </button>
       {onMenu && (

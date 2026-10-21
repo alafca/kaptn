@@ -6,10 +6,13 @@ import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
 import { ArrowRightLeft, GitBranch, Hourglass, X } from "lucide-react";
 import { Dot, Rename } from "./widgets";
+import { time } from "./format";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
 export type Zone = Side | "center";
 type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
+/** What dropping in a zone does, said on it (before the target's name). */
+const ZONE_SAYS: Record<Zone, string> = { left: "Split left of", right: "Split right of", top: "Split above", bottom: "Split below", center: "Swap with" };
 
 const paneEls = () => [...document.querySelectorAll<HTMLElement>(".stage [data-pane]")];
 const paneOf = (el: HTMLElement) => +el.dataset.pane!;
@@ -91,7 +94,7 @@ export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) =>
       setDrag(null);
       if (cur?.target !== undefined && cur.zone) onDrop(src, cur.target, cur.zone);
     };
-    startDrag(e, { cursor: "grabbing", move, end });
+    startDrag(e, { cursor: "grabbing", move, end, cancel: () => setDrag(null) });
   };
   return { drag, start };
 }
@@ -138,6 +141,7 @@ export function SplitView(props: SplitProps) {
         props.onRatio(path, r, false); // live, local only
       },
       end: (dragged) => dragged && props.onRatio(path, r, true), // persist once
+      cancel: () => props.onRatio(path, node.ratio, false), // as it was
     });
   };
   return (
@@ -235,7 +239,13 @@ function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) 
       onMouseDown={(e) => e.button === 0 && focus !== id && onFocus(id)}
       onContextMenu={view ? undefined : menu}
     >
-      {drag?.target === id && drag.zone && <div className={"drop-zone " + drag.zone} />}
+      {drag?.target === id && drag.zone && (
+        <div className={"drop-zone " + drag.zone}>
+          <span>
+            {ZONE_SAYS[drag.zone]} {props.name(id)}
+          </span>
+        </div>
+      )}
       <LeafHead {...props} pane={!view} onHeadMenu={view ? menu : undefined} />
       {view ? <div className="leaf-body view-body">{view}</div> : <Terminal id={id} />}
     </div>
@@ -246,7 +256,7 @@ function ResumeBadge({ at }: { at?: number }) {
   if (!at) return null;
   return (
     <span className="resume-badge" title="Usage limit: kaptn types “continue” then. Typing here cancels it.">
-      <Hourglass size={11} aria-hidden /> Continues at {new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      <Hourglass size={11} aria-hidden /> Continues at {time(at * 1000)}
     </span>
   );
 }

@@ -48,7 +48,7 @@ pub fn same(a: &str, b: &str) -> bool {
 /// usage; and `kaptn restart` (not from a pane: see engine.rs). Changing settings or accounts, the
 /// layout and raw keystrokes belong to windows.
 fn cli_may(req: &Req) -> bool {
-    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage | Req::Models { .. } | Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowFiles { .. } | Req::FlowGet { .. } | Req::FlowCheck { .. } | Req::FlowSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowStop { .. } | Req::Restart | Req::Projects | Req::ProjectsSave { .. } | Req::Layout | Req::WorkspaceOpen { .. } | Req::Sessions | Req::Diff { .. } | Req::WorktreeEnd { .. })
+    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage { .. } | Req::Models { .. } | Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowFiles { .. } | Req::FlowGet { .. } | Req::FlowCheck { .. } | Req::FlowSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowStop { .. } | Req::Restart | Req::Projects | Req::ProjectsSave { .. } | Req::Layout | Req::WorkspaceOpen { .. } | Req::Sessions | Req::Diff { .. } | Req::WorktreeEnd { .. })
 }
 
 async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {

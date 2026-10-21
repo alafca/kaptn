@@ -11,6 +11,7 @@ import { agentName, type Panes } from "./names";
 import type { Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Project, RunInfo, Thread } from "./protocol";
 import type { MenuItem } from "./widgets";
 import { Dot, useEscape } from "./widgets";
+import { useLatest } from "./util";
 
 type Props = {
   panes: Panes;
@@ -29,6 +30,8 @@ type Props = {
   onRuns: () => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   report: (e: Error) => void;
+  /** A note in the window's toast, with an Undo. */
+  note: (text: string, undo: () => void) => void;
 };
 
 export function Home(p: Props) {
@@ -288,14 +291,23 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
   );
 }
 
-/** The conversation's title: a click lists the others, to switch (a filter on top). */
+/** The conversation's title: a click lists the others, to switch (a filter on top). Escape, a pick
+ *  or a click elsewhere closes the list; the first two give the keyboard back to the title. */
 function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?: Thread; open: (id: number) => void }) {
   const [shown, setShown] = useState(false);
   const [q, setQ] = useState("");
-  useEscape(() => setShown(false));
+  const box = useRef<HTMLDivElement>(null);
+  const hide = () => (setShown(false), box.current?.querySelector("button")?.focus());
+  useEscape(hide, shown);
+  useEffect(() => {
+    if (!shown) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setShown(false);
+    window.addEventListener("mousedown", away);
+    return () => window.removeEventListener("mousedown", away);
+  }, [shown]);
   const found = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="switch">
+    <div className="switch" ref={box}>
       <button className="switch-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>
         {current?.title ?? "Conversation"} <ChevronDown size={13} aria-hidden />
       </button>
@@ -304,7 +316,7 @@ function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?:
           <input autoFocus aria-label="Find a conversation" placeholder="Find…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="switch-items">
             {found.map((t) => (
-              <button key={t.id} className={"convo" + (t.id === current?.id ? " on" : "")} onClick={() => (open(t.id), setShown(false))}>
+              <button key={t.id} className={"convo" + (t.id === current?.id ? " on" : "")} onClick={() => (open(t.id), hide())}>
                 <span className="convo-title">{t.title}</span>
                 <span className="convo-when">{ago(t.updated)}</span>
               </button>
@@ -418,7 +430,7 @@ function ago(ms: number) {
 }
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-function Recent({ agents, onProject, menu, report }: Props) {
+function Recent({ agents, onProject, menu, report, note }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [groups, setGroups] = useState<Groups>({ groups: [], hidden: [] });
   const [group, setGroup] = useState<string | null>(null);
@@ -439,8 +451,15 @@ function Recent({ agents, onProject, menu, report }: Props) {
       { label: "Open", run: () => onProject(pr.path) },
       { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: pr.path }).catch(report) },
       ...groupItems(pr),
-      { label: "Hide", danger: true, run: () => void save({ ...groups, hidden: [...groups.hidden, pr.path] }) },
+      { label: "Hide", danger: true, run: () => hide(pr.path) },
     ]);
+  // The groups as they are by then (another change may have come in between).
+  const unhide = useLatest((path: string) => void save({ ...groups, hidden: groups.hidden.filter((h) => !samePath(h, path)) }));
+  const hide = (path: string) => {
+    void save({ ...groups, hidden: [...groups.hidden, path] });
+    note(`Hid ${basename(path)}`, () => unhide(path));
+  };
+  const hiddenMenu = (e: React.MouseEvent) => menu(e, groups.hidden.map((path) => ({ label: `Show ${basename(path)}`, run: () => unhide(path) })));
   const shown = (projects ?? []).filter((pr) => !group || pr.groups.includes(group));
 
   return (
@@ -470,6 +489,11 @@ function Recent({ agents, onProject, menu, report }: Props) {
           ) : (
             <button className="chip" onClick={() => setNaming(true)} title="A group of projects: add projects to it from their right-click menu">
               + Group
+            </button>
+          )}
+          {groups.hidden.length > 0 && (
+            <button className="chip" aria-haspopup="menu" title="Projects you hid: show one again" onClick={hiddenMenu}>
+              Hidden ({groups.hidden.length})
             </button>
           )}
         </div>

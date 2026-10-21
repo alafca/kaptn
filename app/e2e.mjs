@@ -406,9 +406,10 @@ step("a tab's menu opens from the keyboard and its items are reachable with arro
   await t.js(`document.querySelector(".tab-label").focus()`);
   await t.key("Shift+F10");
   await t.until(`!!document.querySelector(".menu")`, "the tab menu");
-  assert.equal(await t.js(`document.activeElement.textContent`), "New tab");
+  assert.equal(await t.js(`document.activeElement.querySelector(".menu-label").textContent`), "New tab");
+  assert.equal(await t.js(`document.activeElement.querySelector("kbd")?.textContent`), "Ctrl+Shift+T", "its shortcut, as the palette shows it");
   await t.key("ArrowDown");
-  assert.equal(await t.js(`document.activeElement.textContent`), "Rename");
+  assert.equal(await t.js(`document.activeElement.querySelector(".menu-label").textContent`), "Rename tab");
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });
@@ -441,7 +442,12 @@ step("settings opens on General, switches tabs, keeps its size, closes with Esca
   await t.key("Ctrl+Shift+,");
   await t.until(`!!document.querySelector(".settings")`, "settings");
   assert.equal(await t.js(`document.querySelector(".settings-tabs .active").textContent`), "General");
-  const size = () => t.js(`(({ width, height }) => width + "x" + height)(document.querySelector(".settings").getBoundingClientRect())`);
+  const on = `document.activeElement.getAttribute("role") + ":" + document.activeElement.textContent`;
+  assert.equal(await t.js(on), "tab:General", "it opens with the keyboard on its tab, not on ✕");
+  await t.key("ArrowRight");
+  assert.equal(await t.js(on), "tab:Theme", "→ on the tabs moves to the next, the keyboard along");
+  await t.key("ArrowLeft");
+  const size =() => t.js(`(({ width, height }) => width + "x" + height)(document.querySelector(".settings").getBoundingClientRect())`);
   const first = await size();
   for (let i = 1; i < 5; i++) {
     await t.click(`.settings-tabs button:nth-child(${i + 1})`);
@@ -819,7 +825,7 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
 });
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
-  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Open in File Explorer", "Move down", "Close"]);
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder…", "Open in File Explorer", "Move down", "Close workspace"]);
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });

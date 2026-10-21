@@ -108,7 +108,7 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
     <>
       <p className="settings-help">{got.files.length ? got.against : `No changes: ${got.against}.`}</p>
       {got.files.map((x, i) => (
-        <button key={x.path} className={"vs-account" + (i === sel ? " on" : "")} aria-current={i === sel} title={x.from ? `${x.from} → ${x.path}` : x.path} onClick={() => onSel(i)}>
+        <button key={x.path} className={"vs-account" + (i === sel ? " on" : "")} aria-current={i === sel} data-autofocus={i === sel || undefined} title={x.from ? `${x.from} → ${x.path}` : x.path} onClick={() => onSel(i)}>
           <span className="rv-path">{x.path}</span>
           <span className="vs-hint">{STATUS[x.status] || `+${x.adds} −${x.dels}`}</span>
         </button>

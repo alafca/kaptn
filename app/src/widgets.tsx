@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useLatest } from "./util";
 
 export type Item = { label: string; hint?: string; keys?: string; run: () => void };
 
@@ -11,13 +12,23 @@ export function Modal(props: { onClose: () => void; label?: string; children: Re
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
-    // The dialog puts the keyboard on its first control (a close button); the content can name
-    // another (React's autoFocus runs before the dialog opens, too early).
-    d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => d.close();
+    // The dialog would put the keyboard on its first control (a sheet's close button). The content
+    // names a better one (React's autoFocus runs before the dialog opens, too early); until that's
+    // there (a list read from the daemon) the dialog itself holds it, and it moves there once it
+    // comes, unless the keyboard has moved on.
+    const first = () => d.querySelector<HTMLElement>("[data-autofocus]");
+    d.focus();
+    first()?.focus();
+    if (first()) return () => d.close();
+    const watch = new MutationObserver(() => {
+      if (document.activeElement === d) first()?.focus();
+      if (document.activeElement !== d) watch.disconnect();
+    });
+    watch.observe(d, { childList: true, subtree: true });
+    return () => (watch.disconnect(), d.close());
   }, []);
   return (
-    <dialog ref={ref} className="overlay" aria-label={props.label} onCancel={(e) => e.preventDefault()} onMouseDown={props.onClose}>
+    <dialog ref={ref} className="overlay" tabIndex={-1} aria-label={props.label} onCancel={(e) => e.preventDefault()} onMouseDown={props.onClose}>
       {props.children}
     </dialog>
   );
@@ -86,7 +97,7 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
       <div className="palette" onMouseDown={(e) => (e.stopPropagation(), e.target !== e.currentTarget.querySelector("input") && e.preventDefault())}>
         <div className="palette-title">{props.title}</div>
         <input
-          autoFocus
+          data-autofocus
           role="combobox"
           aria-label={props.title}
           aria-expanded
@@ -131,7 +142,7 @@ export function Confirm(props: { title: string; body: string; confirm: string; o
         <div className="confirm-title">{props.title}</div>
         <p className="confirm-body">{props.body}</p>
         <div className="confirm-actions">
-          <button className="btn" autoFocus onClick={props.onClose}>
+          <button className="btn" data-autofocus onClick={props.onClose}>
             Cancel
           </button>
           <button className="btn danger" onClick={() => (props.onClose(), props.onConfirm())}>
@@ -166,14 +177,17 @@ export function Keys({ k }: { k: string }) {
   return <kbd>{k.replace(/PageUp|PageDown|Arrow(Left|Right|Up|Down)/, (m) => named[m])}</kbd>;
 }
 
-/** Calls `onClose` on Escape while the component is mounted. Capture phase: a focused terminal
- *  (xterm) stops Escape from bubbling, and while something is open on top, Escape is its. */
-export function useEscape(onClose: () => void) {
+/** Calls `onClose` on Escape while the component is mounted and `active` (a popover: while it's
+ *  open). Capture phase: a focused terminal (xterm) stops Escape from bubbling, and while something
+ *  is open on top, Escape is its. */
+export function useEscape(onClose: () => void, active = true) {
+  const close = useLatest(onClose);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
+    if (!active) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), close());
     window.addEventListener("keydown", esc, true);
     return () => window.removeEventListener("keydown", esc, true);
-  }, []);
+  }, [active, close]);
 }
 
 type NavAccount = { id: string; agent: string; name: string };
@@ -196,7 +210,7 @@ export function AccountNav<A extends NavAccount>(props: {
             {props.accounts
               .filter((x) => x.agent === a.id)
               .map((x) => (
-                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} aria-current={x.id === props.sel} onClick={() => props.onSel(x.id)}>
+                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} aria-current={x.id === props.sel} data-autofocus={x.id === props.sel || undefined} onClick={() => props.onSel(x.id)}>
                   {x.name}
                   {props.hint && <span className="vs-hint">{props.hint(x)}</span>}
                 </button>
@@ -207,8 +221,9 @@ export function AccountNav<A extends NavAccount>(props: {
   );
 }
 
-/** A menu item: an action (`run`), or more items (`items`), opened beside it. */
-export type MenuItem = { label: string; run?: () => void; items?: MenuItem[]; danger?: boolean };
+/** A menu item: an action (`run`), or more items (`items`), opened beside it. `keys`: its shortcut,
+ *  shown (a command's, from commands.ts). */
+export type MenuItem = { label: string; keys?: string; run?: () => void; items?: MenuItem[]; danger?: boolean };
 type Sub = { x: number; y: number; items: MenuItem[]; focus: boolean };
 
 /** Right-click menu at (x, y). Any click outside, Escape, or picking an item closes it. An item with
@@ -261,8 +276,8 @@ function MenuList({ x, y, items, pick, open, back, close, focus }: ListProps) {
   const top = Math.max(8, Math.min(y, window.innerHeight - 36 * items.length - 16));
   return (
     <ul ref={ul} className="menu" role="menu" style={{ left, top }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
-      {items.map((i) => (
-        <li key={i.label} role="none">
+      {items.map((i, n) => (
+        <li key={n} role="none">
           <button
             role="menuitem"
             aria-haspopup={i.items ? "menu" : undefined}
@@ -270,7 +285,8 @@ function MenuList({ x, y, items, pick, open, back, close, focus }: ListProps) {
             onMouseEnter={(e) => open?.(i, e.currentTarget, false)}
             onClick={(e) => (i.items ? open?.(i, e.currentTarget, true) : pick(i))}
           >
-            {i.label}
+            <span className="menu-label">{i.label}</span>
+            {i.keys && <Keys k={i.keys} />}
             {i.items && <span className="menu-more">›</span>}
           </button>
         </li>

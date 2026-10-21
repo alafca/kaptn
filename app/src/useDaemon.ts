@@ -5,7 +5,10 @@ import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
 import type { Account, Agent, CaptainEvent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
 
-export type Status = { text: string; error: boolean } | null;
+/** The toast. "error": stays until dismissed; "note": goes by itself; "wait" (reconnecting…): stays
+ *  until something replaces it. `undo`: a button on it. */
+export type StatusKind = "error" | "note" | "wait";
+export type Status = { text: string; kind: StatusKind; undo?: () => void } | null;
 type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
 
@@ -14,11 +17,11 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setShown] = useState<Status>(null);
-  /** The toast: an error goes away by itself after a while; a note (reconnecting…) stays until replaced. */
-  const setStatus = useCallback((text: string | null, error = true) => setShown(text === null ? null : { text, error }), []);
+  const setStatus = useCallback((text: string | null, kind: StatusKind = "error", undo?: () => void) => setShown(text === null ? null : { text, kind, undo }), []);
+  // A note goes after a few seconds; one with an Undo stays longer, to reach for it.
   useEffect(() => {
-    if (!status?.error) return;
-    const t = setTimeout(() => setShown(null), 8000);
+    if (status?.kind !== "note") return;
+    const t = setTimeout(() => setShown(null), status.undo ? 8000 : 4000);
     return () => clearTimeout(t);
   }, [status]);
   const [stale, setStale] = useState(false);

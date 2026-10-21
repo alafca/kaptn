@@ -104,8 +104,8 @@ class Client {
   onEvent: (m: Msg) => void = () => {};
   /** Called after every (re)connect, once requests can be sent. */
   onOpen: () => void = () => {};
-  /** A note on the connection (`error`: a failure, shown as one). */
-  onStatus: (s: string | null, error?: boolean) => void = () => {};
+  /** A note on the connection (`kind`: a failure, or a wait that lasts until the next note). */
+  onStatus: (s: string | null, kind?: "error" | "note" | "wait") => void = () => {};
   /** Whether the daemon runs an older build than this window's (kaptn was updated since it started). */
   onStale: (stale: boolean) => void = () => {};
 
@@ -119,7 +119,7 @@ class Client {
     try {
       info = await invoke("daemon_info");
     } catch (e) {
-      this.onStatus(`Can't start kaptn: ${e}`, false);
+      this.onStatus(`Can't start kaptn: ${e}`, "wait");
       return void setTimeout(() => this.connect(), 2000);
     } finally {
       this.connecting = false;
@@ -152,17 +152,17 @@ class Client {
       // Their replies died with the connection.
       this.pending.forEach((done) => done({ t: "error", error: "daemon disconnected" }));
       this.pending.clear();
-      this.onStatus("Reconnecting to kaptn…", false);
+      this.onStatus("Reconnecting to kaptn…", "wait");
       setTimeout(() => this.connect(), 1000);
     };
   }
 
   /** A request that failed, told in the window's toast (for actions with nowhere better to say it). */
-  report = (e: Error) => this.onStatus(e.message, true);
+  report = (e: Error) => this.onStatus(e.message, "error");
 
   /** Ends the daemon (an older build's, after an update); the connection comes back to this build's. */
   restart() {
-    invoke("restart_daemon").catch((e) => this.onStatus(`Couldn't restart kaptn: ${e}`, true));
+    invoke("restart_daemon").catch((e) => this.onStatus(`Couldn't restart kaptn: ${e}`, "error"));
   }
 
   /** Sends a request without waiting for its reply (one that fails comes back as an error event). */
