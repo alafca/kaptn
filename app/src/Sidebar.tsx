@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { BarChart3, Brain, History, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { BarChart3, Brain, History, House, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -21,18 +21,24 @@ type Props = {
   /** The flow factory is shown (no workspace is, then). */
   factory: boolean;
   onFactory: () => void;
+  /** Home is shown (no workspace is, then). */
+  home: boolean;
+  onHome: () => void;
   onSessions: () => void;
   onMemory: () => void;
   onUsage: () => void;
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, onSessions, onMemory, onUsage, onSettings }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, home, onHome, onSessions, onMemory, onUsage, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
-  const active = factory ? undefined : activeWs(layout).id;
+  const active = factory || home ? undefined : activeWs(layout).id;
   return (
     <aside className="sidebar">
       <div className="brand">KAPTN</div>
+      <button className={"action" + (home ? " on" : "")} aria-current={home} title="The Captain, what needs you, and your recent projects" onClick={onHome}>
+        <House size={14} aria-hidden /> Home
+      </button>
       <h2 className="section">Workspaces</h2>
       {layout.workspaces.map((w, i) => (
         <div

@@ -64,6 +64,20 @@ pub enum Req {
     OpenConfig { account: String, file: String },
     /// Shows a folder (a workspace's; "" is home) in the system's file manager.
     OpenFolder { path: String },
+    /// Home's projects and their groups (projects.rs).
+    Projects,
+    /// A workspace for a folder: the one there is, else a new one (not switched to).
+    WorkspaceOpen { path: String, name: Option<String> },
+    /// The user's message to the Captain (captain.rs): to thread `thread`, or a new one.
+    CaptainSend { thread: Option<u64>, text: String },
+    CaptainStop { thread: u64 },
+    CaptainThreads,
+    /// A thread's events.
+    CaptainThread { id: u64 },
+    /// The user's answer to a Captain's request that waits for it.
+    Approve { id: u64, allow: bool },
+    /// Saves the groups (and hidden folders); the reply is the projects again.
+    ProjectsSave { groups: crate::projects::Groups },
     /// Opens what pane `id` shows as a link (links.rs): a web address, or a path in its folder.
     OpenLink { id: u32, target: String },
     /// Which of `paths`, as pane `id` shows them, are there: those it shows as links.
@@ -376,6 +390,14 @@ pub enum Msg {
     Memory { files: Vec<crate::memory::File> },
     /// A unified diff, and what it's against ("kaptn/claude-3 since it branched from main").
     Diff { text: String, against: String },
+    Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
+    /// A workspace's id.
+    Workspace { id: String },
+    /// One event of a Captain thread, as it happens.
+    Captain { thread: u64, event: serde_json::Value },
+    CaptainThreads { threads: Vec<crate::captain::Thread> },
+    Thread { thread: crate::captain::Thread },
+    CaptainLog { thread: u64, events: Vec<serde_json::Value> },
     /// The paths of a `LinkPaths` that are there.
     Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).

@@ -108,6 +108,25 @@ pub struct Agent {
     /// Where its models come from (`[models]`), for the flow editor.
     #[serde(default)]
     pub models: Models,
+    /// How it runs as kaptn's Captain (`[headless]`, captain.rs). None: it can't.
+    #[serde(default)]
+    pub headless: Option<Headless>,
+}
+
+/// An agent without its screen: messages in on stdin, its events out as JSON lines (captain.rs).
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Headless {
+    /// After its command, before the model and resume arguments; `{settings}`: the settings file's path.
+    pub args: Vec<String>,
+    /// One message, as a line on its stdin: `{text}` is the message as a JSON string.
+    pub message: String,
+    /// Where the Captain's instructions go in its folder (a file the agent reads there by itself).
+    pub instructions: String,
+    /// A settings file written in its folder (its name, its text): what its tools may do. `{state}`:
+    /// kaptn's state folder as an absolute glob (`//c/…`).
+    #[serde(default)]
+    pub settings: Option<(String, String)>,
 }
 
 /// Where an agent's models come from: its own list, never kaptn's.
@@ -185,7 +204,7 @@ pub struct ReadOnly {
 }
 
 /// `C:\work\repo` → `//c/work/repo`; `/home/me` → `//home/me`.
-fn root_glob(p: &Path) -> String {
+pub fn root_glob(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     match s.split_once(":/") {
         Some((drive, rest)) if drive.len() == 1 => format!("//{}/{rest}", drive.to_lowercase()),

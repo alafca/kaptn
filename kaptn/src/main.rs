@@ -1,4 +1,5 @@
 mod agents;
+mod captain;
 mod cli;
 mod config;
 mod engine;
@@ -10,6 +11,7 @@ mod lifecycle;
 mod links;
 mod memory;
 mod pane;
+mod projects;
 mod prompt;
 mod runner;
 mod protocol;
@@ -92,13 +94,14 @@ fn main() -> anyhow::Result<()> {
         Some("statusline") => statusline::run(&state_dir()),
         Some("pane") => std::process::exit(cli::run(&rest())),
         Some("flow") => std::process::exit(cli::flow(&rest())),
+        Some("home") => std::process::exit(cli::home(&rest())),
         Some("--version" | "version") => {
             println!("kaptn {BUILD}");
             Ok(())
         }
         None => lifecycle::open_window(),
         _ => {
-            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn home … (kaptn home help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }

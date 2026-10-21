@@ -42,6 +42,17 @@ settings = '{"permissions": {"deny": ["Edit({folder}/**)"]}}'
 args = ["--add-dir", "{results}"]
 results_outside = true
 
+# kaptn's Captain (Home): Claude without its screen, a message in on stdin and its events out as JSON
+# lines. Its tools: only the `kaptn` command, reading and the web (it hands coding to agents in panes);
+# kaptn's own files stay out of its reach. Its commands may wait for the user (approvals), so the
+# shell tool waits long. Given with --settings: a folder's own .claude/settings.json allows nothing
+# until someone trusts the folder in Claude, which nobody does for the Captain's.
+[headless]
+args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
+message = '{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": {text}}]}}'
+instructions = "CLAUDE.md"
+settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']
+
 # Settings kaptn can edit; paths are relative to the account's config dir (or start with ~/).
 [[settings]]
 id = "settings"

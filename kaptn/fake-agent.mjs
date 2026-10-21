@@ -21,6 +21,10 @@
 //   fake: limit <seconds>      its account is out of usage until then (reported as Claude reports it,
 //                              through `kaptn statusline`): it stops without its answer
 //   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
+//
+// With --headless it's kaptn's Captain instead (captain.rs): messages come in on stdin as JSON lines,
+// its events go out as Claude's stream-json. A message line `fake: run <kaptn args…>` runs that
+// `kaptn` command as a tool; it answers "done: " and the message's first other line.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -119,6 +123,37 @@ async function handle(message) {
     await sleep(+arg);
     notify("done");
   }
+}
+
+if (process.argv.includes("--headless")) await headless();
+
+/** The Captain's stand-in: one turn per stdin line, as Claude's stream-json prints them. */
+async function headless() {
+  const say = (e) => process.stdout.write(JSON.stringify(e) + "\n");
+  let buf = "";
+  for await (const chunk of process.stdin) {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const text = JSON.parse(buf.slice(0, nl)).message.content[0].text;
+      buf = buf.slice(nl + 1);
+      const asked = text.split("</kaptn-now>").pop().trim();
+      say({ type: "system", subtype: "init", session_id: "fake-captain" });
+      let n = 0;
+      for (const line of asked.split(/\r?\n/)) {
+        const run = line.match(/^fake: run (.+)$/)?.[1];
+        if (!run) continue;
+        const id = `tool-${++n}`;
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: `kaptn ${run}` } }] } });
+        const r = spawnSync("kaptn", run.split(" "), { encoding: "utf8" });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: (r.stdout + r.stderr).trim(), is_error: r.status !== 0 }] } });
+      }
+      const first = asked.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("fake:")) ?? "";
+      say({ type: "assistant", message: { content: [{ type: "text", text: first.trim() ? `done: **${first.trim()}**` : "done" }] } });
+      say({ type: "result", subtype: "success", session_id: "fake-captain" });
+    }
+  }
+  process.exit(0);
 }
 
 console.log(`fake agent in ${process.cwd()}`);

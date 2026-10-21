@@ -200,11 +200,19 @@ pub fn valid_id(id: &str) -> bool {
 
 /// Folders compare as the OS does: case-insensitive on Windows, trailing separator ignored.
 pub fn same_dir(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
-        let s = p.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
-        if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s }
-    };
     norm(a) == norm(b)
+}
+
+/// `path` is `root` or inside it (as `same_dir` compares).
+pub fn within(path: &Path, root: &Path) -> bool {
+    let (p, r) = (norm(path), norm(root));
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    !r.is_empty() && (p == r || p.strip_prefix(&r).is_some_and(|rest| rest.starts_with(sep)))
+}
+
+fn norm(p: &Path) -> String {
+    let s = p.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+    if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s }
 }
 
 /// Copies a file or folder tree, keeping whatever already exists at `to`. Each file is copied whole

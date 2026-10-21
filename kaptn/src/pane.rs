@@ -150,35 +150,36 @@ fn command(id: u32, token: &str, cmd: &[String], cwd: &Path, env: &[(String, Str
     let mut cb = CommandBuilder::new(&program);
     cb.args(&cmd[1..]);
     cb.cwd(cwd);
-    // Agents' own env from whoever started the daemon (their TOML's `env_prefixes`) and kaptn's
-    // (a pane gets its own) don't pass on.
-    let ours = crate::agents::agents().iter().flat_map(|a| a.env_prefixes.iter().map(String::as_str)).chain(["KAPTN_"]);
-    let ours: Vec<&str> = ours.collect();
-    for (k, _) in std::env::vars_os() {
-        let k = k.to_string_lossy();
-        if ours.iter().any(|p| k.starts_with(p)) {
-            cb.env_remove(&*k);
-        }
-    }
-    // Windows: commands typed in the pane aren't looked up in its folder first (a planted git.exe).
-    cb.env("NoDefaultCurrentDirectoryInExePath", "1");
+    let (drop, set) = child_env();
+    drop.iter().for_each(|k| cb.env_remove(k));
+    set.into_iter().for_each(|(k, v)| cb.env(k, v));
     cb.env("TERM", "xterm-256color");
     cb.env("COLORTERM", "truecolor");
     cb.env("KAPTN_PANE_ID", id.to_string());
     cb.env("KAPTN_PANE_TOKEN", token);
     // Whose token it is: a test in the pane that starts its own daemon (KAPTN_STATE_DIR) mustn't use it.
     cb.env("KAPTN_PANE_DAEMON", crate::state_dir());
-    // `kaptn` on PATH inside every pane, so agents can drive kaptn without a global install.
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        if let Ok(p) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))) {
-            cb.env("PATH", p);
-        }
-    }
     for (k, v) in env {
         cb.env(k, v);
     }
     Ok((cb, program))
+}
+
+/// The daemon's env as a program kaptn starts (a pane's, the Captain) gets it: what to drop, what to
+/// set. Agents' own env from whoever started the daemon (their TOML's `env_prefixes`) and kaptn's
+/// (each gets its own) don't pass on; commands aren't looked up in the current folder first on
+/// Windows (a planted git.exe); and `kaptn` is on PATH, so agents can drive kaptn without a global install.
+pub fn child_env() -> (Vec<String>, Vec<(&'static str, std::ffi::OsString)>) {
+    let ours: Vec<&str> = crate::agents::agents().iter().flat_map(|a| a.env_prefixes.iter().map(String::as_str)).chain(["KAPTN_"]).collect();
+    let drop = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).filter(|k| ours.iter().any(|p| k.starts_with(p))).collect();
+    let mut set = vec![("NoDefaultCurrentDirectoryInExePath", "1".into())];
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Ok(p) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))) {
+            set.push(("PATH", p));
+        }
+    }
+    (drop, set)
 }
 
 /// Mirrors the child's output into the grid and out to attached clients, and notices cwd changes

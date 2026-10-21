@@ -27,17 +27,19 @@ fn authed(st: &St, q: &HashMap<String, String>) -> bool {
     q.get("token").is_some_and(|t| same(t, &st.token))
 }
 
-/// Who signed a `/cli` request: the daemon's token (a terminal: None), or a pane's (`pane_token`:
-/// that pane). Neither: refused.
-fn signer(st: &St, q: &HashMap<String, String>) -> Option<Option<u32>> {
+/// Who signed a `/cli` request: the daemon's token (a terminal), a pane's (`pane_token`: that pane),
+/// or a Captain's (the same parameter: its thread). Neither: refused.
+fn signer(st: &St, q: &HashMap<String, String>) -> Option<Caller> {
+    let by = |pane, captain| Caller { conn: 0, pane, captain };
     if authed(st, q) {
-        return Some(None);
+        return Some(by(None, None));
     }
     let t = q.get("pane_token")?;
-    st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| Some(p.id))
+    let pane = st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| by(Some(p.id), None));
+    pane.or_else(|| crate::captain::thread_of(st, t).map(|thread| by(None, Some(thread))))
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -46,7 +48,7 @@ fn same(a: &str, b: &str) -> bool {
 /// usage; and `kaptn restart` (not from a pane: see engine.rs). Changing settings or accounts, the
 /// layout and raw keystrokes belong to windows.
 fn cli_may(req: &Req) -> bool {
-    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage | Req::Models { .. } | Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowFiles { .. } | Req::FlowGet { .. } | Req::FlowCheck { .. } | Req::FlowSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowStop { .. } | Req::Restart)
+    matches!(req, Req::List | Req::Spawn(_) | Req::Send { .. } | Req::Read { .. } | Req::Wait { .. } | Req::Result { .. } | Req::Kill { .. } | Req::Notify { .. } | Req::Agents | Req::Usage | Req::Models { .. } | Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowFiles { .. } | Req::FlowGet { .. } | Req::FlowCheck { .. } | Req::FlowSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowStop { .. } | Req::Restart | Req::Projects | Req::ProjectsSave { .. } | Req::Layout | Req::WorkspaceOpen { .. } | Req::Sessions | Req::Diff { .. } | Req::WorktreeEnd { .. })
 }
 
 async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, State(st): State<Arc<St>>) -> Response {
@@ -63,11 +65,11 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
 
 /// `kaptn pane …` (cli.rs) and `kaptn notify`: one request per HTTP call, one reply.
 async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) -> Response {
-    let Some(pane) = signer(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
+    let Some(by) = signer(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
     let reply = match serde_json::from_str::<Req>(&body) {
         Err(e) => Msg::error(e),
         Ok(req) if !cli_may(&req) => Msg::error("not something kaptn pane can do"),
-        Ok(req) => match dispatch(&st, req, Caller { conn: 0, pane }) {
+        Ok(req) => match dispatch(&st, req, by) {
             Answer::Now(m) => m,
             Answer::Later(f) => f.await,
         },
@@ -111,7 +113,7 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 }
                 None => Msg::error(format!("no pane {id}")),
             }),
-            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None }),
+            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None, captain: None }),
         };
         match answer {
             Answer::Now(m) => reply(&out, m, rid).await,

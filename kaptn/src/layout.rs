@@ -148,8 +148,9 @@ impl Layout {
     }
 
     /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
-    /// else (or with `tab`) in a new tab of `near`'s workspace or the active one. Focus stays where it is.
-    fn place_new(&mut self, id: u32, near: Option<u32>, tab: bool) {
+    /// else (or with `tab`) in a new tab of `near`'s workspace, or the one for its folder `cwd`, or
+    /// the active one. Focus stays where it is.
+    fn place_new(&mut self, id: u32, near: Option<u32>, tab: bool, cwd: Option<&str>) {
         if self.panes().contains(&id) {
             return;
         }
@@ -160,7 +161,8 @@ impl Layout {
         }
         let new = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
         let active = self.workspace.clone();
-        let w = self.workspaces.iter().position(|w| w.tabs.iter().any(holds)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
+        let folder = |w: &Workspace| cwd.is_some_and(|c| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), std::path::Path::new(c)));
+        let w = self.workspaces.iter().position(|w| w.tabs.iter().any(holds)).or_else(|| self.workspaces.iter().position(folder)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
         if let Some(w) = w {
             self.workspaces[w].tabs.push(new);
         }
@@ -210,7 +212,7 @@ impl Layout {
             }
         }
         for &p in alive {
-            l.place_new(p, None, false);
+            l.place_new(p, None, false, None);
         }
         l
     }
@@ -253,10 +255,10 @@ pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
 }
 
 /// `name`: what the window calls it (`kaptn pane spawn --name`).
-pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&str>) {
+pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&str>, cwd: Option<&str>) {
     change(st, true, |l| {
         let before = l.panes().len();
-        l.place_new(id, near, tab);
+        l.place_new(id, near, tab, cwd);
         if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
             l.names.insert(id.to_string(), n.into());
         }
@@ -268,7 +270,7 @@ pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&s
 pub fn replace(st: &St, old: u32, new: u32) {
     change(st, true, |l| {
         if !l.panes().contains(&old) {
-            l.place_new(new, None, false);
+            l.place_new(new, None, false, None);
         }
         for t in l.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()) {
             t.root = t.root.take().map(|r| r.rename(old, new));
@@ -279,6 +281,23 @@ pub fn replace(st: &St, old: u32, new: u32) {
         }
         true
     });
+}
+
+/// The workspace for folder `path`: the one there is, else a new one (named `name`), not switched to.
+pub fn open_workspace(st: &St, path: &str, name: Option<&str>) -> String {
+    let mut id = String::new();
+    change(st, true, |l| {
+        if let Some(w) = l.workspaces.iter().find(|w| crate::sessions::same_dir(std::path::Path::new(&w.path), std::path::Path::new(path))) {
+            id = w.id.clone();
+            return false;
+        }
+        let mut w = new_workspace(path);
+        w.name = name.map(str::trim).filter(|n| !n.is_empty()).map(String::from);
+        id = w.id.clone();
+        l.workspaces.push(w);
+        true
+    });
+    id
 }
 
 /// An id for a new view: the window that asked records what it shows (`views`) as it places it, in
@@ -338,10 +357,10 @@ mod tests {
     fn panes_come_and_go() {
         let mut l = Layout::fit(None, &[]);
         assert_eq!((l.workspaces.len(), l.panes()), (1, vec![]), "a fresh start: one empty workspace");
-        l.place_new(1, None, false);
-        l.place_new(2, Some(1), false);
-        l.place_new(2, Some(1), false);
-        l.place_new(3, Some(1), true);
+        l.place_new(1, None, false, None);
+        l.place_new(2, Some(1), false, None);
+        l.place_new(2, Some(1), false, None);
+        l.place_new(3, Some(1), true, None);
         assert_eq!(l.panes(), vec![1, 2, 3], "beside the pane that asked, once; with tab, in a tab of its own");
         assert_eq!(l.workspaces[0].tabs.last().unwrap().root, Some(leaf(3)));
         l.retain(&|p| p != 3);
@@ -355,7 +374,7 @@ mod tests {
         assert!(Layout::fit(Some(l.clone()), &[]).panes().is_empty());
         // A view is a leaf the daemon keeps, pane or not; one no tab holds goes.
         let mut v = l.clone();
-        v.place_new(9, None, true);
+        v.place_new(9, None, true, None);
         v.views.insert("9".into(), serde_json::json!({"kind": "flow"}));
         v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
         let kept = Layout::fit(Some(v), &[2]);
@@ -365,9 +384,9 @@ mod tests {
     #[test]
     fn a_restart_brings_the_tabs_back_as_they_were() {
         let mut l = Layout::fit(None, &[]);
-        l.place_new(1, None, true);
-        l.place_new(2, None, true);
-        l.place_new(3, Some(2), false);
+        l.place_new(1, None, true, None);
+        l.place_new(2, None, true, None);
+        l.place_new(3, Some(2), false, None);
         l.workspaces[0].tab = l.workspaces[0].tabs[2].id.clone();
         l.names.insert("3".into(), "build".into());
         l.names.insert("7".into(), "closed long ago".into());

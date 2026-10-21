@@ -37,6 +37,8 @@ pub struct St {
     pub news: Mutex<HashMap<u32, std::collections::BTreeMap<u32, crate::wake::News>>>,
     /// How far each parent has seen each of its helpers: (parent, helper) → the helper's seq.
     pub seen: Mutex<HashMap<(u32, u32), u64>>,
+    /// The Captain's threads that are going, and what they wait on the user for (captain.rs).
+    pub captain: crate::captain::Captain,
 }
 
 impl St {
@@ -72,6 +74,8 @@ pub enum Answer {
 pub struct Caller {
     pub conn: u64,
     pub pane: Option<u32>,
+    /// The Captain's thread whose agent sent it (captain.rs).
+    pub captain: Option<u64>,
 }
 
 /// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
@@ -79,6 +83,9 @@ const MAX_DEPTH: usize = 2;
 
 /// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
 pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
+    if let Some(thread) = by.captain.filter(|_| crate::captain::gated(&req)) {
+        return crate::captain::approval(st, thread, req, by);
+    }
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
@@ -92,6 +99,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             return blocking(move || spawn_pane(&st2, s, from));
         }
         Req::Usage => return blocking(move || usage_msg(&st2)),
+        Req::Projects => return blocking(move || projects_msg(&st2)),
+        Req::WorkspaceOpen { path, name } => Msg::Workspace { id: crate::layout::open_workspace(st, &path, name.as_deref()) },
+        Req::CaptainSend { thread, text } => return blocking(move || crate::captain::send(&st2, thread, &text).map_or_else(Msg::error, |thread| Msg::Thread { thread })),
+        Req::CaptainStop { thread } => (crate::captain::stop(st, thread), Msg::Ok).1,
+        Req::CaptainThreads => Msg::CaptainThreads { threads: crate::captain::threads() },
+        Req::CaptainThread { id } => return blocking(move || Msg::CaptainLog { thread: id, events: crate::captain::events(id) }),
+        Req::Approve { id, allow } => crate::captain::decide(st, id, allow),
+        Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
         Req::Diff { id } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
@@ -224,8 +239,12 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::OpenFolder { .. } | Req::OpenLink { .. } if by.pane.is_some() => Msg::error("a pane can't open folders or links"),
         Req::OpenFolder { path } => crate::links::open_folder(&path).map_or_else(Msg::error, |()| Msg::Ok),
         Req::OpenLink { id, target } => {
-            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-            let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
+            // Pane 0: a link outside any pane (the Captain's answers), its paths in the home folder.
+            let cwd = match st.pane(id) {
+                Some(p) => PathBuf::from(&*p.cwd.lock().unwrap()),
+                None if id == 0 => dirs::home_dir().unwrap_or_default(),
+                None => return Answer::Now(Msg::error(format!("no pane {id}"))),
+            };
             return blocking(move || crate::links::open(&cwd, &target).map_or_else(Msg::error, |()| Msg::Ok));
         }
         Req::LinkPaths { id, paths } => {
@@ -345,6 +364,7 @@ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<Wait
 /// better account (switch.rs).
 pub fn tick(st: &Arc<St>) {
     crate::switch::tick(st);
+    crate::captain::tick(st);
     let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
     crate::wake::deliver(st);
@@ -432,7 +452,7 @@ fn models_msg(st: &St, agent: &str, account: Option<&str>) -> Msg {
 
 /// The account a spawn means: by id or (case-insensitive) name; none given, the agent's only
 /// account, or none at all (the agent's default config).
-fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Result<Option<agents::Account>> {
+pub fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Result<Option<agents::Account>> {
     let mine: Vec<_> = st.accounts.list().into_iter().filter(|x| x.agent == agent).collect();
     match wanted {
         Some(w) => mine.iter().find(|x| x.id == w || x.name.eq_ignore_ascii_case(w)).cloned().map(Some).ok_or_else(|| {
@@ -543,7 +563,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     if let Some(old) = s.instead {
         crate::layout::replace(st, old, id);
     } else if from == 0 && !p.login {
-        crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref());
+        crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
     }
     if let (true, Some((agent, _))) = (s.prompt.is_some() || (s.go_on && resumed.is_some()), &p.agent) {
         p.began();
@@ -667,6 +687,10 @@ fn memory_files(st: &St, cwd: &str) -> Vec<crate::memory::File> {
         })
         .collect();
     crate::memory::list(&accounts, &crate::flowfile::folder(cwd))
+}
+
+fn projects_msg(st: &St) -> Msg {
+    Msg::Projects { projects: crate::projects::list(st), groups: crate::projects::load() }
 }
 
 fn sessions_msg(st: &St) -> Msg {

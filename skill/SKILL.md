@@ -18,6 +18,7 @@ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a ta
          [--name reviewer] [--tab]                #   its name in the window; a tab of its own
          [--worktree]                             #   its own worktree beside the repo (branch kaptn/<agent>-<id>):
                                                   #   it edits apart from you; the user merges it when closing the pane
+         [--session <id>]                         #   continues a past conversation (kaptn home sessions)
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane wait <id> <id>… [--any]                # several: a line per pane; --any: just the first to end
@@ -26,8 +27,12 @@ kaptn pane send <id> "…"                          # a follow-up message (Enter
 kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
 kaptn pane wait <id> --text "…"                   # (shells) until that text shows after what you last sent
 kaptn pane close <id>
+kaptn pane diff <id>                              # what it changed (its worktree, or its folder's uncommitted changes)
 kaptn pane accounts                               # which accounts each agent has
 kaptn pane usage                                  # each account's limits, before you start a big job
+kaptn home projects [--group <name>]              # the user's projects: folder, last active, agents, panes, branch, groups
+kaptn home workspaces | open <folder>             # workspaces; the one for a folder (made if there's none)
+kaptn home sessions [--folder <dir>]              # past conversations, to continue one with --session
 ```
 
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a

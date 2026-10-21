@@ -11,6 +11,7 @@ import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from ".
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
 import type { Account, Agent, Conversation, PaneState } from "./protocol";
+import { Home } from "./Home";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -134,6 +135,16 @@ function focusKeys(id: number) {
   if (!client.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
 }
 
+/** Once the layout first comes: Home, if no workspace has a pane. */
+function useStartHome(layout: Layout | null, home: () => void) {
+  const started = useRef(false);
+  useEffect(() => {
+    if (!layout || started.current) return;
+    started.current = true;
+    if (!layout.workspaces.some((w) => w.tabs.some((t) => t.root))) home();
+  }, [layout, home]);
+}
+
 /** F6's areas, in order: where each one puts the keyboard (the stage: the focused pane). */
 const AREAS: [string, string][] = [
   [".sidebar", ".sidebar .workspace.active, .sidebar .action.on"],
@@ -172,15 +183,17 @@ export default function App() {
     if (settings?.notifications) void notify(paneName(ref.current, panes, id), state);
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs } = useDaemon(replace, onState);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog } = useDaemon(replace, onState);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
-  // The flow factory fills the window instead of the tabs (this window's: its draft is the layout's).
-  const [factory, setFactory] = useState(false);
+  // Home or the flow factory fill the window instead of the tabs (this window's; the factory's draft
+  // is the layout's). kaptn starts on Home when no workspace has a pane.
+  const [main, setMain] = useState<"home" | "factory" | null>(null);
+  useStartHome(layout, () => setMain("home"));
   // Bumped when a flow is saved: lists of flows, and panes showing one, read them again.
   const [flowsSaved, setFlowsSaved] = useState(0);
 
@@ -256,7 +269,7 @@ export default function App() {
   };
   const spawnPane = (where: "right" | "down" | "tab" | "here") =>
     pickAgent("New pane", (id) => {
-      setFactory(false);
+      setMain(null);
       update((l) => placeNew(withView(l, id), id, where));
     });
 
@@ -267,7 +280,7 @@ export default function App() {
     const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, c.cwd));
     if (at >= 0) gotoWorkspace(at);
     runAgent({ label: agentName(agentInfo.agents, c.agent), agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
-      setFactory(false);
+      setMain(null);
       update((l) => placeNew(l, id, "tab"));
     });
   };
@@ -281,7 +294,7 @@ export default function App() {
     const keep = !v || (!!cur && opensAs(cur, v));
     const go = () => {
       if (!keep) update((l) => ({ ...l, factory: v }));
-      setFactory(true);
+      setMain("factory");
       then?.();
     };
     if (keep || !cur || !isDirty(cur)) return go();
@@ -299,12 +312,12 @@ export default function App() {
   const onStage =
     <A extends unknown[]>(f: (...a: A) => void) =>
     (...a: A) => {
-      setFactory(false);
+      setMain(null);
       f(...a);
     };
   /** A pane in view (a step's, a run's), the factory put away. */
   const revealPane = (id: number) => {
-    setFactory(false);
+    setMain(null);
     update((l) => reveal(l, id));
   };
   const focusPane = (id: number) => update((l) => mapTab(l, (t) => ({ ...t, focus: id })));
@@ -428,7 +441,7 @@ export default function App() {
   };
 
   const gotoWorkspace = (i: number) => {
-    setFactory(false);
+    setMain(null);
     update((l) => (l.workspaces[i] ? { ...l, workspace: l.workspaces[i].id } : l));
   };
   const pickWorkspace = () => {
@@ -526,7 +539,7 @@ export default function App() {
   const listed = all.filter((c) => !c.hidden);
 
   // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
-  const emptyTabEnter = (e: KeyboardEvent) => e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
+  const emptyTabEnter = (e: KeyboardEvent) => main === null && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
     // Something open on top has the keyboard: a pop-up, a menu (the orchestrator's own too), a rename.
     if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop")) return;
@@ -557,7 +570,7 @@ export default function App() {
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
   // The factory has the keyboard, as a pop-up would.
-  const elsewhere = factory || !!(modal || menu || renaming);
+  const elsewhere = main !== null || !!(modal || menu || renaming);
   useFocusedPane(tab, panes, elsewhere);
   // The pane a file lands on takes the keyboard (the terminal too: it may already be the focused pane).
   useFileDrop(useLatest((id: number) => (focusPane(id), focusKeys(id))));
@@ -653,6 +666,29 @@ export default function App() {
     </>
   );
 
+  /** A project's workspace (Home's Recent): the one for its folder, else a new one, an agent picked for it. */
+  const openProject = (path: string) => {
+    const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, path));
+    if (at >= 0) return gotoWorkspace(at);
+    setMain(null);
+    addWorkspace(path, () => spawnPane("here"));
+  };
+  const renderHome = () => (
+    <Home
+      panes={panes}
+      name={(id) => paneName(layout, panes, id)}
+      runs={runs}
+      agents={agentInfo.agents}
+      log={captainLog}
+      setLog={setCaptainLog}
+      onProject={openProject}
+      onPane={revealPane}
+      onRuns={() => setModal({ runs: true })}
+      menu={(e, items) => setMenu({ ...at(e), items })}
+      report={report}
+    />
+  );
+
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>
       <FlowFactory
@@ -723,8 +759,10 @@ export default function App() {
         onGoto={gotoWorkspace}
         onMenu={wsMenu}
         onNew={onStage(startWorkspace)}
-        factory={factory}
+        factory={main === "factory"}
         onFactory={() => showFactory()}
+        home={main === "home"}
+        onHome={() => setMain("home")}
         onSessions={() => setModal({ sessions: true })}
         onMemory={() => setModal({ memory: true })}
         onUsage={() => setModal({ usage: true })}
@@ -732,7 +770,7 @@ export default function App() {
       />
 
       <main>
-        {factory ? renderFactory() : renderTabs()}
+        {{ factory: renderFactory, home: renderHome, tabs: renderTabs }[main ?? "tabs"]()}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
             {paneName(layout, panes, paneDrag.drag.src)}

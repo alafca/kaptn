@@ -11,6 +11,11 @@ prompt = ["{prompt}"]
 asks = ["Fake asks:"]
 limits_help = "A fake agent has no limits."
 
+[headless]
+args = ["--headless"]
+message = '{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": {text}}]}}'
+instructions = "CLAUDE.md"
+
 [[memory]]
 name = "FAKE.md"
 about = "Instructions the fake agent follows"

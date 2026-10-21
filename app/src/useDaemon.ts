@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
-import type { Account, Agent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
+import type { Account, Agent, CaptainEvent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
 
 export type Status = { text: string; error: boolean } | null;
 type AgentInfo = { agents: Agent[]; accounts: Account[] };
@@ -25,6 +25,9 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [settings, setSettings] = useState<KaptnSettings | null>(null);
   /** Flow runs: the ones going, and the ones that ended while this window was open. */
   const [runs, setRuns] = useState<Record<string, RunInfo>>({});
+  /** Each Captain thread's events this window has: as they come, or read back (`setCaptainLog`). */
+  const [captainLog, setCaptainLogs] = useState<Record<number, CaptainEvent[]>>({});
+  const setCaptainLog = useCallback((thread: number, events: CaptainEvent[]) => setCaptainLogs((c) => ({ ...c, [thread]: events })), []);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -45,6 +48,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
       settings: (m) => setSettings(m.settings),
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
+      captain: (m) => setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
       // exit event says so, and the error is only noise.
       error: (m) => !/^no pane \d+$/.test(m.error) && setStatus(m.error),
@@ -75,5 +79,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState, setStatus]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog };
 }

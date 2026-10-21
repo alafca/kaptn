@@ -342,6 +342,35 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
         </label>
       ))}
       <StartWithSystem />
+      <div className="settings-group">Captain</div>
+      <div className="setting">
+        <span>
+          <b>Agent and account</b>
+          <span className="vs-help">Who the Captain on Home is. Its messages use this account's usage.</span>
+        </span>
+        <select
+          aria-label="Captain's account"
+          value={`${settings.captain_agent}/${settings.captain_account}`}
+          onChange={(e) => {
+            const [agent, account] = e.target.value.split("/");
+            void set("captain_agent", agent).then(() => set("captain_account", account));
+          }}
+        >
+          {agents.map((g) => (
+            <optgroup key={g.id} label={g.name}>
+              <option value={`${g.id}/`}>{g.name}: its only or usual account</option>
+              {accounts
+                .filter((a) => a.agent === g.id)
+                .map((a) => (
+                  <option key={a.id} value={`${g.id}/${a.id}`}>
+                    {g.name} · {a.name}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+      {field("captain_model", "Model", "The Captain's model: sonnet is enough for running kaptn, and cheaper. Empty: the agent's default.", "text", "sonnet")}
       <div className="settings-group">Usage limits</div>
       <Switching settings={settings} agents={agents} accounts={accounts} set={set} />
       <div className="settings-group">Terminals</div>

@@ -17,6 +17,15 @@ export type Conversation = { agent: string; account: string; id: string; cwd: st
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
  *  account of it). */
 export type MemoryFile = { path: string; name: string; about: string; group: string; text: string; exists: boolean };
+/** A folder you've worked in (Home's Recent, projects.rs). `updated`: unix ms (0: never). */
+export type Project = { path: string; updated: number; agents: string[]; panes: number; needs: number; branch: string | null; groups: string[] };
+/** Project groups: a group is every project under one of its `roots`, plus its `folders`. */
+export type Group = { name: string; roots: string[]; folders: string[] };
+export type Groups = { groups: Group[]; hidden: string[] };
+/** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). */
+export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number };
+/** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
+export type CaptainEvent = { type: string; [k: string]: unknown };
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;
@@ -25,6 +34,10 @@ export type KaptnSettings = {
   /** Account ids, best first. */
   switch_accounts: string[];
   switch_prefer_first: boolean;
+  captain_agent: string;
+  /** "": the agent's only account, or its usual login. */
+  captain_account: string;
+  captain_model: string;
   notifications: boolean;
   resume_last: boolean;
   kaptn_skill: boolean;
@@ -86,6 +99,13 @@ export type Req =
   | { t: "seen"; id: number }
   | { t: "usage" }
   | { t: "sessions" }
+  | { t: "projects" }
+  | { t: "projectssave"; groups: Groups }
+  | { t: "captainsend"; thread?: number; text: string }
+  | { t: "captainstop"; thread: number }
+  | { t: "captainthreads" }
+  | { t: "captainthread"; id: number }
+  | { t: "approve"; id: number; allow: boolean }
   | { t: "memory"; cwd: string }
   | { t: "worktreeend"; id: number; merge: boolean }
   | { t: "switchaccount"; id: number; account: string }
@@ -138,6 +158,12 @@ export type Msg =
   | { t: "settings"; settings: KaptnSettings }
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "sessions"; sessions: Conversation[] }
+  | { t: "projects"; projects: Project[]; groups: Groups }
+  /** A Captain thread's event, as it happens. */
+  | { t: "captain"; thread: number; event: CaptainEvent }
+  | { t: "captainthreads"; threads: Thread[] }
+  | { t: "thread"; thread: Thread }
+  | { t: "captainlog"; thread: number; events: CaptainEvent[] }
   | { t: "memory"; files: MemoryFile[] }
   | { t: "diff"; text: string; against: string }
   | { t: "found"; paths: string[] }
@@ -162,7 +188,8 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; approve: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

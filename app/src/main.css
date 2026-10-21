@@ -555,6 +555,48 @@ body.dragging .leaf-body { pointer-events: none; }
 .limit-reset { color: var(--muted); font-size: var(--text-xs); margin-top: var(--sp-2); }
 .resume-badge { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--warning); font-size: var(--text-xs); white-space: nowrap; }
 
+/* Home: the Captain, what needs you, recent projects */
+.home { flex: 1; min-height: 0; overflow-y: auto; font: var(--text-md)/1.5 var(--ui); }
+.home-col { max-width: 920px; margin: 0 auto; padding: var(--sp-7) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-7); }
+.home-title { margin: 0 0 var(--sp-4); font: 600 var(--text-xs)/1 var(--ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.captain { display: flex; flex-direction: column; gap: var(--sp-4); }
+.captain-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.captain-head .home-title { margin: 0; }
+.captain-head select { max-width: 50%; }
+.captain-log { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-2) 0; }
+.captain-box { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: var(--sp-4) var(--sp-5); }
+.captain-box:focus-within { border-color: var(--focus); }
+.captain-box textarea { width: 100%; resize: vertical; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; padding: 0; }
+.captain-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--text-xs); }
+.captain-foot .btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.captain-busy { color: var(--muted); font-size: var(--text-xs); }
+.cap-user { align-self: flex-end; max-width: 80%; white-space: pre-wrap; background: var(--raised); border-radius: var(--radius-lg); padding: var(--sp-3) var(--sp-5); }
+.cap-note { color: var(--muted); font-size: var(--text-xs); }
+.cap-tool summary { cursor: pointer; color: var(--muted); font-size: var(--text-xs); }
+.cap-tool code { font-family: var(--mono); }
+.cap-tool.failed summary { color: var(--danger); }
+.cap-tool pre { margin: var(--sp-2) 0 0; max-height: 240px; overflow: auto; font: var(--text-xs)/1.4 var(--mono); background: var(--panel); padding: var(--sp-3); border-radius: var(--radius); }
+.cap-ask { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); border: 1px solid var(--warning); border-radius: var(--radius-lg); padding: var(--sp-4) var(--sp-5); }
+.cap-ask-btns { display: flex; gap: var(--sp-3); flex: none; }
+.md p { margin: 0 0 var(--sp-3); }
+.md p:last-child { margin-bottom: 0; }
+.md .md-h { font-weight: 600; }
+.md ul, .md ol { margin: 0 0 var(--sp-3); padding-left: var(--sp-7); }
+.md code { font-family: var(--mono); font-size: var(--text-sm); }
+.md pre { overflow-x: auto; background: var(--panel); padding: var(--sp-4); border-radius: var(--radius); }
+.md a { color: var(--focus); }
+.needs { display: flex; flex-direction: column; gap: var(--sp-1); }
+.needs-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-lg); text-align: left; }
+.needs-row:hover { background: var(--raised); }
+.recent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
+.recent-head .home-title { margin: 0; }
+.chip-input { width: 120px; }
+.recent { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-4); }
+.project { display: flex; flex-direction: column; gap: var(--sp-2); text-align: left; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); min-width: 0; }
+.project:hover { border-color: var(--focus); }
+.project-name { display: flex; align-items: center; gap: var(--sp-3); font-weight: 600; }
+.project-path, .project-meta { color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* a link in a terminal (links.ts): underlined, the click goes through to the terminal */
 .term-link { border-bottom: 1px solid color-mix(in srgb, var(--text) 55%, transparent); pointer-events: none; }
 

@@ -176,8 +176,12 @@ const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +
 const steps = [];
 const step = (name, fn) => steps.push([name, fn]);
 
-step("starts on an empty tab with the new-pane hint", async (t) => {
+step("starts on Home when nothing is open; its workspace shows the empty tab with the new-pane hint", async (t) => {
+  await t.until(`!!document.querySelector(".home .captain")`, "Home");
+  await axe(t, "home");
+  await t.key("Ctrl+Shift+1");
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
+  await t.js(`document.activeElement?.blur()`);
 });
 step("Enter opens the picker; picking Shell opens a pane", async (t) => {
   await t.key("Enter");
@@ -638,7 +642,7 @@ step("a second workspace appears and workspaces reorder by dragging", async (t) 
   await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
   const ids = () => t.js(`[...document.querySelectorAll(".workspace")].map((e) => e.querySelector(".workspace-name").textContent + e.className.includes("active"))`);
   const before = await ids();
-  await t.drag(".workspace:nth-child(3)", ".workspace:nth-child(4)", 0.5, 0.9);
+  await t.drag(".workspace:nth-child(4)", ".workspace:nth-child(5)", 0.5, 0.9);
   assert.deepEqual(await ids(), [before[1], before[0]]);
 });
 step("a workspace made on a folder: an agent opened in its middle, then a shell split beside it, both in that folder", async (t) => {
@@ -689,6 +693,29 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.key("Enter");
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
   await t.until(`${panes}.length === 1`, "its pane");
+});
+step("Home: a recent project's card; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  await t.js(`(async () => ${c}.request({ t: "setsetting", key: "captain_agent", value: "fake" }))()`);
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
+  const card = `.recent .project[data-path=${JSON.stringify(join(state, "folder-ws"))}]`;
+  await t.until(`!!document.querySelector(${JSON.stringify(card)})`, "the folder's project card");
+  const say = async (text) => {
+    await t.js(`document.querySelector(".captain textarea").focus()`);
+    await t.type(text);
+    await t.key("Enter");
+  };
+  await say("hello captain");
+  await t.until(`document.querySelector(".captain .md strong")?.textContent === "hello captain"`, "its answer");
+  await say("fake: run pane list");
+  await t.until(`[...document.querySelectorAll(".cap-tool summary code")].some((e) => e.textContent === "kaptn pane list")`, "the command it ran");
+  await say("fake: run pane close 99999");
+  await t.until(`document.querySelector(".cap-ask")?.textContent.includes("Close pane 99999")`, "it asks first");
+  await axe(t, "the Captain asking");
+  await t.js(`[...document.querySelectorAll(".cap-ask button")].find((b) => b.textContent === "Deny").click()`);
+  await t.until(`document.querySelector(".cap-ask .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
+  await t.click(card);
+  await t.until(`!document.querySelector(".home")`, "the project's workspace");
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
@@ -819,9 +846,10 @@ step("the palette says when nothing matches", async (t) => {
   await t.key("Escape");
   await t.until(`!document.querySelector(".palette")`, "the palette to close");
 });
-// E2E_ONLY="orchestrator": only the steps whose name has it (and the first, which every one needs).
-const only = process.env.E2E_ONLY;
-if (only) steps.splice(0, steps.length, ...steps.filter(([name], i) => i < 2 || name.includes(only)));
+// E2E_ONLY="orchestrator": only the steps whose name has it (or one of "a|b"), and the first two,
+// which every one needs.
+const only = process.env.E2E_ONLY?.split("|");
+if (only) steps.splice(0, steps.length, ...steps.filter(([name], i) => i < 2 || only.some((o) => name.includes(o))));
 let failed = 0;
 try {
   const t = await connect((await page()).webSocketDebuggerUrl);

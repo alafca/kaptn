@@ -50,6 +50,9 @@ enum Cmd {
         /// In a new worktree of the folder's repository, on a branch of its own (kaptn/<agent>-<id>).
         #[arg(long)]
         worktree: bool,
+        /// Continues this past conversation (`kaptn home sessions`) instead of starting one.
+        #[arg(long)]
+        session: Option<String>,
     },
     /// Types text into the pane, then Enter.
     Send {
@@ -84,6 +87,17 @@ enum Cmd {
     Result { id: u32 },
     /// Ends the pane's program.
     Close { id: u32 },
+    /// What the pane changed: its worktree's work, or its folder's uncommitted changes.
+    Diff { id: u32 },
+    /// A pane in a worktree of its own: closes it, then merges its branch back (--merge) or deletes it
+    /// with its work (--delete).
+    End {
+        id: u32,
+        #[arg(long, conflicts_with = "delete", required_unless_present = "delete")]
+        merge: bool,
+        #[arg(long)]
+        delete: bool,
+    },
     /// The agents' accounts: agent, name, id.
     Accounts,
     /// Each account's usage limits, as its agent last reported them.
@@ -115,10 +129,10 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
     let field = |k: &'static str| move |r: &Value| r[k].as_str().unwrap_or_default().trim_end().to_string();
     match cmd {
         Cmd::List => out(&ask(json!({"t": "list"}))?, &list_text),
-        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree } => {
+        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree, session } => {
             let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()));
             let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
-            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree});
+            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree, "session": session});
             out(&ask(req)?, &|r| r["id"].to_string());
         }
         Cmd::Send { id, text, no_enter } => quiet(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, as_json),
@@ -126,6 +140,11 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
         Cmd::Wait { ids, timeout, text, any } => return wait(&ids, timeout, text.as_deref(), any, as_json),
         Cmd::Result { id } => out(&ask(json!({"t": "result", "id": id}))?, &field("text")),
         Cmd::Close { id } => quiet(ask(json!({"t": "kill", "id": id}))?, as_json),
+        Cmd::Diff { id } => {
+            let r = ask(json!({"t": "diff", "id": id}))?;
+            out(&r, &|r| format!("{}\n\n{}", r["against"].as_str().unwrap_or_default(), r["text"].as_str().unwrap_or("(no changes)")));
+        }
+        Cmd::End { id, merge, .. } => quiet(ask(json!({"t": "worktreeend", "id": id, "merge": merge}))?, as_json),
         Cmd::Accounts => out(&ask(json!({"t": "agents"}))?, &accounts_text),
         Cmd::Usage => out(&ask(json!({"t": "usage"}))?, &usage_text),
     }
@@ -239,6 +258,9 @@ enum FlowCmd {
         /// A value for one of the flow's vars, like --set check="cargo test" (repeat for more).
         #[arg(long = "set", value_name = "NAME=VALUE")]
         set: Vec<String>,
+        /// The folder it runs in (default: here).
+        #[arg(long)]
+        cwd: Option<String>,
     },
     /// The runs going now.
     List,
@@ -282,6 +304,122 @@ enum FlowCmd {
     },
 }
 
+/// kaptn's projects, workspaces and past conversations (Home's, and the Captain's to use).
+#[derive(Parser)]
+#[command(name = "kaptn home", disable_version_flag = true)]
+struct HomeCli {
+    /// Print the daemon's reply as JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: HomeCmd,
+}
+
+#[derive(Subcommand)]
+enum HomeCmd {
+    /// Projects, newest first: folder, last active, agents, panes (needing you), branch, groups.
+    Projects {
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Project groups: name, root folders, folders.
+    Groups,
+    /// Makes or changes a group: its projects are those under a --root, and each --folder.
+    Group {
+        name: String,
+        #[arg(long)]
+        root: Vec<String>,
+        #[arg(long)]
+        folder: Vec<String>,
+        /// Takes the given roots and folders out of it (none given: the group goes).
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Workspaces: id, name, folder; the user's is marked.
+    Workspaces,
+    /// The workspace for a folder: the one there is, else a new one; prints its id.
+    Open {
+        folder: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Past conversations, newest first: agent, account, id, when (unix ms), folder, first message.
+    Sessions {
+        #[arg(long)]
+        folder: Option<String>,
+    },
+}
+
+/// Runs one `kaptn home` command; the exit code.
+pub fn home(args: &[String]) -> i32 {
+    let h = match HomeCli::try_parse_from(std::iter::once("kaptn home".to_string()).chain(args.iter().cloned())) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = e.print();
+            return if e.use_stderr() { 1 } else { 0 };
+        }
+    };
+    match home_command(h.cmd, h.json) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("kaptn home: {e}");
+            1
+        }
+    }
+}
+
+fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
+    let out = |reply: &Value, text: &dyn Fn(&Value) -> String| println!("{}", if as_json { reply.to_string() } else { text(reply) });
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let absolute = |d: &str| std::path::absolute(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned());
+    match cmd {
+        HomeCmd::Projects { group } => out(&ask(json!({"t": "projects"}))?, &|r| {
+            let now = crate::resume::now() * 1000;
+            let rows = r["projects"].as_array().into_iter().flatten().filter(|p| group.as_ref().is_none_or(|g| p["groups"].as_array().is_some_and(|gs| gs.iter().any(|x| x == g.as_str()))));
+            let ago = |ms: i64| if ms == 0 { "-".into() } else { format!("{}h ago", (now - ms) / 3_600_000) };
+            let join = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(",");
+            rows.map(|p| [s(&p["path"]), ago(p["updated"].as_i64().unwrap_or(0)), join(&p["agents"]), format!("{} panes, {} need you", p["panes"], p["needs"]), s(&p["branch"]), join(&p["groups"])].join("\t")).collect::<Vec<_>>().join("\n")
+        }),
+        HomeCmd::Groups => out(&ask(json!({"t": "projects"}))?, &|r| {
+            let rows = r["groups"]["groups"].as_array().into_iter().flatten();
+            rows.map(|g| format!("{}\troots: {}\tfolders: {}", s(&g["name"]), g["roots"], g["folders"])).collect::<Vec<_>>().join("\n")
+        }),
+        HomeCmd::Group { name, root, folder, remove } => {
+            let mut groups: crate::projects::Groups = serde_json::from_value(ask(json!({"t": "projects"}))?["groups"].take())?;
+            let (root, folder): (Vec<String>, Vec<String>) = (root.iter().map(|d| absolute(d)).collect(), folder.iter().map(|d| absolute(d)).collect());
+            let at = groups.groups.iter().position(|g| g.name.eq_ignore_ascii_case(&name));
+            match (at, remove) {
+                (Some(i), true) if root.is_empty() && folder.is_empty() => drop(groups.groups.remove(i)),
+                (Some(i), true) => {
+                    let g = &mut groups.groups[i];
+                    g.roots.retain(|r| !root.contains(r));
+                    g.folders.retain(|f| !folder.contains(f));
+                }
+                (None, true) => anyhow::bail!("no group {name}"),
+                (at, false) => {
+                    let i = at.unwrap_or_else(|| (groups.groups.push(crate::projects::Group { name: name.clone(), ..Default::default() }), groups.groups.len() - 1).1);
+                    let g = &mut groups.groups[i];
+                    g.roots.extend(root.into_iter().filter(|r| !g.roots.contains(r)).collect::<Vec<_>>());
+                    g.folders.extend(folder.into_iter().filter(|f| !g.folders.contains(f)).collect::<Vec<_>>());
+                }
+            }
+            quiet(ask(json!({"t": "projectssave", "groups": groups}))?, as_json);
+        }
+        HomeCmd::Workspaces => out(&ask(json!({"t": "layout"}))?, &|r| {
+            let l = &r["layout"];
+            let rows = l["workspaces"].as_array().into_iter().flatten();
+            rows.map(|w| [s(&w["id"]), s(&w["name"]), s(&w["path"]), if w["id"] == l["workspace"] { "the user's".into() } else { String::new() }].join("\t")).collect::<Vec<_>>().join("\n")
+        }),
+        HomeCmd::Open { folder, name } => out(&ask(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}))?, &|r| s(&r["id"])),
+        HomeCmd::Sessions { folder } => out(&ask(json!({"t": "sessions"}))?, &|r| {
+            let here = |c: &Value| folder.as_ref().is_none_or(|f| crate::sessions::same_dir(std::path::Path::new(&s(&c["cwd"])), std::path::Path::new(&absolute(f))));
+            let rows = r["sessions"].as_array().into_iter().flatten().filter(|c| here(c));
+            rows.map(|c| [s(&c["agent"]), s(&c["account"]), s(&c["id"]), c["updated"].to_string(), s(&c["cwd"]), s(&c["title"])].join("\t")).collect::<Vec<_>>().join("\n")
+        }),
+    }
+    Ok(())
+}
+
 /// Runs one `kaptn flow` command; the exit code.
 pub fn flow(args: &[String]) -> i32 {
     let f = match FlowCli::try_parse_from(std::iter::once("kaptn flow".to_string()).chain(args.iter().cloned())) {
@@ -312,14 +450,14 @@ fn flow_command(cmd: FlowCmd, as_json: bool) -> anyhow::Result<i32> {
             crate::runner::parse_file(&std::fs::read_to_string(&file)?, &std::env::current_dir()?)?;
             println!("ok");
         }
-        FlowCmd::Run { flow, input, file, set } => {
+        FlowCmd::Run { flow, input, file, set, cwd } => {
             let set: serde_json::Map<String, Value> = set
                 .iter()
                 .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), Value::from(v))).ok_or_else(|| anyhow::anyhow!("--set {kv}: like name=value")))
                 .collect::<anyhow::Result<_>>()?;
             // A file given relative to here: the daemon runs elsewhere, so it gets the whole path.
             let flow = std::path::absolute(&flow).ok().filter(|p| p.is_file()).map_or(flow, |p| p.to_string_lossy().into());
-            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "input_file": file, "cwd": here(), "set": set}))?;
+            let reply = ask(json!({"t": "flowrun", "flow": flow, "input": input.join(" "), "input_file": file, "cwd": cwd.unwrap_or_else(here), "set": set}))?;
             println!("{}", if as_json { reply.to_string() } else { reply["id"].as_str().unwrap_or_default().to_string() });
         }
         FlowCmd::List => {
@@ -461,7 +599,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// One request to the daemon; its reply, or its error as an Err.
 fn ask(req: Value) -> anyhow::Result<Value> {
-    ask_within(req, PATIENCE)
+    // The Captain's requests may wait for the user to allow them (captain.rs).
+    ask_within(req, if std::env::var_os("KAPTN_CAPTAIN").is_some() { Duration::from_secs(30 * 60) } else { PATIENCE })
 }
 
 /// One request, waiting at most `patience` for the reply.

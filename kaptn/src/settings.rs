@@ -17,6 +17,10 @@ pub struct Settings {
     /// Always the best of `switch_accounts` that has usage left: back to a better one once it resets.
     /// Off: the next one in turn, staying there until that one runs out too.
     pub switch_prefer_first: bool,
+    /// The Captain (Home): which agent, account ("": its only one, or its usual login) and model.
+    pub captain_agent: String,
+    pub captain_account: String,
+    pub captain_model: String,
     /// Desktop notification when an agent needs you or finishes while you're not looking at it.
     pub notifications: bool,
     /// A new agent pane picks up that agent's newest conversation in its folder.
@@ -45,6 +49,9 @@ impl Default for Settings {
             switch_auto: false,
             switch_accounts: vec![],
             switch_prefer_first: false,
+            captain_agent: "claude".into(),
+            captain_account: String::new(),
+            captain_model: "sonnet".into(),
             notifications: true,
             resume_last: true,
             kaptn_skill: true,
@@ -75,7 +82,7 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
         Ok(n) => n,
         Err(e) => return Msg::error(e),
     };
-    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 || new.switch_accounts.len() > 100 || new.switch_accounts.iter().any(|a| a.len() > 200) {
+    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 || new.switch_accounts.len() > 100 || new.switch_accounts.iter().any(|a| a.len() > 200) || [&new.captain_agent, &new.captain_account, &new.captain_model].iter().any(|s| s.len() > 200) {
         return Msg::error(format!("{key}: out of range"));
     }
     if let Err(e) = crate::files::write_atomic(&path(), &serde_json::to_vec_pretty(&new).unwrap()) {
