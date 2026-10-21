@@ -62,6 +62,8 @@ pub enum Req {
     SetConfig { account: String, file: String, key: String, value: serde_json::Value },
     /// Opens one of the account's settings files in the system's default editor.
     OpenConfig { account: String, file: String },
+    /// Shows a folder (a workspace's; "" is home) in the system's file manager.
+    OpenFolder { path: String },
     /// The memory files of every account and of the folder (memory.rs), with their text.
     Memory { cwd: String },
     /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).

@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { client } from "./client";
+import { client, MAC } from "./client";
 import { chordMatches, commands } from "./commands";
 import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
@@ -482,6 +482,7 @@ export default function App() {
       items: [
         { label: "Rename", run: () => setRenaming({ kind: "ws", id: w.id }) },
         { label: "Change folder…", run: () => changeFolder(w) },
+        { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: w.path }).catch(report) },
         ...moveItems(ref.current!.workspaces, w, "Move up", "Move down", (from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))),
         { label: "Close", danger: true, run: () => closeWorkspace(w.id) },
       ],

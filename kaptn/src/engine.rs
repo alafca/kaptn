@@ -221,6 +221,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Ok(()) => Msg::Ok,
             Err(e) => Msg::error(e),
         },
+        Req::OpenFolder { .. } if by.pane.is_some() => Msg::error("a pane can't open folders"),
+        Req::OpenFolder { path } => open_folder(&path).map_or_else(Msg::error, |()| Msg::Ok),
         Req::Restart if by.pane.is_some() => Msg::error("a pane can't restart kaptn"),
         Req::Restart => (crate::lifecycle::restart(), Msg::Ok).1,
         Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
@@ -714,8 +716,18 @@ fn open_in_editor(path: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(path, if path.extension().is_some_and(|e| e == "toml") { "" } else { "{}\n" })?;
     }
-    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(path).spawn()?;
+    std::process::Command::new(OPENER).arg(path).spawn()?;
+    Ok(())
+}
+
+const OPENER: &str = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+
+/// Shows a folder in the OS's file manager ("": home). Only a folder: given a file, the opener
+/// would run it.
+fn open_folder(path: &str) -> anyhow::Result<()> {
+    let dir = if path.is_empty() { dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))? } else { PathBuf::from(path) };
+    anyhow::ensure!(dir.is_dir(), "{} isn't a folder", dir.display());
+    std::process::Command::new(OPENER).arg(&dir).spawn()?;
     Ok(())
 }
 

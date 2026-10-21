@@ -777,9 +777,9 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.js(`document.querySelector(".workspace").click()`); // back where the panes are, for the steps after
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("right-click on a workspace offers rename, change folder and close", async (t) => {
+step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
-  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Move down", "Close"]);
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename", "Change folder…", "Open in File Explorer", "Move down", "Close"]);
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });
