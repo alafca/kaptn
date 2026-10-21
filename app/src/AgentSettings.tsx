@@ -5,6 +5,7 @@ import { client } from "./client";
 import { AGENT_SETTINGS, type Field } from "./settingsCatalog";
 import type { Account, Agent, ConfigFile } from "./protocol";
 import { AccountNav, Commit, EmptyAccounts } from "./widgets";
+import { shortPath } from "./format";
 
 const get = (obj: unknown, key: string) => key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
 
@@ -49,7 +50,7 @@ export function AgentSettings({ agents, accounts, onSetUp }: { agents: Agent[]; 
               <input className="vs-filter" aria-label="Search settings" placeholder="Search settings…" value={filter} onChange={(e) => setFilter(e.target.value)} />
               {files?.map((file) => (
                 <div key={file.id} className="vs-file">
-                  <span title={file.path}>{file.path}</span>
+                  <span title={file.path}>{shortPath(file.path, 60)}</span>
                   <button className="link" onClick={() => client.request({ t: "openconfig", account: sel, file: file.id }).catch((e) => setError(e.message))}>
                     Open file
                   </button>

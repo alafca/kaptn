@@ -12,6 +12,7 @@ import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Pr
 import type { MenuItem } from "./widgets";
 import { Dot, PageHead, useEscape } from "./widgets";
 import { useLatest } from "./util";
+import { shortPath } from "./format";
 
 type Props = {
   panes: Panes;
@@ -513,8 +514,6 @@ function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact }
 
 // ---- recent ----
 
-const HOME = /^[A-Za-z]:\\Users\\[^\\]+|^\/(Users|home)\/[^/]+/;
-const short = (path: string) => path.replace(HOME, "~");
 function ago(ms: number) {
   if (!ms) return "";
   const m = Math.round((Date.now() - ms) / 60000);
@@ -601,7 +600,7 @@ function Recent({ agents, onProject, opens, menu, report, note }: Props) {
               <FolderOpen size={14} aria-hidden /> {basename(pr.path)}
               {pr.needs > 0 && <Dot state="needs" />}
             </span>
-            <span className="project-path">{short(pr.path)}</span>
+            <span className="project-path">{shortPath(pr.path)}</span>
             <span className="project-meta">
               {[ago(pr.updated), pr.branch, pr.panes ? `${pr.panes} open` : "", pr.agents.map((a) => agentName(agents, a)).join(", ")].filter(Boolean).join(" · ")}
             </span>

@@ -1,5 +1,6 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
+import { shortPath } from "./format.ts";
 import { basename, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
@@ -14,6 +15,11 @@ assert.equal("dir" in r && "dir" in r.b && r.b.ratio, 0.9);
 
 assert.equal(basename("C:\\Users\\me\\kaptn"), "kaptn");
 assert.equal(basename("/home/me/src/"), "src");
+assert.equal(shortPath("C:\\Users\\me\\kaptn"), "~\\kaptn");
+assert.equal(shortPath("/home/me"), "~");
+assert.equal(shortPath("C:\\Users\\me\\AppData\\Local\\Temp\\kaptn-e2e-abc\\flow-folder"), "~\\…\\Local\\Temp\\kaptn-e2e-abc\\flow-folder");
+assert.equal(shortPath("/srv/a-very-long-folder-name/another-long-one/and-the-project", 30), "/…/and-the-project");
+assert.equal(shortPath("D:\\x\\" + "n".repeat(50)), "D:\\…\\" + "n".repeat(50));
 // t = row(1, col(2, 3))
 assert.deepEqual(leaves(swap(t, 1, 3)), [3, 2, 1]);
 assert.deepEqual(place(t, 1, 3, "bottom"), { dir: "col", ratio: 0.5, a: { pane: 2 }, b: { dir: "col", ratio: 0.5, a: { pane: 3 }, b: { pane: 1 } } });

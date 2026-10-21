@@ -521,7 +521,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.click(await mark(".page-tabs [role=tab]", "Design"));
   await t.until(`document.querySelectorAll(".factory .fe-node").length === 2 && !document.querySelector(".tabs")`, "the factory in place of the tabs: the entry and a first step");
   await t.until(`!!document.activeElement?.closest(".factory")`, "the keyboard in the factory");
-  await t.until(`document.querySelector(".fe-folder")?.textContent === ${JSON.stringify(folder)}`, "the flow's folder: the scratch one (never the real home)");
+  await t.until(`document.querySelector(".fe-folder")?.title === ${JSON.stringify(folder)}`, "the flow's folder: the scratch one (never the real home)");
   const set = (sel, value, event = "input") =>
     t.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); const proto = Object.getPrototypeOf(e); Object.getOwnPropertyDescriptor(proto, "value").set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true })); return true; })()`);
   await set(".fe-name", "e2e-drawn");
@@ -540,6 +540,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   assert.match(readFileSync(join(folder, ".kaptn", "roles", "e2e-role.toml"), "utf8"), /shape = "coder"[\s\S]*E2E-ROLE/);
   await t.click(".fe-add button:nth-child(4)"); // + Exit: linked to nothing yet
   await t.until(`document.querySelectorAll(".factory .fe-node").length === 3`, "the exit");
+  assert.equal(await t.js(`document.querySelector(".fe-add button:nth-child(4)").getAttribute("aria-description")`), "A flow has one Exit, and this one has it.", "+ Exit says why it does nothing now");
   // A link drawn: right-click the step, Add a link › Then, and its free end dragged onto the exit.
   const pick = (label) => t.js(`(() => { const b = [...document.querySelectorAll(".menu li button")].find((e) => e.textContent.replace("›", "").trim() === ${JSON.stringify(label)}); b?.click(); return !!b; })()`);
   const pickWhenThere = async (label) => {
@@ -575,7 +576,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.click(".fe-toolbar .btn:nth-child(2)"); // Save…
   await t.click(".menu li:nth-child(1)"); // in this folder
   const file = join(folder, ".kaptn", "flows", "e2e-drawn.toml");
-  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "saved");
+  await t.until(`document.querySelector(".fe-save")?.title === "Saved"`, "saved");
   await t.until(`${runBtn}.disabled === false`, "Run… once saved");
   const toml = readFileSync(file, "utf8");
   assert.match(toml, /^name = "e2e-drawn"/m);
@@ -627,12 +628,12 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-renamed" && document.querySelector(".fe-list .vs-account.on")?.textContent === "e2e-renamed"`, "renamed, still the one open");
   assert.ok(existsSync(renamed) && !existsSync(file), "its file renamed");
   assert.match(readFileSync(renamed, "utf8"), /^name = "e2e-renamed"/m);
-  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Saved"`, "still saved");
+  await t.until(`document.querySelector(".fe-save")?.title === "Saved"`, "still saved");
   await t.click(".fe-row:has(.on) .fe-more");
   await pickWhenThere("Delete…");
   await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
   await t.click(".confirm .btn.danger");
-  await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Unsaved" && ![...document.querySelectorAll(".fe-list .vs-account")].some((e) => e.textContent === "e2e-renamed")`, "deleted: gone from the list, the drawing kept unsaved");
+  await t.until(`document.querySelector(".fe-save")?.title === "Unsaved changes" && ![...document.querySelectorAll(".fe-list .vs-account")].some((e) => e.textContent === "e2e-renamed")`, "deleted: gone from the list, the drawing kept unsaved");
   assert.ok(!existsSync(renamed), "its file gone");
   await t.until(`!!document.querySelector(${JSON.stringify(row)})`, "the folder's workspace");
   await t.click(row);
@@ -748,7 +749,7 @@ step("memory: the folder's and the account's files, one written; one an agent ch
     t.js(`(() => { const e = document.querySelector(".memory-text"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(e, ${JSON.stringify(text)}); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
   const save = ".memory-actions .btn.primary";
   await pick(0);
-  await t.until(`document.querySelector(".memory .vs-file")?.textContent === ${JSON.stringify(join(dir, "FAKE.md"))}`, "the folder's file");
+  await t.until(`document.querySelector(".memory .vs-file span")?.title === ${JSON.stringify(join(dir, "FAKE.md"))}`, "the folder's file");
   await type("folder rules");
   await t.click(save);
   await t.until(`document.querySelector(${JSON.stringify(save)}).disabled`, "saved");
@@ -756,7 +757,7 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   // The account's: the agent writes it after the window read it.
   const mine = join(state, "fake-home", "FAKE.md");
   await pick(1);
-  await t.until(`(document.querySelector(".memory .vs-file")?.textContent ?? "").replaceAll("\\\\", "/").endsWith("fake-home/FAKE.md")`, "the account's file (in its home)");
+  await t.until(`(document.querySelector(".memory .vs-file span")?.title ?? "").replaceAll("\\\\", "/").endsWith("fake-home/FAKE.md")`, "the account's file (in its home)");
   writeFileSync(mine, "the agent's note");
   await type("mine");
   await t.click(save);

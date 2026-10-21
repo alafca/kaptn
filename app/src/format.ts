@@ -22,3 +22,17 @@ export const date = en({ dateStyle: "medium" });
 export const dateTime = en({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12 });
 /** "100,000". */
 export const count = (n: number) => n.toLocaleString("en");
+
+const HOME = /^[A-Za-z]:\\Users\\[^\\]+|^\/(Users|home)\/[^/]+/;
+/** A path as the UI shows it: the home folder as ~, and one longer than `max` cut in the middle
+ *  ("~\…\src\kaptn"), keeping its start and as much of its end (what tells it apart) as fits. The
+ *  full path goes in the title. */
+export function shortPath(path: string, max = 40) {
+  const p = path.replace(HOME, "~");
+  const parts = p.split(/[\\/]/);
+  if (p.length <= max || parts.length < 3) return p;
+  const sep = p.includes("\\") ? "\\" : "/";
+  let tail = parts[parts.length - 1];
+  for (let i = parts.length - 2; i > 0 && parts[0].length + tail.length + parts[i].length + 4 <= max; i--) tail = parts[i] + sep + tail;
+  return `${parts[0]}${sep}…${sep}${tail}`;
+}

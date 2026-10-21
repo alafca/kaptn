@@ -234,13 +234,15 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   overflow: hidden;
 }
 .leaf.focused { border-color: var(--accent); }
+/* the header's buttons: at least 24px high, to hit */
+.leaf-branch, .leaf-switch, .leaf-head .x { min-height: 24px; }
 .leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font: var(--text-xs) var(--mono); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-branch:hover { color: var(--text); background: var(--hover); }
 .leaf-switch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--warning); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-switch:hover { color: var(--text); background: var(--hover); }
 /* review: a pane's changes, line by line */
 .rv-body { padding: 0; font-family: var(--mono); }
-.rv-path { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
+.rv-path { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rv-hunk + .rv-hunk { margin-top: var(--sp-4); }
 .rv-head { padding: var(--sp-2) var(--sp-4); color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--border); font-size: var(--text-xs); }
 .rv-line { display: flex; width: 100%; text-align: left; font: var(--text-xs)/1.5 var(--mono); white-space: pre; }
@@ -256,7 +258,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .rv-more { margin: var(--sp-4); }
 /* A pane's header: the raised surface. Two edges that never share a side: the agent's state on the
    left (the dots' colours), focus on the top (the accent, the focused pane only). */
-.leaf-head { --state-edge: transparent; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); flex: none; box-shadow: inset 2px 0 0 var(--state-edge); }
+.leaf-head { --state-edge: transparent; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-sm); background: var(--raised); border-bottom: 1px solid var(--border); flex: none; box-shadow: inset 2px 0 0 var(--state-edge); }
 .leaf-head.working { --state-edge: var(--state-working); }
 .leaf-head.needs { --state-edge: var(--state-needs); }
 .leaf-head.done { --state-edge: var(--state-done); }
@@ -343,7 +345,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .nav-count { color: var(--muted); font-size: var(--text-xs); align-self: center; }
 .nav-sub { grid-column: 1 / -1; color: var(--muted); font-size: var(--text-xs); }
 /* a folder's path cut at its start: its end is what tells folders apart */
-.sessions .nav-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; font-family: var(--mono); }
+.sessions .nav-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 
 /* memory: which file, then its text filling the panel */
 .memory-body { display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -435,7 +437,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .settings-title { display: flex; justify-content: space-between; align-items: center; margin: 0; font: 600 var(--text-lg)/1.2 var(--ui); padding: var(--sp-5) var(--sp-6); }
 .settings-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); }
-.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); font-size: var(--text-xs); border-bottom: 2px solid transparent; }
+.settings-tabs button { padding: var(--sp-3) var(--sp-5); color: var(--muted); font-size: var(--text-sm); border-bottom: 2px solid transparent; }
 .settings-tabs button:hover:not(:disabled) { color: var(--text); }
 .settings-tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 .settings-body { flex: 1; min-height: 0; padding: var(--sp-6) var(--sp-6); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -448,8 +450,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
 .account-actions .account-input { margin-top: 0; }
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-1) var(--sp-3); }
-.account-dir { color: var(--muted); font: var(--text-xs) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.account-dir { color: var(--muted); font: var(--text-xs) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link { color: var(--accent); }
+/* Small controls still at least 24px high, to hit (the pane header's are with its own rules). */
+.link, .settings-foot button, .switch-btn, .fe-problems, .fi-chip, .switch-row .icon-btn, .to-below, .composer-bar select { min-height: 24px; }
+.switch-row .icon-btn { min-width: 24px; justify-content: center; align-items: center; }
 .link:hover { text-decoration: underline; }
 .account-input { width: 100%; margin-top: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
 .settings-commands { list-style: none; margin: 0; padding: 0; }
@@ -521,7 +526,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .vs-head { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
 .vs-filter { padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2); }
 .vs-file { display: flex; gap: var(--sp-5); align-items: center; color: var(--muted); font-size: var(--text-xs); }
-.vs-file span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; font-family: var(--mono); }
+.vs-file span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-family: var(--mono); }
 .vs-warn { color: var(--danger); font-size: var(--text-xs); }
 .vs-group { margin-top: var(--sp-5); }
 .vs-group-name { border-bottom: 1px solid var(--border); padding: var(--sp-6) 0 var(--sp-3); margin-bottom: var(--sp-2); }
@@ -555,7 +560,7 @@ body.dragging .leaf-body { pointer-events: none; }
 .bars .today { fill: var(--accent); }
 .bars .tick { fill: var(--muted); font: var(--text-xs) var(--ui); }
 .bars g:focus { outline: none; }
-.bars g:focus-visible .hit { stroke: var(--focus); stroke-width: 1; }
+.bars g:focus-visible .hit { stroke: var(--focus); stroke-width: 2; }
 .bars g.dim path { opacity: 0.45; }
 .k-out { fill: var(--accent); background: var(--accent); }
 .k-in { fill: color-mix(in srgb, var(--accent) 55%, var(--panel)); background: color-mix(in srgb, var(--accent) 55%, var(--panel)); }
@@ -760,18 +765,22 @@ label.set-row { cursor: pointer; }
 .leaf-body.view-body { padding: 0; display: flex; overflow: hidden; }
 .flow-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--text-sm); }
 .fe-loading { padding: var(--sp-6); color: var(--muted); }
-.fe-toolbar-wrap { position: relative; flex: none; border-bottom: 1px solid var(--border); }
-.fe-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); }
+.fe-toolbar-wrap { position: relative; flex: none; }
+/* As high as the tabs and the views' heads (34px with its border), the flow's name as its title. */
+.fe-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); min-height: 34px; padding: var(--sp-1) var(--sp-6); border-bottom: 1px solid var(--border); }
 .fe-toolbar .btn { padding: var(--sp-2) var(--sp-4); }
-.fe-name { width: 12em; font-family: var(--mono); }
+.fe-name { width: 12em; font-family: var(--mono); font-weight: 600; }
 .fe-add { display: flex; gap: var(--sp-2); }
 /* ghost buttons: the toolbar's quiet half */
-.fe-add button { padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); color: var(--muted); }
-.fe-add button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
-.fe-add button:disabled { color: var(--text-disabled); }
+.fe-add button { display: inline-flex; align-items: center; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); color: var(--muted); }
+.fe-add button:hover:not([aria-disabled="true"]) { color: var(--text); background: var(--hover); }
+.fe-add button[aria-disabled="true"] { color: var(--text-disabled); cursor: default; }
 .fe-spacer { flex: 1; }
 .fe-problems { color: var(--success); font-size: var(--text-xs); }
 .fe-problems.bad { color: var(--danger); text-decoration: underline; }
+/* unsaved changes: a dot on Save */
+.fe-save { display: inline-flex; align-items: center; gap: var(--sp-3); }
+.fe-dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
 .fe-problem-list { position: absolute; z-index: var(--z-pop); right: var(--sp-4); top: 100%; max-width: 32em; margin: 0; padding: var(--sp-4) var(--sp-6); list-style: disc; background: var(--surface-overlay); box-shadow: var(--shadow-pop); border: 1px solid var(--danger); border-radius: var(--radius); color: var(--text); font-size: var(--text-xs); }
 .fe-problem-list li + li { margin-top: var(--sp-2); }
 .fe-runbar { flex: none; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--panel); }
@@ -814,7 +823,9 @@ label.set-row { cursor: pointer; }
 .fe-legend span { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .fe-key { display: inline-block; width: 22px; border-top: 2px solid var(--muted); }
 .fe-key.start { border-top-style: dotted; }
-.fe-key.approved { border-top-color: var(--success); }
+/* with an arrow at its end, as the canvas draws it */
+.fe-key.approved { position: relative; border-top-color: var(--success); }
+.fe-key.approved::after { content: ""; position: absolute; right: -2px; top: -5px; border: 4px solid transparent; border-right: 0; border-left: 7px solid var(--success); }
 .fe-key.rejected { border-top-color: var(--danger); }
 .fe-key.route { border-top: 2px dashed var(--accent); }
 .fe-key.loop { border-top: 2px dashed var(--warning); }
@@ -842,7 +853,8 @@ label.set-row { cursor: pointer; }
 .fi-field input, .fi-field select, .fi-field textarea, .fi-row input { width: 100%; }
 .fi-task { resize: vertical; font-family: var(--mono); font-size: var(--text-xs); }
 .fi-row { display: flex; align-items: center; gap: var(--sp-3); }
-.fi-row .fi-field { flex: 1; }
+/* side by side: equal columns */
+.fi-row .fi-field { flex: 1 1 0; min-width: 0; }
 .fi .fi-short { width: 6em; }
 .fe-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--text-xs); }
 .fi-new-role { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-4); border: 1px dashed var(--border); border-radius: var(--radius); }

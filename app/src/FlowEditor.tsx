@@ -4,6 +4,7 @@
 // goes, and saves to the folder or to the user's own flows. Its edits undo and redo (Ctrl+Z,
 // Ctrl+Y) outside a text field. Flows run in flow panes (FlowPane.tsx), or from here.
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { client, MAC } from "./client";
 import { FlowCanvas, type Loose, type Menu } from "./FlowCanvas";
@@ -19,6 +20,8 @@ import type { FlowFile } from "./protocol";
  *  and a restart have it), loaded from its file or started blank when it has none. */
 function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: string) {
   const [flow, setLocal] = useState<Flow | null>(view.draft ?? null);
+  // Bumped as each flow opens: the canvas fits it in view.
+  const [opened, setOpened] = useState(0);
   const latest = useRef({ view, onView });
   const mine = useRef(flow);
   const timer = useRef<number | undefined>(undefined);
@@ -38,7 +41,7 @@ function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: str
     if (!empty) return;
     // Another flow here: what the last one had still to keep goes with it.
     stopTimer();
-    const start = (draft: Flow, more: Partial<FlowView> = {}) => (setLocal((mine.current = draft)), keep(more));
+    const start = (draft: Flow, more: Partial<FlowView> = {}) => (setLocal((mine.current = draft)), setOpened((n) => n + 1), keep(more));
     if (!view.file) return start(blank(firstAgent), { saved: undefined, from: undefined });
     client.request({ t: "flowget", name: view.file, from: view.from, cwd: view.cwd }).then(
       (r) => start(r.flow, { from: r.file.from, saved: JSON.stringify(r.flow) }),
@@ -52,7 +55,7 @@ function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: str
   };
   /** Another flow in the view: this one's change not kept yet is dropped (the user was asked). */
   const replace = (v: FlowView) => (stopTimer(), latest.current.onView(v));
-  return { flow, setFlow, viewNow: keep, replace };
+  return { flow, setFlow, viewNow: keep, replace, opened };
 }
 
 /** What the checker says of the draft, as it changes (where its steps are drawn changes nothing). */
@@ -211,7 +214,7 @@ function FactoryList({ view, flow, setFlow, viewNow, openFlow, setMenu, confirm,
 export function FlowFactory(props: Props) {
   const { view, choices, report } = props;
   const firstAgent = firstAgentOf(choices);
-  const { flow, setFlow: setDraft, viewNow, replace } = useDraft(view, props.onView, firstAgent);
+  const { flow, setFlow: setDraft, viewNow, replace, opened } = useDraft(view, props.onView, firstAgent);
   const { edit: setFlow, undo, redo } = useHistory(flow, setDraft, view);
   const problems = useProblems(flow, view.cwd);
   const { roles, saveRole } = useRoles(view.cwd, report);
@@ -283,6 +286,7 @@ export function FlowFactory(props: Props) {
         <div className="fe-main">
           <FlowCanvas
             flow={flow}
+            opened={opened}
             edit={setFlow}
             selected={selected}
             setSelected={setSelected}
@@ -347,18 +351,24 @@ const ADD: [Kind, string][] = [
   ["exit", "+ Exit"],
 ];
 
+const ONE_EXIT = "A flow has one Exit, and this one has it.";
+
 /** New steps, linked to nothing yet, and a new link (loose, its ends to drag onto steps). */
 function AddStep({ flow, onAdd, onAddLink }: { flow: Flow; onAdd: (k: Kind) => void; onAddLink: (e: React.MouseEvent) => void }) {
   const hasExit = nodes(flow).some((x) => kindOf(x) === "exit");
   return (
     <span className="fe-add" role="group" aria-label="Add a step or a link">
-      {ADD.map(([k, label]) => (
-        <button key={k} onClick={() => onAdd(k)} disabled={k === "exit" && hasExit} title={`Adds ${KIND_NAME[k]}, linked to nothing yet`}>
-          {label}
-        </button>
-      ))}
+      {ADD.map(([k, label]) => {
+        // Left focusable, so the keyboard hears why it does nothing.
+        const why = k === "exit" && hasExit ? ONE_EXIT : undefined;
+        return (
+          <button key={k} onClick={() => !why && onAdd(k)} aria-disabled={!!why} aria-description={why} title={why ?? `Adds ${KIND_NAME[k]}, linked to nothing yet`}>
+            {label}
+          </button>
+        );
+      })}
       <button onClick={onAddLink} aria-haspopup="menu" title="Add a link. Pick the kind, then drag the link's ends onto steps.">
-        + Link ▾
+        + Link <ChevronDown size={12} aria-hidden />
       </button>
     </span>
   );
@@ -371,8 +381,11 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
     <div className="fe-toolbar-wrap">
       <div className="fe-toolbar">
         <input className="fe-name" value={flow.name ?? ""} onChange={(e) => setFlow({ ...flow, name: toId(e.target.value) })} placeholder="name-it" aria-label="Flow name" />
-        <button className="btn" onClick={onSave}>
+        {/* Unsaved changes: a dot on Save, a state apart from the checker's problems. */}
+        <button className="btn fe-save" onClick={onSave} title={dirty ? "Unsaved changes" : "Saved"}>
+          {dirty && <span className="fe-dirty" aria-hidden />}
           {savedAs(view, flow.name) ? "Save" : "Save…"}
+          {dirty && <span className="sr-only">, unsaved changes</span>}
         </button>
         <button className="btn" disabled={!!cantRun} title={cantRun ?? "Run this flow"} onClick={onRun}>
           Run…
@@ -380,7 +393,6 @@ function Toolbar({ flow, setFlow, problems, dirty, view, showProblems, setShowPr
         <AddStep flow={flow} onAdd={onAdd} onAddLink={onAddLink} />
         <span className="fe-spacer" />
         <Problems problems={problems} show={showProblems} setShow={setShowProblems} />
-        <span className="muted">{dirty ? "Unsaved" : "Saved"}</span>
       </div>
     </div>
   );

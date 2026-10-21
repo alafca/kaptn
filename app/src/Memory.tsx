@@ -7,6 +7,7 @@ import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, MemoryFile } from "./protocol";
 import { Page } from "./widgets";
+import { shortPath } from "./format";
 
 type Props = { cwd: string; agents: Agent[]; accounts: Account[] };
 /** A file's edit not saved: its text, and the file's as it was when the edit began (what saving
@@ -59,7 +60,7 @@ function FileEdit({ f, draft, onDraft, error, saving, onSave, onReread }: { f: M
         <h3>{f.name}</h3>
         <span>{f.about}</span>
         <div className="vs-file">
-          <span title={f.path}>{f.path}</span>
+          <span title={f.path}>{shortPath(f.path, 60)}</span>
         </div>
       </header>
       <textarea

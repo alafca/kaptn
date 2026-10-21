@@ -11,6 +11,7 @@ import {
   Background,
   Controls,
   Handle,
+  MarkerType,
   Panel,
   Position,
   ReactFlow,
@@ -129,7 +130,9 @@ function edgeOf(l: Link, flow: Flow): Edge {
   // A loop's rounds, on its first link back.
   const end = loop ? find(flow, l.from) : undefined;
   const label = end?.again?.[0] === l.to ? `again · ${end.rounds ?? 2} rounds` : LABEL[l.kind];
-  return { id: `${l.kind}:${l.from}>${l.to}`, source: l.from, target: l.to, sourceHandle: loop ? "again" : "out", targetHandle: loop ? "back" : "in", label, animated: loop, reconnectable: true, className: `fe-edge-${l.from === ENTRY ? "start" : l.kind}` };
+  // "If approved" ends in an arrow: more than its colour sets it apart from "then".
+  const markerEnd = l.kind === "approved" ? { type: MarkerType.ArrowClosed, color: "var(--success)" } : undefined;
+  return { id: `${l.kind}:${l.from}>${l.to}`, source: l.from, target: l.to, sourceHandle: loop ? "again" : "out", targetHandle: loop ? "back" : "in", label, animated: loop, reconnectable: true, markerEnd, className: `fe-edge-${l.from === ENTRY ? "start" : l.kind}` };
 }
 
 const linkOf = (edge: string): Link | null => {
@@ -176,13 +179,13 @@ const keepEdge = (was: Edge, now: Edge): Edge => ({ ...now, selected: was.select
 // Readable over whole: a wide flow opens at 75% (pan for the rest), a small one at its real size.
 const FIT = { maxZoom: 1, minZoom: 0.75, padding: 0.15 };
 
-/** The whole flow in view, at most at its real size, whenever a step comes or goes. */
-function FitWhen({ steps }: { steps: number }) {
+/** The whole flow in view, at most at its real size, whenever a flow opens or a step comes or goes. */
+function FitWhen({ steps, opened }: { steps: number; opened?: number }) {
   const rf = useReactFlow();
   useEffect(() => {
     const t = setTimeout(() => void rf.fitView({ ...FIT, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200 }), 50);
     return () => clearTimeout(t);
-  }, [steps, rf]);
+  }, [steps, opened, rf]);
   return null;
 }
 
@@ -210,6 +213,8 @@ function Legend({ edits }: { edits?: boolean }) {
 export type Menu = { x: number; y: number; items: MenuItem[] };
 type Props = {
   flow: Flow;
+  /** Bumped as a flow opens: it's fitted in view. */
+  opened: number;
   edit: (f: Flow) => void;
   selected: string | null;
   setSelected: (id: string | null) => void;
@@ -333,10 +338,10 @@ function menuAt(el: Element, middle: boolean, preventDefault: () => void) {
 
 /** What both canvases have: fitting the flow in view as steps come and go, the legend, the grid,
  *  the zoom buttons. */
-function Parts({ nodes, edits }: { nodes: Node[]; edits?: boolean }) {
+function Parts({ nodes, edits, opened }: { nodes: Node[]; edits?: boolean; opened?: number }) {
   return (
     <>
-      <FitWhen steps={nodes.filter((n) => n.type === "step").length} />
+      <FitWhen steps={nodes.filter((n) => n.type === "step").length} opened={opened} />
       <Legend edits={edits} />
       <Background gap={20} />
       <Controls showInteractive={false} />
@@ -408,7 +413,7 @@ export function FlowCanvas(p: Props) {
         fitViewOptions={FIT}
         proOptions={{ hideAttribution: true }}
       >
-        <Parts nodes={g.nodes} edits />
+        <Parts nodes={g.nodes} edits opened={p.opened} />
       </ReactFlow>
     </div>
   );

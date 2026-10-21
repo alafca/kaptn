@@ -7,6 +7,7 @@ import { ancestors, clean, kindOf, nodes, patch, rename, toId, type Access, type
 import type { Account, Agent, ModelInfo, RoleDef } from "./protocol";
 import { Commit } from "./widgets";
 import { parseTokens, tokens } from "./util";
+import { shortPath } from "./format";
 
 /** What a step can be set to. `saveRole`: a new role of the user's own, saved (the roles then). */
 export type Choices = { agents: Agent[]; accounts: Account[]; roles: RoleDef[]; saveRole: (name: string, role: Omit<RoleDef, "name" | "from">, toFolder: boolean) => Promise<boolean> };
@@ -40,14 +41,14 @@ const num = (v: string) => (v.trim() ? Number(v) : undefined);
 function MinutesField({ value, onChange, placeholder, label }: { value?: number; onChange: (v?: number) => void; placeholder: string; label: string }) {
   return (
     <Field label="Minutes">
-      <Commit className="fi-short" value={value === undefined ? "" : String(value)} onCommit={(v) => onChange(num(v))} placeholder={placeholder} inputMode="numeric" aria-label={label} />
+      <Commit value={value === undefined ? "" : String(value)} onCommit={(v) => onChange(num(v))} placeholder={placeholder} inputMode="numeric" aria-label={label} />
     </Field>
   );
 }
 function BudgetField({ value, onChange, label }: { value?: number; onChange: (v?: number) => void; label: string }) {
   return (
     <Field label="Token budget">
-      <Commit className="fi-short" value={value === undefined ? "" : tokens(value)} onCommit={(v) => onChange(v.trim() ? parseTokens(v) || undefined : undefined)} placeholder="none" aria-label={label} />
+      <Commit value={value === undefined ? "" : tokens(value)} onCommit={(v) => onChange(v.trim() ? parseTokens(v) || undefined : undefined)} placeholder="none" aria-label={label} />
     </Field>
   );
 }
@@ -311,7 +312,7 @@ export function FlowInspector({ flow, onFlow, folder, onFolder }: { flow: Flow; 
         <span className="fi-label">Folder</span>
         <span className="fi-row">
           <span className="fe-folder" title={folder || "your home folder"}>
-            {folder || "your home folder"}
+            {folder ? shortPath(folder, 28) : "your home folder"}
           </span>
           <button className="link" onClick={onFolder}>
             Change…
@@ -323,7 +324,7 @@ export function FlowInspector({ flow, onFlow, folder, onFolder }: { flow: Flow; 
         <Commit value={flow.description ?? ""} onCommit={(d) => put({ description: d })} aria-label="Description" />
       </Field>
       <Field label="Entry" help="Its input: the task you type when you run it, or a file's text (a spec) with what you type added.">
-        <Commit value={flow.input_file ?? ""} onCommit={(f) => put({ input_file: opt(f.trim()) })} placeholder="the task you type (or a file, e.g. docs/spec.md)" aria-label="Input file" />
+        <Commit value={flow.input_file ?? ""} onCommit={(f) => put({ input_file: opt(f.trim()) })} placeholder="e.g. docs/spec.md" aria-label="Input file" />
       </Field>
       <span className="fi-row">
         <MinutesField value={flow.minutes} onChange={(minutes) => put({ minutes })} placeholder="120" label="Run minutes" />

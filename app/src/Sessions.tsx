@@ -7,7 +7,7 @@ import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, Conversation } from "./protocol";
 import { Page } from "./widgets";
-import { date, day, month, time } from "./format";
+import { date, day, month, shortPath, time } from "./format";
 
 type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; report: (e: Error) => void };
 
@@ -98,7 +98,7 @@ export function Conversations(p: Props) {
             <button key={k} className={"nav-item" + (k === folder ? " on" : "")} aria-current={k === folder} title={f.cwd} onClick={() => setFolder(k)}>
               <span className="nav-name">{basename(f.cwd) || f.cwd}</span>
               <span className="nav-count">{f.n}</span>
-              <span className="nav-sub">{f.cwd}</span>
+              <span className="nav-sub">{shortPath(f.cwd)}</span>
             </button>
           ))}
         </nav>

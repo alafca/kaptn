@@ -6,6 +6,7 @@ import { client } from "./client";
 import { message, parseDiff, where, type Comment, type FileDiff, type Line } from "./diff";
 import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
+import { shortPath } from "./format";
 
 /** `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them). */
 type Props = { id: number; name: string; agent: boolean; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
@@ -109,7 +110,7 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
       <p className="settings-help">{got.files.length ? got.against : `No changes: ${got.against}.`}</p>
       {got.files.map((x, i) => (
         <button key={x.path} className={"vs-account" + (i === sel ? " on" : "")} aria-current={i === sel} data-autofocus={i === sel || undefined} title={x.from ? `${x.from} → ${x.path}` : x.path} onClick={() => onSel(i)}>
-          <span className="rv-path">{x.path}</span>
+          <span className="rv-path">{shortPath(x.path, 32)}</span>
           <span className="vs-hint">{STATUS[x.status] || `+${x.adds} −${x.dels}`}</span>
         </button>
       ))}

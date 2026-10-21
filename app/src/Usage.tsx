@@ -173,10 +173,13 @@ function useWidth() {
   return [ref, w] as const;
 }
 
-/** Tokens per day, stacked by kind on one axis, with gridlines; point at (or Tab to) a day for its
- *  breakdown. */
+/** Tokens per day, stacked by kind on one axis, with gridlines; point at a day for its breakdown, or
+ *  Tab to the chart (one stop) and move between days with the arrows, Home and End. */
 function DailyBars({ series, cache, setCache }: { series: { day: string; date: Date; t?: Tokens }[]; cache: boolean; setCache: (on: boolean) => void }) {
   const [hover, setHover] = useState<number | null>(null);
+  // The day the keyboard is on (the one tab stop): today, until it moves.
+  const [cur, setCur] = useState(series.length - 1);
+  const days = useRef<SVGSVGElement>(null);
   const [box, W] = useWidth();
   const kinds = kindsOf(cache);
   // The legend and the tip list the kinds top down, as the bars stack them.
@@ -192,6 +195,12 @@ function DailyBars({ series, cache, setCache }: { series: { day: string; date: D
   const y = (v: number) => H - (v / top) * H;
   const today = dayKey(new Date());
   const h = series[hover ?? -1];
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const to = { ArrowLeft: cur - 1, ArrowRight: cur + 1, Home: 0, End: series.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    days.current?.querySelectorAll<SVGGElement>("g[tabindex]")[Math.max(0, Math.min(series.length - 1, to))]?.focus();
+  };
   return (
     <div className="bars" ref={box} onMouseLeave={() => setHover(null)}>
       <div className="bars-legend">
@@ -204,7 +213,7 @@ function DailyBars({ series, cache, setCache }: { series: { day: string; date: D
           <input type="checkbox" checked={cache} onChange={(e) => setCache(e.target.checked)} /> Show cache
         </label>
       </div>
-      <svg width={W} height={H + bottom} role="group" aria-label="Tokens per day">
+      <svg ref={days} width={W} height={H + bottom} role="group" aria-label="Tokens per day. Left and right arrows move between days." onKeyDown={onKeyDown}>
         {Array.from({ length: top / s + 1 }, (_, i) => i * s).map((v) => (
           <g key={v}>
             <line x1={left} x2={W} y1={y(v)} y2={y(v)} className={v ? "grid" : "axis"} />
@@ -224,7 +233,7 @@ function DailyBars({ series, cache, setCache }: { series: { day: string; date: D
           }).filter((g) => g.y1 > g.y0);
           const label = `${longDay(x.date)}: ${tokens(value(x.t))} tokens`;
           return (
-            <g key={x.day} className={hover !== null && hover !== i ? "dim" : undefined} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} role="img" aria-label={label}>
+            <g key={x.day} className={hover !== null && hover !== i ? "dim" : undefined} onMouseEnter={() => setHover(i)} onFocus={() => (setCur(i), setHover(i))} onBlur={() => setHover(null)} tabIndex={i === cur ? 0 : -1} role="img" aria-label={label}>
               <rect x={left + i * slot} y={0} width={slot} height={H} className="hit" />
               {!segs.length && <rect x={x0} y={H - 2} width={bw} height={2} className="none" />}
               {segs.map((g, j) => {

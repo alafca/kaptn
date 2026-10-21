@@ -7,7 +7,7 @@ import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
 import type { Account, Agent, KaptnSettings } from "./protocol";
-import { count } from "./format";
+import { count, shortPath } from "./format";
 
 
 const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
@@ -162,7 +162,7 @@ export function Settings(props: {
               {section === "agent-settings" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
 
               {section === "shortcuts" &&
-                grouped(props.commands).map(([group, rows]) => (
+                grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
                   <section key={group} aria-label={group}>
                     <h3 className="settings-group">{group}</h3>
                     <ul className="settings-commands">
@@ -226,7 +226,7 @@ function Accounts(props: {
               <div className="account-text">
                 <div className="vs-key">{x.name}</div>
                 <div className="account-dir" title={x.dir ?? ""}>
-                  {x.existing ? "Your existing login" : x.dir}
+                  {x.existing ? "Your existing login" : shortPath(x.dir ?? "")}
                 </div>
               </div>
               {!x.existing && (
