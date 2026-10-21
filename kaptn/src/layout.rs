@@ -102,6 +102,15 @@ impl Node {
         }
     }
 
+    /// Leaf `old` is `new` now.
+    fn rename(self, old: u32, new: u32) -> Node {
+        match self {
+            Node::Pane { pane } if pane == old => Node::Pane { pane: new },
+            Node::Pane { .. } => self,
+            Node::Split { dir, ratio, a, b } => Node::Split { dir, ratio, a: Box::new(a.rename(old, new)), b: Box::new(b.rename(old, new)) },
+        }
+    }
+
     /// Leaf `target` becomes a side-by-side split of it and `pane`.
     fn split(self, target: u32, pane: u32) -> Node {
         match self {
@@ -252,6 +261,23 @@ pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&s
             l.names.insert(id.to_string(), n.into());
         }
         l.panes().len() != before
+    });
+}
+
+/// Pane `new` takes `old`'s place, focus and name (the same conversation, in another account: switch.rs).
+pub fn replace(st: &St, old: u32, new: u32) {
+    change(st, true, |l| {
+        if !l.panes().contains(&old) {
+            l.place_new(new, None, false);
+        }
+        for t in l.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()) {
+            t.root = t.root.take().map(|r| r.rename(old, new));
+            t.focus = t.focus.map(|f| if f == old { new } else { f });
+        }
+        if let Some(n) = l.names.remove(&old.to_string()) {
+            l.names.insert(new.to_string(), n);
+        }
+        true
     });
 }
 

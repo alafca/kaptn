@@ -71,6 +71,8 @@ pub enum Req {
     /// Closes a pane that has a worktree of its own, then merges its branch into the repository's
     /// (or deletes it, `merge: false`): its folder and branch go either way, unless the merge fails.
     WorktreeEnd { id: u32, merge: bool },
+    /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
+    SwitchAccount { id: u32, account: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
     Restart,
     /// kaptn's own settings.
@@ -192,6 +194,12 @@ pub struct SpawnReq {
     pub answer: Option<String>,
     #[serde(skip)]
     pub parent: Option<u32>,
+    /// Takes this pane's place in the layout (the same conversation, in another account).
+    #[serde(skip)]
+    pub instead: Option<u32>,
+    /// Tells the agent to "continue" (it stopped on a usage limit mid-task).
+    #[serde(skip)]
+    pub go_on: bool,
     /// A flow node's settings for its agent (runner.rs).
     #[serde(skip)]
     pub opts: AgentOpts,
@@ -268,6 +276,9 @@ pub struct PaneInfo {
     pub state: PaneState,
     /// When kaptn will type "continue" (unix seconds).
     pub resume_at: Option<i64>,
+    /// Stopped on a usage limit: the account it offers to go on in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_to: Option<String>,
     /// A sign-in pane (settings → accounts), not part of any layout.
     pub login: bool,
     /// Which agent runs here (none: a shell); closing an agent pane asks first.
@@ -401,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, login: false, agent: None, parent: None, asking: None, worktree: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, asking: None, worktree: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
         assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();

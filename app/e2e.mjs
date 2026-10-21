@@ -710,6 +710,20 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   await t.click(".memory .btn.danger");
   await t.until(`!document.querySelector(".memory")`, "closed");
 });
+step("usage limits: switching accounts lists them to tick and order", async (t) => {
+  const set = (key, v) => t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "setsetting", key: "${key}", value: ${JSON.stringify(v)} }))()`);
+  await set("switch_auto", true);
+  await t.key("Ctrl+Shift+,");
+  await t.until(`!!document.querySelector(".settings .switch-row")`, "the accounts to switch between");
+  const row = `[...document.querySelectorAll(".settings .switch-row")].find((r) => r.textContent.includes("Fake · e2e"))`;
+  await t.js(`${row}.querySelector("input").click()`);
+  await t.until(`${row}.querySelector(".switch-rank").textContent === "1"`, "ticked: first");
+  await axe(t, "usage limit settings");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings to close");
+  await set("switch_accounts", []);
+  await set("switch_auto", false);
+});
 step("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent; closing it merges its work back", async (t) => {
   // A repo, and a workspace on it (as "Choose folder…" would make).
   const repo = join(state, "wt-repo");

@@ -39,6 +39,28 @@ pub fn last(source: Store, dir: &Path, own: &Path, cwd: &Path) -> Option<String>
     Some(s.id)
 }
 
+/// Copies conversation `id` from account dir `from` into `to` (another account of the same agent),
+/// replacing an older copy there: from then on it goes on in `to`. Only conversations made of files.
+pub fn copy_to(source: Store, from: &Path, to: &Path, cwd: &Path, id: &str) -> anyhow::Result<()> {
+    let files: Vec<PathBuf> = match source {
+        Store::ClaudeTranscripts => {
+            let project = Path::new("projects").join(claude_slug(cwd));
+            [project.join(format!("{id}.jsonl")), project.join(id)].into_iter().filter(|f| from.join(f).exists()).collect()
+        }
+        Store::CodexRollouts => {
+            let mut files = vec![];
+            jsonl_files(&from.join("sessions"), &mut files);
+            files.into_iter().filter(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))).filter_map(|f| Some(f.strip_prefix(from).ok()?.into())).collect()
+        }
+        Store::OpencodeDb => vec![],
+    };
+    anyhow::ensure!(!files.is_empty(), "conversation {id} isn't there to move");
+    for f in &files {
+        copy_tree(&from.join(f), &to.join(f), true)?;
+    }
+    Ok(())
+}
+
 /// Whether conversation `id` is still there to resume (`dir`: the account's config dir).
 pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
     match source {
@@ -188,15 +210,20 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
 /// Copies a file or folder tree, keeping whatever already exists at `to`. Each file is copied whole
 /// or not at all (an interrupted copy would otherwise be kept as is from then on).
 pub fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_tree(from, to, false)
+}
+
+/// `copy_new`, or with `replace` each file replacing the one at `to`.
+fn copy_tree(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)? {
             let e = e?;
-            copy_new(&e.path(), &to.join(e.file_name()))?;
+            copy_tree(&e.path(), &to.join(e.file_name()), replace)?;
         }
         return Ok(());
     }
-    if !to.exists() {
+    if replace || !to.exists() {
         std::fs::create_dir_all(to.parent().unwrap_or(to))?;
         crate::files::copy_atomic(from, to)?;
     }
@@ -347,6 +374,19 @@ mod tests {
         assert_eq!(last(src, &acct, &own, cwd).as_deref(), Some("s2"));
         assert_eq!(last(src, &acct, &own, Path::new("/elsewhere")), None);
         assert!(exists(src, &acct, cwd, "s2") && !exists(src, &acct, cwd, "gone"));
+        // Moved on to another account, then back: the copy that went on replaces the older one.
+        let other = tmp("other");
+        copy_to(src, &acct, &other, cwd, "s1").unwrap();
+        std::fs::write(other.join("projects").join(claude_slug(cwd)).join("s1.jsonl"), "{}
+{}
+").unwrap();
+        copy_to(src, &other, &acct, cwd, "s1").unwrap();
+        assert_eq!(std::fs::read_to_string(copied.join("s1.jsonl")).unwrap(), "{}
+{}
+");
+        assert!(other.join("projects").join(claude_slug(cwd)).join("s1/subagents/a.jsonl").is_file());
+        assert!(copy_to(src, &acct, &other, cwd, "gone").is_err());
+        std::fs::remove_dir_all(other).unwrap();
         for d in [own, acct] {
             std::fs::remove_dir_all(d).unwrap();
         }

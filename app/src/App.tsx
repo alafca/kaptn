@@ -677,6 +677,8 @@ export default function App() {
           name={(id) => paneName(layout, panes, id)}
           state={(id) => panes[id]?.state}
           resumeAt={(id) => panes[id]?.resume_at ?? undefined}
+          switchTo={(id) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to)?.name}
+          onSwitch={(id) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report)}
           branch={(id) => panes[id]?.worktree}
           onReview={(id) => setModal({ review: id })}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}

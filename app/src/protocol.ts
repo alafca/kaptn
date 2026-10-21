@@ -4,9 +4,10 @@ import type { Layout } from "./layout";
 
 export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
-/** `resume_at`: when kaptn will type "continue" (unix seconds). `agent`: none for a shell. `parent`: the
- *  pane whose agent started it (none: the user did). `asking`: what it needs the user for. */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
+/** `resume_at`: when kaptn will type "continue" (unix seconds). `switch_to`: stopped on a usage limit,
+ *  the account it offers to go on in. `agent`: none for a shell. `parent`: the pane whose agent started
+ *  it (none: the user did). `asking`: what it needs the user for. */
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
 /** `limits_help`: what the usage view says before the agent reported any limits. */
 export type Agent = { id: string; name: string; limits_help: string };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
@@ -19,6 +20,11 @@ export type MemoryFile = { path: string; name: string; about: string; group: str
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;
+  switch_ask: boolean;
+  switch_auto: boolean;
+  /** Account ids, best first. */
+  switch_accounts: string[];
+  switch_prefer_first: boolean;
   notifications: boolean;
   resume_last: boolean;
   kaptn_skill: boolean;
@@ -82,6 +88,7 @@ export type Req =
   | { t: "sessions" }
   | { t: "memory"; cwd: string }
   | { t: "worktreeend"; id: number; merge: boolean }
+  | { t: "switchaccount"; id: number; account: string }
   | { t: "diff"; id: number }
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
@@ -151,7 +158,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

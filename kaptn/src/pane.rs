@@ -79,6 +79,8 @@ pub struct Pane {
     pub agent: Option<(String, PathBuf)>,
     /// When kaptn will type "continue" (unix seconds): the agent stopped on a usage limit.
     pub resume_at: Mutex<Option<i64>>,
+    /// The account it offers to go on in, having stopped on a usage limit (switch.rs).
+    switch_to: Mutex<Option<String>>,
     pub login: bool,
     /// The account it runs as (an agent's), for bringing it back after a restart.
     pub account: Option<String>,
@@ -251,6 +253,7 @@ impl Pane {
             emit: Box::new(emit),
             agent,
             resume_at: Mutex::new(None),
+            switch_to: Mutex::new(None),
             login,
             account,
             session: Mutex::new(None),
@@ -291,6 +294,7 @@ impl Pane {
             cwd: self.cwd.lock().unwrap().clone(),
             state: self.state(),
             resume_at: *self.resume_at.lock().unwrap(),
+            switch_to: self.switch_to.lock().unwrap().clone(),
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
             parent: self.parent,
@@ -369,6 +373,14 @@ impl Pane {
         let changed = std::mem::replace(&mut *self.resume_at.lock().unwrap(), at) != at;
         if changed {
             (self.emit)(Msg::Resume { id: self.id, at });
+        }
+    }
+
+    /// Offers (or with None stops offering) to go on in another account.
+    pub fn set_switch(&self, to: Option<String>) {
+        let changed = std::mem::replace(&mut *self.switch_to.lock().unwrap(), to.clone()) != to;
+        if changed {
+            (self.emit)(Msg::Pane(self.info()));
         }
     }
 
@@ -464,6 +476,7 @@ impl Pane {
         if !is_terminal_report(bytes) {
             // The user took over: whatever they type replaces a pending automatic "continue".
             self.set_resume(None);
+            self.set_switch(None);
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));

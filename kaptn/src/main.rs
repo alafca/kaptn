@@ -19,6 +19,7 @@ mod server;
 mod sessions;
 mod settings;
 mod statusline;
+mod switch;
 mod usage;
 mod wake;
 mod worktrees;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { client } from "./client";
 import { THEMES } from "./themes";
 import { AgentSettings } from "./AgentSettings";
@@ -124,7 +125,7 @@ export function Settings(props: {
             <LoginView login={login} onRetry={() => beginLogin(login.account, login.agentName)} onDone={endLogin} />
           ) : (
             <>
-              {section === "general" && <General settings={props.settings} />}
+              {section === "general" && <General settings={props.settings} agents={props.agents} accounts={props.accounts} />}
 
               {section === "theme" && (
                 <>
@@ -314,7 +315,7 @@ const SWITCHES: [string, string, string][] = [
 
 /** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. Starting
  *  with the system is the OS's to keep. */
-function General({ settings }: { settings: KaptnSettings | null }) {
+function General({ settings, agents, accounts }: { settings: KaptnSettings | null; agents: Agent[]; accounts: Account[] }) {
   const [error, setError] = useState<string | null>(null);
   // The daemon tells every window of a change, this one too: `settings` comes back with it.
   const set = (key: string, value: unknown) => client.request({ t: "setsetting", key, value }).then(() => setError(null), (e) => setError(e.message));
@@ -341,11 +342,71 @@ function General({ settings }: { settings: KaptnSettings | null }) {
         </label>
       ))}
       <StartWithSystem />
+      <div className="settings-group">Usage limits</div>
+      <Switching settings={settings} agents={agents} accounts={accounts} set={set} />
       <div className="settings-group">Terminals</div>
       {field("font_family", "Font", "Any font installed on this computer.", "text", "Cascadia Mono")}
       {field("font_size", "Font size", "6 to 40.", "number")}
       {field("scrollback", "Scrollback", "Lines kept above the screen, up to 100,000.", "number")}
       {error && <div className="vs-warn">{error}</div>}
+    </>
+  );
+}
+
+/** What happens when an agent's account runs out of usage: offer another account, or switch by
+ *  itself among the ones ticked, in their order (switch.rs). */
+function Switching({ settings, agents, accounts, set }: { settings: KaptnSettings; agents: Agent[]; accounts: Account[]; set: (key: string, value: unknown) => void }) {
+  const list = settings.switch_accounts.filter((id) => accounts.some((a) => a.id === id));
+  const shown = [...list.map((id) => accounts.find((a) => a.id === id)!), ...accounts.filter((a) => !list.includes(a.id))];
+  const name = (a: Account) => `${agents.find((g) => g.id === a.agent)?.name ?? a.agent} · ${a.name}`;
+  const move = (i: number, by: number) => {
+    const l = [...list];
+    [l[i], l[i + by]] = [l[i + by], l[i]];
+    set("switch_accounts", l);
+  };
+  const check = (key: keyof KaptnSettings, title: string, help: string) => (
+    <label className="check">
+      <input type="checkbox" checked={!!settings[key]} onChange={(e) => set(key, e.target.checked)} />
+      <span>
+        <b>{title}</b>
+        <span className="vs-help">{help}</span>
+      </span>
+    </label>
+  );
+  return (
+    <>
+      {check("switch_ask", "Offer another account", "When an agent stops on a usage limit, its pane offers to go on in another of the agent's accounts that has usage left.")}
+      {check("switch_auto", "Switch accounts automatically", "When an agent stops on a usage limit, its conversation goes on in the next of the accounts ticked below that has usage left, in the same pane.")}
+      {settings.switch_auto && (
+        <>
+          <div className="switch-list" role="group" aria-label="Accounts to switch between, best first">
+            {!accounts.length && <p className="settings-help">No accounts yet: add them under Agent accounts.</p>}
+            {shown.map((a) => {
+              const i = list.indexOf(a.id);
+              return (
+                <div key={a.id} className="switch-row">
+                  <label>
+                    <input type="checkbox" checked={i >= 0} onChange={(e) => set("switch_accounts", e.target.checked ? [...list, a.id] : list.filter((x) => x !== a.id))} />
+                    <span className="switch-rank">{i >= 0 ? i + 1 : ""}</span>
+                    {name(a)}
+                  </label>
+                  {i >= 0 && (
+                    <>
+                      <button className="icon-btn" aria-label={`Move ${name(a)} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                        <ChevronUp size={14} aria-hidden />
+                      </button>
+                      <button className="icon-btn" aria-label={`Move ${name(a)} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>
+                        <ChevronDown size={14} aria-hidden />
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {check("switch_prefer_first", "Prefer the first", "On: always the highest account with usage left, and back to it once its limit resets. Off: the next one in turn, staying there until it runs out too.")}
+        </>
+      )}
     </>
   );
 }

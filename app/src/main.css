@@ -162,6 +162,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .leaf.focused .leaf-head { background: var(--selected); }
 .leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-branch:hover { color: var(--text); background: var(--raised); }
+.leaf-switch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--warning); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
+.leaf-switch:hover { color: var(--text); background: var(--raised); }
 /* review: a pane's changes, line by line */
 .rv-body { padding: 0; font-family: var(--mono); }
 .rv-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
@@ -530,6 +532,13 @@ body.dragging .leaf-body { pointer-events: none; }
 .setting { display: flex; gap: var(--sp-5); align-items: center; justify-content: space-between; padding: var(--sp-5) var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
 .setting b { display: block; }
 .setting input { flex: none; width: 200px; }
+.switch-list { display: flex; flex-direction: column; gap: var(--sp-2); padding-left: var(--sp-6); }
+.switch-row { display: flex; align-items: center; gap: var(--sp-3); }
+.switch-row label { display: flex; align-items: center; gap: var(--sp-3); flex: 1; min-width: 0; cursor: pointer; }
+.switch-row .icon-btn { display: inline-flex; color: var(--muted); padding: var(--sp-2); border-radius: var(--radius); }
+.switch-row .icon-btn:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+.switch-row .icon-btn:disabled { opacity: 0.3; }
+.switch-rank { width: 2ch; color: var(--muted); font-variant-numeric: tabular-nums; }
 .settings-group { margin-bottom: 0; font: 600 var(--text-lg)/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: var(--sp-5); }
 
 /* usage: limits in the style of Claude's own usage card */

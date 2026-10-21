@@ -31,7 +31,11 @@ pub fn limited_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
 /// re-send "continue" every time the agent stops. With several exhausted windows, the last reset.
 pub fn exhausted_until(pane: &Pane, state_dir: &Path) -> Option<i64> {
     let (id, dir) = pane.agent.as_ref()?;
-    let agent = crate::agents::agent(id)?;
+    exhausted(crate::agents::agent(id)?, dir, state_dir)
+}
+
+/// `exhausted_until` for an account (`dir`: its config dir), pane or not.
+pub fn exhausted(agent: &crate::agents::Agent, dir: &Path, state_dir: &Path) -> Option<i64> {
     let limits = crate::usage::limits(agent.store, dir, state_dir);
     limits.iter().filter(|l| l.used_percent >= 99.5).filter_map(|l| l.resets_at).filter(|at| *at > now()).max().map(|at| at + margin())
 }

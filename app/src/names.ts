@@ -4,8 +4,8 @@ import { basename, leaves, type Layout, type Tab, type Workspace } from "./layou
 import type { PaneInfo as Listed } from "./protocol";
 
 /** What the window keeps of a pane the daemon lists (protocol.ts). */
-export type PaneInfo = Pick<Listed, "title" | "cwd" | "state"> & Partial<Pick<Listed, "resume_at" | "agent" | "worktree">>;
-export const paneInfo = ({ title, cwd, state, resume_at, agent, worktree }: Listed): PaneInfo => ({ title, cwd, state, resume_at, agent, worktree });
+export type PaneInfo = Pick<Listed, "title" | "cwd" | "state"> & Partial<Pick<Listed, "resume_at" | "switch_to" | "agent" | "worktree">>;
+export const paneInfo = ({ title, cwd, state, resume_at, switch_to, agent, worktree }: Listed): PaneInfo => ({ title, cwd, state, resume_at, switch_to, agent, worktree });
 export type Panes = Record<number, PaneInfo>;
 export const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 

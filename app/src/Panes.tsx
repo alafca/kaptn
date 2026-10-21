@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { GitBranch, Hourglass, X } from "lucide-react";
+import { ArrowRightLeft, GitBranch, Hourglass, X } from "lucide-react";
 import { Dot, Rename } from "./widgets";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
@@ -103,6 +103,9 @@ type SplitProps = {
   name: (id: number) => string;
   state: (id: number) => string | undefined;
   resumeAt: (id: number) => number | undefined;
+  /** Stopped on a usage limit: the account it offers to go on in, by name. */
+  switchTo: (id: number) => string | undefined;
+  onSwitch: (id: number) => void;
   /** The branch of a pane's own worktree, if it has one. */
   branch: (id: number) => string | undefined;
   /** Opens what the pane changed, to review. */
@@ -189,7 +192,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
-function LeafHead({ id, pane, name, state, resumeAt, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -207,6 +210,11 @@ function LeafHead({ id, pane, name, state, resumeAt, branch, onReview, renaming,
         </button>
       )}
       {pane && <ResumeBadge at={resumeAt(id)} />}
+      {pane && switchTo(id) && (
+        <button className="leaf-switch" tabIndex={-1} title="Its account is out of usage · Go on with this conversation in another account, here" onMouseDown={(e) => e.stopPropagation()} onClick={() => onSwitch(id)}>
+          <ArrowRightLeft size={11} aria-hidden /> Continue in {switchTo(id)}
+        </button>
+      )}
       <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>
         <X size={13} aria-hidden />
       </button>

@@ -123,6 +123,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
                 Msg::Ok
             });
         }
+        Req::SwitchAccount { id, account } => {
+            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+            if let Err(e) = may_drive(st, by, &p) {
+                return Answer::Now(Msg::error(e));
+            }
+            // Offered after a usage limit stopped it: it goes on with what it was doing.
+            return blocking(move || crate::switch::go(&st2, &p, &account, true).map_or_else(Msg::error, |_| Msg::Ok));
+        }
         Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
         Req::MemorySave { path, was, text, cwd } => return blocking(move || crate::memory::save(&memory_files(&st2, &cwd), &path, &was, &text).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
@@ -321,8 +329,10 @@ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<Wait
     (now.state == PaneState::Needs).then_some(WaitEnd::Needs)
 }
 
-/// Every second: activity timeouts, and automatic "continue"s that are due.
-pub fn tick(st: &St) {
+/// Every second: activity timeouts, automatic "continue"s that are due, and panes going back to a
+/// better account (switch.rs).
+pub fn tick(st: &Arc<St>) {
+    crate::switch::tick(st);
     let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
     crate::wake::deliver(st);
@@ -435,7 +445,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     // `kaptn` inside the pane reaches this daemon (also when it runs with its own state dir).
     spec.env.push(("KAPTN_STATE_DIR".into(), crate::state_dir().to_string_lossy().into()));
     // Two panes on one conversation would both write it.
-    if let Some(open) = s.session.as_deref().and_then(|id| open_in(st, id)).filter(|&o| Some(o) != s.id) {
+    if let Some(open) = s.session.as_deref().and_then(|id| open_in(st, id)).filter(|&o| Some(o) != s.id && Some(o) != s.instead) {
         return Msg::error(format!("that conversation is open in pane {open} already"));
     }
     let id = s.id.unwrap_or_else(|| st.next_id.fetch_add(1, Ordering::Relaxed));
@@ -463,9 +473,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
             Msg::State { state: PaneState::Done, .. } => {
                 let st = st3.clone();
                 std::thread::spawn(move || learn_session(&st, id));
-                if st3.auto_continue() {
-                    schedule_resume_if_limited(st3.clone(), id);
-                }
+                after_turn(st3.clone(), id);
             }
             Msg::Cwd { cwd, .. } => {
                 saved::save(&st3);
@@ -490,6 +498,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         }
         if st.settings.lock().unwrap().kaptn_skill {
             agents::install_skill(agent, config);
+        }
+        // Going on in another account after a usage limit stopped it mid-task (switch.rs).
+        if let (true, Some(_), Some(a)) = (s.go_on, &resumed, agents::agent(agent)) {
+            spec.cmd.extend(a.prompt.iter().map(|p| p.replace("{prompt}", "continue")));
         }
         if let Some(text) = &s.prompt {
             let a = agents::agent(agent).filter(|a| !a.prompt.is_empty());
@@ -516,10 +528,12 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     saved::save(st);
     st.emit(from, &Msg::Pane(p.info()));
     // A window places the panes it starts itself (it knows where: a split, a tab).
-    if from == 0 && !p.login {
+    if let Some(old) = s.instead {
+        crate::layout::replace(st, old, id);
+    } else if from == 0 && !p.login {
         crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref());
     }
-    if let (Some(_), Some((agent, _))) = (&s.prompt, &p.agent) {
+    if let (true, Some((agent, _))) = (s.prompt.is_some() || (s.go_on && resumed.is_some()), &p.agent) {
         p.began();
         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
     }
@@ -606,15 +620,23 @@ fn learn_session(st: &St, id: u32) {
     }
 }
 
-/// An agent that just finished may have stopped on a usage limit: if so, schedule its "continue".
-fn schedule_resume_if_limited(st: Arc<St>, id: u32) {
+/// An agent that just finished may have stopped on a usage limit: if so, it goes on in another
+/// account (or offers to, switch.rs), or its "continue" is scheduled for when the limit resets.
+fn after_turn(st: Arc<St>, id: u32) {
+    let s = st.settings.lock().unwrap().clone();
+    if !(s.auto_continue || s.switch_ask || s.switch_auto) {
+        return;
+    }
     let finished = std::time::Instant::now();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500)); // let the agent record its limits
         let Some(p) = st.pane(id) else { return };
         // The user may have typed a new prompt during the delay: then it's theirs, not ours.
         let untouched = p.state() == PaneState::Done && p.last_input() < finished;
-        if let Some(at) = resume::limited_until(&p, &crate::state_dir()).filter(|_| untouched) {
+        if !untouched || resume::exhausted_until(&p, &crate::state_dir()).is_none() || crate::switch::on_limit(&st, &p, &s) {
+            return;
+        }
+        if let Some(at) = resume::limited_until(&p, &crate::state_dir()).filter(|_| s.auto_continue) {
             p.set_resume(Some(at));
         }
     });
