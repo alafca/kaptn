@@ -5,6 +5,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { linkify } from "./links";
 import type { Msg, Reply, Req } from "./protocol";
 
 /** `gl`: the WebGL renderer while the pane is on screen (browsers cap live WebGL contexts at ~16). */
@@ -198,6 +199,11 @@ class Client {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     swallowQueries(term);
+    linkify(
+      term,
+      (paths) => this.request({ t: "linkpaths", id, paths }).then((m) => m.paths),
+      (target) => void this.request({ t: "openlink", id, target }).catch(this.report),
+    );
     const el = document.createElement("div");
     editingKeys(term, el, (data) => this.send({ t: "input", id, data }));
     term.onData((data) => this.send({ t: "input", id, data }));

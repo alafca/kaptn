@@ -64,6 +64,10 @@ pub enum Req {
     OpenConfig { account: String, file: String },
     /// Shows a folder (a workspace's; "" is home) in the system's file manager.
     OpenFolder { path: String },
+    /// Opens what pane `id` shows as a link (links.rs): a web address, or a path in its folder.
+    OpenLink { id: u32, target: String },
+    /// Which of `paths`, as pane `id` shows them, are there: those it shows as links.
+    LinkPaths { id: u32, paths: Vec<String> },
     /// The memory files of every account and of the folder (memory.rs), with their text.
     Memory { cwd: String },
     /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).
@@ -372,6 +376,8 @@ pub enum Msg {
     Memory { files: Vec<crate::memory::File> },
     /// A unified diff, and what it's against ("kaptn/claude-3 since it branched from main").
     Diff { text: String, against: String },
+    /// The paths of a `LinkPaths` that are there.
+    Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).
     Models { agent: String, models: Vec<ModelInfo>, free: bool },
     Roles { roles: Vec<crate::roles::RoleDef> },

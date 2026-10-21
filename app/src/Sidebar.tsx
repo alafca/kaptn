@@ -3,7 +3,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { BarChart3, Brain, GripVertical, History, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { BarChart3, Brain, History, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -38,10 +38,11 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         <div
           key={w.id}
           data-reorder
+          data-path={w.path}
           style={drag.style(i)}
           onPointerDown={(e) => drag.start(e, i)}
           className={"workspace reorder" + (w.id === active ? " active" : "")}
-          title={(i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
+          title={`${w.path || "~"}\n` + (i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
           onClick={() => onGoto(i)}
           onContextMenu={(e) => onMenu(e, w)}
           // On the row, not the name: the drag gesture captures the pointer on the row.
@@ -49,9 +50,6 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
           {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
           aria-current={w.id === active}
         >
-          <span className="grip" aria-hidden>
-            <GripVertical size={14} />
-          </span>
           <span className="dot-slot">
             <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
           </span>
@@ -63,9 +61,6 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
                 {wsName(w)}
               </div>
             )}
-            <div className="workspace-path" title={w.path}>
-              {w.path || "~"}
-            </div>
           </div>
         </div>
       ))}

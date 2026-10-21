@@ -297,7 +297,14 @@ step("connecting again (a hot reload) doesn't draw a pane's output twice", async
 step("cd in the focused shell moves the workspace's folder (where new panes start)", async (t) => {
   const dir = process.env.SystemRoot ?? "C:\\Windows";
   await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`cd ${dir}\r`)} }))()`);
-  await t.until(`document.querySelector(".workspace.active .workspace-path")?.textContent.toLowerCase() === ${JSON.stringify(dir.toLowerCase())}`, "the workspace to follow the cd");
+  await t.until(`document.querySelector(".workspace.active")?.dataset.path.toLowerCase() === ${JSON.stringify(dir.toLowerCase())}`, "the workspace to follow the cd");
+});
+step("paths that are there, and web addresses, are underlined in the terminal", async (t) => {
+  // Relative to the shell's folder (Windows, after the cd above): one there, one not.
+  const say = "echo System32\\drivers kaptn-missing\\nothing.txt https://example.com/x";
+  await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(say + "\r")} }))()`);
+  // The command line and its output: the folder and the address, twice each (prompts' folders too).
+  await t.until(`document.querySelectorAll(".term-link").length >= 4`, "the links underlined");
 });
 step("split right and down make three panes", async (t) => {
   for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
@@ -491,7 +498,7 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
     assert.fail("the workspace's folder not set");
   };
   const home = await setPath(folder);
-  await t.until(`document.querySelector(".sidebar .workspace.active .workspace-path")?.title === ${JSON.stringify(folder)}`, "the workspace in the scratch folder");
+  await t.until(`document.querySelector(".sidebar .workspace.active")?.dataset.path === ${JSON.stringify(folder)}`, "the workspace in the scratch folder");
   // Marks the element of `sel` that says `text`, for a click.
   const mark = async (sel, text) => {
     const found = `(() => { document.querySelector("[data-e2e]")?.removeAttribute("data-e2e"); const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)}); e?.setAttribute("data-e2e", ""); return !!e; })()`;
@@ -586,7 +593,9 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   // Its flow, edited in the factory; a workspace puts the factory away.
   await t.click(await mark(".leaf.view .fe-toolbar .btn", "Edit in flow factory"));
   await t.until(`document.querySelector(".factory .fe-name")?.value === "e2e-drawn"`, "the factory, with its flow");
-  await t.click(await mark(".sidebar .workspace-path", folder));
+  const row = `.sidebar .workspace[data-path=${JSON.stringify(folder)}]`;
+  await t.until(`!!document.querySelector(${JSON.stringify(row)})`, "the folder's workspace");
+  await t.click(row);
   await t.until(`!document.querySelector(".factory") && !!document.querySelector(".leaf.view")`, "back to the panes");
   await t.click(".leaf.view .leaf-head .x");
   await t.until(`!document.querySelector(".leaf.view")`, "the orchestrator closed");
@@ -609,7 +618,8 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   await t.click(".confirm .btn.danger");
   await t.until(`document.querySelector(".fe-toolbar .muted")?.textContent === "Unsaved" && ![...document.querySelectorAll(".fe-list .vs-account")].some((e) => e.textContent === "e2e-renamed")`, "deleted: gone from the list, the drawing kept unsaved");
   assert.ok(!existsSync(renamed), "its file gone");
-  await t.click(await mark(".sidebar .workspace-path", folder));
+  await t.until(`!!document.querySelector(${JSON.stringify(row)})`, "the folder's workspace");
+  await t.click(row);
   await setPath(home);
 });
 step("usage opens and closes with Escape while a terminal has focus", async (t) => {

@@ -98,6 +98,8 @@ export type Req =
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
   | { t: "openfolder"; path: string }
+  | { t: "openlink"; id: number; target: string }
+  | { t: "linkpaths"; id: number; paths: string[] }
   | { t: "settings" }
   | { t: "setsetting"; key: string; value: unknown }
   | { t: "flowruns" }
@@ -138,6 +140,7 @@ export type Msg =
   | { t: "sessions"; sessions: Conversation[] }
   | { t: "memory"; files: MemoryFile[] }
   | { t: "diff"; text: string; against: string }
+  | { t: "found"; paths: string[] }
   | { t: "models"; agent: string; models: ModelInfo[]; free: boolean }
   | { t: "roles"; roles: RoleDef[] }
   | { t: "viewed"; id: number }
@@ -159,7 +162,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok";
+  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
