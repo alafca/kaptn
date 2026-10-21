@@ -74,8 +74,6 @@ pub enum Answer {
 pub struct Caller {
     pub conn: u64,
     pub pane: Option<u32>,
-    /// The Captain's thread whose agent sent it (captain.rs).
-    pub captain: Option<u64>,
 }
 
 /// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
@@ -83,9 +81,6 @@ const MAX_DEPTH: usize = 2;
 
 /// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
 pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
-    if let Some(thread) = by.captain.filter(|_| crate::captain::gated(&req)) {
-        return crate::captain::approval(st, thread, req, by);
-    }
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
@@ -104,7 +99,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::CaptainSend { thread, text } => return blocking(move || crate::captain::send(&st2, thread, &text).map_or_else(Msg::error, |thread| Msg::Thread { thread })),
         Req::CaptainStop { thread } => (crate::captain::stop(st, thread), Msg::Ok).1,
         Req::CaptainThreads => Msg::CaptainThreads { threads: crate::captain::threads() },
-        Req::CaptainThread { id } => return blocking(move || Msg::CaptainLog { thread: id, events: crate::captain::events(id) }),
+        Req::CaptainThread { id } => return blocking(move || Msg::CaptainLog { thread: id, events: crate::captain::events(&st2, id) }),
         Req::Approve { id, allow } => crate::captain::decide(st, id, allow),
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
@@ -239,11 +234,12 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::OpenFolder { .. } | Req::OpenLink { .. } if by.pane.is_some() => Msg::error("a pane can't open folders or links"),
         Req::OpenFolder { path } => crate::links::open_folder(&path).map_or_else(Msg::error, |()| Msg::Ok),
         Req::OpenLink { id, target } => {
-            // Pane 0: a link outside any pane (the Captain's answers), its paths in the home folder.
-            let cwd = match st.pane(id) {
-                Some(p) => PathBuf::from(&*p.cwd.lock().unwrap()),
-                None if id == 0 => dirs::home_dir().unwrap_or_default(),
-                None => return Answer::Now(Msg::error(format!("no pane {id}"))),
+            // No pane: a link outside them (the Captain's answers), a web address.
+            let cwd = match id.map(|id| st.pane(id).ok_or(id)) {
+                Some(Ok(p)) => PathBuf::from(&*p.cwd.lock().unwrap()),
+                Some(Err(id)) => return Answer::Now(Msg::error(format!("no pane {id}"))),
+                None if target.starts_with("https://") || target.starts_with("http://") => PathBuf::new(),
+                None => return Answer::Now(Msg::error("only a web address opens from outside a pane")),
             };
             return blocking(move || crate::links::open(&cwd, &target).map_or_else(Msg::error, |()| Msg::Ok));
         }
@@ -532,7 +528,8 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
             agents::install_skill(agent, config);
         }
         // Going on in another account after a usage limit stopped it mid-task (switch.rs).
-        if let (true, Some(_), Some(a)) = (s.go_on, &resumed, agents::agent(agent)) {
+        s.go_on &= resumed.is_some();
+        if let (true, Some(a)) = (s.go_on, agents::agent(agent)) {
             spec.cmd.extend(a.prompt.iter().map(|p| p.replace("{prompt}", "continue")));
         }
         if let Some(text) = &s.prompt {
@@ -565,7 +562,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     } else if from == 0 && !p.login {
         crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
     }
-    if let (true, Some((agent, _))) = (s.prompt.is_some() || (s.go_on && resumed.is_some()), &p.agent) {
+    if let (true, Some((agent, _))) = (s.prompt.is_some() || s.go_on, &p.agent) {
         p.began();
         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
     }
@@ -693,16 +690,21 @@ fn projects_msg(st: &St) -> Msg {
     Msg::Projects { projects: crate::projects::list(st), groups: crate::projects::load() }
 }
 
-fn sessions_msg(st: &St) -> Msg {
-    let mut sessions: Vec<_> = st
+/// Every account's newest conversations, newest first.
+pub fn conversations(st: &St) -> Vec<crate::protocol::Conversation> {
+    let mut all: Vec<_> = st
         .accounts
         .list()
         .into_iter()
         .filter_map(|a| Some((agents::agent(&a.agent)?, a)))
         .flat_map(|(agent, a)| sessions::browse(agent.store, &st.accounts.resolved_dir(agent, &a)).into_iter().map(move |found| crate::protocol::Conversation { agent: a.agent.clone(), account: a.id.clone(), found }))
         .collect();
-    sessions.sort_unstable_by_key(|a| std::cmp::Reverse(a.found.updated));
-    Msg::Sessions { sessions }
+    all.sort_unstable_by_key(|a| std::cmp::Reverse(a.found.updated));
+    all
+}
+
+fn sessions_msg(st: &St) -> Msg {
+    Msg::Sessions { sessions: conversations(st) }
 }
 
 fn usage_msg(st: &St) -> Msg {
@@ -755,7 +757,7 @@ fn open_in_editor(path: &Path) -> anyhow::Result<()> {
 }
 
 fn accounts_msg(st: &St) -> Msg {
-    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), limits_help: a.limits_help.clone() }).collect();
+    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), limits_help: a.limits_help.clone() }).collect();
     let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
     Msg::Agents { agents, accounts }
 }

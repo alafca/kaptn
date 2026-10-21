@@ -1,23 +1,29 @@
 // Home: the Captain to talk to (an agent that runs kaptn for you, captain.rs), what needs you, and
-// your recent projects. It fills the window's right side, as the flow factory does.
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, FolderOpen, Square } from "lucide-react";
-import { client } from "./client";
+// your recent projects. It fills the window's right side, as the flow factory does. Before a
+// conversation, the message box sits in the middle with the rest under it; in one, the chat fills
+// the view (messages rising from the box at the bottom) and scrolling on past it brings up the rest.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Anchor, ArrowDown, ArrowUp, ChevronDown, FolderOpen, Plus, Square } from "lucide-react";
+import { client, MAC } from "./client";
 import { basename } from "./layout";
 import { Markdown } from "./md";
 import { agentName, type Panes } from "./names";
-import type { Agent, CaptainEvent, Groups, Project, RunInfo, Thread } from "./protocol";
+import type { Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Project, RunInfo, Thread } from "./protocol";
 import type { MenuItem } from "./widgets";
-import { Dot } from "./widgets";
+import { Dot, useEscape } from "./widgets";
 
 type Props = {
   panes: Panes;
   name: (id: number) => string;
   runs: Record<string, RunInfo>;
   agents: Agent[];
+  settings: KaptnSettings | null;
   /** Each Captain thread's events this window has (`setLog`: a thread's, read back in full). */
   log: Record<number, CaptainEvent[]>;
   setLog: (thread: number, events: CaptainEvent[]) => void;
+  /** The conversation open on Home (kept by the window, so it's there when you come back). */
+  thread: number | null;
+  setThread: (id: number | null) => void;
   onProject: (path: string) => void;
   onPane: (id: number) => void;
   onRuns: () => void;
@@ -26,24 +32,37 @@ type Props = {
 };
 
 export function Home(p: Props) {
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const loadThreads = () => client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), p.report);
+  useEffect(() => void loadThreads(), []);
+  // The open thread's events, read back once (they then come as they happen).
+  useEffect(() => {
+    const id = p.thread;
+    if (id !== null) client.request({ t: "captainthread", id }).then((m) => p.setLog(id, m.events), p.report);
+  }, [p.thread]);
+  const below = useRef<HTMLDivElement>(null);
+  const chatting = p.thread !== null;
   return (
-    <div className="home">
-      <div className="home-col">
-        <Captain {...p} />
+    <div className={"home" + (chatting ? " chatting" : "")}>
+      {chatting ? <Chat {...p} threads={threads} loadThreads={loadThreads} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} /> : <Start {...p} threads={threads} loadThreads={loadThreads} />}
+      <div className="home-below" ref={below}>
         <NeedsYou {...p} />
+        {chatting && <Conversations threads={threads} open={p.setThread} />}
         <Recent {...p} />
       </div>
     </div>
   );
 }
 
-// ---- the Captain ----
+type Threads = { threads: Thread[]; loadThreads: () => void };
 
-/** What a thread shows: its events read as messages, tool steps and approval cards. */
+// ---- what a thread shows ----
+
+/** A thread's events read as messages, tool steps, approval cards and notes. */
 type Item =
   | { kind: "user" | "say" | "note"; text: string }
   | { kind: "tool"; id: string; what: string; result?: string; error?: boolean }
-  | { kind: "ask"; id: number; what: string; allow?: boolean };
+  | { kind: "ask"; id: number; what: string; allow?: boolean; gone?: boolean };
 
 /** A tool step in a line: a command as it was run, anything else as its name. */
 const toolLine = (name: string, input: Record<string, unknown>) => (typeof input?.command === "string" ? input.command : `${name} ${Object.values(input ?? {}).filter((v) => typeof v === "string").join(" ")}`.trim());
@@ -51,7 +70,6 @@ const toolLine = (name: string, input: Record<string, unknown>) => (typeof input
 type Block = { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; is_error?: boolean };
 
 const resultText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x as Block).text ?? "").join("\n") : "");
-
 const blocksOf = (e: CaptainEvent) => ((e.message as { content?: Block[] } | undefined)?.content ?? []) as Block[];
 
 /** How each kind of event changes the items. */
@@ -66,7 +84,8 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
   // Tool results come back as the "user"'s.
   user: (items, e) => {
     for (const b of blocksOf(e).filter((b) => b.type === "tool_result")) {
-      const t = items.find((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool" && i.id === b.tool_use_id);
+      // The newest step of that id (ids are the agent's own, unique in practice).
+      const t = [...items].reverse().find((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool" && i.id === b.tool_use_id);
       if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error });
     }
   },
@@ -74,12 +93,17 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
   kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what) }),
   kaptn_decided: (items, e) => {
     const a = items.find((i): i is Extract<Item, { kind: "ask" }> => i.kind === "ask" && i.id === e.id);
-    if (a) a.allow = !!e.allow;
+    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow });
   },
   kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", text: `The Captain ended with an error${e.error ? `: ${String(e.error)}` : "."}` })),
   kaptn_stopped: (items) => items.push({ kind: "note", text: "Stopped." }),
 };
-const read = (items: Item[], e: CaptainEvent) => READ[e.type]?.(items, e);
+
+function read(events: CaptainEvent[]) {
+  const items: Item[] = [];
+  events.forEach((e) => READ[e.type]?.(items, e));
+  return items;
+}
 
 /** Whether the Captain is working on the thread's last message. */
 const working = (events: CaptainEvent[]) => {
@@ -87,139 +111,283 @@ const working = (events: CaptainEvent[]) => {
   return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
 };
 
-function Captain({ log, setLog, agents, report }: Props) {
-  const [threads, setThreads] = useState<Thread[]>([]);
-  const [thread, setThread] = useState<number | null>(null);
+/** Every thread's requests waiting for the user, and whether any thread is working (the sidebar's
+ *  Home row, and Needs you). */
+export function captainState(log: Record<number, CaptainEvent[]>) {
+  const asks: { thread: number; id: number; what: string }[] = [];
+  let busy = false;
+  for (const [thread, events] of Object.entries(log)) {
+    busy ||= working(events);
+    for (const it of read(events)) if (it.kind === "ask" && it.allow === undefined && !it.gone) asks.push({ thread: +thread, id: it.id, what: it.what });
+  }
+  return { busy, asks };
+}
+
+/** Items as shown: a turn's tool steps folded into one group. */
+type Shown = Item | { kind: "steps"; steps: Extract<Item, { kind: "tool" }>[] };
+function fold(items: Item[]): Shown[] {
+  const out: Shown[] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (it.kind !== "tool") out.push(it);
+    else if (last?.kind === "steps") last.steps.push(it);
+    else out.push({ kind: "steps", steps: [it] });
+  }
+  return out;
+}
+
+// ---- the message box ----
+
+/** The message box: what's typed, the agent and its model (for a new conversation; a conversation
+ *  keeps its agent), send or stop. */
+function Composer({ agents, settings, report, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
   const [text, setText] = useState("");
-  const list = useRef<HTMLDivElement>(null);
-  const loadThreads = () => client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), report);
-  useEffect(() => void loadThreads(), []);
-  const pick = (id: number | null) => {
-    setThread(id);
-    if (id !== null) client.request({ t: "captainthread", id }).then((m) => setLog(id, m.events), report);
-  };
-  const events = thread !== null ? (log[thread] ?? []) : [];
-  const items: Item[] = [];
-  events.forEach((e) => read(items, e));
-  const busy = working(events);
-  // In braces: scrollTo returns a promise in newer Chromium, and an effect may return only a cleanup.
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const agent = locked ?? settings?.captain_agent ?? "";
   useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [events.length]);
-
+    setModels([]);
+    if (agent) client.request({ t: "models", agent }).then((m) => setModels(m.models), () => {});
+  }, [agent]);
+  const set = (key: string, value: string) => client.request({ t: "setsetting", key, value }).catch(report);
   const send = () => {
-    const t = text.trim();
-    if (!t) return;
+    if (!text.trim()) return;
+    onSend(text.trim());
     setText("");
-    client.request({ t: "captainsend", thread: thread ?? undefined, text: t }).then((m) => {
-      if (thread === null) setThread(m.thread.id);
-      void loadThreads();
-    }, report);
   };
-  const open = (url: string) => void client.request({ t: "openlink", id: 0, target: url }).catch(report);
-  const approve = (id: number, allow: boolean) => void client.request({ t: "approve", id, allow }).catch(report);
-  const who = threads.find((t) => t.id === thread);
-
+  const model = settings?.captain_model ?? "";
+  const captains = agents.filter((a) => a.captain);
   return (
-    <section className="captain" aria-label="Captain">
-      <div className="captain-head">
-        <h2 className="home-title">Captain</h2>
-        <select aria-label="Conversation" value={thread ?? ""} onChange={(e) => pick(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">New conversation</option>
-          {threads.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
+    <div className="composer">
+      <textarea
+        aria-label="Message the Captain"
+        placeholder="Ask the Captain to look into something, or to get work going…"
+        value={text}
+        rows={2}
+        autoFocus={autoFocus}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey) return;
+          e.preventDefault();
+          send();
+        }}
+      />
+      <div className="composer-bar">
+        <select aria-label="Agent" value={agent} disabled={!!locked} title={locked ? "A conversation stays with its agent: start a new one for another" : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
+          {captains.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
             </option>
           ))}
         </select>
-      </div>
-      {items.length > 0 && (
-        <div className="captain-log" ref={list} aria-live="polite">
-          {items.map((it, i) => (
-            <CaptainItem key={i} item={it} open={open} approve={approve} />
+        <select aria-label="Model" value={model} onChange={(e) => void set("captain_model", e.target.value)} title="Its model: a change applies from the next message">
+          <option value="">Default model</option>
+          {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
           ))}
-          {busy && <div className="captain-busy">Working…</div>}
-        </div>
-      )}
-      <div className="captain-box">
-        <textarea
-          aria-label="Message the Captain"
-          placeholder="Ask the Captain: “check the latest issues in the in2ai projects and see what needs doing”"
-          value={text}
-          rows={3}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey) return;
-            e.preventDefault();
-            send();
-          }}
-        />
-        <div className="captain-foot">
-          <span className="muted">{who ? `${agentName(agents, who.agent)} · Enter sends, Shift+Enter for a new line` : "Enter sends, Shift+Enter for a new line"}</span>
-          {busy && thread !== null ? (
-            <button className="btn" onClick={() => void client.request({ t: "captainstop", thread }).catch(report)}>
-              <Square size={12} aria-hidden /> Stop
-            </button>
-          ) : (
-            <button className="btn primary" aria-label="Send" disabled={!text.trim()} onClick={send}>
-              <ArrowUp size={14} aria-hidden />
-            </button>
+        </select>
+        <span className="grow" />
+        {busy ? (
+          <button className="composer-go" aria-label="Stop" title="Stop" onClick={onStop}>
+            <Square size={12} aria-hidden />
+          </button>
+        ) : (
+          <button className="composer-go" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={send}>
+            <ArrowUp size={15} aria-hidden />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Sends to the open thread (none: a new one, which opens). */
+function useSend(p: Props & Threads) {
+  return (text: string) =>
+    client.request({ t: "captainsend", thread: p.thread ?? undefined, text }).then((m) => {
+      p.setThread(m.thread.id);
+      p.loadThreads();
+    }, p.report);
+}
+
+// ---- before a conversation ----
+
+function Start(p: Props & Threads) {
+  const send = useSend(p);
+  return (
+    <section className="home-start" aria-label="Captain">
+      <h1 className="home-hello">What should the crew work on?</h1>
+      <Composer {...p} busy={false} onSend={send} onStop={() => {}} autoFocus />
+      <p className="home-hint">The Captain runs kaptn for you: it looks into your projects, then hands work to agents in panes.</p>
+      <Conversations threads={p.threads} open={p.setThread} />
+    </section>
+  );
+}
+
+/** The newest conversations, to pick one up again. */
+function Conversations({ threads, open }: { threads: Thread[]; open: (id: number) => void }) {
+  if (!threads.length) return null;
+  return (
+    <section className="convos" aria-label="Conversations">
+      <h2 className="home-title">Conversations</h2>
+      {threads.slice(0, 5).map((t) => (
+        <button key={t.id} className="convo" onClick={() => open(t.id)}>
+          <span className="convo-title">{t.title}</span>
+          <span className="convo-when">{ago(t.updated)}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+// ---- in a conversation ----
+
+function Chat(p: Props & Threads & { onBelow: () => void }) {
+  const events = p.log[p.thread!] ?? [];
+  const items = useMemo(() => fold(read(events)), [events]);
+  const busy = working(events);
+  const list = useRef<HTMLDivElement>(null);
+  // In braces: scrollTo returns a promise in newer Chromium, and an effect may return only a cleanup.
+  useEffect(() => {
+    list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [items.length, busy]);
+  const send = useSend(p);
+  const t = p.threads.find((x) => x.id === p.thread);
+  const open = (url: string) => void client.request({ t: "openlink", target: url }).catch(p.report);
+  const approve = (id: number, allow: boolean) => void client.request({ t: "approve", id, allow }).catch(p.report);
+  return (
+    <section className="chat" aria-label="Captain">
+      <header className="chat-head">
+        <ThreadSwitch threads={p.threads} current={t} open={p.setThread} />
+        <button className="chat-new" onClick={() => p.setThread(null)} title="A new conversation">
+          <Plus size={14} aria-hidden /> New
+        </button>
+      </header>
+      <div className="chat-log" ref={list} aria-live="polite">
+        <div className="chat-col">
+          {items.map((it, i) => (
+            <ChatItem key={i} item={it} open={open} approve={approve} />
+          ))}
+          {busy && (
+            <div className="typing" role="status" aria-label="The Captain is working">
+              <span />
+              <span />
+              <span />
+            </div>
           )}
         </div>
+      </div>
+      <div className="chat-dock">
+        <Composer {...p} locked={t?.agent} busy={busy} onSend={send} onStop={() => void client.request({ t: "captainstop", thread: p.thread! }).catch(p.report)} autoFocus />
+        <button className="to-below" onClick={p.onBelow}>
+          <ArrowDown size={12} aria-hidden /> Recent
+        </button>
       </div>
     </section>
   );
 }
 
-function CaptainItem({ item, open, approve }: { item: Item; open: (url: string) => void; approve: (id: number, allow: boolean) => void }) {
+/** The conversation's title: a click lists the others, to switch (a filter on top). */
+function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?: Thread; open: (id: number) => void }) {
+  const [shown, setShown] = useState(false);
+  const [q, setQ] = useState("");
+  useEscape(() => setShown(false));
+  const found = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="switch">
+      <button className="switch-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>
+        {current?.title ?? "Conversation"} <ChevronDown size={13} aria-hidden />
+      </button>
+      {shown && (
+        <div className="switch-pop" role="dialog" aria-label="Conversations">
+          <input autoFocus aria-label="Find a conversation" placeholder="Find…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="switch-items">
+            {found.map((t) => (
+              <button key={t.id} className={"convo" + (t.id === current?.id ? " on" : "")} onClick={() => (open(t.id), setShown(false))}>
+                <span className="convo-title">{t.title}</span>
+                <span className="convo-when">{ago(t.updated)}</span>
+              </button>
+            ))}
+            {!found.length && <p className="muted">None found.</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatItem({ item, open, approve }: { item: Shown; open: (url: string) => void; approve: (id: number, allow: boolean) => void }) {
   switch (item.kind) {
     case "user":
-      return <div className="cap-user">{item.text}</div>;
+      return <div className="msg-user">{item.text}</div>;
     case "say":
-      return <Markdown text={item.text} open={open} />;
-    case "note":
-      return <div className="cap-note">{item.text}</div>;
-    case "tool":
       return (
-        <details className={"cap-tool" + (item.error ? " failed" : "")}>
-          <summary>
-            <code>{item.what}</code>
-          </summary>
-          {item.result !== undefined && <pre>{item.result || "(nothing)"}</pre>}
-        </details>
-      );
-    case "ask":
-      return (
-        <div className="cap-ask" role="group" aria-label="The Captain asks">
-          <span>{item.what}?</span>
-          {item.allow === undefined ? (
-            <span className="cap-ask-btns">
-              <button className="btn" onClick={() => approve(item.id, false)}>
-                Deny
-              </button>
-              <button className="btn primary" onClick={() => approve(item.id, true)}>
-                Allow
-              </button>
-            </span>
-          ) : (
-            <span className="muted">{item.allow ? "Allowed" : "Denied"}</span>
-          )}
+        <div className="msg-captain">
+          <Anchor size={14} className="msg-mark" aria-label="Captain" />
+          <Markdown text={item.text} open={open} />
         </div>
       );
+    case "note":
+      return <div className="msg-note">{item.text}</div>;
+    case "steps":
+      return <Steps steps={item.steps} />;
+    case "tool":
+      return null; // folded into steps
+    case "ask":
+      return <Ask item={item} approve={approve} />;
   }
+}
+
+/** A turn's tool steps: one quiet line, each command and what it printed when opened. */
+function Steps({ steps }: { steps: Extract<Item, { kind: "tool" }>[] }) {
+  return (
+    <details className={"msg-steps" + (steps.some((s) => s.error) ? " failed" : "")}>
+      <summary>Ran {steps.length === 1 ? <code>{steps[0].what}</code> : `${steps.length} commands`}</summary>
+      {steps.map((s) => (
+        <div key={s.id} className={"cap-tool" + (s.error ? " failed" : "")}>
+          <code>{s.what}</code>
+          {s.result !== undefined && <pre>{s.result || "(nothing)"}</pre>}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+/** What the Captain waits for the user to allow, and the answer once given. */
+function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve: (id: number, allow: boolean) => void }) {
+  const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.allow ? "Allowed" : "Denied";
+  return (
+    <div className="cap-ask" role="group" aria-label="The Captain asks">
+      <span>{item.what}?</span>
+      {answer ? (
+        <span className="muted">{answer}</span>
+      ) : (
+        <span className="cap-ask-btns">
+          <button className="btn" onClick={() => approve(item.id, false)}>
+            Deny
+          </button>
+          <button className="btn primary" onClick={() => approve(item.id, true)}>
+            Allow
+          </button>
+        </span>
+      )}
+    </div>
+  );
 }
 
 // ---- needs you ----
 
-function NeedsYou({ panes, name, runs, onPane, onRuns }: Props) {
-  const rows: { key: string; state: string; text: string; go: () => void }[] = [];
+function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread }: Props) {
+  const rows: { key: string; text: string; go: () => void }[] = [];
+  for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks: ${a.what}`, go: () => setThread(a.thread) });
   for (const [id, p] of Object.entries(panes)) {
     const go = () => onPane(+id);
-    if (p.state === "needs") rows.push({ key: `n${id}`, state: "needs", text: `${name(+id)} needs you`, go });
-    if (p.switch_to || p.resume_at) rows.push({ key: `l${id}`, state: "needs", text: `${name(+id)} is out of usage`, go });
+    if (p.state === "needs") rows.push({ key: `n${id}`, text: `${name(+id)} needs you`, go });
+    if (p.switch_to || p.resume_at) rows.push({ key: `l${id}`, text: `${name(+id)} is out of usage`, go });
   }
   for (const r of Object.values(runs)) {
-    if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, state: "needs", text: `Flow ${r.flow} waits for you`, go: onRuns });
+    if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
   if (!rows.length) return null;
   return (
@@ -228,7 +396,7 @@ function NeedsYou({ panes, name, runs, onPane, onRuns }: Props) {
       <div className="needs">
         {rows.map((r) => (
           <button key={r.key} className="needs-row" onClick={r.go}>
-            <Dot state={r.state} /> {r.text}
+            <Dot state="needs" /> {r.text}
           </button>
         ))}
       </div>
@@ -248,24 +416,29 @@ function ago(ms: number) {
   if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
   return `${Math.round(m / 1440)} days ago`;
 }
+const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-function Recent({ agents, onProject, menu, report, panes }: Props) {
+function Recent({ agents, onProject, menu, report }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [groups, setGroups] = useState<Groups>({ groups: [], hidden: [] });
   const [group, setGroup] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const take = (m: { projects: Project[]; groups: Groups }) => (setProjects(m.projects), setGroups(m.groups));
-  // Again as panes come and go (what's open, what needs you).
-  const count = Object.keys(panes).length;
-  useEffect(() => void client.request({ t: "projects" }).then(take, report), [count]);
+  useEffect(() => void client.request({ t: "projects" }).then(take, report), []);
   const save = (g: Groups) => client.request({ t: "projectssave", groups: g }).then(take, report);
   const inGroup = (name: string, path: string, add: boolean) =>
-    save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => f !== path) })) });
+    save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => !samePath(f, path)) })) });
+  // A project in a group by one of its root folders can't leave it on its own: only those picked by hand.
+  const groupItems = (pr: Project): MenuItem[] =>
+    groups.groups.flatMap((g) => {
+      if (!pr.groups.includes(g.name)) return [{ label: `Add to ${g.name}`, run: () => void inGroup(g.name, pr.path, true) }];
+      return g.folders.some((f) => samePath(f, pr.path)) ? [{ label: `Remove from ${g.name}`, run: () => void inGroup(g.name, pr.path, false) }] : [];
+    });
   const cardMenu = (e: React.MouseEvent, pr: Project) =>
     menu(e, [
       { label: "Open", run: () => onProject(pr.path) },
-      { label: "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: pr.path }).catch(report) },
-      ...groups.groups.map((g) => (pr.groups.includes(g.name) ? { label: `Remove from ${g.name}`, run: () => void inGroup(g.name, pr.path, false) } : { label: `Add to ${g.name}`, run: () => void inGroup(g.name, pr.path, true) })),
+      { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: pr.path }).catch(report) },
+      ...groupItems(pr),
       { label: "Hide", danger: true, run: () => void save({ ...groups, hidden: [...groups.hidden, pr.path] }) },
     ]);
   const shown = (projects ?? []).filter((pr) => !group || pr.groups.includes(group));

@@ -19,10 +19,11 @@ type Props = {
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
   /** The flow factory is shown (no workspace is, then). */
-  factory: boolean;
+  /** What fills the right side instead of a workspace, if anything. */
+  main: "home" | "factory" | null;
+  /** The Captain: working, or waiting for the user (the Home row's dot). */
+  captain: { busy: boolean; asks: unknown[] };
   onFactory: () => void;
-  /** Home is shown (no workspace is, then). */
-  home: boolean;
   onHome: () => void;
   onSessions: () => void;
   onMemory: () => void;
@@ -30,15 +31,19 @@ type Props = {
   onSettings: () => void;
 };
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, factory, onFactory, home, onHome, onSessions, onMemory, onUsage, onSettings }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, onFactory, onHome, onSessions, onMemory, onUsage, onSettings }: Props) {
   const drag = useReorder("y", onReorder);
-  const active = factory || home ? undefined : activeWs(layout).id;
+  const [home, factory] = [main === "home", main === "factory"];
+  const active = main ? undefined : activeWs(layout).id;
   return (
     <aside className="sidebar">
       <div className="brand">KAPTN</div>
       <button className={"action" + (home ? " on" : "")} aria-current={home} title="The Captain, what needs you, and your recent projects" onClick={onHome}>
         <House size={14} aria-hidden /> Home
+        <span className="grow" />
+        <Dot state={captain.asks.length ? "needs" : captain.busy ? "working" : undefined} />
       </button>
+      <hr className="side-rule" />
       <h2 className="section">Workspaces</h2>
       {layout.workspaces.map((w, i) => (
         <div

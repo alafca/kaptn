@@ -10,8 +10,8 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent, Conversation, PaneState } from "./protocol";
-import { Home } from "./Home";
+import type { Account, Agent, CaptainEvent, Conversation, PaneState } from "./protocol";
+import { captainState, Home } from "./Home";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -183,7 +183,16 @@ export default function App() {
     if (settings?.notifications) void notify(paneName(ref.current, panes, id), state);
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog } = useDaemon(replace, onState);
+  // The Captain asks for something while you're not looking at it: a notification, as for panes.
+  const onCaptain = useLatest((_thread: number, e: CaptainEvent) => {
+    if (e.type !== "kaptn_approval" || (document.hasFocus() && main === "home")) return;
+    if (settings?.notifications) void mayNotify().then((ok) => ok && sendNotification({ title: "The Captain asks", body: String(e.what) }));
+    if (settings?.sound) chime();
+  });
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog } = useDaemon(replace, onState, onCaptain);
+  // The conversation open on Home: the window's, kept across restarts.
+  const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);
+  const setCaptainThread = (id: number | null) => (setThreadState(id), store("captain-thread", id === null ? "" : String(id)));
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
@@ -539,7 +548,7 @@ export default function App() {
   const listed = all.filter((c) => !c.hidden);
 
   // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
-  const emptyTabEnter = (e: KeyboardEvent) => main === null && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
+  const emptyTabEnter = (e: KeyboardEvent) => !elsewhere && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
     // Something open on top has the keyboard: a pop-up, a menu (the orchestrator's own too), a rename.
     if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop")) return;
@@ -679,8 +688,11 @@ export default function App() {
       name={(id) => paneName(layout, panes, id)}
       runs={runs}
       agents={agentInfo.agents}
+      settings={settings}
       log={captainLog}
       setLog={setCaptainLog}
+      thread={captainThread}
+      setThread={setCaptainThread}
       onProject={openProject}
       onPane={revealPane}
       onRuns={() => setModal({ runs: true })}
@@ -759,9 +771,9 @@ export default function App() {
         onGoto={gotoWorkspace}
         onMenu={wsMenu}
         onNew={onStage(startWorkspace)}
-        factory={main === "factory"}
+        main={main}
+        captain={captainState(captainLog)}
         onFactory={() => showFactory()}
-        home={main === "home"}
         onHome={() => setMain("home")}
         onSessions={() => setModal({ sessions: true })}
         onMemory={() => setModal({ memory: true })}

@@ -387,22 +387,7 @@ fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
         HomeCmd::Group { name, root, folder, remove } => {
             let mut groups: crate::projects::Groups = serde_json::from_value(ask(json!({"t": "projects"}))?["groups"].take())?;
             let (root, folder): (Vec<String>, Vec<String>) = (root.iter().map(|d| absolute(d)).collect(), folder.iter().map(|d| absolute(d)).collect());
-            let at = groups.groups.iter().position(|g| g.name.eq_ignore_ascii_case(&name));
-            match (at, remove) {
-                (Some(i), true) if root.is_empty() && folder.is_empty() => drop(groups.groups.remove(i)),
-                (Some(i), true) => {
-                    let g = &mut groups.groups[i];
-                    g.roots.retain(|r| !root.contains(r));
-                    g.folders.retain(|f| !folder.contains(f));
-                }
-                (None, true) => anyhow::bail!("no group {name}"),
-                (at, false) => {
-                    let i = at.unwrap_or_else(|| (groups.groups.push(crate::projects::Group { name: name.clone(), ..Default::default() }), groups.groups.len() - 1).1);
-                    let g = &mut groups.groups[i];
-                    g.roots.extend(root.into_iter().filter(|r| !g.roots.contains(r)).collect::<Vec<_>>());
-                    g.folders.extend(folder.into_iter().filter(|f| !g.folders.contains(f)).collect::<Vec<_>>());
-                }
-            }
+            crate::projects::edit_group(&mut groups, &name, root, folder, remove)?;
             quiet(ask(json!({"t": "projectssave", "groups": groups}))?, as_json);
         }
         HomeCmd::Workspaces => out(&ask(json!({"t": "layout"}))?, &|r| {

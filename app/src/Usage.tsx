@@ -1,5 +1,5 @@
 // Usage: tokens and limits per account, from each agent's own local records (read by the daemon).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
 import { AccountNav, EmptyAccounts, Sheet, useEscape } from "./widgets";
@@ -140,44 +140,121 @@ function Tile({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** One series (total tokens per day): bars on a baseline, hover a bar for its breakdown. */
+/** The kinds of tokens a day's bar is made of, bottom up: what was written, what was read, then the
+ *  cache's (shown with "Show cache"; reads are most of the total and drown the rest). */
+const KINDS = [
+  ["output", "Output", "k-out"],
+  ["input", "Input", "k-in"],
+  ["cache_write", "Cache write", "k-cw"],
+  ["cache_read", "Cache read", "k-cr"],
+] as const;
+const DAY = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric", timeZone: "UTC" });
+const LONG_DAY = new Intl.DateTimeFormat([], { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+
+/** A round step for about three gridlines up to `max` (1, 2 or 5 times a power of ten). */
+function step(max: number) {
+  const raw = max / 3;
+  const p = 10 ** Math.floor(Math.log10(raw || 1));
+  return Math.max(1, [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? p * 10);
+}
+
+/** The box's width as it changes (the chart is drawn at its real size, so its text stays the UI's). */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(600);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width)));
+    if (ref.current) ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
+/** Tokens per day, stacked by kind on one axis, with gridlines; point at (or Tab to) a day for its
+ *  breakdown. */
 function DailyBars({ series }: { series: { day: string; t?: Tokens }[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...series.map((x) => total(x.t)));
-  const W = 600, H = 140, gap = 2;
-  const bw = W / series.length - gap;
+  const [cache, setCache] = useState(false);
+  const [box, W] = useWidth();
+  const kinds = KINDS.filter(([k]) => cache || !k.startsWith("cache"));
+  const value = (t?: Tokens) => (t ? kinds.reduce((s, [k]) => s + t[k], 0) : 0);
+  const peak = Math.max(1, ...series.map((x) => value(x.t)));
+  const s = step(peak);
+  const top = Math.ceil(peak / s) * s;
+  const [H, left, bottom] = [160, 44, 20];
+  const plot = W - left;
+  const slot = plot / series.length;
+  const bw = Math.max(2, slot * 0.65);
+  const y = (v: number) => H - (v / top) * H;
+  const today = utcDay(new Date());
   const h = series[hover ?? -1];
   return (
-    <div className="bars" onMouseLeave={() => setHover(null)}>
-      <svg viewBox={`0 0 ${W} ${H + 18}`} role="group" aria-label="Tokens per day">
-        <line x1="0" x2={W} y1={H} y2={H} className="axis" />
+    <div className="bars" ref={box} onMouseLeave={() => setHover(null)}>
+      <div className="bars-legend">
+        {kinds.map(([k, label, cls]) => (
+          <span key={k}>
+            <i className={cls} aria-hidden /> {label}
+          </span>
+        ))}
+        <label className="bars-cache">
+          <input type="checkbox" checked={cache} onChange={(e) => setCache(e.target.checked)} /> Show cache
+        </label>
+      </div>
+      <svg width={W} height={H + bottom} role="group" aria-label="Tokens per day">
+        {Array.from({ length: top / s + 1 }, (_, i) => i * s).map((v) => (
+          <g key={v}>
+            <line x1={left} x2={W} y1={y(v)} y2={y(v)} className={v ? "grid" : "axis"} />
+            <text x={left - 6} y={y(v) + 4} className="tick" textAnchor="end">
+              {tokens(v)}
+            </text>
+          </g>
+        ))}
         {series.map((x, i) => {
-          const v = total(x.t);
-          const bh = v ? Math.max(2, (v / max) * (H - 8)) : 0;
-          const xpos = i * (bw + gap);
+          const x0 = left + i * slot + (slot - bw) / 2;
+          let base = 0;
+          const segs = kinds.map(([k, , cls]) => {
+            const v = x.t ? x.t[k] : 0;
+            const seg = { cls, y0: base, y1: base + v };
+            base += v;
+            return seg;
+          }).filter((g) => g.y1 > g.y0);
+          const label = `${LONG_DAY.format(new Date(x.day))}: ${tokens(value(x.t))} tokens`;
           return (
-            <g key={x.day} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} role="img" aria-label={`${x.day}: ${tokens(v)} tokens`}>
-              <rect x={xpos} y={0} width={bw + gap} height={H} className="hit" />
-              {bh > 0 && <rect x={xpos} y={H - bh} width={bw} height={bh} rx={Math.min(4, bw / 2)} className={"bar" + (hover === i ? " on" : "")} />}
-              {(i % 7 === series.length % 7 || i === series.length - 1) && (
-                <text x={i === series.length - 1 ? xpos + bw : xpos + bw / 2} y={H + 13} className="tick" textAnchor={i === series.length - 1 ? "end" : "middle"}>
-                  {x.day.slice(5)}
+            <g key={x.day} className={hover !== null && hover !== i ? "dim" : undefined} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} role="img" aria-label={label}>
+              <rect x={left + i * slot} y={0} width={slot} height={H} className="hit" />
+              {!segs.length && <rect x={x0} y={H - 2} width={bw} height={2} className="none" />}
+              {segs.map((g, j) => {
+                const [yt, yb] = [y(g.y1), y(g.y0)];
+                // 2px between stacked parts; only the top one has rounded corners.
+                const ht = Math.max(1, yb - yt - (j ? 2 : 0));
+                const r = j === segs.length - 1 ? Math.min(4, bw / 2, ht) : 0;
+                return <path key={g.cls} className={g.cls} d={`M${x0},${yt + ht} V${yt + r} Q${x0},${yt} ${x0 + r},${yt} H${x0 + bw - r} Q${x0 + bw},${yt} ${x0 + bw},${yt + r} V${yt + ht} Z`} />;
+              })}
+              {x.day === today && <circle cx={x0 + bw / 2} cy={H + 6} r={2} className="today" />}
+              {(i % 7 === (series.length - 1) % 7 || i === series.length - 1) && (
+                <text x={x0 + bw / 2} y={H + 16} className="tick" textAnchor={i === series.length - 1 ? "end" : "middle"}>
+                  {DAY.format(new Date(x.day))}
                 </text>
               )}
             </g>
           );
         })}
       </svg>
-      <div className="bars-tip" aria-live="polite">
-        {h ? (
-          <>
-            <b>{h.day}</b> · {tokens(total(h.t))} tokens
-            {h.t && ` (input ${tokens(h.t.input)} · output ${tokens(h.t.output)} · cache read ${tokens(h.t.cache_read)} · cache write ${tokens(h.t.cache_write)})`}
-          </>
-        ) : (
-          <>{series.some((x) => total(x.t)) ? `peak ${tokens(max)} tokens/day · point at a bar for details` : "no use in this period"}</>
-        )}
-      </div>
+      {!series.some((x) => value(x.t)) && <p className="bars-empty">No use in these days.</p>}
+      {h && (
+        <div className="bars-tip" role="status" style={{ left: Math.min(W - 220, Math.max(0, left + hover! * slot + slot / 2 - 110)) }}>
+          <b>{LONG_DAY.format(new Date(h.day))}</b>
+          {h.t ? (
+            KINDS.map(([k, label, cls]) => (
+              <span key={k}>
+                <i className={cls} aria-hidden /> {label} <b>{tokens(h.t![k])}</b>
+              </span>
+            ))
+          ) : (
+            <span>No use</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

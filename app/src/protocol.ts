@@ -8,8 +8,9 @@ export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
  *  the account it offers to go on in. `agent`: none for a shell. `parent`: the pane whose agent started
  *  it (none: the user did). `asking`: what it needs the user for. */
 export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
-/** `limits_help`: what the usage view says before the agent reported any limits. */
-export type Agent = { id: string; name: string; limits_help: string };
+/** `limits_help`: what the usage view says before the agent reported any limits. `captain`: it can be
+ *  the Captain. */
+export type Agent = { id: string; name: string; limits_help: string; captain?: boolean };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
@@ -118,7 +119,8 @@ export type Req =
   | { t: "setconfig"; account: string; file: string; key: string; value: unknown }
   | { t: "openconfig"; account: string; file: string }
   | { t: "openfolder"; path: string }
-  | { t: "openlink"; id: number; target: string }
+  /** No `id`: a link outside any pane (a web address). */
+  | { t: "openlink"; id?: number; target: string }
   | { t: "linkpaths"; id: number; paths: string[] }
   | { t: "settings" }
   | { t: "setsetting"; key: string; value: unknown }

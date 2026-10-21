@@ -131,6 +131,7 @@ if (process.argv.includes("--headless")) await headless();
 async function headless() {
   const say = (e) => process.stdout.write(JSON.stringify(e) + "\n");
   let buf = "";
+  let n = 0;
   for await (const chunk of process.stdin) {
     buf += chunk;
     let nl;
@@ -139,7 +140,6 @@ async function headless() {
       buf = buf.slice(nl + 1);
       const asked = text.split("</kaptn-now>").pop().trim();
       say({ type: "system", subtype: "init", session_id: "fake-captain" });
-      let n = 0;
       for (const line of asked.split(/\r?\n/)) {
         const run = line.match(/^fake: run (.+)$/)?.[1];
         if (!run) continue;

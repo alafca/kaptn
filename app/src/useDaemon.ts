@@ -10,7 +10,7 @@ type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
 
 /** Its arguments must be stable (they're registered once). `onState`: a pane's state changed (working, needs, done…). */
-export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: PaneState) => void) {
+export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: PaneState) => void, onCaptain: (thread: number, event: CaptainEvent) => void) {
   const [panes, setPanes] = useState<Panes>({});
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setShown] = useState<Status>(null);
@@ -48,7 +48,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
       settings: (m) => setSettings(m.settings),
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
-      captain: (m) => setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })),
+      captain: (m) => (setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })), onCaptain(m.thread, m.event)),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
       // exit event says so, and the error is only noise.
       error: (m) => !/^no pane \d+$/.test(m.error) && setStatus(m.error),
@@ -77,7 +77,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       }
     };
     client.connect();
-  }, [replace, onState, setStatus]);
+  }, [replace, onState, onCaptain, setStatus]);
 
   return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog };
 }

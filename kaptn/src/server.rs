@@ -28,15 +28,15 @@ fn authed(st: &St, q: &HashMap<String, String>) -> bool {
 }
 
 /// Who signed a `/cli` request: the daemon's token (a terminal), a pane's (`pane_token`: that pane),
-/// or a Captain's (the same parameter: its thread). Neither: refused.
-fn signer(st: &St, q: &HashMap<String, String>) -> Option<Caller> {
-    let by = |pane, captain| Caller { conn: 0, pane, captain };
+/// or a Captain's (the same parameter: its thread, the second). Neither: refused.
+fn signer(st: &St, q: &HashMap<String, String>) -> Option<(Caller, Option<u64>)> {
+    let by = |pane| Caller { conn: 0, pane };
     if authed(st, q) {
-        return Some(by(None, None));
+        return Some((by(None), None));
     }
     let t = q.get("pane_token")?;
-    let pane = st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| by(Some(p.id), None));
-    pane.or_else(|| crate::captain::thread_of(st, t).map(|thread| by(None, Some(thread))))
+    let pane = st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| (by(Some(p.id)), None));
+    pane.or_else(|| crate::captain::thread_of(st, t).map(|thread| (by(None), Some(thread))))
 }
 
 pub fn same(a: &str, b: &str) -> bool {
@@ -65,10 +65,12 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
 
 /// `kaptn pane …` (cli.rs) and `kaptn notify`: one request per HTTP call, one reply.
 async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) -> Response {
-    let Some(by) = signer(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
+    let Some((by, captain)) = signer(&st, &q) else { return StatusCode::FORBIDDEN.into_response() };
     let reply = match serde_json::from_str::<Req>(&body) {
         Err(e) => Msg::error(e),
         Ok(req) if !cli_may(&req) => Msg::error("not something kaptn pane can do"),
+        // What the Captain may only do with the user's say-so (captain.rs).
+        Ok(req) if let Some(thread) = captain.filter(|_| crate::captain::asks(&st, &req)) => crate::captain::approval(&st, thread, req, by).await,
         Ok(req) => match dispatch(&st, req, by) {
             Answer::Now(m) => m,
             Answer::Later(f) => f.await,
@@ -113,7 +115,7 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 }
                 None => Msg::error(format!("no pane {id}")),
             }),
-            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None, captain: None }),
+            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None }),
         };
         match answer {
             Answer::Now(m) => reply(&out, m, rid).await,

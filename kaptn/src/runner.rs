@@ -312,9 +312,9 @@ impl Active {
     }
 
     fn record(&mut self, event: Event) {
-        let line = serde_json::to_string(&Logged { at: now_ms(), event: event.clone() }).unwrap() + "\n";
+        let line = serde_json::to_string(&Logged { at: now_ms(), event: event.clone() }).unwrap();
         let path = self.dir().join("events.jsonl");
-        if let Err(e) = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes())) {
+        if let Err(e) = crate::files::append_line(&path, &line) {
             eprintln!("run {}: writing {}: {e}", self.id, path.display());
         }
         if let Event::Started { node, pane, .. } = &event {

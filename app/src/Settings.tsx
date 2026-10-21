@@ -301,141 +301,237 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
   );
 }
 
-/** kaptn's on/off settings: key, title, one line of help. */
-const SWITCHES: [string, string, string][] = [
-  ["auto_continue", "Continue after a usage limit resets", "Types “continue” into the stopped pane. Claude Code already does this by default."],
-  ["resume_last", "Resume the folder's last conversation", "New agent panes pick up their newest conversation in that folder."],
-  ["kaptn_skill", "Agents can call other agents", "They can open other agents beside them and hand them work."],
-  ["flow_close_old_panes", "Close a flow step's old pane", "When a step runs again, its previous pane closes."],
-  ["confirm_close", "Ask before closing an agent", "Closing its pane, tab or workspace asks first."],
-  ["notifications", "Desktop notifications", "When an agent needs you or finishes."],
-  ["sound", "Sound", "A short chime when an agent needs you or finishes."],
-  ["screen_reader", "Screen reader support", "Terminals keep their text where screen readers find it."],
-];
+type SetFn = (key: string, value: unknown) => Promise<void>;
+
+/** A group of settings: a card with a small heading. */
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="set-card" aria-label={title}>
+      <h3 className="set-head">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** One setting: its name and a line of help, its control on the right. */
+function Row({ title, help, children }: { title: string; help?: string; children: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <span>
+        <b>{title}</b>
+        {help && <span className="vs-help">{help}</span>}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+/** An on/off switch. */
+function Toggle({ on, label, set }: { on: boolean; label: string; set: (on: boolean) => void }) {
+  return <button role="switch" aria-checked={on} aria-label={label} className="toggle" onClick={() => set(!on)} />;
+}
+
+/** A dropdown of `[value, label]` options. */
+function Choice({ label, value, options, set }: { label: string; value: string; options: [string, string][]; set: (v: string) => void }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
+      {options.map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** An on/off setting of kaptn's. */
+function OnOff({ settings, set, k, title, help }: { settings: KaptnSettings; set: SetFn; k: keyof KaptnSettings; title: string; help: string }) {
+  return (
+    <Row title={title} help={help}>
+      <Toggle on={!!settings[k]} label={title} set={(v) => void set(k, v)} />
+    </Row>
+  );
+}
 
 /** kaptn's own settings; the daemon keeps them, so they apply with the window closed too. Starting
  *  with the system is the OS's to keep. */
 function General({ settings, agents, accounts }: { settings: KaptnSettings | null; agents: Agent[]; accounts: Account[] }) {
   const [error, setError] = useState<string | null>(null);
   // The daemon tells every window of a change, this one too: `settings` comes back with it.
-  const set = (key: string, value: unknown) => client.request({ t: "setsetting", key, value }).then(() => setError(null), (e) => setError(e.message));
+  const set: SetFn = (key, value) => client.request({ t: "setsetting", key, value }).then(() => setError(null), (e) => setError(e.message));
   if (!settings) return <p className="settings-help">Loading…</p>;
-  const values = settings as Record<string, unknown>;
-  const field = (key: string, title: string, help: string, type: "text" | "number", placeholder?: string) => (
-    <div className="setting">
-      <span>
-        <b>{title}</b>
-        <span className="vs-help">{help}</span>
-      </span>
-      <Commit aria-label={title} type={type} value={String(values[key])} placeholder={placeholder} onCommit={(v) => set(key, type === "number" ? Number(v) : v)} />
+  const p = { settings, set };
+  return (
+    <div className="set-cards">
+      <Group title="Startup and windows">
+        <StartWithSystem />
+        <OnOff {...p} k="confirm_close" title="Ask before closing an agent" help="Closing its pane, tab or workspace asks first." />
+      </Group>
+      <Group title="Agents">
+        <OnOff {...p} k="resume_last" title="Resume the folder's last conversation" help="New agent panes pick up their newest conversation in that folder." />
+        <OnOff {...p} k="kaptn_skill" title="Agents can call other agents" help="They can open other agents beside them and hand them work." />
+        <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, its previous pane closes." />
+      </Group>
+      <Group title="Notifications">
+        <Row title="When an agent needs you or finishes" help="While you're not looking at it. The Captain asking for something too.">
+          <Choice
+            label="When an agent needs you or finishes"
+            value={settings.notifications ? (settings.sound ? "both" : "note") : "none"}
+            options={[
+              ["none", "Nothing"],
+              ["note", "Notification"],
+              ["both", "Notification and sound"],
+            ]}
+            set={(v) => void set("notifications", v !== "none").then(() => set("sound", v === "both"))}
+          />
+        </Row>
+      </Group>
+      <Group title="Usage limits">
+        <Limits {...p} agents={agents} accounts={accounts} />
+      </Group>
+      <Group title="Captain">
+        <CaptainSettings {...p} agents={agents} accounts={accounts} />
+      </Group>
+      <Group title="Terminals">
+        <Terminals {...p} />
+      </Group>
+      <Group title="Accessibility">
+        <OnOff {...p} k="screen_reader" title="Screen reader support" help="Terminals keep their text where screen readers find it." />
+      </Group>
+      {error && <div className="vs-warn">{error}</div>}
     </div>
   );
+}
+
+/** What happens when an agent's account runs out: one choice over auto_continue, switch_ask and
+ *  switch_auto. Offering or switching also waits and continues when there's no other account. */
+const LIMITS: Record<string, [boolean, boolean, boolean]> = { none: [false, false, false], wait: [true, false, false], offer: [true, true, false], switch: [true, false, true] };
+
+function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; set: SetFn; agents: Agent[]; accounts: Account[] }) {
+  const mode = settings.switch_auto ? "switch" : settings.switch_ask ? "offer" : settings.auto_continue ? "wait" : "none";
+  const pick = async (m: string) => {
+    const [cont, ask, auto] = LIMITS[m];
+    await set("auto_continue", cont);
+    await set("switch_ask", ask);
+    await set("switch_auto", auto);
+  };
   return (
     <>
-      {SWITCHES.map(([key, title, help]) => (
-        <label key={key} className="check">
-          <input type="checkbox" checked={!!values[key]} onChange={(e) => set(key, e.target.checked)} />
-          <span>
-            <b>{title}</b>
-            <span className="vs-help">{help}</span>
-          </span>
-        </label>
-      ))}
-      <StartWithSystem />
-      <div className="settings-group">Captain</div>
-      <div className="setting">
-        <span>
-          <b>Agent and account</b>
-          <span className="vs-help">Who the Captain on Home is. Its messages use this account's usage.</span>
-        </span>
-        <select
-          aria-label="Captain's account"
-          value={`${settings.captain_agent}/${settings.captain_account}`}
-          onChange={(e) => {
-            const [agent, account] = e.target.value.split("/");
-            void set("captain_agent", agent).then(() => set("captain_account", account));
-          }}
-        >
-          {agents.map((g) => (
-            <optgroup key={g.id} label={g.name}>
-              <option value={`${g.id}/`}>{g.name}: its only or usual account</option>
-              {accounts
-                .filter((a) => a.agent === g.id)
-                .map((a) => (
-                  <option key={a.id} value={`${g.id}/${a.id}`}>
-                    {g.name} · {a.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
-      </div>
-      {field("captain_model", "Model", "The Captain's model: sonnet is enough for running kaptn, and cheaper. Empty: the agent's default.", "text", "sonnet")}
-      <div className="settings-group">Usage limits</div>
-      <Switching settings={settings} agents={agents} accounts={accounts} set={set} />
-      <div className="settings-group">Terminals</div>
-      {field("font_family", "Font", "Any font installed on this computer.", "text", "Cascadia Mono")}
-      {field("font_size", "Font size", "6 to 40.", "number")}
-      {field("scrollback", "Scrollback", "Lines kept above the screen, up to 100,000.", "number")}
-      {error && <div className="vs-warn">{error}</div>}
+      <Row title="When an account runs out" help="An agent stopped on its account's usage limit.">
+        <Choice
+          label="When an account runs out"
+          value={mode}
+          options={[
+            ["none", "Nothing"],
+            ["wait", "Wait, then continue"],
+            ["offer", "Offer another account"],
+            ["switch", "Switch accounts automatically"],
+          ]}
+          set={(m) => void pick(m)}
+        />
+      </Row>
+      {mode === "switch" && (
+        <>
+          <SwitchAccounts settings={settings} agents={agents} accounts={accounts} set={set} />
+          <Row title="Order" help="Best first: always the highest account with usage left, back to it once it resets. In turn: the next one, until that runs out too.">
+            <Choice
+              label="Order"
+              value={settings.switch_prefer_first ? "best" : "turn"}
+              options={[
+                ["best", "Best first"],
+                ["turn", "In turn"],
+              ]}
+              set={(v) => void set("switch_prefer_first", v === "best")}
+            />
+          </Row>
+        </>
+      )}
     </>
   );
 }
 
-/** What happens when an agent's account runs out of usage: offer another account, or switch by
- *  itself among the ones ticked, in their order (switch.rs). */
-function Switching({ settings, agents, accounts, set }: { settings: KaptnSettings; agents: Agent[]; accounts: Account[]; set: (key: string, value: unknown) => void }) {
+/** The accounts switched between, ticked and in order (switch.rs). */
+function SwitchAccounts({ settings, agents, accounts, set }: { settings: KaptnSettings; agents: Agent[]; accounts: Account[]; set: SetFn }) {
   const list = settings.switch_accounts.filter((id) => accounts.some((a) => a.id === id));
   const shown = [...list.map((id) => accounts.find((a) => a.id === id)!), ...accounts.filter((a) => !list.includes(a.id))];
   const name = (a: Account) => `${agents.find((g) => g.id === a.agent)?.name ?? a.agent} · ${a.name}`;
   const move = (i: number, by: number) => {
     const l = [...list];
     [l[i], l[i + by]] = [l[i + by], l[i]];
-    set("switch_accounts", l);
+    void set("switch_accounts", l);
   };
-  const check = (key: keyof KaptnSettings, title: string, help: string) => (
-    <label className="check">
-      <input type="checkbox" checked={!!settings[key]} onChange={(e) => set(key, e.target.checked)} />
-      <span>
-        <b>{title}</b>
-        <span className="vs-help">{help}</span>
-      </span>
-    </label>
+  return (
+    <div className="switch-list" role="group" aria-label="Accounts to switch between, best first">
+      {!accounts.length && <p className="settings-help">No accounts yet: add them under Agent accounts.</p>}
+      {shown.map((a) => {
+        const i = list.indexOf(a.id);
+        return (
+          <div key={a.id} className="switch-row">
+            <label>
+              <input type="checkbox" checked={i >= 0} onChange={(e) => void set("switch_accounts", e.target.checked ? [...list, a.id] : list.filter((x) => x !== a.id))} />
+              <span className="switch-rank">{i >= 0 ? i + 1 : ""}</span>
+              {name(a)}
+            </label>
+            {i >= 0 && (
+              <>
+                <button className="icon-btn" aria-label={`Move ${name(a)} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                  <ChevronUp size={14} aria-hidden />
+                </button>
+                <button className="icon-btn" aria-label={`Move ${name(a)} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>
+                  <ChevronDown size={14} aria-hidden />
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
+}
+
+/** Who the Captain on Home is: its agent, account and model (its own list of models). */
+function CaptainSettings({ settings, set, agents, accounts }: { settings: KaptnSettings; set: SetFn; agents: Agent[]; accounts: Account[] }) {
+  const agent = settings.captain_agent;
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => void client.request({ t: "models", agent }).then((m) => setModels(m.models.map((x) => x.id)), () => setModels([])), [agent]);
+  const name = agents.find((a) => a.id === agent)?.name ?? agent;
   return (
     <>
-      {check("switch_ask", "Offer another account", "When an agent stops on a usage limit, its pane offers to go on in another of the agent's accounts that has usage left.")}
-      {check("switch_auto", "Switch accounts automatically", "When an agent stops on a usage limit, its conversation goes on in the next of the accounts ticked below that has usage left, in the same pane.")}
-      {settings.switch_auto && (
-        <>
-          <div className="switch-list" role="group" aria-label="Accounts to switch between, best first">
-            {!accounts.length && <p className="settings-help">No accounts yet: add them under Agent accounts.</p>}
-            {shown.map((a) => {
-              const i = list.indexOf(a.id);
-              return (
-                <div key={a.id} className="switch-row">
-                  <label>
-                    <input type="checkbox" checked={i >= 0} onChange={(e) => set("switch_accounts", e.target.checked ? [...list, a.id] : list.filter((x) => x !== a.id))} />
-                    <span className="switch-rank">{i >= 0 ? i + 1 : ""}</span>
-                    {name(a)}
-                  </label>
-                  {i >= 0 && (
-                    <>
-                      <button className="icon-btn" aria-label={`Move ${name(a)} up`} disabled={i === 0} onClick={() => move(i, -1)}>
-                        <ChevronUp size={14} aria-hidden />
-                      </button>
-                      <button className="icon-btn" aria-label={`Move ${name(a)} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>
-                        <ChevronDown size={14} aria-hidden />
-                      </button>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {check("switch_prefer_first", "Prefer the first", "On: always the highest account with usage left, and back to it once its limit resets. Off: the next one in turn, staying there until it runs out too.")}
-        </>
-      )}
+      <Row title="Agent" help="Which of your agents the Captain is.">
+        <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v).then(() => set("captain_account", ""))} />
+      </Row>
+      <Row title="Account" help="Its messages use this account's usage.">
+        <Choice label="Captain's account" value={settings.captain_account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(v) => void set("captain_account", v)} />
+      </Row>
+      <Row title="Model" help="Sonnet is enough for running kaptn, and cheaper.">
+        <Choice label="Captain's model" value={settings.captain_model} options={[["", "The agent's default"], ...[...new Set([...models, ...(settings.captain_model ? [settings.captain_model] : [])])].map((m): [string, string] => [m, m])]} set={(v) => void set("captain_model", v)} />
+      </Row>
+    </>
+  );
+}
+
+const SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20];
+const SCROLLBACK = [1000, 5000, 10000, 50000, 100000];
+
+/** The terminals' font, its size, and the lines kept above the screen. */
+function Terminals({ settings, set }: { settings: KaptnSettings; set: SetFn }) {
+  const with_ = (list: number[], v: number) => [...new Set([...list, v])].sort((a, b) => a - b);
+  return (
+    <>
+      <Row title="Font" help="Any font installed on this computer. Empty: the built-in one.">
+        <Commit aria-label="Font" list="term-fonts" value={settings.font_family} placeholder="JetBrains Mono" onCommit={(v) => void set("font_family", v)} />
+        <datalist id="term-fonts">
+          {["Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", "Fira Code", "Menlo", "SF Mono"].map((f) => (
+            <option key={f} value={f} />
+          ))}
+        </datalist>
+      </Row>
+      <Row title="Size">
+        <Choice label="Font size" value={String(settings.font_size)} options={with_(SIZES, settings.font_size).map((n) => [String(n), `${n} px`])} set={(v) => void set("font_size", Number(v))} />
+      </Row>
+      <Row title="Scrollback" help="Lines each terminal keeps above its screen.">
+        <Choice label="Scrollback" value={String(settings.scrollback)} options={with_(SCROLLBACK, settings.scrollback).map((n) => [String(n), `${n.toLocaleString()} lines`])} set={(v) => void set("scrollback", Number(v))} />
+      </Row>
     </>
   );
 }
@@ -452,11 +548,8 @@ function StartWithSystem() {
     setOn(await isEnabled());
   };
   return (
-    <label className="check">
-      <input type="checkbox" checked={on} onChange={(e) => void toggle(e.target.checked)} />
-      <span>
-        <b>Open kaptn when you log in</b>
-      </span>
-    </label>
+    <Row title="Open kaptn when you log in">
+      <Toggle on={on} label="Open kaptn when you log in" set={(v) => void toggle(v)} />
+    </Row>
   );
 }

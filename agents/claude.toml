@@ -51,7 +51,7 @@ results_outside = true
 args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 message = '{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": {text}}]}}'
 instructions = "CLAUDE.md"
-settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']
+settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)", "Grep({state}/**)", "Glob({state}/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']
 
 # Settings kaptn can edit; paths are relative to the account's config dir (or start with ~/).
 [[settings]]

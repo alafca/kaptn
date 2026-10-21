@@ -177,7 +177,7 @@ const steps = [];
 const step = (name, fn) => steps.push([name, fn]);
 
 step("starts on Home when nothing is open; its workspace shows the empty tab with the new-pane hint", async (t) => {
-  await t.until(`!!document.querySelector(".home .captain")`, "Home");
+  await t.until(`!!document.querySelector(".home .composer")`, "Home");
   await axe(t, "home");
   await t.key("Ctrl+Shift+1");
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
@@ -642,7 +642,8 @@ step("a second workspace appears and workspaces reorder by dragging", async (t) 
   await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
   const ids = () => t.js(`[...document.querySelectorAll(".workspace")].map((e) => e.querySelector(".workspace-name").textContent + e.className.includes("active"))`);
   const before = await ids();
-  await t.drag(".workspace:nth-child(4)", ".workspace:nth-child(5)", 0.5, 0.9);
+  await t.js(`document.querySelectorAll(".workspace").forEach((e, i) => (e.dataset.e2e = "w" + i))`);
+  await t.drag("[data-e2e=w0]", "[data-e2e=w1]", 0.5, 0.9);
   assert.deepEqual(await ids(), [before[1], before[0]]);
 });
 step("a workspace made on a folder: an agent opened in its middle, then a shell split beside it, both in that folder", async (t) => {
@@ -701,19 +702,21 @@ step("Home: a recent project's card; the Captain answers, runs a kaptn command, 
   const card = `.recent .project[data-path=${JSON.stringify(join(state, "folder-ws"))}]`;
   await t.until(`!!document.querySelector(${JSON.stringify(card)})`, "the folder's project card");
   const say = async (text) => {
-    await t.js(`document.querySelector(".captain textarea").focus()`);
+    await t.js(`document.querySelector(".home .composer textarea").focus()`);
     await t.type(text);
     await t.key("Enter");
   };
   await say("hello captain");
-  await t.until(`document.querySelector(".captain .md strong")?.textContent === "hello captain"`, "its answer");
+  await t.until(`document.querySelector(".chat .msg-captain .md strong")?.textContent === "hello captain"`, "its answer, the chat filling the view");
   await say("fake: run pane list");
-  await t.until(`[...document.querySelectorAll(".cap-tool summary code")].some((e) => e.textContent === "kaptn pane list")`, "the command it ran");
+  await t.until(`[...document.querySelectorAll(".msg-steps code")].some((e) => e.textContent === "kaptn pane list")`, "the command it ran");
   await say("fake: run pane close 99999");
   await t.until(`document.querySelector(".cap-ask")?.textContent.includes("Close pane 99999")`, "it asks first");
   await axe(t, "the Captain asking");
   await t.js(`[...document.querySelectorAll(".cap-ask button")].find((b) => b.textContent === "Deny").click()`);
   await t.until(`document.querySelector(".cap-ask .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
+  // Below the chat: scrolled to, as scrolling on past it does.
+  await t.js(`document.querySelector(${JSON.stringify(card)}).scrollIntoView()`);
   await t.click(card);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
 });

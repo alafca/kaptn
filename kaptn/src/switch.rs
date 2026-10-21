@@ -10,6 +10,7 @@ use crate::engine::St;
 use crate::pane::Pane;
 use crate::protocol::{Msg, PaneState, SpawnReq};
 use crate::settings::Settings;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -32,11 +33,12 @@ fn has_usage(st: &St, agent: &agents::Agent, a: &Account) -> bool {
 }
 
 /// Whether `p` may move at all: an agent's pane the user started, in an account, outside any flow run,
-/// whose agent resumes conversations kept in files.
+/// with no helpers of its own (they know it by id), whose agent resumes conversations kept in files.
 fn movable(st: &St, p: &Pane) -> Option<(&'static agents::Agent, String)> {
     let agent = agents::agent(&p.agent.as_ref()?.0)?;
     let in_run = st.runs.lock().unwrap().values().any(|a| a.panes.values().any(|&id| id == p.id));
-    let ok = p.parent.is_none() && !in_run && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
+    let helped = st.all_panes().iter().any(|h| h.parent == Some(p.id));
+    let ok = p.parent.is_none() && !in_run && !helped && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
     Some((agent, p.account.clone().filter(|_| ok)?))
 }
 
@@ -46,27 +48,25 @@ fn next(st: &St, s: &Settings, p: &Pane, auto: bool) -> Option<String> {
     let (agent, cur) = movable(st, p)?;
     let list = ranked(st, s, &agent.id, !auto);
     let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
-    pick(&ids, &cur, auto, auto && !s.switch_prefer_first, |i| has_usage(st, agent, &list[i])).map(|i| list[i].id.clone())
+    pick(&ids, &cur, auto && !s.switch_prefer_first, |i| has_usage(st, agent, &list[i])).map(|i| list[i].id.clone())
 }
 
-/// Of accounts `ids` (best first), the one account `cur`, out of usage, goes on in: the first with
-/// usage left (`has`), or with `in_turn` the first after `cur`, round from the top. `listed`: only
-/// if `cur` is one of them.
-fn pick(ids: &[&str], cur: &str, listed: bool, in_turn: bool, has: impl Fn(usize) -> bool) -> Option<usize> {
-    let at = ids.iter().position(|&i| i == cur);
-    if listed && at.is_none() {
-        return None;
-    }
-    let start = if in_turn { at.map_or(0, |a| a + 1) } else { 0 };
+/// Of accounts `ids` (best first; `cur` among them, else none), the one account `cur`, out of usage,
+/// goes on in: the first with usage left (`has`), or with `in_turn` the first after `cur`, round from
+/// the top.
+fn pick(ids: &[&str], cur: &str, in_turn: bool, has: impl Fn(usize) -> bool) -> Option<usize> {
+    let at = ids.iter().position(|&i| i == cur)?;
+    let start = if in_turn { at + 1 } else { 0 };
     (0..ids.len()).map(|k| (start + k) % ids.len()).find(|&i| ids[i] != cur && has(i))
 }
 
-/// A better account than `p`'s (higher in `switch_accounts`) that has usage again.
-fn better(st: &St, s: &Settings, p: &Pane) -> Option<String> {
+/// A better account than `p`'s (higher in `switch_accounts`) that has usage again (`known`: what
+/// this round already found out, by account).
+fn better(st: &St, s: &Settings, p: &Pane, known: &mut HashMap<String, bool>) -> Option<String> {
     let (agent, cur) = movable(st, p)?;
     let list = ranked(st, s, &agent.id, false);
     let at = list.iter().position(|a| a.id == cur)?;
-    list[..at].iter().find(|a| has_usage(st, agent, a)).map(|a| a.id.clone())
+    list[..at].iter().find(|a| *known.entry(a.id.clone()).or_insert_with(|| has_usage(st, agent, a))).map(|a| a.id.clone())
 }
 
 /// An agent that stopped with its account out of usage: goes on in another by itself (true), or
@@ -101,10 +101,11 @@ pub fn tick(st: &Arc<St>) {
     }
     let st = st.clone();
     std::thread::spawn(move || {
+        let mut known = HashMap::new();
         for p in st.all_panes() {
             let resting = matches!(p.state(), PaneState::Done | PaneState::Idle) && p.last_input().elapsed() > Duration::from_secs(60) && p.resume_at.lock().unwrap().is_none() && p.session().is_some();
             if resting
-                && let Some(to) = better(&st, &s, &p)
+                && let Some(to) = better(&st, &s, &p, &mut known)
                 && let Err(e) = go(&st, &p, &to, false)
             {
                 eprintln!("pane {}: back to account {to}: {e}", p.id);
@@ -157,12 +158,11 @@ mod tests {
     fn which_account_comes_next() {
         let ids = ["a", "b", "c", "d"];
         let all = |_| true;
-        assert_eq!(pick(&ids, "b", true, false, all), Some(0), "the best first");
-        assert_eq!(pick(&ids, "b", true, true, all), Some(2), "in turn: the next");
-        assert_eq!(pick(&ids, "d", true, true, all), Some(0), "in turn: round from the top");
-        assert_eq!(pick(&ids, "b", true, true, |i| i != 2), Some(3), "the next with usage left");
-        assert_eq!(pick(&ids, "a", true, false, |i| i == 0), None, "none left but its own");
-        assert_eq!(pick(&ids, "x", true, false, all), None, "an account not ticked stays");
-        assert_eq!(pick(&ids, "x", false, false, all), Some(0), "but is offered the best");
+        assert_eq!(pick(&ids, "b", false, all), Some(0), "the best first");
+        assert_eq!(pick(&ids, "b", true, all), Some(2), "in turn: the next");
+        assert_eq!(pick(&ids, "d", true, all), Some(0), "in turn: round from the top");
+        assert_eq!(pick(&ids, "b", true, |i| i != 2), Some(3), "the next with usage left");
+        assert_eq!(pick(&ids, "a", false, |i| i == 0), None, "none left but its own");
+        assert_eq!(pick(&ids, "x", false, all), None, "an account not ticked stays");
     }
 }

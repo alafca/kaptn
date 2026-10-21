@@ -50,6 +50,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Copies a file the same way: `to` is the whole of `from` or isn't there.
+/// Appends one line to a JSON-lines file. A line an earlier write left half done (a crash) is ended
+/// first, so it doesn't swallow this one.
+pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
+    let mut last = [0u8];
+    let ended = f.metadata()?.len() == 0 || (f.seek(SeekFrom::End(-1)).is_ok() && f.read_exact(&mut last).is_ok() && last[0] == b'\n');
+    f.write_all(format!("{}{line}\n", if ended { "" } else { "\n" }).as_bytes())
+}
+
 pub fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tmp = to.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", std::process::id()));

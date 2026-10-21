@@ -79,7 +79,7 @@ pub enum Req {
     /// Saves the groups (and hidden folders); the reply is the projects again.
     ProjectsSave { groups: crate::projects::Groups },
     /// Opens what pane `id` shows as a link (links.rs): a web address, or a path in its folder.
-    OpenLink { id: u32, target: String },
+    OpenLink { id: Option<u32>, target: String },
     /// Which of `paths`, as pane `id` shows them, are there: those it shows as links.
     LinkPaths { id: u32, paths: Vec<String> },
     /// The memory files of every account and of the folder (memory.rs), with their text.
@@ -317,6 +317,8 @@ pub struct PaneInfo {
 pub struct AgentName {
     pub id: String,
     pub name: String,
+    /// It can be the Captain (it has a `[headless]` way to run).
+    pub captain: bool,
     /// What the usage view says when the agent hasn't reported limits.
     pub limits_help: String,
 }
