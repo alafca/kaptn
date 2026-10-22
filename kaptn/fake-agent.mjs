@@ -24,7 +24,8 @@
 //
 // With --headless it's kaptn's Captain instead (captain.rs): messages come in on stdin as JSON lines,
 // its events go out as Claude's stream-json. A message line `fake: run <kaptn args…>` runs that
-// `kaptn` command as a tool; it answers "done: " and the message's first other line.
+// `kaptn` command as a tool; it answers "done: " and the message's first other line (`fake: markdown`:
+// a reply in rich Markdown instead, as chatbots write them).
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -125,6 +126,36 @@ async function handle(message) {
   }
 }
 
+/** The Captain's answer to `fake: markdown`: every kind of block and span a chatbot writes. */
+const MARKDOWN = `## Where the crew stands
+
+Two panes are **working** and one is *done*; the old branch is ~~gone~~ merged. See [the PR](https://github.com/example/kaptn/pull/42) or \`kaptn pane list\`.
+
+### Next
+1. Review the diff in \`folder-ws\`
+2. Merge it
+   - after CI passes
+   - then close the pane
+
+- [x] Tests pass
+- [ ] Docs updated
+
+| Pane | Agent | State |
+| :--- | :---- | ----: |
+| 4 | Claude | working |
+| 7 | Codex | done |
+
+\`\`\`ts
+// close the finished panes
+const done = panes.filter((p) => p.state === "done");
+for (const p of done) await kaptn("pane", "close", String(p.id));
+\`\`\`
+
+> The Captain asks before anything risky.
+
+---
+That's all for now.`;
+
 if (process.argv.includes("--headless")) await headless();
 
 /** The Captain's stand-in: a turn per stdin line, as Claude's stream-json prints them. */
@@ -149,7 +180,8 @@ async function headless() {
         say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: (r.stdout + r.stderr).trim(), is_error: r.status !== 0 }] } });
       }
       const first = asked.split(/\r?\n/).find((l) => l.trim() && !l.startsWith("fake:")) ?? "";
-      say({ type: "assistant", message: { content: [{ type: "text", text: first.trim() ? `done: **${first.trim()}**` : "done" }] } });
+      const reply = /^fake: markdown$/m.test(asked) ? MARKDOWN : first.trim() ? `done: **${first.trim()}**` : "done";
+      say({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
       say({ type: "result", subtype: "success", session_id: "fake-captain" });
     }
   }

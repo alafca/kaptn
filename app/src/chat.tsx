@@ -14,10 +14,12 @@ import { store, stored } from "./util";
 
 /** A thread's events read as messages, tool steps, approval cards and notes. */
 export type Item =
-  | { kind: "user"; text: string }
-  | { kind: "say"; text: string }
+  /** `at`: when (unix ms; none in a log kept before kaptn stamped them). */
+  | { kind: "user"; text: string; at?: number }
+  | { kind: "say"; text: string; at?: number }
   | { kind: "note"; text: string; error?: boolean }
-  | { kind: "tool"; id: string; what: string; result?: string; error?: boolean }
+  /** `denied`: the user didn't allow it (an answer, not a failure). */
+  | { kind: "tool"; id: string; what: string; result?: string; error?: boolean; denied?: boolean }
   /** `of`: the kind of request (what "Allow for this chat" allows). */
   | { kind: "ask"; id: number; what: string; of: string; allow?: boolean; always?: boolean; gone?: boolean }
   /** One that passed without asking, its kind allowed for the chat. */
@@ -30,17 +32,25 @@ export type AskItem = Extract<Item, { kind: "ask" }>;
 /** A tool step in a line: a command as it was run, anything else as its name. */
 const toolLine = (name: string, input: Record<string, unknown>) => (typeof input?.command === "string" ? input.command : `${name} ${Object.values(input ?? {}).filter((v) => typeof v === "string").join(" ")}`.trim());
 
-type Block = { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; is_error?: boolean };
+type Block = { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; is_error?: boolean; denied?: boolean };
 
 const resultText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x as Block).text ?? "").join("\n") : "");
 const blocksOf = (e: CaptainEvent) => ((e.message as { content?: Block[] } | undefined)?.content ?? []) as Block[];
 
+/** Why a turn ended early, in plain words: the agent's own reason when it gave one. */
+const STOPPED: Record<string, string> = {
+  error_max_turns: "The Captain reached its turn limit. Send a message to continue.",
+  error_max_budget_usd: "The Captain reached its spending limit for this turn.",
+  error_during_execution: "The Captain hit an error and stopped. Send a message to try again.",
+};
+const stopped = (e: CaptainEvent) => STOPPED[String(e.subtype)] ?? (typeof e.result === "string" && e.result.trim() ? `The Captain stopped: ${e.result.trim()}` : "The Captain stopped. Send a message to try again.");
+
 /** How each kind of event changes the items. */
 const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
-  kaptn_user: (items, e) => items.push({ kind: "user", text: String(e.text) }),
+  kaptn_user: (items, e) => items.push({ kind: "user", text: String(e.text), at: e.at as number | undefined }),
   assistant: (items, e) => {
     for (const b of blocksOf(e)) {
-      if (b.type === "text" && b.text?.trim()) items.push({ kind: "say", text: b.text });
+      if (b.type === "text" && b.text?.trim()) items.push({ kind: "say", text: b.text, at: e.at as number | undefined });
       if (b.type === "tool_use") items.push({ kind: "tool", id: b.id!, what: toolLine(b.name!, b.input!) });
     }
   },
@@ -49,10 +59,10 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
     for (const b of blocksOf(e).filter((b) => b.type === "tool_result")) {
       // The newest step of that id (ids are the agent's own, unique in practice).
       const t = [...items].reverse().find((i): i is Tool => i.kind === "tool" && i.id === b.tool_use_id);
-      if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error });
+      if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error && !b.denied, denied: !!b.denied });
     }
   },
-  result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", error: true, text: `The Captain stopped. ${String(e.result ?? e.subtype)}` })),
+  result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", error: true, text: stopped(e) })),
   kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what), of: String(e.kind ?? "") }),
   kaptn_decided: (items, e) => {
     const a = items.find((i): i is AskItem => i.kind === "ask" && i.id === e.id);
@@ -99,12 +109,13 @@ export function fold(items: Item[]): Shown[] {
   return out;
 }
 
-/** A turn: your message and what the Captain did after it (the first turn may have no message). */
-export type Turn = { user?: string; captain: Shown[] };
+/** A turn: your message (and when) and what the Captain did after it (the first turn may have no
+ *  message). */
+export type Turn = { user?: string; at?: number; captain: Shown[] };
 export function turns(shown: Shown[]): Turn[] {
   const out: Turn[] = [];
   for (const it of shown) {
-    if (it.kind === "user" || it.kind === "news" || !out.length) out.push({ user: it.kind === "user" ? it.text : undefined, captain: [] });
+    if (it.kind === "user" || it.kind === "news" || !out.length) out.push(it.kind === "user" ? { user: it.text, at: it.at, captain: [] } : { captain: [] });
     if (it.kind !== "user") out[out.length - 1].captain.push(it);
   }
   return out;
@@ -115,11 +126,13 @@ export const firstLine = (s = "") => s.trim().split("\n")[0];
 /** What the Captain said in a turn, in its words. */
 export const saidIn = (t: Turn) => t.captain.flatMap((it) => (it.kind === "say" ? [it.text] : [])).join("\n\n");
 
-/** The first line of the Captain's last finished reply. */
+/** The first line of the Captain's last finished reply, as plain words (no Markdown marks). */
 export function lastReply(ts: Turn[], busy: boolean) {
   const done = busy ? ts.slice(0, -1) : ts;
   const said = done.map(saidIn).filter(Boolean);
-  return firstLine(said[said.length - 1]);
+  return firstLine(said[said.length - 1])
+    .replace(/^(#+|>|[-*+]|\d+[.)])\s+/, "")
+    .replace(/\*\*|__|~~|`/g, "");
 }
 
 // ---- the threads ----
@@ -311,11 +324,11 @@ export function Composer({ agents, settings, report, panes, known, locked, busy,
           </span>
           {busy && (
             <button className="composer-stop" aria-label="Stop" title="Stop the Captain's turn (Esc twice)" onClick={onStop}>
-              <Square size={12} aria-hidden />
+              <Square size={13} aria-hidden />
             </button>
           )}
           <button className="composer-go" aria-label="Send" title={busy ? "Send (Enter). It goes once the Captain finishes this turn." : "Send (Enter)"} disabled={!text.trim()} onClick={send}>
-            <ArrowUp size={15} aria-hidden />
+            <ArrowUp size={16} aria-hidden />
           </button>
         </span>
       </div>
@@ -336,18 +349,26 @@ function Picks({ agents, settings, report, locked }: Pick<ComposerProps, "agents
   const model = pick.model;
   return (
     <>
-      <label className="composer-pick">
-        Agent
-        <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value)}>
-          {agents
-            .filter((a) => a.captain)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-        </select>
-      </label>
+      {/* a chat keeps the agent it started with: said, not a field that does nothing */}
+      {locked ? (
+        <span className="composer-pick">
+          Agent <span className="composer-agent">{agentName(agents, locked)}</span>
+          <span className="composer-kept">kept for this chat</span>
+        </span>
+      ) : (
+        <label className="composer-pick">
+          Agent
+          <select value={agent} title="Which agent is the Captain" onChange={(e) => void set("captain_agent", e.target.value)}>
+            {agents
+              .filter((a) => a.captain)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
       <label className="composer-pick">
         Model
         <select value={model} onChange={(e) => void set("captain", { ...settings?.captain, [agent]: { ...pick, model: e.target.value } })} title="The Captain's model. A change applies from the next message.">

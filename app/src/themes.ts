@@ -48,6 +48,12 @@ export type Theme = {
     stateDone: string;
     shadowPop: string;
     shadowModal: string;
+    /** Code in the Captain's answers, from the terminal's own colours (`term`): keywords, strings,
+     *  numbers, comments. */
+    codeKeyword: string;
+    codeString: string;
+    codeNumber: string;
+    codeComment: string;
   };
   term: ITheme;
 };
@@ -59,6 +65,9 @@ const LIGHT_ANSI: ITheme = {
   brightGreen: "#388e3c", brightYellow: "#8a5d00", brightBlue: "#1565c0", brightMagenta: "#9c27b0",
   brightCyan: "#00796b", brightWhite: "#5a5a5a",
 };
+
+// xterm's own ANSI colours, for a theme that sets none.
+const XTERM_ANSI = { green: "#0dbc79", yellow: "#e5e510", magenta: "#bc3fbc", brightBlack: "#666666" };
 
 /** "dark brown" → "Dark brown". */
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -118,6 +127,13 @@ const SHADOWS = {
   light: { shadowPop: "0 4px 16px rgb(0 0 0 / 0.12)", shadowModal: "0 12px 40px rgb(0 0 0 / 0.2)" },
 };
 
+/** The code colours from the theme's terminal palette, readable on `on`. */
+function code(t: Base, on: string, text: string) {
+  const ansi = { ...XTERM_ANSI, ...t.term };
+  const fit = (c: string) => readable(c, [on], text);
+  return { codeKeyword: fit(ansi.magenta), codeString: fit(ansi.green), codeNumber: fit(ansi.yellow), codeComment: fit(ansi.brightBlack) };
+}
+
 function finish(t: Base): Theme {
   const { bg, panel, text, line } = t.ui;
   const surfaces = { bg, panel, raised: mix(panel, line, 0.4), hover: mix(panel, text, 0.06), surfaceOverlay: mix(panel, text, 0.04), accentSubtle: mix(bg, t.ui.focus, 0.14) };
@@ -152,6 +168,8 @@ function finish(t: Base): Theme {
     stateWorking: accent,
     stateNeeds: warning,
     stateDone: success,
+    // Code sits on the sunken surface (the background): each colour fitted to it.
+    ...code(t, bg, text),
   };
   return { ...t, ui };
 }

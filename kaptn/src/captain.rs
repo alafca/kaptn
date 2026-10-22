@@ -323,8 +323,12 @@ fn missed(id: u64) -> Option<String> {
     (!news.is_empty()).then(|| news[news.len().saturating_sub(10)..].join("\n"))
 }
 
-/// Keeps an event of thread `id` and tells every window.
-fn log(st: &St, id: u64, event: Value) {
+/// Keeps an event of thread `id`, stamped with when (unix ms, for the chat's times), and tells every
+/// window.
+fn log(st: &St, id: u64, mut event: Value) {
+    if let Some(e) = event.as_object_mut() {
+        e.insert("at".into(), json!(crate::resume::now() * 1000));
+    }
     if let Err(e) = crate::files::append_line(&dir().join(format!("{id}.jsonl")), &event.to_string()) {
         eprintln!("captain {id}: keeping an event: {e}");
     }
@@ -559,7 +563,8 @@ fn spawn(st: &Arc<St>, t: &Thread, h: &crate::agents::Headless, token: &str) -> 
                 said.keep(line);
                 continue;
             };
-            for event in claude_like(events, event) {
+            for mut event in claude_like(events, event) {
+                mark_denied(&mut event);
                 let result = event["type"] == "result";
                 answered |= result;
                 heard(&st, id, &event, &mut session);
@@ -872,6 +877,18 @@ async fn run(st: &Arc<St>, req: Req, by: Caller) -> Msg {
     }
 }
 
+/// What a request the user didn't allow answers (its command prints it, failing).
+const SAID_NO: &str = "the user said no";
+
+/// Marks the tool results that are the user's no (`denied`): the chat shows them as an answer, not
+/// as a step that failed.
+fn mark_denied(event: &mut Value) {
+    let Some(blocks) = event["message"]["content"].as_array_mut() else { return };
+    for b in blocks.iter_mut().filter(|b| b["type"] == "tool_result" && b["is_error"] == true && b["content"].to_string().contains(SAID_NO)) {
+        b["denied"] = json!(true);
+    }
+}
+
 /// Holds request `req` (of kind `kind`, doing `what`) from thread `thread`'s Captain until the user
 /// allows it (it's then done) or doesn't. Its answer.
 async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req, by: Caller) -> Msg {
@@ -880,7 +897,7 @@ async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req,
     st.captain.approvals.lock().unwrap().insert(id, (thread, kind, tx));
     log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": what}));
     if !rx.await.unwrap_or(false) {
-        return Msg::error("the user said no");
+        return Msg::error(SAID_NO);
     }
     run(st, req, by).await
 }
@@ -946,6 +963,16 @@ mod tests {
         assert!(!r.on_turn && matches!(r.proc, Proc::Stream { .. }), "idle, still running");
         assert_eq!(r.ended(&child), (false, None), "it ended between turns: the next starts another");
         assert!(matches!(r.proc, Proc::None));
+    }
+
+    #[test]
+    fn the_users_no_is_marked_not_a_failure() {
+        let mut no = tool_result(&json!("t1"), &json!(format!("kaptn pane: {SAID_NO}")), true);
+        let mut failed = tool_result(&json!("t2"), &json!("kaptn pane: no pane 4"), true);
+        mark_denied(&mut no);
+        mark_denied(&mut failed);
+        assert_eq!(no["message"]["content"][0]["denied"], true);
+        assert!(failed["message"]["content"][0].get("denied").is_none());
     }
 
     #[test]

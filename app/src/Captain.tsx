@@ -1,16 +1,16 @@
 // The Captain view: the chats with the Captain (an agent that runs kaptn for you, captain.rs), listed
-// on the left (pinned, then recent), the open one on the right with the message box under it. Home
-// has a card of the current chat; sending there opens this view.
+// on the left (pinned, then recent; the list can be hidden), the open one beside it with the message
+// box under it. Home has a card of the current chat; sending there opens this view.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ChevronRight, CircleAlert, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Anchor, ArrowDown, ChevronRight, CircleAlert, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search } from "lucide-react";
 import { client } from "./client";
+import { K } from "./commands";
 import { Copy, Markdown } from "./md";
 import type { Account, CaptainEvent, Event, Listed } from "./protocol";
 import { approve, Ask, Composer, firstLine, fold, lastReply, read, saidIn, stateOf, STATE_NAME, StopAllowing, turns, useKnown, working, type Acts, type AskItem, type ComposerProps, type Item, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
 import { Dot, Page, Rename, rowKeys, type MenuItem } from "./widgets";
-import { ago, plural } from "./format";
+import { ago, dateTime, plural, time } from "./format";
 import { basename } from "./layout";
-import { store, stored } from "./util";
 
 type Confirm = { title: string; body: string; action: string; run: () => void };
 
@@ -33,31 +33,17 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent | React.KeyboardEvent, items: MenuItem[]) => void;
   confirm: (c: Confirm) => void;
+  /** The list of chats shown (the window remembers it); hidden, the chat takes the full width. */
+  listOpen: boolean;
+  toggleList: () => void;
 };
 
-type Filter = "all" | Exclude<ThreadState, undefined>;
-const FILTERS: [Filter, string][] = [
-  ["all", "All chats"],
-  ["needs", "Needs you"],
-  ["working", "Working"],
-  ["done", "Done"],
-];
-
-/** How much of the Captain's tool steps a chat shows (the window remembers it). */
-type Detail = "all" | "normal" | "results";
-const DETAILS: [Detail, string, string][] = [
-  ["all", "All steps", "Every step open, with what it printed"],
-  ["normal", "Folded", "Each turn's steps folded into one line"],
-  ["results", "Results only", "Only the Captain's replies (a failed step still shows)"],
-];
-
-/** What a chat in the list can have done to it: renamed (in place), pinned or unpinned, deleted
- *  (asked first). */
-type ThreadTools = { rename: (t: Listed) => void; pin: (t: Listed) => void; remove: (t: Listed) => void; menu: (e: React.MouseEvent | React.KeyboardEvent, t: Listed) => void };
+/** What a chat in the list can have done to it, all from its menu (right-click, the menu key):
+ *  renamed (in place), pinned or unpinned, deleted (asked first). */
+type ThreadTools = { rename: (t: Listed) => void; remove: (t: Listed) => void; menu: (e: React.MouseEvent | React.KeyboardEvent, t: Listed) => void };
 
 export function Captain(p: Props) {
   const [known] = useKnown(p.report);
-  const [filter, setFilter] = useState<Filter>("all");
   const [renaming, setRenaming] = useState<number | null>(null);
   const t = p.threads.find((x) => x.id === p.thread);
   // The open chat's events, read back once (they then come as they happen).
@@ -79,7 +65,7 @@ export function Captain(p: Props) {
           const at = rows.findIndex((r) => r.dataset.thread === String(x.id));
           const next = (rows[at + 1] ?? rows[at - 1])?.dataset.thread;
           if (p.thread === x.id) p.setThread(null);
-          requestAnimationFrame(() => document.querySelector<HTMLElement>(next ? `.cap-thread[data-thread="${next}"]` : ".cap-search input")?.focus());
+          requestAnimationFrame(() => document.querySelector<HTMLElement>(next ? `.cap-thread[data-thread="${next}"]` : ".cap-search input, .captain .composer textarea")?.focus());
           // Nothing of it waits on the user any more (Needs you).
           p.setLog({ t: "captainlog", thread: x.id, events: [], allowed: [] });
           p.loadThreads();
@@ -87,13 +73,12 @@ export function Captain(p: Props) {
     });
   const tools: ThreadTools = {
     rename: (x) => setRenaming(x.id),
-    pin: (x) => edit(x.id, { pinned: !x.pinned }),
     remove,
     menu: (e, x) =>
       p.menu(e, [
-        { label: "Rename", run: () => setRenaming(x.id) },
+        { label: "Rename", keys: "F2", run: () => setRenaming(x.id) },
         { label: x.pinned ? "Unpin" : "Pin to the top", run: () => edit(x.id, { pinned: !x.pinned }) },
-        { label: "Delete chat…", danger: true, run: () => remove(x) },
+        { label: "Delete chat…", keys: "Delete", danger: true, run: () => remove(x) },
       ]),
   };
   // Renamed or not, the keyboard goes back to its row.
@@ -103,28 +88,11 @@ export function Captain(p: Props) {
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`.cap-thread[data-thread="${id}"]`)?.focus());
   };
   const newChat = () => (p.setThread(null), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
-  const head = (
-    <>
-      <label className="cap-filter">
-        Show
-        <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-          {FILTERS.map(([f, name]) => (
-            <option key={f} value={f}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button className="btn cap-new" onClick={newChat} title="Start a new chat with the Captain">
-        <Plus size={14} aria-hidden /> New chat
-      </button>
-    </>
-  );
   return (
-    <Page title="Captain" className="captain" actions={head}>
+    <Page title="Captain" className="captain">
       <div className="cap-body">
-        <ChatList threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} filter={filter} renaming={renaming} onRenamed={renamed} tools={tools} />
-        <Chat key={p.thread ?? "new"} {...p} t={t} known={known} tools={tools} />
+        {p.listOpen && <ChatList threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onNew={newChat} onHide={p.toggleList} />}
+        <Chat key={p.thread ?? "new"} {...p} t={t} known={known} onNew={newChat} />
       </div>
     </Page>
   );
@@ -132,21 +100,14 @@ export function Captain(p: Props) {
 
 // ---- the list ----
 
-type ListProps = { threads: Listed[]; current: number | null; open: (id: number) => void; seen: Seen; filter: Filter; renaming: number | null; onRenamed: (id: number, v: string | null) => void; tools: ThreadTools };
+type ListProps = { threads: Listed[]; current: number | null; open: (id: number) => void; seen: Seen; renaming: number | null; onRenamed: (id: number, v: string | null) => void; tools: ThreadTools; onNew: () => void; onHide: () => void };
 
-/** What the list says when it shows no chat. */
-function noneText(any: boolean, q: string, filter: Filter) {
-  if (!any) return "No chats yet. Your first message starts one.";
-  if (q) return `No chat matches “${q}”.`;
-  return { needs: "No chats need you now.", working: "No chats are working now.", done: "No chats are done now.", all: "" }[filter];
-}
-
-/** The chats: a search over them, the pinned ones, then the rest, the newest first. Arrows move
- *  through them, Enter opens one, F2 renames it, Delete deletes it (asked first), the menu key or a
- *  right-click has all of that. */
-function ChatList({ threads, current, open, seen, filter, renaming, onRenamed, tools }: ListProps) {
+/** The chats: New chat, a search over them, the pinned ones, then the rest, the newest first. Arrows
+ *  move through them, Enter opens one, F2 renames it, Delete deletes it (asked first); a right-click
+ *  or the menu key has all of that. */
+function ChatList({ threads, current, open, seen, renaming, onRenamed, tools, onNew, onHide }: ListProps) {
   const [q, setQ] = useState("");
-  const shown = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()) && (filter === "all" || stateOf(t, seen) === filter)).sort((a, b) => b.active - a.active);
+  const shown = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.active - a.active);
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const row = e.target as HTMLElement;
     const t = threads.find((x) => String(x.id) === row.dataset.thread);
@@ -165,6 +126,14 @@ function ChatList({ threads, current, open, seen, filter, renaming, onRenamed, t
   const recent = shown.filter((t) => !t.pinned);
   return (
     <nav className="cap-list" aria-label="Captain chats">
+      <div className="cap-list-top">
+        <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
+          <Plus size={13} aria-hidden /> New chat
+        </button>
+        <button className="icon-btn cap-fold" aria-label="Hide the chat list" aria-expanded title={`Hide the chat list (${K.captainList})`} onClick={onHide}>
+          <PanelLeftClose size={16} aria-hidden />
+        </button>
+      </div>
       <label className="cap-search">
         <Search size={13} aria-hidden />
         <input type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -174,7 +143,7 @@ function ChatList({ threads, current, open, seen, filter, renaming, onRenamed, t
         {pinned.map(row)}
         {pinned.length > 0 && recent.length > 0 && <h2 className="cap-group">Recent</h2>}
         {recent.map(row)}
-        {!shown.length && <p className="cap-none">{noneText(threads.length > 0, q, filter)}</p>}
+        {!shown.length && <p className="cap-none">{threads.length ? `No chat matches “${q}”.` : "No chats yet. Your first message starts one."}</p>}
       </div>
     </nav>
   );
@@ -190,7 +159,8 @@ function ThreadRow({ t, on, tab, state, open, renaming, onRenamed, tools }: { t:
       onClick={() => open(t.id)}
       onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && tools.rename(t)}
       onContextMenu={(e) => tools.menu(e, t)}
-      {...rowKeys(() => open(t.id), (e) => tools.menu(e, t))}
+      // while renaming, the keys are the field's
+      {...(renaming ? {} : rowKeys(() => open(t.id), (e) => tools.menu(e, t)))}
       tabIndex={tab ? 0 : -1}
     >
       <span className="dot-slot">
@@ -204,15 +174,13 @@ function ThreadRow({ t, on, tab, state, open, renaming, onRenamed, tools }: { t:
 
 // ---- the open chat ----
 
-type ChatProps = Props & { t?: Listed; known: Known | null; tools: ThreadTools };
+type ChatProps = Props & { t?: Listed; known: Known | null; onNew: () => void };
 
 function Chat(p: ChatProps) {
   const events = useMemo(() => (p.thread === null ? [] : (p.log[p.thread] ?? [])), [p.log, p.thread]);
   const items = useMemo(() => read(events), [events]);
   const ts = useMemo(() => turns(fold(items)), [items]);
   const busy = working(events);
-  const [detail, setDetailState] = useState(() => stored("captain-detail", "normal") as Detail);
-  const setDetail = (d: Detail) => (setDetailState(d), store("captain-detail", d));
   const [seed, setSeed] = useState<{ text: string }>();
   const send = (text: string) =>
     client.request({ t: "captainsend", thread: p.thread ?? undefined, text }).then((m) => {
@@ -229,13 +197,13 @@ function Chat(p: ChatProps) {
   const stop = () => void client.request({ t: "captainstop", thread: p.thread! }).catch(p.report);
   return (
     <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
-      {p.thread !== null && <ChatHead t={p.t} state={asking ? "needs" : busy ? "working" : undefined} detail={detail} setDetail={setDetail} tools={p.tools} />}
+      <ChatHead t={p.t} state={asking ? "needs" : busy ? "working" : undefined} listOpen={p.listOpen} onShow={p.toggleList} onNew={p.onNew} />
       {/* What the Captain asks, that it's working, or its last finished reply, read out as it changes
           (not every re-render of the log); a chat opened isn't announced. */}
       <p className="sr-only" aria-live="polite">
         {asking ? `The Captain asks: ${asking.what}?` : busy ? "The Captain is working" : lastReply(ts, busy)}
       </p>
-      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} detail={detail} onRetry={(text) => void send(text)} />}
+      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={(text) => void send(text)} />}
       <div className="cap-dock">
         <Composer {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={(text) => void send(text)} onStop={stop} seed={seed} autoFocus />
       </div>
@@ -243,11 +211,22 @@ function Chat(p: ChatProps) {
   );
 }
 
-function ChatHead({ t, state, detail, setDetail, tools }: { t?: Listed; state: ThreadState; detail: Detail; setDetail: (d: Detail) => void; tools: ThreadTools }) {
+/** The chat's title and state; with the list hidden, the way back to it and to a new chat. */
+function ChatHead({ t, state, listOpen, onShow, onNew }: { t?: Listed; state: ThreadState; listOpen: boolean; onShow: () => void; onNew: () => void }) {
   return (
     <header className="cap-chat-head">
+      {!listOpen && (
+        <>
+          <button className="icon-btn cap-fold" aria-label="Show the chat list" aria-expanded={false} title={`Show the chat list (${K.captainList})`} onClick={onShow}>
+            <PanelLeftOpen size={16} aria-hidden />
+          </button>
+          <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
+            <Plus size={13} aria-hidden /> New chat
+          </button>
+        </>
+      )}
       <h2 className="cap-chat-title" title={t?.title}>
-        {t?.title ?? "Captain chat"}
+        {t?.title ?? "New chat"}
       </h2>
       {state && (
         <span className={"cap-state " + state}>
@@ -257,28 +236,17 @@ function ChatHead({ t, state, detail, setDetail, tools }: { t?: Listed; state: T
           {STATE_NAME[state]}
         </span>
       )}
-      <span className="grow" />
-      <div className="seg" role="group" aria-label="Tool steps">
-        {DETAILS.map(([d, name, title]) => (
-          <button key={d} className="seg-btn" aria-pressed={detail === d} title={title} onClick={() => setDetail(d)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      {t && (
-        <span className="cap-chat-tools">
-          <button className="icon-btn" aria-label={t.pinned ? "Unpin this chat" : "Pin this chat to the top"} title={t.pinned ? "Unpin" : "Pin to the top"} onClick={() => tools.pin(t)}>
-            {t.pinned ? <PinOff size={14} aria-hidden /> : <Pin size={14} aria-hidden />}
-          </button>
-          <button className="icon-btn" aria-label="Rename this chat" title="Rename (F2 in the list)" onClick={() => tools.rename(t)}>
-            <Pencil size={14} aria-hidden />
-          </button>
-          <button className="icon-btn danger" aria-label="Delete this chat" title="Delete…" onClick={() => tools.remove(t)}>
-            <Trash2 size={14} aria-hidden />
-          </button>
-        </span>
-      )}
     </header>
+  );
+}
+
+/** The Captain's mark beside its turns (who's speaking, said once a turn), and on an empty chat. */
+function Mark({ said = true }: { said?: boolean }) {
+  return (
+    <span className="cap-mark">
+      <Anchor size={13} aria-hidden />
+      {said && <span className="sr-only">The Captain:</span>}
+    </span>
   );
 }
 
@@ -290,57 +258,60 @@ function Start({ known, accounts, agents, onSetUp, onExample }: { known: Known |
   const examples = names.map((n, i) => asks[i](n));
   return (
     <div className="cap-start">
-      <h2 className="cap-start-title">What should the crew work on?</h2>
-      <p className="cap-start-line">The Captain runs kaptn for you: it looks into your projects, gets agents working in panes, and asks before anything risky.</p>
-      {agents.length > 0 && !accounts.length && (
-        <p className="cap-start-line">
-          It needs an agent account first.{" "}
-          <button className="btn" onClick={onSetUp}>
-            Set up an account
-          </button>
-        </p>
-      )}
-      {examples.length > 0 && (
-        <div className="cap-examples" role="group" aria-label="Try asking">
-          {examples.map((x) => (
-            <button key={x} className="cap-example" onClick={() => onExample(x)}>
-              {x}
+      <div className="cap-col">
+        <Mark said={false} />
+        <h2 className="cap-start-title">What should the crew work on?</h2>
+        <p className="cap-start-line">The Captain runs kaptn for you: it looks into your projects, gets agents working in panes, and asks before anything risky.</p>
+        {agents.length > 0 && !accounts.length && (
+          <p className="cap-start-line">
+            It needs an agent account first.{" "}
+            <button className="btn" onClick={onSetUp}>
+              Set up an account
             </button>
-          ))}
-        </div>
-      )}
+          </p>
+        )}
+        {examples.length > 0 && (
+          <div className="cap-examples" role="group" aria-label="Try asking">
+            {examples.map((x) => (
+              <button key={x} className="cap-example" onClick={() => onExample(x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/** The messages, kept at the newest while it's scrolled there; scrolled up, a button goes back. */
-function Log({ ts, busy, acts, detail, onRetry }: { ts: Turn[]; busy: boolean; acts: Acts; detail: Detail; onRetry: (text: string) => void }) {
+/** The messages, kept at the newest while it's scrolled there (smoothly as they come); scrolled up,
+ *  they stay put and a button goes back. */
+function Log({ ts, busy, acts, onRetry }: { ts: Turn[]; busy: boolean; acts: Acts; onRetry: (text: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
+  const top = useRef(-1);
   const [away, setAway] = useState(false);
+  const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
   useLayoutEffect(() => {
-    if (stuck.current) box.current?.scrollTo({ top: box.current.scrollHeight });
+    // The first time straight there; then gliding to what came.
+    if (stuck.current) box.current?.scrollTo({ top: box.current.scrollHeight, behavior: top.current < 0 ? "auto" : smooth() });
   });
   const onScroll = () => {
     const el = box.current!;
-    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const end = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    // Only the user scrolls up: a glide down to the newest keeps it at the newest.
+    stuck.current = end || (stuck.current && el.scrollTop >= top.current);
+    top.current = el.scrollTop;
     setAway(!stuck.current);
   };
-  const latest = () => box.current?.scrollTo({ top: box.current.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const latest = () => ((stuck.current = true), setAway(false), box.current?.scrollTo({ top: box.current.scrollHeight, behavior: smooth() }));
   return (
     <div className="cap-log-wrap">
       <div className="cap-log" ref={box} onScroll={onScroll}>
         <div className="cap-col">
           {ts.map((turn, i) => (
-            <TurnView key={i} turn={turn} acts={acts} detail={detail} done={!(busy && i === ts.length - 1)} latest={i === ts.length - (busy ? 2 : 1)} onRetry={onRetry} />
+            <TurnView key={i} turn={turn} acts={acts} going={busy && i === ts.length - 1} latest={i === ts.length - (busy ? 2 : 1)} onRetry={onRetry} />
           ))}
-          {busy && (
-            <div className="typing" aria-hidden>
-              <span />
-              <span />
-              <span />
-            </div>
-          )}
         </div>
       </div>
       {away && (
@@ -352,13 +323,15 @@ function Log({ ts, busy, acts, detail, onRetry }: { ts: Turn[]; busy: boolean; a
   );
 }
 
-/** A box of the Captain's (what it said, its steps, its errors), or a line or card between them. */
+/** The Captain's part of a turn, shown in order: what it said (a box, its replies run together),
+ *  or a line or card between them. Its steps are the turn's one line instead. */
 type Part = { box: true; items: Shown[] } | { box: false; item: Shown };
-const BOXED = (it: Shown) => it.kind === "say" || it.kind === "steps" || (it.kind === "note" && !!it.error);
+const BOXED = (it: Shown) => it.kind === "say" || (it.kind === "note" && !!it.error);
 
 function parts(items: Shown[]): Part[] {
   const out: Part[] = [];
   for (const it of items) {
+    if (it.kind === "steps") continue;
     const last = out[out.length - 1];
     if (!BOXED(it)) out.push({ box: false, item: it });
     else if (last?.box) last.items.push(it);
@@ -367,27 +340,57 @@ function parts(items: Shown[]): Part[] {
   return out;
 }
 
-/** A turn: your message (a square box on the right), then the Captain's part; its last box has Copy
- *  and Retry once the turn is over. */
-function TurnView({ turn, acts, detail, done, latest, onRetry }: { turn: Turn; acts: Acts; detail: Detail; done: boolean; latest: boolean; onRetry: (text: string) => void }) {
+/** When something was said, as the chat shows it (the full date on hover). */
+const When = ({ at }: { at?: number }) => (at ? <time className="msg-time" dateTime={new Date(at).toISOString()} title={dateTime(at)}>{time(at)}</time> : null);
+
+/** A turn: your message (on the right), then the Captain's (on the left, by its mark): its steps in
+ *  one line, its replies, cards and notes; when it's over, when, Copy and Retry under them. */
+function TurnView({ turn, acts, going, latest, onRetry }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void }) {
+  const steps = turn.captain.flatMap((it) => (it.kind === "steps" ? it.steps : []));
   const ps = parts(turn.captain);
-  const lastBox = ps.map((x) => x.box).lastIndexOf(true);
   const user = turn.user;
   const said = saidIn(turn);
-  const tail = done && (said || user !== undefined) ? <ReplyActs latest={latest} text={said} retry={user !== undefined ? () => onRetry(user) : undefined} /> : null;
+  const at = turn.captain.reduce<number | undefined>((t, it) => (it.kind === "say" ? (it.at ?? t) : t), undefined);
+  const done = !going && (!!said || user !== undefined);
   return (
-    <>
-      {user !== undefined && <div className="msg-user">{user}</div>}
-      {ps.map((part, i) => (
-        <Fragment key={i}>{part.box ? <Reply items={part.items} acts={acts} detail={detail} tail={i === lastBox ? tail : null} /> : <Line item={part.item} acts={acts} />}</Fragment>
-      ))}
-    </>
+    <div className="turn">
+      {user !== undefined && (
+        <div className="msg-you">
+          <span className="sr-only">You:</span>
+          <span className="msg-acts">
+            <When at={turn.at} />
+            <Copy text={user} what="message" />
+          </span>
+          <div className="msg-user">{user}</div>
+        </div>
+      )}
+      {(steps.length > 0 || ps.length > 0 || going) && (
+        <div className="cap-turn">
+          <Mark />
+          <div className="cap-lane">
+            {steps.length > 0 && <Steps steps={steps} />}
+            {ps.map((part, i) => (
+              <Fragment key={i}>{part.box ? <Reply items={part.items} acts={acts} /> : <Line item={part.item} acts={acts} />}</Fragment>
+            ))}
+            {going && (
+              <div className="typing" aria-hidden>
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+            {done && <ReplyActs latest={latest} at={at} text={said} retry={user !== undefined ? () => onRetry(user) : undefined} />}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
-function ReplyActs({ latest, text, retry }: { latest: boolean; text: string; retry?: () => void }) {
+function ReplyActs({ latest, at, text, retry }: { latest: boolean; at?: number; text: string; retry?: () => void }) {
   return (
     <div className={"msg-acts" + (latest ? " latest" : "")}>
+      <When at={at} />
       {text && <Copy text={text} what="reply" />}
       {retry && (
         <button className="msg-act" title="Send your message again" onClick={retry}>
@@ -398,25 +401,21 @@ function ReplyActs({ latest, text, retry }: { latest: boolean; text: string; ret
   );
 }
 
-/** Steps the detail switch hides: all but failed ones, when it shows results only. */
-const hidden = (it: Shown, detail: Detail) => detail === "results" && it.kind === "steps" && !it.steps.some((s) => s.error);
-
-function Reply({ items, acts, detail, tail }: { items: Shown[]; acts: Acts; detail: Detail; tail: React.ReactNode }) {
-  const shown = items.filter((it) => !hidden(it, detail));
-  if (!shown.length && !tail) return null;
+function Reply({ items, acts }: { items: Shown[]; acts: Acts }) {
   return (
-    <div className="msg-captain">
-      {shown.map((it, i) => {
-        if (it.kind === "say") return <Markdown key={i} text={it.text} open={acts.open} />;
-        if (it.kind === "steps") return <Steps key={`${i}${detail}`} steps={it.steps} detail={detail} />;
-        return (
-          <div key={i} className="msg-error">
-            <CircleAlert size={14} aria-hidden /> {(it as Extract<Item, { kind: "note" }>).text}
+    <>
+      {items.map((it, i) =>
+        it.kind === "say" ? (
+          <div key={i} className="msg-captain">
+            <Markdown text={it.text} open={acts.open} />
           </div>
-        );
-      })}
-      {tail}
-    </div>
+        ) : (
+          <div key={i} className="msg-error">
+            <CircleAlert size={13} aria-hidden /> {(it as Extract<Item, { kind: "note" }>).text}
+          </div>
+        ),
+      )}
+    </>
   );
 }
 
@@ -433,32 +432,38 @@ function Line({ item, acts }: { item: Shown; acts: Acts }) {
   return <div className="msg-note">{"text" in item ? item.text : null}</div>;
 }
 
-/** A turn's tool steps: one line, each command and what it printed when opened (all of them open,
- *  as the detail switch says). One that failed opens them by itself and says why. */
-function Steps({ steps, detail }: { steps: Tool[]; detail: Detail }) {
+/** A turn's tool steps as one line: how many and the latest (or the one the user said no to);
+ *  opened (a click, Enter), each command and what it printed. One that failed says so instead, and
+ *  opens them by itself. */
+function Steps({ steps }: { steps: Tool[] }) {
   const failed = steps.find((s) => s.error);
+  const denied = [...steps].reverse().find((s) => s.denied);
+  const last = denied ?? steps[steps.length - 1];
   return (
-    <details className={"msg-steps" + (failed ? " failed" : "")} open={detail === "all" || !!failed}>
+    <details className={"msg-steps" + (failed ? " failed" : "")} open={!!failed}>
       <summary>
         <ChevronRight size={13} className="msg-steps-chev" aria-hidden />
         {failed ? (
           <>
-            <CircleAlert size={13} aria-hidden /> Failed: {firstLine(failed.result) || failed.what}
-          </>
-        ) : steps.length === 1 ? (
-          <>
-            1 step: <code>{steps[0].what}</code>
+            <CircleAlert size={13} aria-hidden /> <span className="msg-steps-what">Failed: {firstLine(failed.result) || failed.what}</span>
           </>
         ) : (
-          plural(steps.length, "step")
+          <>
+            <span className="msg-steps-count">{plural(steps.length, "step")}</span>
+            <span aria-hidden>·</span>
+            <code>{last.what}</code>
+            {denied && <span className="msg-steps-count">denied by you</span>}
+          </>
         )}
       </summary>
-      {steps.map((s) => (
-        <div key={s.id} className={"cap-tool" + (s.error ? " failed" : "")}>
-          <code>{s.what}</code>
-          {s.result !== undefined && <pre>{s.result || "(nothing)"}</pre>}
-        </div>
-      ))}
+      <div className="cap-tools">
+        {steps.map((s) => (
+          <div key={s.id} className={"cap-tool" + (s.error ? " failed" : s.denied ? " denied" : "")}>
+            <code>{s.what}</code>
+            {s.result !== undefined && <pre tabIndex={0}>{s.result || "(nothing)"}</pre>}
+          </div>
+        ))}
+      </div>
     </details>
   );
 }

@@ -14,6 +14,11 @@ const PAIRS = [
   ["danger", "dangerSubtle", MIN_CONTRAST], // a danger menu item, hovered
   ["borderStrong", "bg", MIN_EDGE_CONTRAST], // field edges
   ["borderStrong", "panel", MIN_EDGE_CONTRAST],
+  // code in the Captain's answers, on its block
+  ["codeKeyword", "surfaceSunken", MIN_CONTRAST],
+  ["codeString", "surfaceSunken", MIN_CONTRAST],
+  ["codeNumber", "surfaceSunken", MIN_CONTRAST],
+  ["codeComment", "surfaceSunken", MIN_CONTRAST],
 ] as const;
 const failures = THEMES.flatMap((t) => [
   ...TEXT.flatMap((role) => SURFACES.map((surface) => [role, surface, MIN_CONTRAST] as const)),

@@ -229,6 +229,7 @@ export default function App() {
   const [theme, setTheme] = useState(stored("theme", "dark"));
   const [narrow, setNarrow] = useState(stored("sidebar", "") === "narrow");
   const toggleSidebar = () => setNarrow((n) => (store("sidebar", n ? "" : "narrow"), !n));
+  const [captainList, setCaptainList] = useState(stored("captain-list", "") !== "hidden");
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
   // draft is the layout's). kaptn starts on Home when no workspace has a pane.
   const [main, setMain] = useState<Main>(null);
@@ -629,6 +630,8 @@ export default function App() {
     pickWorkspace,
     nextTheme,
     toggleSidebar,
+    // Shown on the Captain view, so the change is seen.
+    toggleCaptainList: () => (go("captain"), setCaptainList((v) => (store("captain-list", v ? "hidden" : ""), !v))),
     moveFocus: onStage(moveFocus),
     movePane: onStage(movePane),
     cycleArea,
@@ -797,7 +800,7 @@ export default function App() {
       note={(text, undo) => setStatus(text, "note", undo)}
     />
   );
-  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} />;
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={captainList} toggleList={cmd.captainList.run} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>

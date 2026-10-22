@@ -746,22 +746,28 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   };
   await say("fake: run pane list");
   await t.until(`[...document.querySelectorAll(".msg-steps code")].some((e) => e.textContent === "kaptn pane list")`, "the command it ran");
-  // The detail switch: every step open, only the replies, or folded (remembered by the window).
-  const detail = (name) => t.js(`[...document.querySelectorAll(".cap-chat-head .seg-btn")].find((b) => b.textContent === ${JSON.stringify(name)}).click()`);
-  await detail("All steps");
-  await t.until(`[...document.querySelectorAll(".msg-steps")].every((d) => d.open) && !!document.querySelector(".cap-tool pre")?.offsetHeight`, "the steps open, what they printed shown");
-  await detail("Results only");
-  await t.until(`!document.querySelector(".msg-steps") && document.querySelectorAll(".msg-captain .md").length >= 2`, "only the replies");
-  await detail("Folded");
-  await t.until(`!!document.querySelector(".msg-steps") && ![...document.querySelectorAll(".msg-steps")].some((d) => d.open)`, "one folded line a turn");
-  assert.equal(await t.js(`localStorage.getItem("captain-detail")`), "normal", "remembered");
+  // A turn's steps: one line, the latest named; a click opens them all (what they printed shown),
+  // Enter folds them again.
+  const steps = `[...document.querySelectorAll(".msg-steps")].pop()`;
+  assert.match(await t.js(`${steps}.querySelector("summary").textContent`), /^1 step.kaptn pane list$/, "how many, and the latest");
+  assert.ok(await t.js(`!${steps}.open && [...document.querySelectorAll(".cap-turn")].every((e) => e.querySelectorAll(".msg-steps").length <= 1)`), "folded, one line a turn");
+  await t.js(`${steps}.querySelector("summary").click()`);
+  await t.until(`${steps}.open && !!${steps}.querySelector(".cap-tool pre")?.offsetHeight`, "the steps open, what they printed shown");
+  await t.js(`${steps}.querySelector("summary").focus()`);
+  await t.key("Enter");
+  await t.until(`!${steps}.open`, "folded again from the keyboard");
   await say("fake: run pane close 99999");
   await t.until(`document.querySelector(".cap-ask")?.textContent.includes("Close pane 99999")`, "it asks first");
   await axe(t, "the Captain asking");
   await t.js(`[...document.querySelectorAll(".cap-ask button")].find((b) => b.textContent === "Deny").click()`);
-  await t.until(`document.querySelector(".cap-ask.answered .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
+  // Denied: the user's answer, not a failure (a quiet step, left folded).
+  await t.until(`document.querySelector(".cap-ask.answered .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.denied")`, "denied: the step says so");
+  const denied = `document.querySelector(".cap-tool.denied").closest(".msg-steps")`;
+  assert.ok(await t.js(`!${denied}.open && !${denied}.classList.contains("failed") && ${denied}.querySelector("summary").textContent.endsWith("kaptn pane close 99999denied by you")`), "folded, neutral, saying it was denied");
+  // A step that fails opens by itself, saying why.
+  await say("fake: run pane frob");
   await t.until(`document.querySelector(".msg-steps.failed")?.open && document.querySelector(".msg-steps.failed summary").textContent.trim().startsWith("Failed: ")`, "the failed step open by itself, saying why");
-  assert.ok(await t.js(`!!document.querySelector(".msg-captain .msg-acts [aria-label='Copy the reply']") && [...document.querySelectorAll(".msg-captain .msg-act")].some((b) => b.textContent.trim() === "Retry")`), "a reply's Copy and Retry");
+  assert.ok(await t.js(`!!document.querySelector(".cap-lane .msg-acts [aria-label='Copy the reply']") && [...document.querySelectorAll(".cap-lane .msg-act")].some((b) => b.textContent.trim() === "Retry")`), "a reply's Copy and Retry");
   // Allowed for this chat: the next close passes with a quiet line, until that's stopped.
   const open = `document.querySelector(".cap-ask:not(.answered)")`;
   await say("fake: run pane close 99998");
@@ -787,10 +793,34 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
+  // A reply in Markdown, as chatbots write it: headings, lists (nested, tasks), a table, a highlighted
+  // code block with its language and Copy, a quote, a link, a rule.
+  await say("fake: markdown");
+  const md = `[...document.querySelectorAll(".chat .msg-captain .md")].pop()`;
+  await t.until(`!!${md}?.querySelector("table")`, "a reply in Markdown");
+  const got = await t.js(`(() => { const m = ${md}; const q = (s) => m.querySelector(s); return JSON.stringify({
+    h: q("h4")?.textContent, h2: q("h5")?.textContent, ol: m.querySelectorAll("ol > li").length, nested: m.querySelectorAll("ol > li ul > li").length,
+    tasks: [...m.querySelectorAll(".md-check")].map((i) => i.getAttribute("aria-label")), th: [...m.querySelectorAll("th")].map((e) => e.style.textAlign), rows: m.querySelectorAll("tbody tr").length,
+    lang: q(".md-code-lang")?.textContent, kw: q(".md-code .tok-k")?.textContent, comment: q(".md-code .tok-c")?.textContent, copy: !!q(".md-code [aria-label='Copy the code']"),
+    quote: q("blockquote")?.textContent, link: q("a")?.getAttribute("href"), del: q("del")?.textContent, hr: !!q("hr"), code: q("p code")?.textContent }); })()`);
+  assert.deepEqual(JSON.parse(got), {
+    h: "Where the crew stands", h2: "Next", ol: 2, nested: 2, tasks: ["done", "not done"], th: ["left", "left", "right"], rows: 2,
+    lang: "ts", kw: "const", comment: "// close the finished panes", copy: true,
+    quote: "The Captain asks before anything risky.", link: "https://github.com/example/kaptn/pull/42", del: "gone", hr: true, code: "kaptn pane list",
+  });
+  await axe(t, "a reply in Markdown");
+  // Only the log scrolls, never the window around it: after a long reply, and after Jump to latest.
+  const still = `document.scrollingElement.scrollTop === 0 && document.querySelector(".app").getBoundingClientRect().top === 0`;
+  assert.ok(await t.js(still), "the window unscrolled after a long reply");
+  await t.js(`document.querySelector(".cap-log").scrollTop = 0`);
+  await t.until(`!!document.querySelector(".cap-latest")`, "Jump to latest, scrolled up");
+  await t.click(".cap-latest");
+  await t.until(`(() => { const l = document.querySelector(".cap-log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 48; })() && !document.querySelector(".cap-latest")`, "back at the newest");
+  assert.ok(await t.js(still), "the window unscrolled after Jump to latest");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
   // Home's card has the chat as it stands; a recent folder opens its workspace.
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent.includes("@folder-ws look")`, "Home's Captain card");
+  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent.includes("fake: markdown")`, "Home's Captain card");
   await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
@@ -812,7 +842,11 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
   await t.type("Renamed chat");
   await t.key("Enter");
   await t.until(`document.querySelector(".cap-thread.on .cap-thread-title")?.textContent === "Renamed chat" && document.querySelector(".cap-chat-title")?.textContent === "Renamed chat"`, "renamed");
-  await t.click(".cap-chat-tools [aria-label='Pin this chat to the top']");
+  // Pin, rename and delete are in the row's menu (the menu key, Shift+F10 or a right-click).
+  await t.js(`document.querySelector(".cap-thread.on").focus()`);
+  await t.key("Shift+F10");
+  await t.until(`!!document.querySelector(".menu")`, "the row's menu");
+  await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Pin to the top")).click()`);
   await t.until(`document.querySelector(".cap-group")?.textContent === "Pinned" && ${titles}[0] === "Renamed chat"`, "pinned at the top");
   await t.js(`document.querySelector(".cap-search input").focus()`);
   await t.type("hello");
@@ -822,10 +856,19 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
   await t.js(`document.querySelector(".cap-thread").focus()`);
   await t.key("ArrowDown");
   assert.equal(await t.js(`document.activeElement?.dataset.thread === ${rows}[1].dataset.thread`), true, "the arrow moves down the list");
-  await t.click(".cap-chat-tools [aria-label='Delete this chat']");
+  await t.click(".cap-thread.on", "right");
+  await t.until(`!!document.querySelector(".menu")`, "its menu, right-clicked");
+  await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Delete chat")).click()`);
   await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
   await t.click(".confirm .btn.danger");
   await t.until(`${titles}.join() === "hello captain" && !!document.querySelector(".cap-start")`, "deleted, a new chat in its place");
+  // The list hides (Ctrl+Shift+J, remembered), the chat the full width with New chat in its head; its
+  // button brings it back.
+  await t.key("Ctrl+Shift+J");
+  await t.until(`!document.querySelector(".cap-list") && !!document.querySelector(".cap-chat-head .cap-new")`, "the list hidden, New chat in the chat's head");
+  assert.equal(await t.js(`localStorage.getItem("captain-list")`), "hidden", "remembered");
+  await t.click(".cap-chat-head .cap-fold");
+  await t.until(`!!document.querySelector(".cap-list .cap-new") && !document.querySelector(".cap-chat-head .cap-new")`, "the list back");
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
