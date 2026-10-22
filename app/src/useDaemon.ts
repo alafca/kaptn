@@ -30,7 +30,12 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [runs, setRuns] = useState<Record<string, RunInfo>>({});
   /** Each Captain thread's events this window has: as they come, or read back (`setCaptainLog`). */
   const [captainLog, setCaptainLogs] = useState<Record<number, CaptainEvent[]>>({});
-  const setCaptainLog = useCallback((thread: number, events: CaptainEvent[]) => setCaptainLogs((c) => ({ ...c, [thread]: events })), []);
+  /** And the kinds of request each may make without asking now. */
+  const [captainAllowed, setCaptainAllowed] = useState<Record<number, string[]>>({});
+  const setCaptainLog = useCallback(({ thread, events, allowed }: Event<"captainlog">) => {
+    setCaptainLogs((c) => ({ ...c, [thread]: events }));
+    setCaptainAllowed((a) => ({ ...a, [thread]: allowed }));
+  }, []);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -52,6 +57,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       settings: (m) => setSettings(m.settings),
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
       captain: (m) => (setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })), onCaptain(m.thread, m.event)),
+      captainallowed: (m) => setCaptainAllowed((a) => ({ ...a, [m.thread]: m.allowed })),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
       // exit event says so, and the error is only noise.
       error: (m) => !/^no pane \d+$/.test(m.error) && setStatus(m.error),
@@ -82,5 +88,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState, onCaptain, setStatus]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog };
 }

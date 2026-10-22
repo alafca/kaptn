@@ -8,7 +8,7 @@ import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { Markdown } from "./md";
 import { agentName, wsName, type Panes } from "./names";
-import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, Leftover, ModelInfo, Project, RunInfo, Thread } from "./protocol";
+import { captainPick, type Account, type Agent, type CaptainEvent, type Event, type Groups, type KaptnSettings, type Leftover, type ModelInfo, type Project, type RunInfo, type Thread } from "./protocol";
 import type { MenuItem } from "./widgets";
 import { Dot, PageHead, useEscape } from "./widgets";
 import { useLatest } from "./util";
@@ -25,9 +25,11 @@ type Props = {
   /** The workspace a recent folder's card opens, if it has one (else a new one). */
   opens: (path: string) => Workspace | undefined;
   settings: KaptnSettings | null;
-  /** Each Captain thread's events this window has (`setLog`: a thread's, read back in full). */
+  /** Each Captain thread's events this window has (`setLog`: a thread's, read back in full), and the
+   *  kinds of request each may make without asking now. */
   log: Record<number, CaptainEvent[]>;
-  setLog: (thread: number, events: CaptainEvent[]) => void;
+  allowed: Record<number, string[]>;
+  setLog: (m: Event<"captainlog">) => void;
   /** The conversation open on Home (kept by the window, so it's there when you come back). */
   thread: number | null;
   setThread: (id: number | null) => void;
@@ -56,7 +58,7 @@ export function Home(p: Props) {
   // The open thread's events, read back once (they then come as they happen).
   useEffect(() => {
     const id = p.thread;
-    if (id !== null) client.request({ t: "captainthread", id }).then((m) => p.setLog(id, m.events), p.report);
+    if (id !== null) client.request({ t: "captainthread", id }).then(p.setLog, p.report);
   }, [p.thread]);
   const below = useRef<HTMLDivElement>(null);
   const chatting = p.thread !== null;
@@ -147,16 +149,6 @@ const working = (events: CaptainEvent[]) => {
   const last = turns.lastIndexOf(true);
   return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
 };
-
-/** The kinds of request the thread's Captain may make without asking now. */
-function allowedKinds(events: CaptainEvent[]) {
-  const kinds = new Set<string>();
-  for (const e of events) {
-    if (e.type === "kaptn_decided" && e.always) kinds.add(String(e.kind));
-    if (e.type === "kaptn_revoked") kinds.delete(String(e.kind));
-  }
-  return kinds;
-}
 
 /** Every thread's requests waiting for the user, and whether any thread is working (the sidebar's
  *  Home row, and Needs you). */
@@ -320,8 +312,9 @@ function Picks({ agents, settings, report, locked }: Pick<Props, "agents" | "set
     setModels([]);
     if (agent) client.request({ t: "models", agent }).then((m) => setModels(m.models), () => {});
   }, [agent]);
-  const set = (key: string, value: string) => client.request({ t: "setsetting", key, value }).catch(report);
-  const model = settings?.captain_model ?? "";
+  const set = (key: string, value: unknown) => client.request({ t: "setsetting", key, value }).catch(report);
+  const pick = captainPick(settings, agent);
+  const model = pick.model;
   return (
     <>
       <label className="composer-pick">
@@ -338,7 +331,7 @@ function Picks({ agents, settings, report, locked }: Pick<Props, "agents" | "set
       </label>
       <label className="composer-pick">
         Model
-        <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="The Captain's model. A change applies from the next message.">
+        <select value={model} onChange={(e) => void set("captain", { ...settings?.captain, [agent]: { ...pick, model: e.target.value } })} title="The Captain's model. A change applies from the next message.">
           <option value="">Default</option>
           {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
             <option key={m} value={m}>
@@ -414,11 +407,11 @@ function Chat(p: Props & Shared & { onBelow: () => void }) {
   }, [items.length, busy]);
   const send = useSend(p);
   const t = p.threads.find((x) => x.id === p.thread);
-  const allowed = useMemo(() => allowedKinds(events), [events]);
+  const allowed = p.allowed[p.thread!] ?? [];
   const acts: Acts = {
     open: p.openUrl,
     approve: (id, allow, always) => void client.request({ t: "approve", id, allow, always }).catch(p.report),
-    revoke: (kind) => (allowed.has(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
+    revoke: (kind) => (allowed.includes(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
   };
   return (
     <section className="chat" aria-label="Captain">

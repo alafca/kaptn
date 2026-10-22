@@ -6,7 +6,7 @@ import { AgentSettings } from "./AgentSettings";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
-import type { Account, Agent, KaptnSettings } from "./protocol";
+import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings } from "./protocol";
 import { count, shortPath } from "./format";
 
 
@@ -505,16 +505,19 @@ function CaptainSettings({ settings, set, agents, accounts }: { settings: KaptnS
   const [models, setModels] = useState<string[]>([]);
   useEffect(() => void client.request({ t: "models", agent }).then((m) => setModels(m.models.map((x) => x.id)), () => setModels([])), [agent]);
   const name = agents.find((a) => a.id === agent)?.name ?? agent;
+  // Each agent keeps its own: switching agents and back finds them as they were.
+  const pick = captainPick(settings, agent);
+  const setPick = (change: Partial<CaptainPick>) => void set("captain", { ...settings.captain, [agent]: { ...pick, ...change } });
   return (
     <>
       <Row title="Agent" help="Which of your agents the Captain is.">
         <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v)} />
       </Row>
       <Row title="Account" help="The Captain's messages count against this account's usage.">
-        <Choice label="Captain's account" value={settings.captain_account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(v) => void set("captain_account", v)} />
+        <Choice label="Captain's account" value={pick.account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(account) => setPick({ account })} />
       </Row>
       <Row title="Model" help="Sonnet is enough for running kaptn, and cheaper.">
-        <Choice label="Captain's model" value={settings.captain_model} options={[["", "The agent's default"], ...[...new Set([...models, ...(settings.captain_model ? [settings.captain_model] : [])])].map((m): [string, string] => [m, m])]} set={(v) => void set("captain_model", v)} />
+        <Choice label="Captain's model" value={pick.model} options={[["", "The agent's default"], ...[...new Set([...models, ...(pick.model ? [pick.model] : [])])].map((m): [string, string] => [m, m])]} set={(model) => setPick({ model })} />
       </Row>
     </>
   );

@@ -2,6 +2,8 @@
 use crate::engine::St;
 use crate::protocol::Msg;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -17,10 +19,9 @@ pub struct Settings {
     /// Always the best of `switch_accounts` that has usage left: back to a better one once it resets.
     /// Off: the next one in turn, staying there until that one runs out too.
     pub switch_prefer_first: bool,
-    /// The Captain (Home): which agent, account ("": its only one, or its usual login) and model.
+    /// The Captain (Home): which agent, and each agent's picks for when it's the Captain.
     pub captain_agent: String,
-    pub captain_account: String,
-    pub captain_model: String,
+    pub captain: BTreeMap<String, CaptainPick>,
     /// Desktop notification when an agent needs you or finishes while you're not looking at it.
     pub notifications: bool,
     /// A new agent pane picks up that agent's newest conversation in its folder.
@@ -50,8 +51,7 @@ impl Default for Settings {
             switch_accounts: vec![],
             switch_prefer_first: false,
             captain_agent: "claude".into(),
-            captain_account: String::new(),
-            captain_model: "sonnet".into(),
+            captain: BTreeMap::from([("claude".into(), CaptainPick { account: String::new(), model: "sonnet".into() })]),
             notifications: true,
             resume_last: true,
             kaptn_skill: true,
@@ -66,8 +66,48 @@ impl Default for Settings {
     }
 }
 
+/// An agent's account ("": its only one, or its usual login) and model ("": its own) as the Captain.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct CaptainPick {
+    pub account: String,
+    pub model: String,
+}
+
+impl Settings {
+    /// What's picked for `agent` as the Captain.
+    pub fn captain(&self, agent: &str) -> CaptainPick {
+        self.captain.get(agent).cloned().unwrap_or_default()
+    }
+}
+
 pub fn path() -> PathBuf {
     crate::state_dir().join("settings.json")
+}
+
+/// The settings as saved. A file from before each agent had its own Captain picks has its one
+/// account and model moved to its Captain agent's.
+pub fn load() -> Settings {
+    let saved: Option<Value> = crate::files::read_state(&path()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        None
+    });
+    let read = |mut v: Value| {
+        migrate(&mut v);
+        serde_json::from_value(v).inspect_err(|e| eprintln!("{}: {e}", path().display())).ok()
+    };
+    saved.and_then(read).unwrap_or_default()
+}
+
+fn migrate(v: &mut Value) {
+    let Some(o) = v.as_object_mut().filter(|o| !o.contains_key("captain")) else { return };
+    let (account, model) = (o.remove("captain_account"), o.remove("captain_model"));
+    if account.is_none() && model.is_none() {
+        return;
+    }
+    let agent = o.get("captain_agent").and_then(Value::as_str).unwrap_or("claude").to_string();
+    let text = |s: Option<Value>| s.and_then(|s| s.as_str().map(String::from)).unwrap_or_default();
+    o.insert("captain".into(), json!({ agent: { "account": text(account), "model": text(model) } }));
 }
 
 /// Sets one setting; unknown keys and wrong types are refused (the client is untrusted input).
@@ -77,16 +117,12 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
     if v.get(key).is_none() {
         return Msg::error(format!("unknown setting {key}"));
     }
-    // Another Captain agent: the last one's account and model aren't its own.
-    if key == "captain_agent" && v[key] != value {
-        (v["captain_account"], v["captain_model"]) = ("".into(), "".into());
-    }
     v[key] = value;
     let new: Settings = match serde_json::from_value(v) {
         Ok(n) => n,
         Err(e) => return Msg::error(e),
     };
-    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 || new.switch_accounts.len() > 100 || new.switch_accounts.iter().any(|a| a.len() > 200) || [&new.captain_agent, &new.captain_account, &new.captain_model].iter().any(|s| s.len() > 200) {
+    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 || new.switch_accounts.len() > 100 || new.switch_accounts.iter().any(|a| a.len() > 200) || new.captain_agent.len() > 200 || new.captain.len() > 100 || new.captain.iter().any(|(a, p)| [a, &p.account, &p.model].iter().any(|s| s.len() > 200)) {
         return Msg::error(format!("{key}: out of range"));
     }
     if let Err(e) = crate::files::write_atomic(&path(), &serde_json::to_vec_pretty(&new).unwrap()) {
@@ -100,4 +136,24 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
     // To every window, this one included: the app acts on settings, not only the settings pop-up.
     st.emit(0, &Msg::Settings { settings: new.clone() });
     Msg::Settings { settings: new }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_captain_account_and_model_become_its_agents() {
+        let mut v = json!({"captain_agent": "codex", "captain_account": "work", "captain_model": "gpt-5", "font_size": 14});
+        migrate(&mut v);
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.captain, BTreeMap::from([("codex".into(), CaptainPick { account: "work".into(), model: "gpt-5".into() })]));
+        assert_eq!((s.captain("claude"), s.font_size), (CaptainPick::default(), 14), "another agent: its own (none yet)");
+        // A file from now is left as it is.
+        let mut now = serde_json::to_value(Settings::default()).unwrap();
+        let was = now.clone();
+        migrate(&mut now);
+        assert_eq!(now, was);
+        assert_eq!(Settings::default().captain("claude").model, "sonnet");
+    }
 }

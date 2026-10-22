@@ -87,7 +87,7 @@ pub enum Req {
         always: bool,
     },
     /// Thread `thread`'s Captain asks again before requests of kind `kind`.
-    CaptainRevoke { thread: u64, kind: String },
+    CaptainRevoke { thread: u64, kind: crate::captain::Kind },
     /// Saves the groups (and hidden folders); the reply is the projects again.
     ProjectsSave { groups: crate::projects::Groups },
     /// Opens what pane `id` shows as a link (links.rs): a web address, or a path in its folder.
@@ -458,7 +458,10 @@ pub enum Msg {
     Captain { thread: u64, event: serde_json::Value },
     CaptainThreads { threads: Vec<crate::captain::Thread> },
     Thread { thread: crate::captain::Thread },
-    CaptainLog { thread: u64, events: Vec<serde_json::Value> },
+    /// A thread read back: its events, and the kinds of request it may make without asking now.
+    CaptainLog { thread: u64, events: Vec<serde_json::Value>, allowed: std::collections::BTreeSet<crate::captain::Kind> },
+    /// What thread `thread` may do without asking changed.
+    CaptainAllowed { thread: u64, allowed: std::collections::BTreeSet<crate::captain::Kind> },
     /// The paths of a `LinkPaths` that are there.
     Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).

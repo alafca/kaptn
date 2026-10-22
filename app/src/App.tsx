@@ -198,7 +198,7 @@ export default function App() {
     if (settings?.notifications) void mayNotify().then((ok) => ok && sendNotification({ title: "The Captain asks", body: String(e.what) }));
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, setCaptainLog } = useDaemon(replace, onState, onCaptain);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog } = useDaemon(replace, onState, onCaptain);
   // The conversation open on Home: the window's, kept across restarts.
   const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);
   const setCaptainThread = (id: number | null) => (setThreadState(id), store("captain-thread", id === null ? "" : String(id)));
@@ -208,6 +208,8 @@ export default function App() {
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
+  const [narrow, setNarrow] = useState(stored("sidebar", "") === "narrow");
+  const toggleSidebar = () => setNarrow((n) => (store("sidebar", n ? "" : "narrow"), !n));
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
   // draft is the layout's). kaptn starts on Home when no workspace has a pane.
   const [main, setMain] = useState<Main>(null);
@@ -589,6 +591,7 @@ export default function App() {
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
     nextTheme,
+    toggleSidebar,
     moveFocus: onStage(moveFocus),
     movePane: onStage(movePane),
     cycleArea,
@@ -723,6 +726,7 @@ export default function App() {
       agents={agentInfo.agents}
       settings={settings}
       log={captainLog}
+      allowed={captainAllowed}
       setLog={setCaptainLog}
       thread={captainThread}
       setThread={setCaptainThread}
@@ -842,6 +846,8 @@ export default function App() {
         captain={captainState(captainLog)}
         onMain={go}
         onSettings={() => setModal({ settings: true })}
+        narrow={narrow}
+        onToggle={toggleSidebar}
       />
 
       <main>

@@ -34,6 +34,10 @@ export type Target = { pane: number } | { path: string };
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
 export type CaptainEvent = { type: string; [k: string]: unknown };
+/** An agent's account ("": its only one, or its usual login) and model ("": its own) as the Captain. */
+export type CaptainPick = { account: string; model: string };
+/** What's picked for `agent` as the Captain. */
+export const captainPick = (s: KaptnSettings | null, agent: string): CaptainPick => ({ account: "", model: "", ...s?.captain[agent] });
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;
@@ -43,9 +47,8 @@ export type KaptnSettings = {
   switch_accounts: string[];
   switch_prefer_first: boolean;
   captain_agent: string;
-  /** "": the agent's only account, or its usual login. */
-  captain_account: string;
-  captain_model: string;
+  /** Each agent's picks for when it's the Captain. */
+  captain: Record<string, CaptainPick>;
   notifications: boolean;
   resume_last: boolean;
   kaptn_skill: boolean;
@@ -184,7 +187,9 @@ export type Msg =
   | { t: "captain"; thread: number; event: CaptainEvent }
   | { t: "captainthreads"; threads: Thread[] }
   | { t: "thread"; thread: Thread }
-  | { t: "captainlog"; thread: number; events: CaptainEvent[] }
+  /** `allowed`: the kinds of request it may make without asking now. */
+  | { t: "captainlog"; thread: number; events: CaptainEvent[]; allowed: string[] }
+  | { t: "captainallowed"; thread: number; allowed: string[] }
   | { t: "memory"; files: MemoryFile[] }
   | { t: "diff"; text: string; against: string }
   | { t: "found"; paths: string[] }

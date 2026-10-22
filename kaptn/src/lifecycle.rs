@@ -250,7 +250,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         // panes now would empty every tab, and each pane coming back would get a new one).
         layout: Mutex::new(layout::Current { layout: startup_state(&layout::path()).filter(|l: &layout::Layout| !l.workspaces.is_empty()).unwrap_or_else(|| layout::Layout::fit(None, &[])), rev: 0 }),
         accounts: agents::Accounts::new(&state_dir()),
-        settings: Mutex::new(startup_state(&settings::path()).unwrap_or_default()),
+        settings: Mutex::new(settings::load()),
         save,
         writing: Mutex::new(()),
         held: Default::default(),

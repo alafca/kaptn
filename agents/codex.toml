@@ -31,9 +31,8 @@ effort = ["-c", "model_reasoning_effort={effort}"]
 [read_only]
 args = ["-c", "default_permissions=\"kaptn-read-only\"", "-c", "permissions.kaptn-read-only.filesystem={\":root\"=\"read\",\":workspace_roots\"={\".\"=\"read\",\"{results}\"=\"write\"}}", "-c", "approval_policy=\"never\""]
 
-# kaptn's Captain (Home): `codex exec`, a run per message (it has no stream of messages on stdin),
-# the message on stdin and its events out as JSON lines. Its sandbox is read-only: its commands may
-# read and reach kaptn (the `kaptn` command), but change nothing, and it never asks. Codex keeps env
+# kaptn's Captain (Home): `codex exec`, a run per message (as every Captain), the message on stdin
+# and its events out as JSON lines. Its sandbox is read-only: its commands may read and reach kaptn (the `kaptn` command), but change nothing, and it never asks. Codex keeps env
 # vars named like *TOKEN* from its commands unless told otherwise, and `kaptn` signs with the Captain's.
 [headless]
 args = ["-c", "sandbox_mode=\"read-only\"", "-c", "approval_policy=\"never\"", "-c", "shell_environment_policy.ignore_default_excludes=true", "exec", "--json", "--skip-git-repo-check"]
