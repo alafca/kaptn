@@ -291,6 +291,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("codex", include_str!("../../agents/codex.toml")),
     ("opencode", include_str!("../../agents/opencode.toml")),
     ("gemini", include_str!("../../agents/gemini.toml")),
+    ("antigravity", include_str!("../../agents/antigravity.toml")),
     ("copilot", include_str!("../../agents/copilot.toml")),
     ("cursor", include_str!("../../agents/cursor.toml")),
     ("amp", include_str!("../../agents/amp.toml")),
@@ -534,7 +535,7 @@ mod tests {
     #[test]
     fn builtin_agents_say_what_they_mean() {
         let ids: Vec<_> = agents().iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "codex", "opencode", "gemini", "copilot", "cursor", "amp"]);
+        assert_eq!(ids, ["claude", "codex", "opencode", "gemini", "antigravity", "copilot", "cursor", "amp"]);
         let claude = agent("claude").unwrap();
         assert_eq!(claude.store, Store::ClaudeTranscripts);
         assert!(expand(&claude.default_dir).ends_with(".claude"));

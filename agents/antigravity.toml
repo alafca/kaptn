@@ -1,0 +1,39 @@
+# How kaptn launches and watches Antigravity CLI, Google's successor to Gemini CLI
+# (https://antigravity.google/docs/getting-started?tab=cli). On Windows its installer is
+# `irm https://antigravity.google/cli/install.ps1 | iex`.
+# Unverified: written from its docs, never run by kaptn.
+name = "Antigravity CLI"
+cmd = ["agy"]
+# It has no sign-in command: its first run signs in through the browser (quit it once signed in)
+# (https://antigravity.google/docs/install?tab=cli).
+login = ["agy"]
+# No account_env: it keeps its sign-in in the OS keyring and documents no env var for its config dir,
+# so kaptn has only its existing login.
+state = "activity"
+default_dir = "~/.gemini"
+# No store: kaptn doesn't read its conversations, so it can't resume one (`--conversation <id>`) or
+# count tokens. No asks: its docs say it asks to trust the folder, but not the dialog's words.
+prompt = ["{prompt}"]
+limits_help = "kaptn doesn't read Antigravity's limits: Antigravity CLI shows them itself (/usage)."
+# Documented for headless runs (https://antigravity.google/docs/cli/headless/); that the TUI takes it
+# too is unverified. No [headless]: its stream-json events are its own, none kaptn reads.
+model = ["--model", "{model}"]
+
+# https://antigravity.google/docs/settings/
+[[settings]]
+id = "settings"
+paths = ["antigravity-cli/settings.json"]
+format = "json"
+
+# Memory files (the Memory view): the account's own and the folder's (https://antigravity.google/docs/rules/).
+[[memory]]
+name = "GEMINI.md"
+about = "Instructions Gemini follows"
+paths = ["GEMINI.md"]
+folder = ["GEMINI.md"]
+
+[[memory]]
+name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
+paths = ["AGENTS.md"]
+folder = ["AGENTS.md"]
