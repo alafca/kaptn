@@ -220,7 +220,11 @@ function Accounts(props: {
       {agent && (
         <section className="vs-body">
           <div className="vs-group-name">{agent.name}</div>
-          {!mine.length && <p className="settings-help">No accounts yet. Use your existing login, or add an account kaptn keeps in a folder of its own.</p>}
+          {!mine.length && (
+            <p className="settings-help">
+              {agent.accounts ? "No accounts yet. Use your existing login, or add an account kaptn keeps in a folder of its own." : `No account yet. Use your existing login (${agent.name} switches between its own accounts).`}
+            </p>
+          )}
           {mine.map((x) => (
             <div key={x.id} className="account-card">
               <div className="account-text">
@@ -251,7 +255,7 @@ function Accounts(props: {
                 + Use my existing login
               </button>
             )}
-            {adding ? (
+            {!agent.accounts ? null : adding ? (
               <input
                 className="account-input"
                 aria-label="Name for the new account"

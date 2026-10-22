@@ -1,0 +1,36 @@
+# How kaptn launches and watches GitHub Copilot CLI
+# (https://docs.github.com/en/copilot/reference/cli-command-reference).
+# Unverified: written from its docs, never run by kaptn.
+name = "GitHub Copilot CLI"
+cmd = ["copilot"]
+login = ["copilot", "login"]
+# Its config and state dir. Its login token goes in the system's credential store when there is one,
+# which may be shared between accounts (unverified).
+account_env = "COPILOT_HOME"
+state = "activity"
+default_dir = "~/.copilot"
+# No store: kaptn doesn't read its sessions, so it can't resume one (`--resume=<id>`) or count tokens.
+# Starts interactive and runs the first message.
+prompt = ["-i", "{prompt}"]
+# Its trust question's second option (https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli).
+asks = ["remember this folder for future sessions"]
+limits_help = "kaptn doesn't read Copilot's limits: they're your GitHub plan's premium requests."
+model = ["--model", "{model}"]
+
+[[settings]]
+id = "settings"
+paths = ["settings.json"]
+format = "json"
+
+# Memory files (the Memory view). The account's own: documented as ~/.copilot's, so taken to follow
+# COPILOT_HOME (unverified).
+[[memory]]
+name = "copilot-instructions.md"
+about = "Instructions Copilot follows"
+paths = ["copilot-instructions.md"]
+folder = [".github/copilot-instructions.md"]
+
+[[memory]]
+name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
+folder = ["AGENTS.md"]

@@ -1,0 +1,24 @@
+# How kaptn launches and watches Amp (https://ampcode.com/docs/cli). On Windows it runs in WSL only.
+# Unverified: written from its docs, never run by kaptn.
+name = "Amp"
+cmd = ["amp"]
+login = ["amp", "login"]
+# No account_env: Amp keeps its accounts itself (`amp account switch`), so kaptn has only its existing login.
+state = "activity"
+default_dir = "~/.config/amp"
+# No store: its threads live on Amp's servers. It has no documented way to start interactive with a
+# first message (only piped input), so no prompt either.
+limits_help = "Amp has no limits kaptn reads: it bills credits, shown on ampcode.com."
+
+# Shared by every Amp account (https://ampcode.com/docs/cli/settings). The first that exists is used, else the last.
+[[settings]]
+id = "settings"
+paths = ["~/.config/amp/settings.jsonc", "~/.config/amp/settings.json"]
+format = "json"
+
+# Memory files (the Memory view): Amp's own and the folder's (https://ampcode.com/docs/customize/agents-md).
+[[memory]]
+name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
+paths = ["~/.config/amp/AGENTS.md"]
+folder = ["AGENTS.md"]

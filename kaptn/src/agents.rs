@@ -18,9 +18,12 @@ pub enum StateSource {
 }
 
 /// Where an agent keeps its conversations, token use and limits (read by sessions.rs and usage.rs).
-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Store {
+    /// None kaptn reads: nothing to resume or browse, no token use.
+    #[default]
+    Unread,
     ClaudeTranscripts,
     CodexRollouts,
     OpencodeDb,
@@ -53,11 +56,14 @@ pub struct Agent {
     pub cmd: Vec<String>,
     /// Signs in to an account and exits (run with the account's env).
     pub login: Vec<String>,
-    /// Env var that points the agent at an account's own config dir.
-    pub account_env: String,
+    /// Env var that points the agent at an account's own config dir. None: it has no such thing, so
+    /// only its existing login can be an account.
+    #[serde(default)]
+    pub account_env: Option<String>,
     pub state: StateSource,
     /// Config dir of an account registered with "use my existing login" (`~/` = home).
     pub default_dir: String,
+    #[serde(default)]
     pub store: Store,
     /// The agent's own setting for continuing after a usage limit resets (on unless set to false).
     #[serde(default)]
@@ -279,6 +285,10 @@ const BUILTIN: &[(&str, &str)] = &[
     ("claude", include_str!("../../agents/claude.toml")),
     ("codex", include_str!("../../agents/codex.toml")),
     ("opencode", include_str!("../../agents/opencode.toml")),
+    ("gemini", include_str!("../../agents/gemini.toml")),
+    ("copilot", include_str!("../../agents/copilot.toml")),
+    ("cursor", include_str!("../../agents/cursor.toml")),
+    ("amp", include_str!("../../agents/amp.toml")),
 ];
 
 /// The built-in agents, then the user's own (`<state>/agents/<id>.toml`; one with a built-in's id
@@ -364,7 +374,8 @@ impl Accounts {
     pub fn add(&self, agent: &str, name: &str, existing: bool) -> anyhow::Result<Account> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "account name is empty");
-        anyhow::ensure!(self::agent(agent).is_some(), "unknown agent {agent}");
+        let ag = self::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;
+        anyhow::ensure!(existing || ag.account_env.is_some(), "{} keeps one login of its own: use your existing login", ag.name);
         let _one = self.changing.lock().unwrap();
         let mut all = self.load()?;
         anyhow::ensure!(!all.iter().any(|a| a.agent == agent && a.name.eq_ignore_ascii_case(name)), "{agent} already has an account named {name}");
@@ -406,7 +417,7 @@ impl Accounts {
 
 /// Extra env so `agent` uses an account's config dir (None = its usual one).
 pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, String)> {
-    account_dir.map(|d| (agent.account_env.clone(), d.to_string_lossy().into())).into_iter().collect()
+    account_dir.zip(agent.account_env.clone()).map(|(d, var)| (var, d.to_string_lossy().into())).into_iter().collect()
 }
 
 /// What to run for `agent` with `account` (None = the agent's default config): command line and extra env.
@@ -518,7 +529,7 @@ mod tests {
     #[test]
     fn builtin_agents_say_what_they_mean() {
         let ids: Vec<_> = agents().iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "codex", "opencode"]);
+        assert_eq!(ids, ["claude", "codex", "opencode", "gemini", "copilot", "cursor", "amp"]);
         let claude = agent("claude").unwrap();
         assert_eq!(claude.store, Store::ClaudeTranscripts);
         assert!(expand(&claude.default_dir).ends_with(".claude"));
@@ -527,7 +538,8 @@ mod tests {
         assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
         assert!(!claude.asks.is_empty(), "Claude's trust question");
-        assert!(agents().iter().all(|a| a.prompt.iter().any(|p| p.contains("{prompt}"))), "every agent takes a first prompt");
+        assert!(agents().iter().filter(|a| a.id != "amp").all(|a| a.prompt.iter().any(|p| p.contains("{prompt}"))), "every agent but Amp takes a first prompt");
+        assert_eq!(agent("gemini").unwrap().store, Store::Unread, "a store kaptn doesn't read is left out");
         assert!(agents().iter().all(|a| !a.limits_help.is_empty()), "every agent says where its limits come from");
         assert_eq!(agent("opencode").unwrap().session, SessionSource::Newest, "opencode doesn't report its conversation");
         assert_eq!(agent("opencode").unwrap().keys.redo.as_deref(), Some("\u{1b}[46;5u"));
@@ -594,6 +606,8 @@ mod tests {
         assert_eq!(a.id, "claude-work-stuff");
         assert!(accts.add("claude", "work stuff", false).is_err(), "duplicate name");
         assert!(accts.add("nope", "x", false).is_err(), "unknown agent");
+        assert!(accts.add("amp", "x", false).is_err(), "Amp has no config dir of an account's own");
+        assert!(account_env(agent("amp").unwrap(), Some(dir.clone())).is_empty());
         assert!(accts.account_dir(&a.id).is_dir());
         let mine = accts.add("claude", "me", true).unwrap();
         assert_eq!(accts.config_dir(&mine), None, "existing login uses the usual config");

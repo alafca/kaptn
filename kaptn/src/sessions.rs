@@ -52,7 +52,7 @@ pub fn copy_to(source: Store, from: &Path, to: &Path, cwd: &Path, id: &str) -> a
             jsonl_files(&from.join("sessions"), &mut files);
             files.into_iter().filter(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))).filter_map(|f| Some(f.strip_prefix(from).ok()?.into())).collect()
         }
-        Store::OpencodeDb => vec![],
+        Store::OpencodeDb | Store::Unread => vec![],
     };
     anyhow::ensure!(!files.is_empty(), "conversation {id} isn't there to move");
     for f in &files {
@@ -71,6 +71,7 @@ pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
             files.iter().any(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id)))
         }
         Store::OpencodeDb => opencode_has(&dir.join("opencode").join("opencode.db"), id),
+        Store::Unread => false,
     }
 }
 
@@ -97,6 +98,7 @@ fn find(source: Store, dir: &Path, cwd: &Path) -> Option<Session> {
         Store::ClaudeTranscripts => claude(dir, cwd),
         Store::CodexRollouts => codex(dir, cwd),
         Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), cwd),
+        Store::Unread => None,
     }
 }
 
@@ -132,6 +134,7 @@ pub fn browse(source: Store, dir: &Path) -> Vec<Found> {
             heads(files, codex_head)
         }
         Store::OpencodeDb => opencode_titles(&dir.join("opencode").join("opencode.db")),
+        Store::Unread => vec![],
     }
 }
 

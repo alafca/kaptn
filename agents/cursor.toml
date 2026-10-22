@@ -1,0 +1,27 @@
+# How kaptn launches and watches Cursor's CLI agent (https://cursor.com/docs/cli/reference/parameters).
+# Its command is `agent` (older installs called it `cursor-agent`).
+# Unverified: written from its docs, never run by kaptn.
+name = "Cursor Agent"
+cmd = ["agent"]
+login = ["agent", "login"]
+# Where its cli-config.json lives (https://cursor.com/docs/cli/reference/configuration). Whether its
+# login moves with it isn't documented (unverified).
+account_env = "CURSOR_CONFIG_DIR"
+state = "activity"
+default_dir = "~/.cursor"
+# No store: kaptn doesn't read its chats, so it can't resume one (`--resume <chatId>`) or count tokens.
+prompt = ["{prompt}"]
+limits_help = "kaptn doesn't read Cursor's limits: they're your Cursor plan's."
+model = ["--model", "{model}"]
+
+[[settings]]
+id = "config"
+paths = ["cli-config.json"]
+format = "json"
+
+# Memory files (the Memory view): the folder's (https://cursor.com/docs/context/rules). Its user rules
+# live in Cursor's settings, not a file.
+[[memory]]
+name = "AGENTS.md"
+about = "Instructions agents follow (Codex, opencode…)"
+folder = ["AGENTS.md"]

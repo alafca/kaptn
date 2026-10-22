@@ -63,6 +63,7 @@ pub fn read(source: Store, dir: &Path, state_dir: &Path, offset: i32) -> Usage {
         Store::ClaudeTranscripts => claude(dir, &crate::statusline::limits_file(state_dir, dir), offset),
         Store::CodexRollouts => codex(dir, offset),
         Store::OpencodeDb => opencode(&dir.join("opencode").join("opencode.db"), offset),
+        Store::Unread => Usage::default(),
     }
 }
 
@@ -72,6 +73,7 @@ pub fn limits(source: Store, dir: &Path, state_dir: &Path) -> Vec<Limit> {
         Store::ClaudeTranscripts => claude_limits(&crate::statusline::limits_file(state_dir, dir)).1,
         Store::CodexRollouts => codex_latest_limits(dir),
         Store::OpencodeDb => vec![], // opencode's limits are its providers'
+        Store::Unread => vec![],
     }
 }
 
@@ -101,6 +103,7 @@ pub fn session_tokens(source: Store, dir: &Path, session: &str) -> u64 {
             codex_file
         }
         Store::OpencodeDb => return opencode_session(&dir.join("opencode").join("opencode.db"), session),
+        Store::Unread => return 0,
     };
     let mut seen = HashSet::new();
     cached_summaries(&files, read).iter().flat_map(|s| s.entries.iter()).filter(|e| e.id.as_ref().is_none_or(|id| seen.insert(id.clone()))).map(|e| e.tokens.total()).sum()

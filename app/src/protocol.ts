@@ -9,8 +9,8 @@ export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
  *  it (none: the user did). `asking`: what it needs the user for. */
 export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
 /** `limits_help`: what the usage view says before the agent reported any limits. `captain`: it can be
- *  the Captain. */
-export type Agent = { id: string; name: string; limits_help: string; captain?: boolean };
+ *  the Captain. `accounts`: it can have accounts in folders of their own (else only its existing login). */
+export type Agent = { id: string; name: string; limits_help: string; captain?: boolean; accounts: boolean };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */

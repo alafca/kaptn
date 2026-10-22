@@ -817,7 +817,7 @@ fn open_in_editor(path: &Path) -> anyhow::Result<()> {
 }
 
 fn accounts_msg(st: &St) -> Msg {
-    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), limits_help: a.limits_help.clone() }).collect();
+    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), accounts: a.account_env.is_some(), limits_help: a.limits_help.clone() }).collect();
     let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
     Msg::Agents { agents, accounts }
 }

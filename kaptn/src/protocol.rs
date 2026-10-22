@@ -374,6 +374,8 @@ pub struct AgentName {
     pub name: String,
     /// It can be the Captain (it has a `[headless]` way to run).
     pub captain: bool,
+    /// It can have accounts of kaptn's (a config dir each), not only its existing login.
+    pub accounts: bool,
     /// What the usage view says when the agent hasn't reported limits.
     pub limits_help: String,
 }

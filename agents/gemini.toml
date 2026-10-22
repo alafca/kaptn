@@ -1,0 +1,30 @@
+# How kaptn launches and watches Gemini CLI (https://geminicli.com/docs/cli/cli-reference/).
+# Google replaced it with Antigravity CLI on 2026-06-18; this is for those still running `gemini`.
+# Unverified: written from its docs, never run by kaptn.
+name = "Gemini CLI"
+cmd = ["gemini"]
+# It has no sign-in command: its first run asks how to sign in (quit it once signed in).
+login = ["gemini"]
+# Each account is its own home for Gemini: it keeps everything in `<GEMINI_CLI_HOME>/.gemini`.
+account_env = "GEMINI_CLI_HOME"
+state = "activity"
+default_dir = "~/"
+# No store: kaptn doesn't read its conversations, so it can't resume one (`--resume <id>`) or count tokens.
+# Starts interactive and runs the first message (`-i`, `--prompt-interactive`).
+prompt = ["-i", "{prompt}"]
+# The trust dialog's "don't" option (https://geminicli.com/docs/cli/trusted-folders/).
+asks = ["Don't trust"]
+limits_help = "kaptn doesn't read Gemini's limits: Gemini CLI shows them itself."
+model = ["-m", "{model}"]
+
+[[settings]]
+id = "settings"
+paths = [".gemini/settings.json"]
+format = "json"
+
+# Memory files (the Memory view): the account's own and the folder's.
+[[memory]]
+name = "GEMINI.md"
+about = "Instructions Gemini follows"
+paths = [".gemini/GEMINI.md"]
+folder = ["GEMINI.md"]
