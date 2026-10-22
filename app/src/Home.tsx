@@ -199,10 +199,62 @@ function lastReply(ts: Turn[], busy: boolean) {
 
 // ---- the message box ----
 
+/** What `@` mentions: a group, a project (by its folder's name) or a pane. `token` is what's typed
+ *  in, which the daemon reads back as what it stands for (captain.rs `mentions`). */
+type Mention = { token: string; label: string; hint: string };
+
+/** The `@` mention being typed before the caret: where its `@` is, and what follows it so far. */
+function typing(text: string, caret: number) {
+  const m = /(?:^|\s)@([^@\n]{0,40})$/.exec(text.slice(0, caret));
+  return m ? { at: caret - m[1].length - 1, q: m[1].toLowerCase() } : null;
+}
+
+/** The list `@` opens in the message box, filtered as you type: arrows move, Enter or Tab picks,
+ *  Escape closes it. */
+function useMentions({ panes, agents, report }: Pick<Props, "panes" | "agents" | "report">, text: string, setText: (t: string) => void, box: React.RefObject<HTMLTextAreaElement | null>) {
+  const [caret, setCaret] = useState(0);
+  const [sel, setSel] = useState(0);
+  /** Where the `@` was whose list Escape closed. */
+  const [closed, setClosed] = useState(-1);
+  const [known, setKnown] = useState<{ projects: Project[]; groups: Groups } | null>(null);
+  const t = typing(text, caret);
+  useEffect(() => {
+    if (t && !known) client.request({ t: "projects" }).then(setKnown, report);
+  }, [!!t]);
+  const all: Mention[] = [
+    ...(known?.groups.groups ?? []).map((g) => ({ token: g.name, label: g.name, hint: "group" })),
+    ...(known?.projects ?? []).map((pr) => ({ token: basename(pr.path), label: basename(pr.path), hint: shortPath(pr.path) })),
+    ...Object.entries(panes).map(([id, x]) => ({ token: `pane ${id}`, label: `pane ${id} · ${x.agent ? agentName(agents, x.agent) : "shell"} · ${x.title}`, hint: "" })),
+  ];
+  const list = t && t.at !== closed ? all.filter((m) => m.label.toLowerCase().includes(t.q)).slice(0, 8) : [];
+  const at = Math.min(sel, list.length - 1);
+  const pick = (m: Mention) => {
+    const before = `${text.slice(0, t!.at)}@${m.token} `;
+    setText(before + text.slice(caret));
+    setCaret(before.length);
+    requestAnimationFrame(() => box.current?.setSelectionRange(before.length, before.length));
+  };
+  /** A key for the list, if it's open: whether it took it. */
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!list.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") setSel((at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length);
+    else if (e.key === "Enter" || e.key === "Tab") pick(list[at]);
+    else if (e.key === "Escape") setClosed(t!.at);
+    else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  const moved = (e: React.SyntheticEvent<HTMLTextAreaElement>) => (setCaret(e.currentTarget.selectionStart), setSel(0));
+  return { list, at, pick, onKey, moved };
+}
+
 /** The message box: what's typed, the agent and its model (for a new conversation; a conversation
  *  keeps its agent), send or stop. */
-function Composer({ agents, settings, report, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
+function Composer({ agents, settings, report, panes, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report" | "panes"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
   const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  const mention = useMentions({ panes, agents, report }, text, setText, box);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const agent = locked ?? settings?.captain_agent ?? "";
   useEffect(() => {
@@ -219,15 +271,30 @@ function Composer({ agents, settings, report, locked, busy, onSend, onStop, auto
   const captains = agents.filter((a) => a.captain);
   return (
     <div className="composer">
+      {mention.list.length > 0 && (
+        <div className="mentions" id="mentions" role="listbox" aria-label="Mention">
+          {mention.list.map((m, i) => (
+            <div key={`${m.hint}${m.token}`} id={`mention-${i}`} role="option" aria-selected={i === mention.at} className={"mention" + (i === mention.at ? " sel" : "")} onMouseDown={(e) => (e.preventDefault(), mention.pick(m))}>
+              <span className="mention-label">{m.label}</span>
+              <span className="mention-hint">{m.hint}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <textarea
+        ref={box}
         aria-label="Message the Captain"
-        placeholder="Ask the Captain to look into something, or to get work going…"
+        placeholder="Ask the Captain to look into something, or to get work going. @ mentions a project or a pane."
         value={text}
         rows={2}
         autoFocus={autoFocus}
-        onChange={(e) => setText(e.target.value)}
+        aria-autocomplete="list"
+        aria-controls={mention.list.length ? "mentions" : undefined}
+        aria-activedescendant={mention.list.length ? `mention-${mention.at}` : undefined}
+        onChange={(e) => (setText(e.target.value), mention.moved(e))}
+        onSelect={mention.moved}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey) return;
+          if (mention.onKey(e) || e.key !== "Enter" || e.shiftKey) return;
           e.preventDefault();
           send();
         }}
@@ -235,7 +302,7 @@ function Composer({ agents, settings, report, locked, busy, onSend, onStop, auto
       <div className="composer-bar">
         <label className="composer-pick">
           Agent
-          <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value).then(() => set("captain_account", ""))}>
+          <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value)}>
             {captains.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}

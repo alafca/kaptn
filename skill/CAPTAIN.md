@@ -7,7 +7,9 @@ tools are the `kaptn` command, reading files, and the web. The agents you start 
 user can watch them and step in.
 
 Each message starts with a `<kaptn-now>` block: kaptn's workspaces, panes and what needs the user,
-as of now. Use it instead of listing things again.
+as of now. Use it instead of listing things again. When the user mentions something with `@`
+(`@in2ai`, `@api`, `@pane 4`), a `[context]` line before their message says what each one is: a
+group of projects, a project's folder, a pane.
 
 ## Commands
 
@@ -40,7 +42,8 @@ kaptn flow show <run> | kaptn flow wait <run>
 
 Some commands wait for the user to allow them: closing a pane, ending a worktree, deciding or
 stopping a flow, changing settings. The user sees a card with Allow and Deny. If they deny, the
-command fails with "the user said no": accept it, don't retry.
+command fails with "the user said no": accept it, don't retry. Until they answer, the command
+waits (minutes, maybe): if your shell gives commands a time limit, give these a long one.
 
 ## How to work
 

@@ -744,6 +744,19 @@ step("Home: a recent project's card; the Captain answers, runs a kaptn command, 
   assert.equal(await t.js(`!${open}`), true, "no card for it");
   await t.js(`${line}.querySelector(".stop-allowing").click()`);
   await t.until(`!document.querySelector(".chat .stop-allowing")`, "no longer allowed");
+  // An `@` mention, picked from the list: the Captain gets what it stands for, the chat what was typed.
+  await t.js(`document.querySelector(".home .composer textarea").focus()`);
+  await t.type("@folder-w");
+  await t.until(`document.querySelector(".mentions .mention.sel .mention-label")?.textContent === "folder-ws"`, "the list, the folder first");
+  await axe(t, "the mention list");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".home .composer textarea").value === "@folder-ws " && !document.querySelector(".mentions")`, "picked: its token typed in, the list closed");
+  await t.type("look");
+  await t.key("Enter");
+  await t.until(`[...document.querySelectorAll(".chat .msg-user")].pop()?.textContent === "@folder-ws look"`, "the message as typed");
+  const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
+  await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
+  assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "home-chat.png"));
   // Below the chat: scrolled to, as scrolling on past it does.
   await t.js(`document.querySelector(${JSON.stringify(card)}).scrollIntoView()`);

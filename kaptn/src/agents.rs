@@ -119,14 +119,32 @@ pub struct Agent {
 pub struct Headless {
     /// After its command, before the model and resume arguments; `{settings}`: the settings file's path.
     pub args: Vec<String>,
-    /// One message, as a line on its stdin: `{text}` is the message as a JSON string.
-    pub message: String,
+    /// After the resume arguments (Codex's `-`: the message is its stdin).
+    #[serde(default)]
+    pub last: Vec<String>,
+    /// One message, as a line on its stdin: `{text}` is the message as a JSON string. None: it takes
+    /// one message a run (Codex, opencode), so each turn is a process of its own, the message its stdin.
+    pub message: Option<String>,
+    /// How its events read: kaptn keeps Claude's stream-json, and turns the others' into it.
+    #[serde(default)]
+    pub events: Events,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
     /// Where the Captain's instructions go in its folder (a file the agent reads there by itself).
     pub instructions: String,
     /// A settings file written in its folder (its name, its text): what its tools may do. `{state}`:
     /// kaptn's state folder as an absolute glob (`//c/…`).
     #[serde(default)]
     pub settings: Option<(String, String)>,
+}
+
+#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Events {
+    #[default]
+    Claude,
+    Codex,
+    Opencode,
 }
 
 /// Where an agent's models come from: its own list, never kaptn's.

@@ -504,7 +504,7 @@ function CaptainSettings({ settings, set, agents, accounts }: { settings: KaptnS
   return (
     <>
       <Row title="Agent" help="Which of your agents the Captain is.">
-        <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v).then(() => set("captain_account", ""))} />
+        <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v)} />
       </Row>
       <Row title="Account" help="The Captain's messages count against this account's usage.">
         <Choice label="Captain's account" value={settings.captain_account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(v) => void set("captain_account", v)} />

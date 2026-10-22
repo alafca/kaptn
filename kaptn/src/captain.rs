@@ -1,11 +1,13 @@
 //! The Captain (Home): one of the user's agents, run headless in its own folder (`<state>/captain/`),
 //! that runs kaptn for them through the `kaptn` command (skill/CAPTAIN.md). A conversation is a
-//! thread. While one is going, its agent process takes the user's messages on stdin and prints its
-//! events as JSON lines; those go to every window and into `<thread>.jsonl` (kaptn's own copy: the
+//! thread. While one is going, its agent process takes the user's messages on stdin (Claude), or a
+//! process of it runs each message (Codex, opencode), and prints its events as JSON lines; those, as
+//! Claude's (`claude_like`), go to every window and into `<thread>.jsonl` (kaptn's own copy: the
 //! chat reads back as it was). What it asks kaptn that destroys or publishes waits for the user to
-//! allow it (`gated`): a card in the chat.
+//! allow it (`asks`): a card in the chat, whichever agent it is.
 // ponytail: a policy, not a sandbox (as for panes, engine.rs `may_drive`): its tools are only `kaptn`,
-// reading and the web, and reading daemon.json is denied, but a determined agent could get round that.
+// reading and the web, and reading daemon.json is denied to Claude (Codex and opencode can't deny a
+// read), but a determined agent could get round that.
 use crate::engine::{Answer, Caller, St};
 use std::sync::atomic::{AtomicI64, Ordering};
 use crate::protocol::{Msg, PaneState, Req};
@@ -37,15 +39,21 @@ pub struct Thread {
 
 /// A thread's agent while it runs.
 struct Running {
-    child: Child,
-    /// Shared, so a message is written without holding `running` (the agent may be slow to read).
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// Its process: one that takes message after message (Claude) runs until it ends or idles out;
+    /// one that takes a message a run (Codex, opencode) is a new one each turn, there only during it.
+    /// Shared with the thread reading its events, which reaps it if it ends by itself.
+    child: Slot,
+    /// Where its messages go (none: a process a turn). Shared, so a message is written without
+    /// holding `running` (the agent may be slow to read).
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     /// Signs its `kaptn` requests (as a pane's token does).
     token: String,
     /// Working on a message (from the message to its result).
     busy: bool,
     last: Instant,
 }
+
+type Slot = Arc<Mutex<Option<Child>>>;
 
 #[derive(Default)]
 pub struct Captain {
@@ -206,6 +214,9 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let s = st.settings.lock().unwrap().clone();
     let now = crate::resume::now() * 1000;
     let id = id.unwrap_or(now as u64);
+    // One that takes a message a run can't take another while it works (Claude's queues it).
+    let on_one = st.captain.running.lock().unwrap().get(&id).is_some_and(|r| r.stdin.is_none() && r.busy);
+    anyhow::ensure!(!on_one, "the Captain is still on the last message");
     let title: String = text.lines().next().unwrap_or_default().chars().take(80).collect();
     let account = (!s.captain_account.is_empty()).then(|| s.captain_account.clone());
     let model = (!s.captain_model.is_empty()).then(|| s.captain_model.clone());
@@ -219,10 +230,50 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
         end(r);
     }
     log(st, id, json!({"type": "kaptn_user", "text": text}));
-    // News it missed while it wasn't running comes first, so it knows.
+    // News it missed while it wasn't running comes first, so it knows; then what the message's
+    // mentions stand for. The chat keeps the message as typed.
     let missed = st.captain.inbox.lock().unwrap().missed(id);
-    deliver(st, &thread, &missed.map_or_else(|| text.to_string(), |m| format!("{m}\n\n{text}")))?;
+    let message = [missed, mentions(st, text), Some(text.to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+    deliver(st, &thread, &message)?;
     Ok(thread)
+}
+
+/// What the `@` mentions in `text` stand for (`@in2ai` a group, `@api` a project by its folder's
+/// name, `@pane 4`), as a line for the Captain. None: it mentions nothing kaptn knows.
+fn mentions(st: &St, text: &str) -> Option<String> {
+    if !text.contains('@') {
+        return None;
+    }
+    let projects = crate::projects::list(st);
+    let mut known: Vec<(String, String)> = vec![];
+    for g in crate::projects::load().groups {
+        let has: Vec<&str> = projects.iter().filter(|p| p.groups.contains(&g.name)).map(|p| p.path.as_str()).collect();
+        known.push((g.name, if has.is_empty() { "a group with no projects yet".into() } else { format!("the group of {}", has.join(", ")) }));
+    }
+    for p in &projects {
+        let name = Path::new(&p.path).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let groups = if p.groups.is_empty() { String::new() } else { format!(" (group {})", p.groups.join(", ")) };
+        known.push((name, format!("{}{groups}", p.path)));
+    }
+    for p in st.all_panes().iter().filter(|p| !p.login) {
+        let state = format!("{:?}", p.state()).to_lowercase();
+        known.push((format!("pane {}", p.id), format!("{} \"{}\" in {}, {state}", p.agent.as_ref().map_or("shell", |(a, _)| a), p.title, p.cwd.lock().unwrap())));
+    }
+    expand(text, &known)
+}
+
+/// The `[context]` line for the names (`known`: each with what it stands for) `text` mentions.
+fn expand(text: &str, known: &[(String, String)]) -> Option<String> {
+    let found: Vec<String> = known.iter().filter(|(name, _)| !name.is_empty() && mentioned(text, name)).map(|(name, what)| format!("@{name} = {what}")).collect();
+    (!found.is_empty()).then(|| format!("[context] {}", found.join("; ")))
+}
+
+/// `text` has `@name` as a word of its own (not in an email, nor the start of a longer name), any case.
+fn mentioned(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    // ASCII lowercase keeps every byte where it was, so the indices stay good for `text`.
+    let (lower, at) = (text.to_ascii_lowercase(), format!("@{}", name.to_ascii_lowercase()));
+    lower.match_indices(&at).any(|(i, m)| !text[..i].chars().next_back().is_some_and(word) && !text[i + m.len()..].chars().next().is_some_and(word))
 }
 
 /// Writes `text` to thread `thread`'s agent as a message, starting (resuming) it if it isn't running.
@@ -244,18 +295,34 @@ fn deliver(st: &Arc<St>, thread: &Thread, text: &str) -> anyhow::Result<()> {
     write(st, thread, text)
 }
 
-/// Writes `text` to thread `thread`'s running agent as a message.
-fn write(st: &St, thread: &Thread, text: &str) -> anyhow::Result<()> {
+/// Writes `text` to thread `thread`'s running agent as a message (one that takes a message a run:
+/// a run of it for this one).
+fn write(st: &Arc<St>, thread: &Thread, text: &str) -> anyhow::Result<()> {
     let id = thread.id;
     let agent = crate::agents::agent(&thread.agent).and_then(|a| a.headless.as_ref()).ok_or_else(|| anyhow::anyhow!("{} can't be the Captain", thread.agent))?;
     let message = format!("{}\n\n{text}", now_block(st));
-    let line = agent.message.replace("{text}", &serde_json::to_string(&message)?);
-    let stdin = {
+    let (stdin, turn) = {
         let mut running = st.captain.running.lock().unwrap();
         let r = running.get_mut(&id).ok_or_else(|| anyhow::anyhow!("the Captain isn't running"))?;
+        anyhow::ensure!(r.stdin.is_some() || !r.busy, "the Captain is still on the last message");
         (r.busy, r.last) = (true, Instant::now());
-        r.stdin.clone()
+        if r.stdin.is_none() {
+            r.child = Slot::default();
+        }
+        (r.stdin.clone(), (r.child.clone(), r.token.clone()))
     };
+    let Some(stdin) = stdin else {
+        let (slot, token) = turn;
+        let mut stdin = spawn(st, thread, thread.model.as_deref().unwrap_or_default(), &token, &slot).inspect_err(|e| {
+            if let Some(r) = st.captain.running.lock().unwrap().get_mut(&id) {
+                r.busy = false;
+            }
+            log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()}));
+        })?;
+        // Closed once written: that's its whole message.
+        return Ok(stdin.write_all(message.as_bytes())?);
+    };
+    let line = agent.message.as_deref().unwrap_or_default().replace("{text}", &serde_json::to_string(&message)?);
     let mut stdin = stdin.lock().unwrap();
     stdin.write_all(format!("{line}\n").as_bytes())?;
     stdin.flush()?;
@@ -272,10 +339,12 @@ pub fn stop(st: &St, id: u64) {
     }
 }
 
-/// Ends an agent's process, and reaps it.
-fn end(mut r: Running) {
-    let _ = r.child.kill();
-    let _ = r.child.wait();
+/// Ends an agent's process, if it has one now, and reaps it.
+fn end(r: Running) {
+    if let Some(mut child) = r.child.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// Every second: news goes to each thread whose agent is running and not working on a turn (one
@@ -338,40 +407,157 @@ fn tell(st: &St, what: Started, text: Option<String>) {
     }
 }
 
-/// Starts thread `t`'s agent in the Captain's folder, resuming its conversation if it has one.
+/// Starts thread `t`'s agent: its process now if it takes message after message, else each message's.
 fn start(st: &Arc<St>, t: &Thread, model: &str) -> anyhow::Result<Running> {
-    let token = crate::lifecycle::secret();
-    let mut child = command(st, t, model, &token)?.spawn()?;
+    let h = crate::agents::agent(&t.agent).and_then(|a| a.headless.clone()).ok_or_else(|| anyhow::anyhow!("{} can't be the Captain", t.agent))?;
+    let (token, child) = (crate::lifecycle::secret(), Slot::default());
+    let stdin = match h.message {
+        Some(_) => Some(Arc::new(Mutex::new(spawn(st, t, model, &token, &child)?))),
+        None => None,
+    };
+    Ok(Running { child, stdin, token, busy: false, last: Instant::now() })
+}
+
+/// Starts thread `t`'s agent process (into `slot`) in the Captain's folder, resuming its
+/// conversation if it has one; its events go to the thread as they come. Its stdin.
+fn spawn(st: &Arc<St>, t: &Thread, model: &str, token: &str, slot: &Slot) -> anyhow::Result<ChildStdin> {
+    let mut child = command(st, t, model, token)?.spawn()?;
+    let h = crate::agents::agent(&t.agent).and_then(|a| a.headless.clone()).unwrap_or_default();
+    let (events, turn) = (h.events, h.message.is_none());
     let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    *slot.lock().unwrap() = Some(child);
+    // Its last lines that aren't events (stderr, and what else it prints): why it failed, if it does.
     let said: Arc<Mutex<VecDeque<String>>> = Default::default();
+    let keep = |said: &Mutex<VecDeque<String>>, line: String| {
+        let mut s = said.lock().unwrap();
+        s.push_back(line);
+        if s.len() > 20 {
+            s.pop_front();
+        }
+    };
     let said2 = said.clone();
+    std::thread::spawn(move || BufReader::new(stderr).lines().map_while(Result::ok).for_each(|l| keep(&said2, l)));
+    let (st2, id, slot, mut session) = (st.clone(), t.id, slot.clone(), t.session.clone());
     std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            let mut s = said2.lock().unwrap();
-            s.push_back(line);
-            if s.len() > 20 {
-                s.pop_front();
+        let mut answered = false;
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                keep(&said, line);
+                continue;
+            };
+            for event in claude_like(events, event) {
+                answered |= event["type"] == "result";
+                heard(&st2, id, &event, &mut session);
+                log(&st2, id, event);
             }
         }
-    });
-    let (st2, id, tok, mut session) = (st.clone(), t.id, token.clone(), t.session.clone());
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-            heard(&st2, id, &event, &mut session);
-            log(&st2, id, event);
-        }
-        // Ended: by itself (an error, a crash), or stopped. Gone from `running` unless it's another one by now.
+        // Ended: by itself (a turn's run done, an error, a crash), or stopped (whoever stopped it
+        // took it and reaped it).
+        let Some(mut child) = slot.lock().unwrap().take() else { return };
+        let ok = child.wait().is_ok_and(|s| s.success());
+        // One that takes message after message is gone from `running`; a turn's run leaves it idle.
+        // Unless it's another one there by now.
         let mut running = st2.captain.running.lock().unwrap();
-        let ours = running.get(&id).is_some_and(|r| r.token == tok);
-        let ok = if ours { running.remove(&id).and_then(|mut r| r.child.wait().ok()).is_some_and(|s| s.success()) } else { true };
+        match running.get_mut(&id).filter(|r| Arc::ptr_eq(&r.child, &slot)) {
+            Some(r) if turn => (r.busy, r.last) = (false, Instant::now()),
+            Some(_) => drop(running.remove(&id)),
+            None => {}
+        }
         drop(running);
-        if ours {
+        if !ok || !turn {
             let error = (!ok).then(|| said.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n"));
             log(&st2, id, json!({"type": "kaptn_exit", "ok": ok, "error": error}));
+        } else if !answered {
+            // opencode doesn't say its turn is done: it is when it exits.
+            log(&st2, id, json!({"type": "result", "subtype": "success"}));
         }
     });
-    Ok(Running { child, stdin: Arc::new(Mutex::new(stdin)), token, busy: false, last: Instant::now() })
+    Ok(stdin)
+}
+
+/// An agent's event as kaptn keeps it: Claude's stream-json as it is; Codex's and opencode's turned
+/// into the same (text, a tool's use and its result, the turn's result, the conversation's id).
+fn claude_like(events: crate::agents::Events, e: Value) -> Vec<Value> {
+    use crate::agents::Events;
+    match events {
+        Events::Claude => vec![e],
+        Events::Codex => from_codex(&e),
+        Events::Opencode => from_opencode(&e),
+    }
+}
+
+fn said(text: &Value) -> Value {
+    json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+}
+
+fn tool_use(id: &Value, name: &Value, input: Value) -> Value {
+    json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+}
+
+fn tool_result(id: &Value, content: &Value, failed: bool) -> Value {
+    json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed}]}})
+}
+
+fn failed(why: &Value) -> Value {
+    json!({"type": "result", "subtype": "error", "result": why})
+}
+
+/// `codex exec --json`: its thread, then items (a message, a command, a tool call…) started and
+/// completed, and the turn's end. Its `error` items are warnings, and an `error` event comes again as
+/// the turn failing.
+fn from_codex(e: &Value) -> Vec<Value> {
+    let item = &e["item"];
+    let tool = !matches!(item["type"].as_str(), None | Some("agent_message" | "reasoning" | "error" | "todo_list"));
+    match e["type"].as_str().unwrap_or_default() {
+        "thread.started" => vec![json!({"type": "system", "subtype": "init", "session_id": e["thread_id"]})],
+        "item.completed" if item["type"] == "agent_message" => vec![said(&item["text"])],
+        "item.started" if tool => {
+            let input = match item["command"].as_str() {
+                Some(c) => json!({"command": unwrapped(c)}),
+                None => Value::Object(item.as_object().into_iter().flatten().filter(|(k, _)| !["id", "type", "status"].contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()),
+            };
+            vec![tool_use(&item["id"], &item["type"], input)]
+        }
+        "item.completed" if tool => {
+            let out = [&item["aggregated_output"], &item["error"]["message"], &item["result"]].into_iter().find(|v| !v.is_null()).cloned().unwrap_or_default();
+            let bad = item["status"] == "failed" || item["exit_code"].as_i64().is_some_and(|c| c != 0);
+            vec![tool_result(&item["id"], &if out.is_string() { out } else { out.to_string().into() }, bad)]
+        }
+        "turn.completed" => vec![json!({"type": "result", "subtype": "success"})],
+        "turn.failed" => vec![failed(&e["error"]["message"])],
+        _ => vec![],
+    }
+}
+
+/// A command as the agent wrote it, not its shell's wrapping (`pwsh -Command '…'`, `bash -lc '…'`).
+fn unwrapped(cmd: &str) -> String {
+    // Each shell's flag and quote, and how a quote is written inside it.
+    for (flag, quote, inside) in [(" -Command '", "'", "''"), (" -Command \"", "\"", "\\\""), (" -lc '", "'", "'\\''")] {
+        if let Some(inner) = cmd.find(flag).filter(|_| cmd.ends_with(quote)).and_then(|at| cmd.get(at + flag.len()..cmd.len() - 1)) {
+            return inner.replace(inside, quote);
+        }
+    }
+    cmd.into()
+}
+
+/// `opencode run --format json`: each part as it's done (text, a tool with its result), on every
+/// event the conversation's id. Its turn ends when it exits.
+fn from_opencode(e: &Value) -> Vec<Value> {
+    let p = &e["part"];
+    let mut out = match e["type"].as_str().unwrap_or_default() {
+        "text" => vec![said(&p["text"])],
+        "tool_use" => {
+            let s = &p["state"];
+            let out = if s["status"] == "error" { &s["error"] } else { &s["output"] };
+            vec![tool_use(&p["callID"], &p["tool"], s["input"].clone()), tool_result(&p["callID"], out, s["status"] == "error")]
+        }
+        "error" => vec![failed(&[&e["error"]["data"]["message"], &e["error"]["name"]].into_iter().find(|v| !v.is_null()).cloned().unwrap_or_default())],
+        _ => vec![],
+    };
+    if let Some(first) = out.first_mut() {
+        first["session_id"] = e["sessionID"].clone();
+    }
+    out
 }
 
 /// Thread `t`'s agent, headless, in the Captain's folder (its instructions and settings written
@@ -397,6 +583,7 @@ fn command(st: &St, t: &Thread, model: &str, token: &str) -> anyhow::Result<Comm
     if let Some(s) = t.session.as_deref().filter(|s| crate::sessions::exists(agent.store, &config, &home, s)) {
         args.extend(agent.resume.iter().map(|a| a.replace("{id}", s)));
     }
+    args.extend(h.last.iter().cloned());
     let mut cmd = Command::new(program);
     cmd.args(&args).current_dir(&home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (unset, set) = crate::pane::child_env();
@@ -405,6 +592,7 @@ fn command(st: &St, t: &Thread, model: &str, token: &str) -> anyhow::Result<Comm
     }
     cmd.envs(set);
     cmd.envs(crate::agents::account_env(agent, account_dir));
+    cmd.envs(&h.env);
     cmd.env("KAPTN_PANE_TOKEN", token).env("KAPTN_PANE_DAEMON", crate::state_dir()).env("KAPTN_STATE_DIR", crate::state_dir()).env("KAPTN_CAPTAIN", "1");
     #[cfg(windows)]
     {
@@ -601,6 +789,50 @@ mod tests {
         assert_eq!(inbox.due(|_| None).len(), 1);
         assert_eq!(inbox.missed(3).as_deref(), Some("[kaptn] pane 7 is done\n[kaptn] pane 8 needs you"));
         assert!(inbox.missed(3).is_none(), "taken once");
+    }
+
+    #[test]
+    fn mentions_say_what_they_stand_for() {
+        let known = [("in2ai", "the group of C:\\in2ai\\api"), ("ASM2-client", "C:\\w\\ASM2-client (group in2ai)"), ("api", "C:\\in2ai\\api"), ("pane 4", "codex \"fix\" in C:\\w, working"), ("pane 45", "shell")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let line = expand("look at @asm2-client and @pane 4, like @in2ai.", &known).unwrap();
+        assert_eq!(line, "[context] @in2ai = the group of C:\\in2ai\\api; @ASM2-client = C:\\w\\ASM2-client (group in2ai); @pane 4 = codex \"fix\" in C:\\w, working");
+        assert_eq!(expand("me@api.com, @apis, @pane 4x", &known), None, "an email, a longer name");
+        assert!(expand("@pane 45", &known).unwrap().ends_with("@pane 45 = shell"), "not pane 4");
+        assert_eq!(expand("no mentions", &known), None);
+    }
+
+    /// Lines as `codex exec --json` (0.162) printed them.
+    #[test]
+    fn codex_events_read_as_claudes() {
+        let read = |line: &str| from_codex(&serde_json::from_str(line).unwrap());
+        assert_eq!(read(r#"{"type":"thread.started","thread_id":"01a162fb-a00c-72d1-8efa-151beae8a699"}"#)[0]["session_id"], "01a162fb-a00c-72d1-8efa-151beae8a699");
+        assert!(read(r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"clamping Interrupt hook timeout to 3s"}}"#).is_empty(), "a warning");
+        let started = read(r#"{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'kaptn pane list --name ''x'''","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#);
+        assert_eq!(started, vec![tool_use(&"item_1".into(), &"command_execution".into(), json!({"command": "kaptn pane list --name 'x'"}))]);
+        let done = read(r#"{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"x","aggregated_output":"no panes\r\n","exit_code":1,"status":"failed"}}"#);
+        assert_eq!(done, vec![tool_result(&"item_1".into(), &"no panes\r\n".into(), true)]);
+        assert_eq!(read(r#"{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"done"}}"#), vec![said(&"done".into())]);
+        assert_eq!(read(r#"{"type":"turn.completed","usage":{"input_tokens":28869}}"#)[0]["subtype"], "success");
+        assert!(read(r#"{"type":"error","message":"status 400"}"#).is_empty(), "said again as the turn failing");
+        assert_eq!(read(r#"{"type":"turn.failed","error":{"message":"status 400"}}"#), vec![failed(&"status 400".into())]);
+        assert_eq!(unwrapped("/bin/bash -lc 'echo '\\''hi'\\'''"), "echo 'hi'");
+        assert_eq!(unwrapped(r#"pwsh.exe -Command "Get-Content -Raw 'a b' \"x\"""#), r#"Get-Content -Raw 'a b' "x""#);
+    }
+
+    /// Lines as `opencode run --format json` (1.19) printed them.
+    #[test]
+    fn opencode_events_read_as_claudes() {
+        let read = |line: &str| from_opencode(&serde_json::from_str(line).unwrap());
+        let text = read(r#"{"type":"text","sessionID":"ses_e9d0","part":{"type":"text","text":"pong"}}"#);
+        assert_eq!((text[0]["session_id"].as_str(), &text[0]["message"]), (Some("ses_e9d0"), &said(&"pong".into())["message"]));
+        let tool = read(r#"{"type":"tool_use","sessionID":"ses_e9d0","part":{"type":"tool","tool":"bash","callID":"c1","state":{"status":"completed","input":{"command":"kaptn pane list"},"output":"200"}}}"#);
+        assert_eq!(tool[1], tool_result(&"c1".into(), &"200".into(), false));
+        assert_eq!(tool[0]["message"], tool_use(&"c1".into(), &"bash".into(), json!({"command": "kaptn pane list"}))["message"]);
+        let denied = read(r#"{"type":"tool_use","sessionID":"s","part":{"type":"tool","tool":"bash","callID":"c2","state":{"status":"error","input":{"command":"rm x"},"error":"a rule prevents it"}}}"#);
+        assert_eq!(denied[1], tool_result(&"c2".into(), &"a rule prevents it".into(), true));
+        assert!(read(r#"{"type":"step_finish","sessionID":"s","part":{"reason":"stop"}}"#).is_empty(), "its turn ends when it exits");
+        let err = read(r#"{"type":"error","sessionID":"s","error":{"name":"APIError","data":{"message":"Cannot connect to API"}}}"#);
+        assert_eq!((err[0]["subtype"].as_str(), err[0]["result"].as_str()), (Some("error"), Some("Cannot connect to API")));
     }
 
     #[test]

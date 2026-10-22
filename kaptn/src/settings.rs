@@ -77,6 +77,10 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
     if v.get(key).is_none() {
         return Msg::error(format!("unknown setting {key}"));
     }
+    // Another Captain agent: the last one's account and model aren't its own.
+    if key == "captain_agent" && v[key] != value {
+        (v["captain_account"], v["captain_model"]) = ("".into(), "".into());
+    }
     v[key] = value;
     let new: Settings = match serde_json::from_value(v) {
         Ok(n) => n,

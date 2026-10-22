@@ -42,6 +42,15 @@ format = "json"
 [read_only]
 env = { OPENCODE_CONFIG_CONTENT = '{"permission":{"edit":{"*":"deny","{results}/**":"allow"}}}' }
 
+# kaptn's Captain (Home): `opencode run`, a run per message, the message on stdin and its events out
+# as JSON lines. Its rules: no edits, no shell but the `kaptn` command, reading anywhere and the web
+# (`run` refuses what would ask). Rules, not a sandbox: like a pane's, its shell isn't contained.
+[headless]
+args = ["run", "--format", "json"]
+events = "opencode"
+instructions = "AGENTS.md"
+env = { OPENCODE_CONFIG_CONTENT = '{"permission":{"edit":"deny","bash":{"*":"deny","kaptn *":"allow","kaptn.exe *":"allow"},"external_directory":"allow","webfetch":"allow"}}' }
+
 # Its models for the flow editor: what `opencode models` lists for the account's providers.
 [models]
 command = ["opencode", "models"]

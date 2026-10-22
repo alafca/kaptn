@@ -118,9 +118,9 @@ kbd {
 
 /* A row in a list (nav, sessions, files, palette, menus): a tint when hovered; the chosen one
    accent-tinted with a bar at its start. */
-.nav-item, .ses-row, .palette [role="option"], .menu button, .vs-account, .convo, .needs-row, .settings .choice, .settings-commands button { border-radius: var(--radius); }
-.nav-item:hover, .ses-row:hover, .palette [role="option"]:hover, .menu button:hover, .menu button:focus-visible, .vs-account:hover, .convo:hover, .needs-row:hover, .settings .choice:hover, .settings-commands button:hover { background: var(--hover); color: var(--text); }
-.nav-item.on, .ses-row.sel, .palette [role="option"].sel, .vs-account.on, .convo.on, .settings .choice.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.nav-item, .ses-row, .palette [role="option"], .menu button, .vs-account, .convo, .mention, .needs-row, .settings .choice, .settings-commands button { border-radius: var(--radius); }
+.nav-item:hover, .ses-row:hover, .palette [role="option"]:hover, .menu button:hover, .menu button:focus-visible, .vs-account:hover, .convo:hover, .mention:hover, .needs-row:hover, .settings .choice:hover, .settings-commands button:hover { background: var(--hover); color: var(--text); }
+.nav-item.on, .ses-row.sel, .palette [role="option"].sel, .vs-account.on, .convo.on, .mention.sel, .settings .choice.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 
 /* A card: a group on its own panel. */
 .set-card, .project, .tile, .limits, .run, .account-card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }
@@ -638,7 +638,7 @@ label.set-row { cursor: pointer; }
 .home:not(.chatting) .home-below { padding-top: 0; }
 
 /* the message box, the same before and in a conversation */
-.composer { border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-sunken); padding: var(--sp-5) var(--sp-5) var(--sp-4); }
+.composer { position: relative; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-sunken); padding: var(--sp-5) var(--sp-5) var(--sp-4); }
 .composer:focus-within { border-color: var(--accent); }
 .composer textarea { display: block; width: 100%; min-height: 48px; max-height: 240px; resize: none; field-sizing: content; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; padding: 0; }
 .composer-bar { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-4); }
@@ -648,6 +648,11 @@ label.set-row { cursor: pointer; }
 .composer-bar select:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
 .composer-go { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .composer-go:disabled { background: var(--border); color: var(--text-disabled); }
+/* what `@` mentions: a list over the box (it docks at the bottom in a conversation) */
+.mentions { position: absolute; z-index: var(--z-pop); bottom: 100%; left: 0; right: 0; max-height: 280px; overflow-y: auto; margin-bottom: var(--sp-2); padding: var(--sp-3); background: var(--surface-overlay); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
+.mention { display: flex; align-items: baseline; gap: var(--sp-5); padding: var(--sp-3) var(--sp-4); cursor: pointer; }
+.mention-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-hint { flex: none; margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
 
 /* in a conversation: the chat fills the view, messages rise from the box at the bottom */
 .chat { height: 100%; display: flex; flex-direction: column; }
