@@ -1,7 +1,9 @@
-// A small Markdown renderer for the Captain's answers: paragraphs, headings, lists, code blocks, and
-// inline code, bold, italic and links. It makes React elements, never HTML from the text, so nothing
-// in an answer can run in the window. Links open through `open` (the browser), not in the window.
-import type { ReactNode } from "react";
+// A small Markdown renderer for the Captain's answers: paragraphs, headings, lists, code blocks (each
+// with a Copy button), and inline code, bold, italic and links. It makes React elements, never HTML
+// from the text, so nothing in an answer can run in the window. Links open through `open` (the
+// browser), not in the window.
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, Copy as CopyIcon } from "lucide-react";
 
 type Open = (url: string) => void;
 
@@ -48,9 +50,12 @@ function block(lines: string[], i: number, k: number, open: Open): [ReactNode, n
   if (FENCE.test(line)) {
     const [body, end] = run(lines, i + 1, (l) => !FENCE.test(l));
     return [
-      <pre key={k}>
-        <code>{body.join("\n")}</code>
-      </pre>,
+      <div key={k} className="md-code">
+        <pre>
+          <code>{body.join("\n")}</code>
+        </pre>
+        <Copy text={body.join("\n")} what="code" />
+      </div>,
       end + 1,
     ];
   }
@@ -69,6 +74,22 @@ function block(lines: string[], i: number, k: number, open: Open): [ReactNode, n
   }
   const [para, end] = run(lines, i, (l) => !!l.trim() && !FENCE.test(l) && !HEADING.test(l) && !ITEM.test(l));
   return [<p key={k}>{inline(para.join("\n"), open)}</p>, end];
+}
+
+/** Copies `text` to the clipboard, and says so for a moment. `what`: what it copies, for its label. */
+export function Copy({ text, what }: { text: string; what: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(t);
+  }, [done]);
+  return (
+    <button className="msg-act" aria-label={`Copy the ${what}`} title={`Copy the ${what}`} onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true))}>
+      {done ? <Check size={13} aria-hidden /> : <CopyIcon size={13} aria-hidden />}
+      <span aria-live="polite">{done ? "Copied" : "Copy"}</span>
+    </button>
+  );
 }
 
 /** `text` as Markdown. */

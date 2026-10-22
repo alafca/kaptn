@@ -727,34 +727,47 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
   await t.until(`${panes}.length === 1`, "its pane");
 });
-step("Home: a recent project's card; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
+step("Home's message box opens the Captain view with the message sent; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => ${c}.request({ t: "setsetting", key: "captain_agent", value: "fake" }))()`);
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  const card = `.recent .project[data-path=${JSON.stringify(join(state, "folder-ws"))}]`;
-  await t.until(`!!document.querySelector(${JSON.stringify(card)})`, "the folder's project card");
+  const chip = `.home-folder[data-path=${JSON.stringify(join(state, "folder-ws"))}]`;
+  await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folder among the recent ones");
+  await t.js(`document.querySelector(".home-captain .composer textarea").focus()`);
+  await t.type("hello captain");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".captain .msg-user")?.textContent === "hello captain"`, "the Captain view, the message sent");
+  await t.until(`document.querySelector(".captain .msg-captain .md strong")?.textContent === "hello captain"`, "its answer");
+  await t.until(`document.activeElement === document.querySelector(".captain .composer textarea")`, "the keyboard in the message box");
   const say = async (text) => {
-    await t.js(`document.querySelector(".home .composer textarea").focus()`);
+    await t.js(`document.querySelector(".captain .composer textarea").focus()`);
     await t.type(text);
     await t.key("Enter");
   };
-  await say("hello captain");
-  await t.until(`document.querySelector(".chat .msg-captain .md strong")?.textContent === "hello captain"`, "its answer, the chat filling the view");
   await say("fake: run pane list");
   await t.until(`[...document.querySelectorAll(".msg-steps code")].some((e) => e.textContent === "kaptn pane list")`, "the command it ran");
+  // The detail switch: every step open, only the replies, or folded (remembered by the window).
+  const detail = (name) => t.js(`[...document.querySelectorAll(".cap-chat-head .seg-btn")].find((b) => b.textContent === ${JSON.stringify(name)}).click()`);
+  await detail("All steps");
+  await t.until(`[...document.querySelectorAll(".msg-steps")].every((d) => d.open) && !!document.querySelector(".cap-tool pre")?.offsetHeight`, "the steps open, what they printed shown");
+  await detail("Results only");
+  await t.until(`!document.querySelector(".msg-steps") && document.querySelectorAll(".msg-captain .md").length >= 2`, "only the replies");
+  await detail("Folded");
+  await t.until(`!!document.querySelector(".msg-steps") && ![...document.querySelectorAll(".msg-steps")].some((d) => d.open)`, "one folded line a turn");
+  assert.equal(await t.js(`localStorage.getItem("captain-detail")`), "normal", "remembered");
   await say("fake: run pane close 99999");
   await t.until(`document.querySelector(".cap-ask")?.textContent.includes("Close pane 99999")`, "it asks first");
   await axe(t, "the Captain asking");
   await t.js(`[...document.querySelectorAll(".cap-ask button")].find((b) => b.textContent === "Deny").click()`);
   await t.until(`document.querySelector(".cap-ask.answered .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
   await t.until(`document.querySelector(".msg-steps.failed")?.open && document.querySelector(".msg-steps.failed summary").textContent.trim().startsWith("Failed: ")`, "the failed step open by itself, saying why");
-  assert.equal(await t.js(`document.querySelectorAll(".chat .turn-mark").length`), 3, "the anchor once per Captain turn");
-  // Allowed for this conversation: the next close passes with a quiet line, until that's stopped.
+  assert.ok(await t.js(`!!document.querySelector(".msg-captain .msg-acts [aria-label='Copy the reply']") && [...document.querySelectorAll(".msg-captain .msg-act")].some((b) => b.textContent.trim() === "Retry")`), "a reply's Copy and Retry");
+  // Allowed for this chat: the next close passes with a quiet line, until that's stopped.
   const open = `document.querySelector(".cap-ask:not(.answered)")`;
   await say("fake: run pane close 99998");
   await t.until(`${open}?.textContent.includes("Close pane 99998")`, "it asks again");
-  await t.js(`[...${open}.querySelectorAll("button")].find((b) => b.textContent === "Allow for this conversation").click()`);
-  await t.until(`[...document.querySelectorAll(".cap-ask.answered .muted")].some((e) => e.textContent.startsWith("Allowed for this conversation"))`, "allowed for the conversation");
+  await t.js(`[...${open}.querySelectorAll("button")].find((b) => b.textContent === "Allow for this chat").click()`);
+  await t.until(`[...document.querySelectorAll(".cap-ask.answered .muted")].some((e) => e.textContent.startsWith("Allowed for this chat"))`, "allowed for the chat");
   await say("fake: run pane close 99997");
   const line = `[...document.querySelectorAll(".chat .msg-note")].find((e) => e.textContent.startsWith("Allowed: Close pane 99997"))`;
   await t.until(`!!${line}?.querySelector(".stop-allowing")`, "passed without a card, a quiet line saying so");
@@ -762,23 +775,57 @@ step("Home: a recent project's card; the Captain answers, runs a kaptn command, 
   await t.js(`${line}.querySelector(".stop-allowing").click()`);
   await t.until(`!document.querySelector(".chat .stop-allowing")`, "no longer allowed");
   // An `@` mention, picked from the list: the Captain gets what it stands for, the chat what was typed.
-  await t.js(`document.querySelector(".home .composer textarea").focus()`);
+  await t.js(`document.querySelector(".captain .composer textarea").focus()`);
   await t.type("@folder-w");
   await t.until(`document.querySelector(".mentions .mention.sel .mention-label")?.textContent === "folder-ws"`, "the list, the folder first");
   await axe(t, "the mention list");
   await t.key("Enter");
-  await t.until(`document.querySelector(".home .composer textarea").value === "@folder-ws " && !document.querySelector(".mentions")`, "picked: its token typed in, the list closed");
+  await t.until(`document.querySelector(".captain .composer textarea").value === "@folder-ws " && !document.querySelector(".mentions")`, "picked: its token typed in, the list closed");
   await t.type("look");
   await t.key("Enter");
   await t.until(`[...document.querySelectorAll(".chat .msg-user")].pop()?.textContent === "@folder-ws look"`, "the message as typed");
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
-  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "home-chat.png"));
-  // Below the chat: scrolled to, as scrolling on past it does.
-  await t.js(`document.querySelector(${JSON.stringify(card)}).scrollIntoView()`);
-  await t.click(card);
+  if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
+  // Home's card has the chat as it stands; a recent folder opens its workspace.
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
+  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent.includes("@folder-ws look")`, "Home's Captain card");
+  await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
+  await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
+});
+step("the Captain's chats: a new one started, renamed, pinned, found, walked with arrows, deleted", async (t) => {
+  const rows = `[...document.querySelectorAll(".cap-thread")]`;
+  const titles = `${rows}.map((e) => e.querySelector(".cap-thread-title").textContent)`;
+  await t.key("Ctrl+Shift+K");
+  await t.until(`!!document.querySelector(".captain .cap-thread")`, "the Captain view, its chats listed");
+  await t.click(".cap-new");
+  await t.until(`!!document.querySelector(".cap-start") && document.activeElement === document.querySelector(".captain .composer textarea")`, "a new chat, the keyboard in its box");
+  await axe(t, "a new Captain chat");
+  await t.type("second chat");
+  await t.key("Enter");
+  await t.until(`${rows}.length === 2 && document.querySelector(".cap-thread.on .cap-thread-title")?.textContent === "second chat"`, "the new chat listed and open");
+  await t.js(`document.querySelector(".cap-thread.on").focus()`);
+  await t.key("F2");
+  await t.until(`!!document.querySelector(".cap-thread .rename")`, "renaming in place");
+  await t.type("Renamed chat");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".cap-thread.on .cap-thread-title")?.textContent === "Renamed chat" && document.querySelector(".cap-chat-title")?.textContent === "Renamed chat"`, "renamed");
+  await t.click(".cap-chat-tools [aria-label='Pin this chat to the top']");
+  await t.until(`document.querySelector(".cap-group")?.textContent === "Pinned" && ${titles}[0] === "Renamed chat"`, "pinned at the top");
+  await t.js(`document.querySelector(".cap-search input").focus()`);
+  await t.type("hello");
+  await t.until(`${titles}.join() === "hello captain"`, "found by its title");
+  await t.js(`(() => { const i = document.querySelector(".cap-search input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ""); i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await t.until(`${rows}.length === 2`, "all of them again");
+  await t.js(`document.querySelector(".cap-thread").focus()`);
+  await t.key("ArrowDown");
+  assert.equal(await t.js(`document.activeElement?.dataset.thread === ${rows}[1].dataset.thread`), true, "the arrow moves down the list");
+  await t.click(".cap-chat-tools [aria-label='Delete this chat']");
+  await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
+  await t.click(".confirm .btn.danger");
+  await t.until(`${titles}.join() === "hello captain" && !!document.querySelector(".cap-start")`, "deleted, a new chat in its place");
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
@@ -909,9 +956,9 @@ step("a worktree whose pane closed without ending it: in Home's Needs you, revie
   await t.js(`(async () => ${c}.request({ t: "kill", id: ${spawned.id} }).then(() => 1))()`);
   await t.until(`(async () => !(await ${c}.request({ t: "list" })).panes.some((p) => p.id === ${spawned.id}))()`, "its pane gone");
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  const line = `[...document.querySelectorAll(".home .needs-line")].find((e) => e.textContent.includes(${JSON.stringify(spawned.worktree)}))`;
+  const line = `[...document.querySelectorAll(".home .home-line")].find((e) => e.textContent.includes(${JSON.stringify(spawned.worktree)}))`;
   await t.until(`${line}?.textContent.includes("1 file not committed")`, "the worktree in Needs you, how far it's ahead");
-  await t.js(`${line}.querySelector(".needs-row").click()`);
+  await t.js(`${line}.querySelector(".home-row").click()`);
   await t.until(`[...document.querySelectorAll(".review .vs-account .rv-path")].some((e) => e.textContent === "left.txt")`, "its changes");
   await t.key("Escape");
   await t.until(`!document.querySelector(".review")`, "the review closed");

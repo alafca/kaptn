@@ -38,3 +38,20 @@ export function shortPath(path: string, max = 40) {
   for (let i = parts.length - 2; i > 0 && parts[0].length + tail.length + parts[i].length + 4 <= max; i--) tail = parts[i] + sep + tail;
   return `${parts[0]}${sep}…${sep}${tail}`;
 }
+
+/** How long ago `ms` (unix ms) was: "now", "5 min ago", "3 h ago", "2 days ago" ("": never). */
+export function ago(ms: number) {
+  if (!ms) return "";
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return "now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+/** How long since `ms` (unix ms): "under a minute", "4 min", "2 h 5 min". */
+export function lasted(ms: number, now = Date.now()) {
+  const m = Math.floor((now - ms) / 60000);
+  if (m < 1) return "under a minute";
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}

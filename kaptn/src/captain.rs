@@ -36,6 +36,22 @@ pub struct Thread {
     #[serde(default)]
     pub model: Option<String>,
     pub updated: i64,
+    /// Kept at the top of the window's list.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// A thread as the window lists it: how it is now too.
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub thread: Thread,
+    /// On a turn.
+    pub working: bool,
+    /// Its requests waiting for the user.
+    pub asks: usize,
+    /// Its last event (unix ms).
+    pub active: i64,
 }
 
 /// A thread that's going: its agent ran in the last IDLE, so news of what it started is a turn of
@@ -182,15 +198,34 @@ fn dir() -> PathBuf {
 }
 
 pub fn threads() -> Vec<Thread> {
-    let mut t: Vec<Thread> = crate::files::read_json(&dir().join("threads.json")).unwrap_or_default();
+    threads_in(&dir())
+}
+
+fn threads_in(dir: &Path) -> Vec<Thread> {
+    let mut t: Vec<Thread> = crate::files::read_json(&dir.join("threads.json")).unwrap_or_default();
     t.sort_by_key(|t| std::cmp::Reverse(t.updated));
     t
+}
+
+/// The threads as the window lists them.
+pub fn listed(st: &St) -> Vec<Listed> {
+    let running = st.captain.running.lock().unwrap();
+    let approvals = st.captain.approvals.lock().unwrap();
+    let mtime = |id: u64| std::fs::metadata(dir().join(format!("{id}.jsonl"))).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64);
+    threads()
+        .into_iter()
+        .map(|t| Listed { working: running.get(&t.id).is_some_and(|r| r.on_turn), asks: approvals.values().filter(|(of, ..)| *of == t.id).count(), active: mtime(t.id).unwrap_or(t.updated), thread: t })
+        .collect()
 }
 
 /// Changes one thread (`new`, if it isn't there yet), under the lock; the thread as it is now.
 fn change(c: &Captain, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Thread)) -> anyhow::Result<Thread> {
     let _g = c.changing.lock().unwrap();
-    let mut all = threads();
+    change_in(&dir(), id, new, f)
+}
+
+fn change_in(dir: &Path, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Thread)) -> anyhow::Result<Thread> {
+    let mut all = threads_in(dir);
     let at = match (all.iter().position(|t| t.id == id), new) {
         (Some(at), _) => at,
         (None, Some(t)) => (all.push(t), all.len() - 1).1,
@@ -198,8 +233,45 @@ fn change(c: &Captain, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Thread)
     };
     f(&mut all[at]);
     let t = all[at].clone();
-    crate::files::write_atomic(&dir().join("threads.json"), &serde_json::to_vec_pretty(&all)?)?;
+    std::fs::create_dir_all(dir)?;
+    crate::files::write_atomic(&dir.join("threads.json"), &serde_json::to_vec_pretty(&all)?)?;
     Ok(t)
+}
+
+/// Thread `id` gone from `dir`: from the list, and its log.
+fn remove_in(dir: &Path, id: u64) -> anyhow::Result<()> {
+    let all: Vec<Thread> = threads_in(dir).into_iter().filter(|t| t.id != id).collect();
+    crate::files::write_atomic(&dir.join("threads.json"), &serde_json::to_vec_pretty(&all)?)?;
+    match std::fs::remove_file(dir.join(format!("{id}.jsonl"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// A thread's title as typed: its first line, shortened; none if that's blank.
+fn title_of(text: &str) -> Option<String> {
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    (!line.is_empty()).then(|| line.chars().take(80).collect())
+}
+
+/// Thread `id` renamed (`title`), or pinned or unpinned.
+pub fn edit(st: &St, id: u64, title: Option<String>, pinned: Option<bool>) -> anyhow::Result<Thread> {
+    let title = match title {
+        Some(t) => Some(title_of(&t).ok_or_else(|| anyhow::anyhow!("a chat needs a name"))?),
+        None => None,
+    };
+    change(&st.captain, id, None, |t| {
+        t.title = title.unwrap_or(std::mem::take(&mut t.title));
+        t.pinned = pinned.unwrap_or(t.pinned);
+    })
+}
+
+/// Thread `id` deleted: its agent stopped, then its chat gone.
+pub fn delete(st: &St, id: u64) -> anyhow::Result<()> {
+    stop(st, id);
+    st.captain.started.lock().unwrap().retain(|_, (thread, _)| *thread != id);
+    let _g = st.captain.changing.lock().unwrap();
+    remove_in(&dir(), id)
 }
 
 /// Thread `id`'s events as kaptn kept them (the last 5000).
@@ -264,9 +336,9 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let s = st.settings.lock().unwrap().clone();
     let now = crate::resume::now() * 1000;
     let id = id.unwrap_or(now as u64);
-    let title: String = text.lines().next().unwrap_or_default().chars().take(80).collect();
+    let title = title_of(text).unwrap_or_default();
     let some = |s: String| (!s.is_empty()).then_some(s);
-    let new = Thread { id, title, agent: s.captain_agent.clone(), account: some(s.captain(&s.captain_agent).account), session: None, model: None, updated: now };
+    let new = Thread { id, title, agent: s.captain_agent.clone(), account: some(s.captain(&s.captain_agent).account), session: None, model: None, updated: now, pinned: false };
     // It keeps its agent and account; its model is the one picked for that agent now. Another one:
     // a stream between turns ends, and the conversation is resumed on it.
     let mut was = None;
@@ -686,11 +758,16 @@ fn now_block(st: &St) -> String {
 /// If it asks: the kind of request it is (what "Allow for this conversation" allows), and what it
 /// does, as the card says it.
 fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
-    let pane = |id: &u32| st.pane(*id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", p.title));
+    let pane = |id: &u32| st.pane(*id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", named(&p)));
     let shell = |id: &u32| st.pane(*id).is_none_or(|p| p.agent.is_none());
     let tree = |of: &Target| match of {
         Target::Pane(id) => format!("{}'s worktree", pane(id)),
         Target::Path(path) => format!("the worktree left behind at {}", path.display()),
+    };
+    // The branch a push publishes, by name when kaptn knows it.
+    let branch = |of: &Target| match of {
+        Target::Pane(id) => st.pane(*id).and_then(|p| p.tree.as_ref().map(|t| format!("branch {} of {}", t.branch, pane(id)))),
+        Target::Path(_) => None,
     };
     let or_none = |some: bool, s: String| if some { s } else { String::new() };
     Some(match req {
@@ -700,7 +777,7 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Req::WorktreeEnd { of, merge: true } => (Kind::EndWorktree, format!("Merge {} into its repository, then delete it", tree(of))),
         Req::WorktreeEnd { of, .. } => (Kind::EndWorktree, format!("Delete {} and its branch, with its work", tree(of))),
         Req::Commit { of, message } => (Kind::Commit, format!("Commit what changed in {}, as you: {message}", tree(of))),
-        Req::Push { of } => (Kind::Push, format!("Push the branch of {} to origin", tree(of))),
+        Req::Push { of } => (Kind::Push, format!("Push {} to origin", branch(of).unwrap_or_else(|| format!("the branch of {}", tree(of))))),
         Req::PrCreate { of, title, .. } => (Kind::OpenPr, format!("Open a pull request of the branch of {}{}", tree(of), or_none(!title.trim().is_empty(), format!(": {title}")))),
         Req::FlowRun { flow, cwd, set, .. } => (Kind::RunFlow, format!("Run flow {flow} in {cwd}{}", or_none(!set.is_empty(), format!(", with {}", set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "))))),
         Req::FlowSave { name, .. } => (Kind::SaveFlow, format!("Save flow {name}")),
@@ -711,6 +788,14 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Req::Restart => (Kind::Restart, "Restart kaptn".into()),
         _ => return None,
     })
+}
+
+/// A pane as a card names it: its agent and title ("Codex · review #69"), or a shell's title.
+fn named(p: &crate::pane::Pane) -> String {
+    match &p.agent {
+        Some((a, _)) => format!("{} · {}", crate::agents::agent(a).map_or(a.as_str(), |x| x.name.as_str()), p.title),
+        None => p.title.clone(),
+    }
 }
 
 /// An id no earlier card can have (cards outlive the daemon in the thread's log), short enough for
@@ -851,6 +936,27 @@ mod tests {
         assert!(!r.on_turn && matches!(r.proc, Proc::Stream { .. }), "idle, still running");
         assert_eq!(r.ended(&child), (false, None), "it ended between turns: the next starts another");
         assert!(matches!(r.proc, Proc::None));
+    }
+
+    #[test]
+    fn threads_are_renamed_pinned_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("kaptn-threads-{}", std::process::id()));
+        let new = |id| Thread { id, title: "first".into(), agent: "claude".into(), account: None, session: None, model: None, updated: id as i64, pinned: false };
+        change_in(&dir, 1, Some(new(1)), |_| {}).unwrap();
+        change_in(&dir, 2, Some(new(2)), |_| {}).unwrap();
+        std::fs::write(dir.join("1.jsonl"), "{}\n").unwrap();
+        let t = change_in(&dir, 1, None, |t| (t.title, t.pinned) = ("Fix the login".into(), true)).unwrap();
+        assert_eq!((t.title.as_str(), t.pinned), ("Fix the login", true));
+        assert!(threads_in(&dir).iter().any(|t| t.id == 1 && t.pinned), "kept");
+        remove_in(&dir, 1).unwrap();
+        assert_eq!(threads_in(&dir).iter().map(|t| t.id).collect::<Vec<_>>(), [2], "the other stays");
+        assert!(!dir.join("1.jsonl").exists(), "its log gone");
+        remove_in(&dir, 2).unwrap();
+        assert!(change_in(&dir, 9, None, |_| {}).is_err(), "no such thread");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(title_of("  Fix it \nmore").as_deref(), Some("Fix it"));
+        assert_eq!(title_of(" \n "), None, "a blank name");
+        assert_eq!(title_of(&"x".repeat(100)).map(|t| t.len()), Some(80));
     }
 
     #[test]

@@ -78,6 +78,16 @@ pub enum Req {
     CaptainThreads,
     /// A thread's events.
     CaptainThread { id: u64 },
+    /// Renames a thread, or pins it to the top of the window's list (or unpins it).
+    CaptainEdit {
+        id: u64,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        pinned: Option<bool>,
+    },
+    /// Deletes a thread: its agent stopped, its chat gone.
+    CaptainDelete { id: u64 },
     /// The user's answer to a Captain's request that waits for it (`always`: requests of its kind
     /// pass without asking for the rest of the thread).
     Approve {
@@ -366,6 +376,9 @@ pub struct PaneInfo {
     /// The branch of its own worktree, if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// While it's working: since when (unix ms).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -428,7 +441,15 @@ pub enum Msg {
     /// A pane started.
     Pane(PaneInfo),
     Exit { id: u32, ok: bool },
-    State { id: u32, state: PaneState },
+    /// `asking` and `since` as in `PaneInfo`.
+    State {
+        id: u32,
+        state: PaneState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asking: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        since: Option<i64>,
+    },
     Cwd { id: u32, cwd: String },
     Resume { id: u32, at: Option<i64> },
     Text { text: String },
@@ -456,7 +477,7 @@ pub enum Msg {
     Workspace { id: String },
     /// One event of a Captain thread, as it happens.
     Captain { thread: u64, event: serde_json::Value },
-    CaptainThreads { threads: Vec<crate::captain::Thread> },
+    CaptainThreads { threads: Vec<crate::captain::Listed> },
     Thread { thread: crate::captain::Thread },
     /// A thread read back: its events, and the kinds of request it may make without asking now.
     CaptainLog { thread: u64, events: Vec<serde_json::Value>, allowed: std::collections::BTreeSet<crate::captain::Kind> },
@@ -506,7 +527,7 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, asking: None, worktree: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, asking: None, worktree: None, since: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
         assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();

@@ -10,8 +10,10 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent, CaptainEvent, Conversation, PaneState, Target } from "./protocol";
-import { captainState, Home } from "./Home";
+import type { Account, Agent, CaptainEvent, Conversation, PaneState, RunInfo, Target } from "./protocol";
+import { Home } from "./Home";
+import { Captain } from "./Captain";
+import { LISTED_CHANGES, stateOf, useSeen, useThreads, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -182,6 +184,14 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
   }, [tab?.id, id, popup]);
 }
 
+/** The sidebar's marks: the Captain's (`chats`: each chat's state; one asking, working, or done
+ *  since seen), and Home's when something needs the user. */
+function sidebarMarks(chats: ThreadState[], panes: Panes, runs: Record<string, RunInfo>) {
+  const captainMark = (["needs", "working", "done"] as const).find((s) => chats.includes(s));
+  const needsYou = chats.includes("needs") || Object.values(panes).some((x) => x.state === "needs") || Object.values(runs).some((r) => !r.ended && r.nodes.some((n) => n.state === "needs"));
+  return { captainMark, needsYou };
+}
+
 export default function App() {
   const { layout, ref, update, replace } = useLayout();
   const [said, setSaid] = useState("");
@@ -193,15 +203,23 @@ export default function App() {
     if (settings?.sound) chime();
   });
   // The Captain asks for something while you're not looking at it: a notification, as for panes.
+  // What changes how a chat is listed (working, asking, done) reads the list again.
   const onCaptain = useLatest((_thread: number, e: CaptainEvent) => {
-    if (e.type !== "kaptn_approval" || (document.hasFocus() && main === "home")) return;
+    if (LISTED_CHANGES.includes(e.type)) loadThreads();
+    if (e.type !== "kaptn_approval" || (document.hasFocus() && main === "captain")) return;
     if (settings?.notifications) void mayNotify().then((ok) => ok && sendNotification({ title: "The Captain asks", body: String(e.what) }));
     if (settings?.sound) chime();
   });
   const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog } = useDaemon(replace, onState, onCaptain);
-  // The conversation open on Home: the window's, kept across restarts.
+  // The Captain's chat open: the window's, kept across restarts.
   const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);
   const setCaptainThread = (id: number | null) => (setThreadState(id), store("captain-thread", id === null ? "" : String(id)));
+  const [threads, loadThreads] = useThreads(!!layout, (e) => setStatus(e.message));
+  const [seen, markSeen] = useSeen();
+  // A chat waiting on the user has its events read, so Needs you and Home's card can show what it asks.
+  useEffect(() => {
+    for (const t of threads) if (t.asks && !captainLog[t.id]) client.request({ t: "captainthread", id: t.id }).then(setCaptainLog, () => {});
+  }, [threads]);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
@@ -718,32 +736,48 @@ export default function App() {
     setMain(null);
     addWorkspace(path, () => spawnPane("here"));
   };
+  /** What Home and the Captain view both have: the panes, the Captain's chats, the accounts. */
+  const captainProps = {
+    panes,
+    agents: agentInfo.agents,
+    accounts: agentInfo.accounts,
+    onSetUp: () => setModal({ settings: true, section: "accounts" }),
+    settings,
+    log: captainLog,
+    allowed: captainAllowed,
+    setLog: setCaptainLog,
+    threads,
+    loadThreads,
+    thread: captainThread,
+    setThread: setCaptainThread,
+    openUrl,
+    menu: (e: React.MouseEvent | React.KeyboardEvent, items: MenuItem[]) => setMenu({ ...at(e), items }),
+    report,
+  };
+  /** The workspace a pane is in, by name. */
+  const paneWs = (id: number) => {
+    const w = layout.workspaces.find((w) => w.tabs.some((t) => leaves(t.root).includes(id)));
+    return w ? wsName(w) : "";
+  };
   const renderHome = () => (
     <Home
-      panes={panes}
+      {...captainProps}
       name={(id) => paneName(layout, panes, id)}
+      where={paneWs}
       runs={runs}
-      agents={agentInfo.agents}
-      settings={settings}
-      log={captainLog}
-      allowed={captainAllowed}
-      setLog={setCaptainLog}
-      thread={captainThread}
-      setThread={setCaptainThread}
+      ships={ships}
+      onCaptain={() => go("captain")}
       onProject={openProject}
       onPane={revealPane}
       onRuns={() => go("runs")}
+      onResume={resume}
       onReview={(path) => setModal({ review: path })}
       onEndWorktree={(path, branch, merge, then) => endWorktree({ path }, branch, merge, then)}
-      openUrl={openUrl}
-      accounts={agentInfo.accounts}
-      onSetUp={() => setModal({ settings: true, section: "accounts" })}
       opens={(path) => layout.workspaces[wsAt(path)]}
-      menu={(e, items) => setMenu({ ...at(e), items })}
-      report={report}
       note={(text, undo) => setStatus(text, "note", undo)}
     />
   );
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>
@@ -830,6 +864,8 @@ export default function App() {
     </div>
   );
 
+  const { captainMark, needsYou } = sidebarMarks(threads.map((t) => stateOf(t, seen)), panes, runs);
+
   return (
     <div className="app">
       <Sidebar
@@ -843,7 +879,8 @@ export default function App() {
         onMenu={wsMenu}
         onNew={onStage(startWorkspace)}
         main={main}
-        captain={captainState(captainLog)}
+        captain={captainMark}
+        needs={needsYou}
         onMain={go}
         onSettings={() => setModal({ settings: true })}
         narrow={narrow}
@@ -851,7 +888,7 @@ export default function App() {
       />
 
       <main>
-        {{ home: renderHome, conversations: renderConversations, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
+        {{ home: renderHome, captain: renderCaptain, conversations: renderConversations, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
             {paneName(layout, panes, paneDrag.drag.src)}

@@ -100,6 +100,8 @@ pub struct Pane {
     seq: std::sync::atomic::AtomicU64,
     /// What it asks the user, while it needs them (`PaneInfo::asking`).
     asking: Mutex<Option<String>>,
+    /// While it's working: since when (`PaneInfo::since`).
+    since: Mutex<Option<i64>>,
     /// The user answered its question yes or no with Enter: working, unless the screen soon says
     /// the turn was interrupted (`Agent::interrupted`).
     answered: AtomicBool,
@@ -278,6 +280,7 @@ impl Pane {
             token,
             seq: Default::default(),
             asking: Mutex::new(None),
+            since: Mutex::new(None),
             answered: AtomicBool::new(false),
             done_behind: AtomicBool::new(false),
             sent: Mutex::new(None),
@@ -317,6 +320,7 @@ impl Pane {
             parent: self.parent,
             asking: self.asking(),
             worktree: self.tree.as_ref().map(|t| t.branch.clone()),
+            since: *self.since.lock().unwrap(),
         }
     }
 
@@ -379,9 +383,14 @@ impl Pane {
         if changed && matches!(s, PaneState::Done | PaneState::Needs) {
             self.seq.fetch_add(1, Ordering::Relaxed);
         }
+        let since = {
+            let mut since = self.since.lock().unwrap();
+            *since = working_since(*since, s, crate::resume::now() * 1000);
+            *since
+        };
         // After the watch's lock is released (see ARCHITECTURE.md, locks).
         if changed {
-            (self.emit)(Msg::State { id: self.id, state: s });
+            (self.emit)(Msg::State { id: self.id, state: s, asking: self.asking(), since });
         }
     }
 
@@ -704,6 +713,12 @@ fn answer(b: &[u8]) -> Option<PaneState> {
     }
 }
 
+/// Since when a pane in `state` has worked (`was`: as it stood): kept while it works on, `now` when
+/// it starts, none once it stops.
+fn working_since(was: Option<i64>, state: PaneState, now: i64) -> Option<i64> {
+    (state == PaneState::Working).then(|| was.unwrap_or(now))
+}
+
 fn cursor_line<T>(term: &Term<T>) -> String {
     let g = term.grid();
     let row = &g[g.cursor.point.line];
@@ -766,6 +781,14 @@ fn prompt_cwd(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_since_is_when_it_started_working() {
+        assert_eq!(working_since(None, PaneState::Working, 5), Some(5), "starts now");
+        assert_eq!(working_since(Some(5), PaneState::Working, 9), Some(5), "works on: still since then");
+        assert_eq!(working_since(Some(5), PaneState::Needs, 9), None, "stopped");
+        assert_eq!(working_since(None, PaneState::Done, 9), None);
+    }
 
     #[test]
     fn cwd_detection() {

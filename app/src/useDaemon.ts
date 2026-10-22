@@ -48,10 +48,12 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
         exitWaiters.current.delete(m.id);
         waiter?.(m.ok);
         client.drop(m.id);
+        // Gone from what's running (Home's sections list every pane).
+        setPanes(({ [m.id]: _, ...rest }) => rest);
       },
       cwd: (m) => patch(m.id, { cwd: m.cwd }),
       pane: (m) => !m.login && patch(m.id, paneInfo(m)),
-      state: (m) => (patch(m.id, { state: m.state }), onState(m.id, m.state)),
+      state: (m) => (patch(m.id, { state: m.state, asking: m.asking, since: m.since }), onState(m.id, m.state)),
       resume: (m) => patch(m.id, { resume_at: m.at }),
       agents: (m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }),
       settings: (m) => setSettings(m.settings),

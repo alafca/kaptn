@@ -3,7 +3,7 @@ import { K, type Main } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { BarChart3, Brain, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { Anchor, BarChart3, Brain, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -20,8 +20,10 @@ type Props = {
   onNew: () => void;
   /** What fills the right side instead of a workspace, if anything. */
   main: Main;
-  /** The Captain: working, or waiting for the user (the Home row's dot). */
-  captain: { busy: boolean; asks: unknown[] };
+  /** The Captain's chats: one waiting for the user, working, or done since seen (its row's dot). */
+  captain?: "needs" | "working" | "done";
+  /** Something needs the user (Home's dot). */
+  needs: boolean;
   onMain: (m: Exclude<Main, null>) => void;
   onSettings: () => void;
   /** Collapsed: icons, workspace initials and dots; the names in tooltips. */
@@ -40,7 +42,7 @@ const VIEWS = [
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, onMain, onSettings, narrow, onToggle }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, needs, onMain, onSettings, narrow, onToggle }: Props) {
   const drag = useReorder("y", onReorder);
   const active = main ? undefined : activeWs(layout).id;
   /** A row that shows a main view, marked while it's the one shown. */
@@ -59,11 +61,20 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
       </div>
       {row(
         "home",
-        `The Captain, what needs you, and your recent folders (${K.home})`,
+        `What needs you, what's running, and your recent folders (${K.home})`,
         <>
           <House size={14} aria-hidden /> <span className="side-label">Home</span>
           <span className="grow" />
-          <Dot state={captain.asks.length ? "needs" : captain.busy ? "working" : undefined} />
+          <Dot state={needs ? "needs" : undefined} />
+        </>,
+      )}
+      {row(
+        "captain",
+        `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
+        <>
+          <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
+          <span className="grow" />
+          <Dot state={captain} />
         </>,
       )}
       <hr className="side-rule" />

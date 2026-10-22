@@ -6,8 +6,9 @@ export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
 /** `resume_at`: when kaptn will type "continue" (unix seconds). `switch_to`: stopped on a usage limit,
  *  the account it offers to go on in. `agent`: none for a shell. `parent`: the pane whose agent started
- *  it (none: the user did). `asking`: what it needs the user for. */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string };
+ *  it (none: the user did). `asking`: what it needs the user for. `since`: while it works, since when
+ *  (unix ms). */
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string; since?: number };
 /** `limits_help`: what the usage view says before the agent reported any limits. `captain`: it can be
  *  the Captain. `accounts`: it can have accounts in folders of their own (else only its existing login). */
 export type Agent = { id: string; name: string; limits_help: string; captain?: boolean; accounts: boolean };
@@ -30,8 +31,12 @@ export type Leftover = { repo: string; path: string; branch: string; base: strin
 export type Ship = { pr: string | null; ci: { state: "pending" | "passing" | "failing"; url: string } | null };
 /** The worktree a request is about: a pane's own, or one left behind (by its folder). */
 export type Target = { pane: number } | { path: string };
-/** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). */
-export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number };
+/** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). `pinned`: at the top
+ *  of the list. */
+export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number; pinned?: boolean };
+/** A thread as listed: on a turn (`working`), its requests waiting for the user (`asks`), its last
+ *  event (`active`, unix ms). */
+export type Listed = Thread & { working: boolean; asks: number; active: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
 export type CaptainEvent = { type: string; [k: string]: unknown };
 /** An agent's account ("": its only one, or its usual login) and model ("": its own) as the Captain. */
@@ -118,6 +123,8 @@ export type Req =
   | { t: "captainstop"; thread: number }
   | { t: "captainthreads" }
   | { t: "captainthread"; id: number }
+  | { t: "captainedit"; id: number; title?: string; pinned?: boolean }
+  | { t: "captaindelete"; id: number }
   | { t: "approve"; id: number; allow: boolean; always?: boolean }
   | { t: "captainrevoke"; thread: number; kind: string }
   | { t: "memory"; cwd: string }
@@ -168,7 +175,7 @@ export type Msg =
   /** A pane started (the daemon places the ones `kaptn pane` starts in the layout). */
   | ({ t: "pane" } & PaneInfo)
   | { t: "exit"; id: number; ok: boolean }
-  | { t: "state"; id: number; state: PaneState }
+  | { t: "state"; id: number; state: PaneState; asking?: string; since?: number }
   | { t: "cwd"; id: number; cwd: string }
   | { t: "resume"; id: number; at: number | null }
   | { t: "text"; text: string }
@@ -185,7 +192,7 @@ export type Msg =
   | ({ t: "ship" } & Ship)
   /** A Captain thread's event, as it happens. */
   | { t: "captain"; thread: number; event: CaptainEvent }
-  | { t: "captainthreads"; threads: Thread[] }
+  | { t: "captainthreads"; threads: Listed[] }
   | { t: "thread"; thread: Thread }
   /** `allowed`: the kinds of request it may make without asking now. */
   | { t: "captainlog"; thread: number; events: CaptainEvent[]; allowed: string[] }
@@ -215,7 +222,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

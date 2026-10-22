@@ -1,612 +1,236 @@
-// Home: the Captain to talk to (an agent that runs kaptn for you, captain.rs), what needs you, and
-// your recent folders. It fills the window's right side, as the flow factory does. Before a
-// conversation, the message box sits in the middle with the rest under it; in one, the chat fills
-// the view (messages rising from the box at the bottom) and scrolling on past it brings up the rest.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Anchor, ArrowDown, ArrowUp, ChevronDown, CircleAlert, FolderOpen, Plus, Square } from "lucide-react";
+// Home: triage first. The Captain's current chat (a card, with a message box that opens the Captain
+// view), then what needs you, what's running, the branches in flight, conversations to continue, and
+// your recent folders. Arrows move through the rows; Enter acts.
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
-import { Markdown } from "./md";
 import { agentName, wsName, type Panes } from "./names";
-import { captainPick, type Account, type Agent, type CaptainEvent, type Event, type Groups, type KaptnSettings, type Leftover, type ModelInfo, type Project, type RunInfo, type Thread } from "./protocol";
+import type { Account, CaptainEvent, Conversation, Event, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
+import { approve, Ask, captainAsks, Composer, fold, lastReply, read, STATE_NAME, turns, useKnown, working, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
-import { Dot, PageHead, useEscape } from "./widgets";
+import { Dot, Page } from "./widgets";
 import { useLatest } from "./util";
-import { plural, shortPath } from "./format";
+import { ago, lasted, plural, shortPath } from "./format";
 
-type Props = {
-  panes: Panes;
+type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   name: (id: number) => string;
+  /** The workspace a pane is in, by name. */
+  where: (id: number) => string;
   runs: Record<string, RunInfo>;
-  agents: Agent[];
-  /** None at all (a first run): the message box leads to setting one up (`onSetUp`). */
+  /** None at all (a first run): the Captain's card leads to setting one up (`onSetUp`). */
   accounts: Account[];
   onSetUp: () => void;
   /** The workspace a recent folder's card opens, if it has one (else a new one). */
   opens: (path: string) => Workspace | undefined;
-  settings: KaptnSettings | null;
-  /** Each Captain thread's events this window has (`setLog`: a thread's, read back in full), and the
-   *  kinds of request each may make without asking now. */
   log: Record<number, CaptainEvent[]>;
   allowed: Record<number, string[]>;
   setLog: (m: Event<"captainlog">) => void;
-  /** The conversation open on Home (kept by the window, so it's there when you come back). */
+  threads: Listed[];
+  loadThreads: () => void;
+  /** The Captain's current chat (the window's), and the Captain view to show it in. */
   thread: number | null;
   setThread: (id: number | null) => void;
+  onCaptain: () => void;
+  /** Worktree panes' branches on GitHub. */
+  ships: Record<number, Ship>;
   onProject: (path: string) => void;
   onPane: (id: number) => void;
   onRuns: () => void;
+  onResume: (c: Conversation) => void;
   /** A worktree left behind (by its folder): its changes; merged back or deleted (`then`: once done). */
   onReview: (path: string) => void;
   onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
-  report: (e: Error) => void;
   /** A note in the window's toast, with an Undo. */
   note: (text: string, undo: () => void) => void;
 };
 
+/** What Home reads once for its sections: the worktrees left behind, the projects and groups. */
+type Shared = { trees: Leftover[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void; knownFailed: boolean; loadKnown: () => void; now: number };
+
 export function Home(p: Props) {
-  const [threads, setThreads] = useState<Thread[]>([]);
-  const loadThreads = () => client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), p.report);
-  useEffect(() => void loadThreads(), []);
-  // Read once for all of Home: what's left behind, and the projects (for Recent and for @ mentions).
   const [trees, reloadTrees] = useLeftovers(p.panes, p.report);
-  const [known, setKnown] = useState<Known | null>(null);
-  useEffect(() => void client.request({ t: "projects" }).then(setKnown, p.report), []);
-  const shared: Shared = { threads, loadThreads, trees, reloadTrees, known, setKnown };
-  // The open thread's events, read back once (they then come as they happen).
-  useEffect(() => {
-    const id = p.thread;
-    if (id !== null) client.request({ t: "captainthread", id }).then(p.setLog, p.report);
-  }, [p.thread]);
-  const below = useRef<HTMLDivElement>(null);
-  const chatting = p.thread !== null;
+  const [known, setKnown, knownFailed, loadKnown] = useKnown(p.report);
+  const now = useNow();
+  const s: Shared = { trees, reloadTrees, known, setKnown, knownFailed, loadKnown, now };
+  // What the current chat asks is on the card, not again under Needs you.
+  const onCard = captainAsks(p.log).some((a) => a.thread === p.thread && p.threads.some((t) => t.id === p.thread));
   return (
-    <div className={"home" + (chatting ? " chatting" : "")}>
-      {chatting ? (
-        <Chat {...p} {...shared} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} />
-      ) : (
-        <>
-          <PageHead title="Home" />
-          <Start {...p} {...shared} />
-        </>
-      )}
-      <div className="home-below" ref={below}>
-        {chatting && <Conversations threads={threads} open={p.setThread} />}
-        <Recent {...p} {...shared} />
-      </div>
-    </div>
-  );
-}
-
-type Known = { projects: Project[]; groups: Groups };
-/** What Home reads once for the parts under it: the Captain's threads, the worktrees left behind,
- *  the projects and groups (`setKnown`: as a change saved them). */
-type Shared = { threads: Thread[]; loadThreads: () => void; trees: Leftover[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void };
-
-// ---- what a thread shows ----
-
-/** A thread's events read as messages, tool steps, approval cards and notes. */
-type Item =
-  | { kind: "user"; text: string }
-  | { kind: "say"; text: string }
-  | { kind: "note"; text: string; error?: boolean }
-  | { kind: "tool"; id: string; what: string; result?: string; error?: boolean }
-  /** `of`: the kind of request (what "Allow for this conversation" allows). */
-  | { kind: "ask"; id: number; what: string; of: string; allow?: boolean; always?: boolean; gone?: boolean }
-  /** One that passed without asking, its kind allowed for the conversation. */
-  | { kind: "allowed"; what: string; of: string }
-  /** kaptn's news of a pane or flow run the Captain started: it starts a turn, as a message does. */
-  | { kind: "news"; text: string };
-
-/** A tool step in a line: a command as it was run, anything else as its name. */
-const toolLine = (name: string, input: Record<string, unknown>) => (typeof input?.command === "string" ? input.command : `${name} ${Object.values(input ?? {}).filter((v) => typeof v === "string").join(" ")}`.trim());
-
-type Block = { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; is_error?: boolean };
-
-const resultText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x as Block).text ?? "").join("\n") : "");
-const blocksOf = (e: CaptainEvent) => ((e.message as { content?: Block[] } | undefined)?.content ?? []) as Block[];
-
-/** How each kind of event changes the items. */
-const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
-  kaptn_user: (items, e) => items.push({ kind: "user", text: String(e.text) }),
-  assistant: (items, e) => {
-    for (const b of blocksOf(e)) {
-      if (b.type === "text" && b.text?.trim()) items.push({ kind: "say", text: b.text });
-      if (b.type === "tool_use") items.push({ kind: "tool", id: b.id!, what: toolLine(b.name!, b.input!) });
-    }
-  },
-  // Tool results come back as the "user"'s.
-  user: (items, e) => {
-    for (const b of blocksOf(e).filter((b) => b.type === "tool_result")) {
-      // The newest step of that id (ids are the agent's own, unique in practice).
-      const t = [...items].reverse().find((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool" && i.id === b.tool_use_id);
-      if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error });
-    }
-  },
-  result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", error: true, text: `The Captain stopped. ${String(e.result ?? e.subtype)}` })),
-  kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what), of: String(e.kind ?? "") }),
-  kaptn_decided: (items, e) => {
-    const a = items.find((i): i is Extract<Item, { kind: "ask" }> => i.kind === "ask" && i.id === e.id);
-    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow, always: !!e.always });
-  },
-  kaptn_allowed: (items, e) => items.push({ kind: "allowed", what: String(e.what), of: String(e.kind) }),
-  kaptn_news: (items, e) => items.push({ kind: "news", text: String(e.text) }),
-  kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", error: true, text: `The Captain ended with an error.${e.error ? ` ${String(e.error)}` : ""}` })),
-  kaptn_stopped: (items) => items.push({ kind: "note", text: "Stopped." }),
-};
-
-function read(events: CaptainEvent[]) {
-  const items: Item[] = [];
-  events.forEach((e) => READ[e.type]?.(items, e));
-  return items;
-}
-
-/** Whether the Captain is working on the thread's last message (yours, or kaptn's news it was sent), or
- *  on what came while it was on the one before (`kaptn_turn`). */
-const working = (events: CaptainEvent[]) => {
-  const turns = events.map((e) => e.type === "kaptn_user" || e.type === "kaptn_turn" || (e.type === "kaptn_news" && e.sent !== false));
-  const last = turns.lastIndexOf(true);
-  return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
-};
-
-/** Every thread's requests waiting for the user, and whether any thread is working (the sidebar's
- *  Home row, and Needs you). */
-export function captainState(log: Record<number, CaptainEvent[]>) {
-  const asks: { thread: number; id: number; what: string }[] = [];
-  let busy = false;
-  for (const [thread, events] of Object.entries(log)) {
-    busy ||= working(events);
-    for (const it of read(events)) if (it.kind === "ask" && it.allow === undefined && !it.gone) asks.push({ thread: +thread, id: it.id, what: it.what });
-  }
-  return { busy, asks };
-}
-
-/** Items as shown: a turn's tool steps folded into one group. */
-type Shown = Item | { kind: "steps"; steps: Extract<Item, { kind: "tool" }>[] };
-function fold(items: Item[]): Shown[] {
-  const out: Shown[] = [];
-  for (const it of items) {
-    const last = out[out.length - 1];
-    if (it.kind !== "tool") out.push(it);
-    else if (last?.kind === "steps") last.steps.push(it);
-    else out.push({ kind: "steps", steps: [it] });
-  }
-  return out;
-}
-
-/** A turn: your message and what the Captain did after it (the first turn may have no message). */
-type Turn = { user?: string; captain: Shown[] };
-function turns(shown: Shown[]): Turn[] {
-  const out: Turn[] = [];
-  for (const it of shown) {
-    if (it.kind === "user" || it.kind === "news" || !out.length) out.push({ user: it.kind === "user" ? it.text : undefined, captain: [] });
-    if (it.kind !== "user") out[out.length - 1].captain.push(it);
-  }
-  return out;
-}
-
-const firstLine = (s = "") => s.trim().split("\n")[0];
-
-/** The first line of the Captain's last finished reply: what the chat announces. */
-function lastReply(ts: Turn[], busy: boolean) {
-  const done = busy ? ts.slice(0, -1) : ts;
-  const say = done
-    .flatMap((t) => t.captain)
-    .reverse()
-    .find((it): it is Extract<Item, { kind: "say" }> => it.kind === "say");
-  return firstLine(say?.text);
-}
-
-// ---- the message box ----
-
-/** What `@` mentions: a group, a project (by its folder's name) or a pane. `token` is what's typed
- *  in, which the daemon reads back as what it stands for (captain.rs `mentions`). */
-type Mention = { token: string; label: string; hint: string };
-
-/** The `@` mention being typed before the caret: where its `@` is, and what follows it so far. */
-function typing(text: string, caret: number) {
-  const m = /(?:^|\s)@([^@\n]{0,40})$/.exec(text.slice(0, caret));
-  return m ? { at: caret - m[1].length - 1, q: m[1].toLowerCase() } : null;
-}
-
-/** The list `@` opens in the message box, filtered as you type: arrows move, Enter or Tab picks,
- *  Escape closes it. */
-function useMentions({ panes, agents, known }: Pick<Props, "panes" | "agents"> & Pick<Shared, "known">, text: string, setText: (t: string) => void, box: React.RefObject<HTMLTextAreaElement | null>) {
-  const [caret, setCaret] = useState(0);
-  const [sel, setSel] = useState(0);
-  /** Where the `@` was whose list Escape closed. */
-  const [closed, setClosed] = useState(-1);
-  const t = typing(text, caret);
-  const all: Mention[] = [
-    ...(known?.groups.groups ?? []).map((g) => ({ token: g.name, label: g.name, hint: "group" })),
-    ...(known?.projects ?? []).map((pr) => ({ token: basename(pr.path), label: basename(pr.path), hint: shortPath(pr.path) })),
-    ...Object.entries(panes).map(([id, x]) => ({ token: `pane ${id}`, label: `pane ${id} · ${x.agent ? agentName(agents, x.agent) : "shell"} · ${x.title}`, hint: "" })),
-  ];
-  const list = t && t.at !== closed ? all.filter((m) => m.label.toLowerCase().includes(t.q)).slice(0, 8) : [];
-  const at = Math.min(sel, list.length - 1);
-  const pick = (m: Mention) => {
-    const before = `${text.slice(0, t!.at)}@${m.token} `;
-    setText(before + text.slice(caret));
-    setCaret(before.length);
-    requestAnimationFrame(() => box.current?.setSelectionRange(before.length, before.length));
-  };
-  /** A key for the list, if it's open: whether it took it. */
-  const onKey = (e: React.KeyboardEvent) => {
-    if (!list.length) return false;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") setSel((at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length);
-    else if (e.key === "Enter" || e.key === "Tab") pick(list[at]);
-    else if (e.key === "Escape") setClosed(t!.at);
-    else return false;
-    e.preventDefault();
-    e.stopPropagation();
-    return true;
-  };
-  const moved = (e: React.SyntheticEvent<HTMLTextAreaElement>) => (setCaret(e.currentTarget.selectionStart), setSel(0));
-  return { list, at, pick, onKey, moved };
-}
-
-/** The message box: what's typed, the agent and its model, send or stop. */
-function Composer({ agents, settings, report, panes, known, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report" | "panes"> & Pick<Shared, "known"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
-  const [text, setText] = useState("");
-  const box = useRef<HTMLTextAreaElement>(null);
-  const mention = useMentions({ panes, agents, known }, text, setText, box);
-  const listed = mention.list.length > 0;
-  const send = () => {
-    if (!text.trim()) return;
-    onSend(text.trim());
-    setText("");
-  };
-  return (
-    <div className="composer">
-      {listed && (
-        <div className="mentions" id="mentions" role="listbox" aria-label="Mention">
-          {mention.list.map((m, i) => (
-            <div key={`${m.hint}${m.token}`} id={`mention-${i}`} role="option" aria-selected={i === mention.at} className={"mention" + (i === mention.at ? " sel" : "")} onMouseDown={(e) => (e.preventDefault(), mention.pick(m))}>
-              <span className="mention-label">{m.label}</span>
-              <span className="mention-hint">{m.hint}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      <textarea
-        ref={box}
-        aria-label="Message the Captain"
-        placeholder="Ask the Captain to look into something, or to get work going. @ mentions a project or a pane."
-        value={text}
-        rows={2}
-        autoFocus={autoFocus}
-        aria-autocomplete="list"
-        aria-controls={listed ? "mentions" : undefined}
-        aria-activedescendant={listed ? `mention-${mention.at}` : undefined}
-        onChange={(e) => (setText(e.target.value), mention.moved(e))}
-        onSelect={mention.moved}
-        onKeyDown={(e) => {
-          if (mention.onKey(e) || e.key !== "Enter" || e.shiftKey) return;
-          e.preventDefault();
-          send();
-        }}
-      />
-      <div className="composer-bar">
-        <Picks agents={agents} settings={settings} report={report} locked={locked} />
-        <span className="grow" />
-        {busy ? (
-          <button className="composer-go" aria-label="Stop" title="Stop" onClick={onStop}>
-            <Square size={12} aria-hidden />
-          </button>
-        ) : (
-          <button className="composer-go" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={send}>
-            <ArrowUp size={15} aria-hidden />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The Captain's agent (for a new conversation: one keeps its agent, `locked`) and its model. */
-function Picks({ agents, settings, report, locked }: Pick<Props, "agents" | "settings" | "report"> & { locked?: string }) {
-  const [models, setModels] = useState<ModelInfo[]>([]);
-  const agent = locked ?? settings?.captain_agent ?? "";
-  useEffect(() => {
-    setModels([]);
-    if (agent) client.request({ t: "models", agent }).then((m) => setModels(m.models), () => {});
-  }, [agent]);
-  const set = (key: string, value: unknown) => client.request({ t: "setsetting", key, value }).catch(report);
-  const pick = captainPick(settings, agent);
-  const model = pick.model;
-  return (
-    <>
-      <label className="composer-pick">
-        Agent
-        <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value)}>
-          {agents
-            .filter((a) => a.captain)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      <label className="composer-pick">
-        Model
-        <select value={model} onChange={(e) => void set("captain", { ...settings?.captain, [agent]: { ...pick, model: e.target.value } })} title="The Captain's model. A change applies from the next message.">
-          <option value="">Default</option>
-          {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </label>
-    </>
-  );
-}
-
-/** Sends to the open thread (none: a new one, which opens). */
-function useSend(p: Props & Shared) {
-  return (text: string) =>
-    client.request({ t: "captainsend", thread: p.thread ?? undefined, text }).then((m) => {
-      p.setThread(m.thread.id);
-      p.loadThreads();
-    }, p.report);
-}
-
-// ---- before a conversation ----
-
-function Start(p: Props & Shared) {
-  const send = useSend(p);
-  return (
-    <section className="home-start" aria-label="Captain">
-      <h2 className="home-hello">What should the crew work on?</h2>
-      <NeedsYou {...p} />
-      <Composer {...p} busy={false} onSend={send} onStop={() => {}} autoFocus />
-      {p.agents.length > 0 && !p.accounts.length ? (
-        <p className="home-hint">
-          Set up an agent account to start.{" "}
-          <button className="btn" onClick={p.onSetUp}>
-            Set up an account
-          </button>
-        </p>
-      ) : (
-        <p className="home-hint">The Captain runs kaptn for you. It looks into your projects, then gets the crew (agents in panes) working.</p>
-      )}
-      <Conversations threads={p.threads} open={p.setThread} />
-    </section>
-  );
-}
-
-/** The newest Captain chats, to pick one up again. */
-function Conversations({ threads, open }: { threads: Thread[]; open: (id: number) => void }) {
-  if (!threads.length) return null;
-  return (
-    <section className="convos" aria-label="Captain chats">
-      <h2 className="home-title">Captain chats</h2>
-      {threads.slice(0, 5).map((t) => (
-        <button key={t.id} className="convo" onClick={() => open(t.id)}>
-          <span className="convo-title">{t.title}</span>
-          <span className="convo-when">{ago(t.updated)}</span>
-        </button>
-      ))}
-    </section>
-  );
-}
-
-// ---- in a conversation ----
-
-function Chat(p: Props & Shared & { onBelow: () => void }) {
-  const events = p.log[p.thread!] ?? [];
-  const items = useMemo(() => fold(read(events)), [events]);
-  const ts = useMemo(() => turns(items), [items]);
-  const busy = working(events);
-  const list = useRef<HTMLDivElement>(null);
-  // In braces: scrollTo returns a promise in newer Chromium, and an effect may return only a cleanup.
-  useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [items.length, busy]);
-  const send = useSend(p);
-  const t = p.threads.find((x) => x.id === p.thread);
-  const allowed = p.allowed[p.thread!] ?? [];
-  const acts: Acts = {
-    open: p.openUrl,
-    approve: (id, allow, always) => void client.request({ t: "approve", id, allow, always }).catch(p.report),
-    revoke: (kind) => (allowed.includes(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
-  };
-  return (
-    <section className="chat" aria-label="Captain">
-      <PageHead title={<ThreadSwitch threads={p.threads} current={t} open={p.setThread} />}>
-        <button className="chat-new" onClick={() => p.setThread(null)} title="A new Captain chat">
-          <Plus size={14} aria-hidden /> New
-        </button>
-      </PageHead>
-      <NeedsYou {...p} compact />
-      {/* Only a finished reply is read out, not every re-render of the log. Keyed by the thread:
-          one opened isn't announced, only replies that come while it's open. */}
-      <p key={p.thread} className="sr-only" aria-live="polite">
-        {lastReply(ts, busy)}
-      </p>
-      <div className="chat-log" ref={list}>
-        <div className="chat-col">
-          {ts.map((turn, i) => (
-            <Fragment key={i}>
-              {turn.user !== undefined && <div className="msg-user">{turn.user}</div>}
-              {turn.captain.length > 0 && (
-                <div className="turn">
-                  <Anchor size={14} className="turn-mark" aria-label="Captain" />
-                  {turn.captain.map((it, j) => (
-                    <ChatItem key={j} item={it} acts={acts} />
-                  ))}
-                </div>
-              )}
-            </Fragment>
-          ))}
-          {busy && (
-            <div className="typing" role="status" aria-label="The Captain is working">
-              <span />
-              <span />
-              <span />
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="chat-dock">
-        <Composer {...p} locked={t?.agent} busy={busy} onSend={send} onStop={() => void client.request({ t: "captainstop", thread: p.thread! }).catch(p.report)} autoFocus />
-        <button className="to-below" onClick={p.onBelow}>
-          <ArrowDown size={12} aria-hidden /> Recent
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** The conversation's title: a click lists the others, to switch (a filter on top). Escape, a pick
- *  or a click elsewhere closes the list; the first two give the keyboard back to the title. */
-function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?: Thread; open: (id: number) => void }) {
-  const [shown, setShown] = useState(false);
-  const [q, setQ] = useState("");
-  const box = useRef<HTMLDivElement>(null);
-  const hide = () => (setShown(false), box.current?.querySelector("button")?.focus());
-  useEscape(hide, shown);
-  useEffect(() => {
-    if (!shown) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setShown(false);
-    window.addEventListener("mousedown", away);
-    return () => window.removeEventListener("mousedown", away);
-  }, [shown]);
-  const found = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <div className="switch" ref={box}>
-      <button className="switch-btn" aria-expanded={shown} onClick={() => setShown(!shown)}>
-        {current?.title ?? "Captain chat"} <ChevronDown size={13} aria-hidden />
-      </button>
-      {shown && (
-        <div className="switch-pop" role="dialog" aria-label="Captain chats">
-          <input autoFocus aria-label="Find a Captain chat" placeholder="Find a Captain chat…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <div className="switch-items">
-            {found.map((t) => (
-              <button key={t.id} className={"convo" + (t.id === current?.id ? " on" : "")} onClick={() => (open(t.id), hide())}>
-                <span className="convo-title">{t.title}</span>
-                <span className="convo-when">{ago(t.updated)}</span>
-              </button>
-            ))}
-            {!found.length && <p className="muted">No Captain chat matches.</p>}
+    <Page title="Home" className="home">
+      <div className="home-body" onKeyDown={rowArrows}>
+        <CaptainCard {...p} known={known} />
+        <div className="home-grid">
+          <div className="home-col">
+            <Rows title="Needs you" rows={needsRows({ ...p, ...s })} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
+            <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
+          </div>
+          <div className="home-col">
+            <Rows title="Running now" rows={runningRows({ ...p, ...s })} empty="Nothing running." />
+            <Continue onResume={p.onResume} report={p.report} />
           </div>
         </div>
-      )}
-    </div>
+        <Folders {...p} {...s} />
+      </div>
+    </Page>
   );
 }
 
-/** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
- *  (undefined: it isn't allowed now). */
-type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined };
-
-/** "Stop allowing", while the kind is allowed for the conversation. */
-function StopAllowing({ of, acts }: { of: string; acts: Acts }) {
-  const stop = acts.revoke(of);
-  return stop ? (
-    <button className="link stop-allowing" onClick={stop} title={`Ask again before the Captain does this (${of})`}>
-      Stop allowing
-    </button>
-  ) : null;
+/** Arrows move through Home's rows (from one, not from a field). */
+function rowArrows(e: React.KeyboardEvent<HTMLElement>) {
+  if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || !(e.target as HTMLElement).matches("[data-row]")) return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
+  all[all.indexOf(e.target as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+  e.preventDefault();
 }
 
-/** One thing in the Captain's part of a turn: a reply as plain text in the column; boxes only for
- *  what asks for you (approvals) and errors. */
-function ChatItem({ item, acts }: { item: Shown; acts: Acts }) {
-  switch (item.kind) {
-    case "say":
-      return (
-        <div className="msg-captain">
-          <Markdown text={item.text} open={acts.open} />
-        </div>
-      );
-    case "news":
-      return <div className="msg-note">{item.text}</div>;
-    case "allowed":
-      return (
-        <div className="msg-note">
-          Allowed: {item.what}
-          <StopAllowing of={item.of} acts={acts} />
-        </div>
-      );
-    case "note":
-      return item.error ? (
-        <div className="msg-error">
-          <CircleAlert size={14} aria-hidden /> {item.text}
-        </div>
-      ) : (
-        <div className="msg-note">{item.text}</div>
-      );
-    case "steps":
-      return <Steps steps={item.steps} />;
-    case "ask":
-      return <Ask item={item} acts={acts} />;
-    default:
-      return null; // a message of yours (the turn shows it) or a tool step (in steps)
-  }
+/** The time now, a minute at a time (how long things have been running). */
+function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 }
 
-/** A turn's tool steps: one quiet line, each command and what it printed when opened. One that
- *  failed opens them by itself and says why. */
-function Steps({ steps }: { steps: Extract<Item, { kind: "tool" }>[] }) {
-  const failed = steps.find((s) => s.error);
+// ---- the Captain ----
+
+/** The current chat: your last message and the Captain's last reply (or what it waits on you for),
+ *  and the box to message it; sending opens the Captain view. */
+function CaptainCard(p: Props & { known: Known | null }) {
+  const id = p.thread;
+  const t = p.threads.find((x) => x.id === id);
+  const events = useMemo(() => (id === null ? [] : (p.log[id] ?? [])), [p.log, id]);
+  // Its events, read back once if this window has none yet.
+  useEffect(() => {
+    if (id !== null && !p.log[id]) client.request({ t: "captainthread", id }).then(p.setLog, p.report);
+  }, [id]);
+  const items = useMemo(() => read(events), [events]);
+  const busy = working(events);
+  const ask = items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone).pop();
+  const send = (text: string) =>
+    client.request({ t: "captainsend", thread: id ?? undefined, text }).then((m) => {
+      p.setThread(m.thread.id);
+      p.loadThreads();
+      p.onCaptain();
+    }, p.report);
+  const state = ask ? "needs" : busy ? "working" : undefined;
   return (
-    <details className={"msg-steps" + (failed ? " failed" : "")} open={!!failed}>
-      <summary>
-        {failed ? (
-          <>
-            <CircleAlert size={13} aria-hidden /> Failed: {firstLine(failed.result) || failed.what}
-          </>
-        ) : (
-          <>Ran {steps.length === 1 ? <code>{steps[0].what}</code> : `${steps.length} commands`}</>
+    <section className="home-captain" aria-label="Captain">
+      <header className="home-captain-head">
+        <h2 className="home-title">Captain</h2>
+        {t && (
+          <span className="home-captain-thread" title={t.title}>
+            {t.title}
+          </span>
         )}
-      </summary>
-      {steps.map((s) => (
-        <div key={s.id} className={"cap-tool" + (s.error ? " failed" : "")}>
-          <code>{s.what}</code>
-          {s.result !== undefined && <pre>{s.result || "(nothing)"}</pre>}
-        </div>
-      ))}
-    </details>
+        {state && (
+          <span className={"cap-state " + state}>
+            <span aria-hidden>
+              <Dot state={state} />
+            </span>
+            {STATE_NAME[state]}
+          </span>
+        )}
+        <span className="grow" />
+        <button className="btn" data-row onClick={p.onCaptain}>
+          {t ? "Open chat" : "Open the Captain"}
+        </button>
+      </header>
+      {t ? <Said items={items} busy={busy} ask={ask} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
+      <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={(text) => void send(text)} onStop={() => void client.request({ t: "captainstop", thread: id! }).catch(p.report)} />
+    </section>
   );
 }
 
-/** What the Captain waits for the user to allow, and the answer once given. */
-function Ask({ item, acts }: { item: Extract<Item, { kind: "ask" }>; acts: Acts }) {
-  const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.always ? "Allowed for this conversation" : item.allow ? "Allowed" : "Denied";
+/** The chat as it stands: your last message, and the Captain's last reply or what it asks. */
+function Said({ items, busy, ask, acts }: { items: Item[]; busy: boolean; ask?: AskItem; acts: Acts }) {
+  const you = items.filter((it) => it.kind === "user").pop();
+  const reply = lastReply(turns(fold(items)), busy);
   return (
-    <div className={"cap-ask" + (answer ? " answered" : "")} role="group" aria-label="The Captain asks">
-      <span>{item.what}?</span>
-      {answer ? (
-        <span className="muted">
-          {answer}
-          {item.always && <StopAllowing of={item.of} acts={acts} />}
-        </span>
+    <div className="home-said">
+      {you && (
+        <p className="home-said-line">
+          <span className="home-who">You</span>
+          <span className="home-said-text" title={you.text}>
+            {you.text}
+          </span>
+        </p>
+      )}
+      {ask ? (
+        <Ask item={ask} acts={acts} />
       ) : (
-        <span className="cap-ask-btns">
-          <button className="btn" onClick={() => acts.approve(item.id, false)}>
-            Deny
-          </button>
-          {item.of && (
-            <button className="btn" onClick={() => acts.approve(item.id, true, true)} title={`Let the Captain ${item.of} without asking, for the rest of this chat`}>
-              Allow for this conversation
-            </button>
-          )}
-          <button className="btn primary" onClick={() => acts.approve(item.id, true)}>
-            Allow
-          </button>
-        </span>
+        <p className="home-said-line">
+          <span className="home-who">Captain</span>
+          <span className="home-said-text" title={reply}>
+            {busy ? "Working on it…" : reply || "No reply yet."}
+          </span>
+        </p>
       )}
     </div>
   );
 }
 
-// ---- needs you ----
+/** No chat yet: what the Captain is for (or, with no account, the way to set one up). */
+function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts" | "onSetUp">) {
+  if (agents.length > 0 && !accounts.length)
+    return (
+      <p className="home-captain-none">
+        The Captain needs an agent account first.{" "}
+        <button className="btn" onClick={onSetUp}>
+          Set up an account
+        </button>
+      </p>
+    );
+  return <p className="home-captain-none">The Captain runs kaptn for you: ask it to look into a project, or to get agents working on something.</p>;
+}
 
-type Row = { key: string; text: string; meta?: string; title?: string; go: () => void; actions?: { label: string; run: () => void }[] };
+// ---- the rows ----
+
+/** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
+type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
+
+/** A section of rows, its count in its title; `empty`: what it says with none. */
+function Rows({ title, rows, empty }: { title: string; rows: Row[]; empty: string }) {
+  return (
+    <section className="home-sec" aria-label={title}>
+      <h2 className="home-title">
+        {title}
+        {rows.length > 0 && ` (${rows.length})`}
+      </h2>
+      {rows.length ? (
+        <div className="home-rows">
+          {rows.map((r, i) => (
+            <div key={r.key} className="home-line">
+              <button className="home-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
+                <span className="dot-slot">
+                  <Dot state={r.state} />
+                </span>
+                <span className={"home-row-text" + (r.mono ? " mono" : "")} title={r.text}>
+                  {r.text}
+                </span>
+                {r.meta && (
+                  <span className="home-row-meta" title={r.meta}>
+                    {r.meta}
+                  </span>
+                )}
+              </button>
+              {r.actions?.map((a) => (
+                <button key={a.label} className="btn" onClick={a.run}>
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="home-empty">{empty}</p>
+      )}
+    </section>
+  );
+}
 
 /** The panes' worktrees left behind, read again as worktree panes come and go (one closing may
  *  leave one). */
@@ -617,14 +241,16 @@ function useLeftovers(panes: Panes, report: (e: Error) => void) {
   return [list, load] as const;
 }
 
+const ahead = (w: Leftover) => [w.commits && `${plural(w.commits, "commit")} ahead`, w.changed && `${plural(w.changed, "file")} not committed`].filter(Boolean).join(", ");
+
 /** A worktree left behind: a click reviews it; Merge, or Delete (asked first). */
 function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, reload: () => void): Row {
-  const ahead = [w.commits && plural(w.commits, "commit"), w.changed && `${plural(w.changed, "file")} not committed`].filter(Boolean).join(", ");
   const end = (merge: boolean) => p.onEndWorktree(w.path, w.branch, merge, reload);
   return {
     key: `w${w.path}`,
+    state: "needs",
     text: `${w.branch} in ${basename(w.repo)} was left behind`,
-    meta: ahead || "nothing new",
+    meta: ahead(w) || "nothing new",
     title: `${w.path}. Click to review its changes.`,
     go: () => p.onReview(w.path),
     actions: [
@@ -634,77 +260,108 @@ function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, relo
   };
 }
 
-/** What waits for the user: what the Captain asks, panes that need them or are out of usage, flows
+/** What waits for the user: what the Captain asks, panes that ask or are out of usage, flows
  *  waiting, worktrees left behind. */
-function needsRows({ panes, name, runs, log, onPane, onRuns, setThread, trees, reloadTrees, ...p }: Props & Shared): Row[] {
-  const rows: Row[] = captainState(log).asks.map((a) => ({ key: `a${a.id}`, text: `The Captain asks “${a.what}?”`, go: () => setThread(a.thread) }));
+function needsRows({ panes, name, runs, log, thread: current, threads, onPane, onRuns, setThread, onCaptain, trees, reloadTrees, ...p }: Props & Shared): Row[] {
+  // What the current chat asks is on the Captain's card above, with its buttons.
+  const onCard = (thread: number) => thread === current && threads.some((t) => t.id === current);
+  const rows: Row[] = captainAsks(log)
+    .filter(({ thread }) => !onCard(thread))
+    .map(({ thread, item }) => ({ key: `a${item.id}`, state: "needs", text: `The Captain asks: ${item.what}?`, go: () => (setThread(thread), onCaptain()) }));
   for (const [id, x] of Object.entries(panes)) {
     const go = () => onPane(+id);
-    if (x.state === "needs") rows.push({ key: `n${id}`, text: `${name(+id)} needs you`, go });
-    if (x.switch_to || x.resume_at) rows.push({ key: `l${id}`, text: `${name(+id)} is out of usage`, go });
+    if (x.state === "needs") rows.push({ key: `n${id}`, state: "needs", text: `${name(+id)} needs you`, meta: x.asking, go });
+    if (x.switch_to || x.resume_at) rows.push({ key: `l${id}`, state: "needs", text: `${name(+id)} is out of usage`, go });
   }
   for (const r of Object.values(runs)) {
-    if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, text: `Flow ${r.flow} waits for you`, go: onRuns });
+    if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, state: "needs", text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
   return [...rows, ...trees.map((w) => treeRow(w, p, reloadTrees))];
 }
 
-/** What waits for the user, above the message box. `compact` (in a chat): one that folds, folded
- *  when it's long, so the chat keeps the room. */
-function NeedsYou({ compact, ...p }: Props & Shared & { compact?: boolean }) {
-  const rows = needsRows(p);
-  if (!rows.length) return null;
-  const list = (
-    <div className="needs">
-      {rows.map((r) => (
-        <div key={r.key} className="needs-line">
-          <button className="needs-row" onClick={r.go} title={r.title}>
-            <Dot state="needs" /> {r.text}
-            {r.meta && <span className="needs-meta">{r.meta}</span>}
-          </button>
-          {r.actions?.map((a) => (
-            <button key={a.label} className="btn" onClick={a.run}>
-              {a.label}
-            </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-  if (compact)
+/** A pane's name with its agent's before it, unless it starts with it already ("Claude · work"). */
+const withAgent = (agent: string, name: string) => (name.startsWith(agent) ? name : `${agent} · ${name}`);
+
+/** Every pane working, in every workspace, and the flow runs going. */
+function runningRows({ panes, name, where, agents, runs, onPane, onRuns, now }: Props & Shared): Row[] {
+  const rows: Row[] = Object.entries(panes)
+    .filter(([, x]) => x.state === "working")
+    .map(([id, x]) => ({
+      key: `p${id}`,
+      state: "working",
+      text: withAgent(x.agent ? agentName(agents, x.agent) : "Shell", name(+id)),
+      meta: [where(+id), x.since && lasted(x.since, now)].filter(Boolean).join(" · "),
+      go: () => onPane(+id),
+    }));
+  for (const r of Object.values(runs).filter((r) => !r.ended)) {
+    const done = r.nodes.filter((n) => n.state === "done" || n.state === "skipped").length;
+    rows.push({ key: `r${r.id}`, state: "working", text: `Flow ${r.flow}`, meta: `step ${Math.min(done + 1, r.nodes.length)} of ${r.nodes.length}`, go: onRuns });
+  }
+  return rows;
+}
+
+const CI_NAME = { pending: "CI running", passing: "CI passed", failing: "CI failed" } as const;
+
+/** The branches being worked on: each worktree pane's (its pull request and CI, when GitHub has
+ *  them) and each left behind (how far it's ahead). */
+function branchRows({ panes, name, ships, onPane, onReview, openUrl, trees }: Props & Shared): Row[] {
+  const rows: Row[] = Object.entries(panes).flatMap(([id, x]) => {
+    if (!x.worktree) return [];
+    const ship = ships[+id];
+    const pr = ship?.pr;
+    return [
+      {
+        key: `b${id}`,
+        state: x.state === "idle" ? undefined : x.state,
+        text: x.worktree,
+        mono: true,
+        meta: [name(+id), pr ? "pull request open" : "", ship?.ci ? CI_NAME[ship.ci.state] : ""].filter(Boolean).join(" · "),
+        go: () => onPane(+id),
+        actions: pr ? [{ label: "View PR", run: () => openUrl(pr) }] : undefined,
+      },
+    ];
+  });
+  return [...rows, ...trees.map((w) => ({ key: `t${w.path}`, text: w.branch, mono: true, meta: [basename(w.repo), ahead(w) || "nothing new", "left behind"].join(" · "), title: `${w.path}. Click to review its changes.`, go: () => onReview(w.path) }))];
+}
+
+/** The last few conversations of every account, to continue (as the Conversations view does). */
+function Continue({ onResume, report }: Pick<Props, "onResume" | "report">) {
+  const [list, setList] = useState<Conversation[] | "failed" | null>(null);
+  const load = () => (setList(null), void client.request({ t: "sessions" }).then((m) => setList(m.sessions.slice(0, 3)), (e) => (setList("failed"), report(e))));
+  useEffect(load, []);
+  if (!Array.isArray(list))
     return (
-      <details className="needs-top" open={rows.length <= 3} aria-label="Needs you">
-        <summary className="home-title">Needs you ({rows.length})</summary>
-        {list}
-      </details>
+      <section className="home-sec" aria-label="Continue">
+        <h2 className="home-title">Continue</h2>
+        {list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="home-empty">Reading your conversations…</p>}
+      </section>
     );
+  const rows: Row[] = list.map((c) => ({ key: c.id, text: c.title, meta: [basename(c.cwd), ago(c.updated)].filter(Boolean).join(" · "), title: `${c.cwd}. Click to continue it in a new tab.`, go: () => onResume(c) }));
+  return <Rows title="Continue" rows={rows} empty="No past conversations yet." />;
+}
+
+/** A section that couldn't be read: what failed, and a way to try again. */
+function Failed({ what, retry }: { what: string; retry: () => void }) {
   return (
-    <section aria-label="Needs you">
-      <h2 className="home-title">Needs you</h2>
-      {list}
-    </section>
+    <p className="home-empty">
+      {what}{" "}
+      <button className="link" onClick={retry}>
+        Try again
+      </button>
+    </p>
   );
 }
 
-// ---- recent ----
+// ---- recent folders ----
 
-function ago(ms: number) {
-  if (!ms) return "";
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (m < 1) return "now";
-  if (m < 60) return `${m} min ago`;
-  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
-  return `${Math.round(m / 1440)} days ago`;
-}
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-/** Recent before the projects are read. */
-const UNREAD: { projects: Project[] | null; groups: Groups } = { projects: null, groups: { groups: [], hidden: [] } };
-
-function Recent({ agents, onProject, opens, menu, report, note, known, setKnown }: Props & Shared) {
-  const { projects, groups } = known ?? UNREAD;
-  const [group, setGroup] = useState<string | null>(null);
-  const [naming, setNaming] = useState(false);
+/** The recent folders, a row of names; "All folders" opens them all as cards, with their groups (a
+ *  card's right-click adds it to one, or hides it). */
+function Folders(p: Props & Shared) {
+  const { known, setKnown, report, note, menu, onProject } = p;
+  const groups = known?.groups ?? { groups: [], hidden: [] };
+  const [all, setAll] = useState(false);
   const save = (g: Groups) => client.request({ t: "projectssave", groups: g }).then(setKnown, report);
   const inGroup = (name: string, path: string, add: boolean) =>
     save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => !samePath(f, path)) })) });
@@ -714,79 +371,101 @@ function Recent({ agents, onProject, opens, menu, report, note, known, setKnown 
       if (!pr.groups.includes(g.name)) return [{ label: `Add to ${g.name}`, run: () => void inGroup(g.name, pr.path, true) }];
       return g.folders.some((f) => samePath(f, pr.path)) ? [{ label: `Remove from ${g.name}`, run: () => void inGroup(g.name, pr.path, false) }] : [];
     });
-  const cardMenu = (e: React.MouseEvent, pr: Project) =>
-    menu(e, [
-      { label: "Open", run: () => onProject(pr.path) },
-      { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: pr.path }).catch(report) },
-      ...groupItems(pr),
-      { label: "Hide", danger: true, run: () => hide(pr.path) },
-    ]);
   // The groups as they are by then (another change may have come in between).
   const unhide = useLatest((path: string) => void save({ ...groups, hidden: groups.hidden.filter((h) => !samePath(h, path)) }));
   const hide = (path: string) => {
     void save({ ...groups, hidden: [...groups.hidden, path] });
     note(`Hid ${basename(path)}`, () => unhide(path));
   };
-  const hiddenMenu = (e: React.MouseEvent) => menu(e, groups.hidden.map((path) => ({ label: `Show ${basename(path)}`, run: () => unhide(path) })));
-  const shown = (projects ?? []).filter((pr) => !group || pr.groups.includes(group));
-
+  const folderMenu = (e: React.MouseEvent, pr: Project) =>
+    menu(e, [
+      { label: "Open", run: () => onProject(pr.path) },
+      { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: pr.path }).catch(report) },
+      ...groupItems(pr),
+      { label: "Hide", danger: true, run: () => hide(pr.path) },
+    ]);
+  const projects = known?.projects;
   return (
-    <section aria-label="Recent folders">
+    <section className="home-sec" aria-label="Recent folders">
       <div className="recent-head">
         <h2 className="home-title">Recent folders</h2>
-        <div className="chips" role="group" aria-label="Groups">
-          {[null, ...groups.groups.map((g) => g.name)].map((g) => (
-            <button key={g ?? ""} className="chip" aria-pressed={group === g} onClick={() => setGroup(g)}>
-              {g ?? "All"}
-            </button>
-          ))}
-          {naming ? (
-            <input
-              className="chip-input"
-              aria-label="New group's name"
-              autoFocus
-              onBlur={() => setNaming(false)}
-              onKeyDown={(e) => {
-                const name = e.currentTarget.value.trim();
-                if (e.key === "Escape") setNaming(false);
-                if (e.key !== "Enter" || !name) return;
-                setNaming(false);
-                void save({ ...groups, groups: [...groups.groups, { name, roots: [], folders: [] }] });
-              }}
-            />
-          ) : (
-            <button className="chip" onClick={() => setNaming(true)} title="Make a group of projects. Add a project to the group from the card's right-click menu.">
-              + Group
-            </button>
-          )}
-          {groups.hidden.length > 0 && (
-            <button className="chip" aria-haspopup="menu" title="Projects you hid. Pick one to show it again." onClick={hiddenMenu}>
-              Hidden ({groups.hidden.length})
-            </button>
-          )}
-        </div>
+        <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
+          All folders <ChevronDown size={13} aria-hidden />
+        </button>
       </div>
-      {projects && !shown.length && <p className="muted">{group ? `No projects in ${group} yet. Add one from a card's right-click menu.` : "No folders yet. Open a workspace on a folder, and the folder shows here."}</p>}
+      {!projects && (p.knownFailed ? <Failed what="Couldn't read your folders." retry={p.loadKnown} /> : <p className="home-empty">Reading your folders…</p>)}
+      {projects && !projects.length && <p className="home-empty">No folders yet. Open a workspace on a folder, and the folder shows here.</p>}
+      {!all && (
+        <div className="home-folders">
+          {[...(projects ?? [])]
+            .sort((a, b) => b.updated - a.updated)
+            .slice(0, 8)
+            .map((pr, i) => (
+              <button key={pr.path} className="chip home-folder" data-row tabIndex={i ? -1 : 0} data-path={pr.path} title={`${pr.path}\nRight-click for more`} onClick={() => onProject(pr.path)} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, pr))}>
+                {basename(pr.path)}
+                {pr.needs > 0 && <Dot state="needs" />}
+              </button>
+            ))}
+        </div>
+      )}
+      {all && <AllFolders {...p} groups={groups} save={save} folderMenu={folderMenu} unhide={unhide} />}
+    </section>
+  );
+}
+
+/** Every recent folder as a card, by group: a group picked, or a new one named. */
+function AllFolders({ known, groups, save, folderMenu, unhide, menu, agents, onProject, opens }: Props & Shared & { groups: Groups; save: (g: Groups) => void; folderMenu: (e: React.MouseEvent, pr: Project) => void; unhide: (path: string) => void }) {
+  const [group, setGroup] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
+  const hiddenMenu = (e: React.MouseEvent) => menu(e, groups.hidden.map((path) => ({ label: `Show ${basename(path)}`, run: () => unhide(path) })));
+  const shown = (known?.projects ?? []).filter((pr) => !group || pr.groups.includes(group));
+  return (
+    <>
+      <div className="chips" role="group" aria-label="Groups">
+        {[null, ...groups.groups.map((g) => g.name)].map((g) => (
+          <button key={g ?? ""} className="chip" aria-pressed={group === g} onClick={() => setGroup(g)}>
+            {g ?? "All"}
+          </button>
+        ))}
+        {naming ? (
+          <input
+            className="chip-input"
+            aria-label="New group's name"
+            autoFocus
+            onBlur={() => setNaming(false)}
+            onKeyDown={(e) => {
+              const name = e.currentTarget.value.trim();
+              if (e.key === "Escape") setNaming(false);
+              if (e.key !== "Enter" || !name) return;
+              setNaming(false);
+              void save({ ...groups, groups: [...groups.groups, { name, roots: [], folders: [] }] });
+            }}
+          />
+        ) : (
+          <button className="chip" onClick={() => setNaming(true)} title="Make a group of projects. Add a project to the group from the card's right-click menu.">
+            + Group
+          </button>
+        )}
+        {groups.hidden.length > 0 && (
+          <button className="chip" aria-haspopup="menu" title="Projects you hid. Pick one to show it again." onClick={hiddenMenu}>
+            Hidden ({groups.hidden.length})
+          </button>
+        )}
+      </div>
+      {group && !shown.length && <p className="home-empty">No projects in {group} yet. Add one from a card's right-click menu.</p>}
       <div className="recent">
-        {shown.map((pr) => (
-          <button key={pr.path} className="project" data-path={pr.path} onClick={() => onProject(pr.path)} onContextMenu={(e) => (e.preventDefault(), cardMenu(e, pr))} title={pr.path}>
+        {shown.map((pr, i) => (
+          <button key={pr.path} className="project" data-row tabIndex={i ? -1 : 0} data-path={pr.path} onClick={() => onProject(pr.path)} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, pr))} title={pr.path}>
             <span className="project-name">
               <FolderOpen size={14} aria-hidden /> {basename(pr.path)}
               {pr.needs > 0 && <Dot state="needs" />}
             </span>
             <span className="project-path">{shortPath(pr.path)}</span>
-            <span className="project-meta">
-              {[ago(pr.updated), pr.branch, pr.panes ? `${pr.panes} open` : "", pr.agents.map((a) => agentName(agents, a)).join(", ")].filter(Boolean).join(" · ")}
-            </span>
-            <Opens w={opens(pr.path)} />
+            <span className="project-meta">{[ago(pr.updated), pr.branch, pr.panes ? `${pr.panes} open` : "", pr.agents.map((a) => agentName(agents, a)).join(", ")].filter(Boolean).join(" · ")}</span>
+            <span className="project-opens">{opens(pr.path) ? `Opens workspace ${wsName(opens(pr.path)!)}` : "Opens a new workspace"}</span>
           </button>
         ))}
       </div>
-    </section>
+    </>
   );
-}
-
-/** What a recent folder's card opens: its workspace, or a new one. */
-function Opens({ w }: { w?: Workspace }) {
-  return <span className="project-opens">{w ? `Opens workspace ${wsName(w)}` : "Opens a new workspace"}</span>;
 }
