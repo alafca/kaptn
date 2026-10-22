@@ -8,7 +8,7 @@ import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { Markdown } from "./md";
 import { agentName, wsName, type Panes } from "./names";
-import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, ModelInfo, Project, RunInfo, Thread } from "./protocol";
+import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, Leftover, ModelInfo, Project, RunInfo, Thread } from "./protocol";
 import type { MenuItem } from "./widgets";
 import { Dot, PageHead, useEscape } from "./widgets";
 import { useLatest } from "./util";
@@ -34,6 +34,9 @@ type Props = {
   onProject: (path: string) => void;
   onPane: (id: number) => void;
   onRuns: () => void;
+  /** A worktree left behind (by its folder): its changes; merged back or deleted (`then`: once done). */
+  onReview: (path: string) => void;
+  onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   report: (e: Error) => void;
   /** A note in the window's toast, with an Undo. */
@@ -474,10 +477,40 @@ function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve:
 
 // ---- needs you ----
 
+type Row = { key: string; text: string; meta?: string; title?: string; go: () => void; actions?: { label: string; run: () => void }[] };
+
+/** The panes' worktrees left behind, read again as panes come and go (one closing may leave one). */
+function useLeftovers(panes: Panes, report: (e: Error) => void) {
+  const [list, setList] = useState<Leftover[]>([]);
+  const load = () => void client.request({ t: "worktrees" }).then((m) => setList(m.worktrees), report);
+  useEffect(load, [Object.keys(panes).join()]);
+  return [list, load] as const;
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** A worktree left behind: a click reviews it; Merge, or Delete (asked first). */
+function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, reload: () => void): Row {
+  const ahead = [w.commits && plural(w.commits, "commit"), w.changed && `${plural(w.changed, "file")} not committed`].filter(Boolean).join(", ");
+  const end = (merge: boolean) => p.onEndWorktree(w.path, w.branch, merge, reload);
+  return {
+    key: `w${w.path}`,
+    text: `${w.branch} in ${basename(w.repo)} was left behind`,
+    meta: ahead || "nothing new",
+    title: `${w.path}. Click to review its changes.`,
+    go: () => p.onReview(w.path),
+    actions: [
+      { label: "Merge", run: () => end(true) },
+      { label: "Delete…", run: () => end(false) },
+    ],
+  };
+}
+
 /** What waits for the user, above the message box. `compact` (in a chat): one that folds, folded
  *  when it's long, so the chat keeps the room. */
-function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact }: Props & { compact?: boolean }) {
-  const rows: { key: string; text: string; go: () => void }[] = [];
+function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact, ...p }: Props & { compact?: boolean }) {
+  const [trees, reload] = useLeftovers(panes, p.report);
+  const rows: Row[] = [];
   for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks “${a.what}?”`, go: () => setThread(a.thread) });
   for (const [id, p] of Object.entries(panes)) {
     const go = () => onPane(+id);
@@ -487,13 +520,22 @@ function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact }
   for (const r of Object.values(runs)) {
     if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
+  for (const w of trees) rows.push(treeRow(w, p, reload));
   if (!rows.length) return null;
   const list = (
     <div className="needs">
       {rows.map((r) => (
-        <button key={r.key} className="needs-row" onClick={r.go}>
-          <Dot state="needs" /> {r.text}
-        </button>
+        <div key={r.key} className="needs-line">
+          <button className="needs-row" onClick={r.go} title={r.title}>
+            <Dot state="needs" /> {r.text}
+            {r.meta && <span className="needs-meta">{r.meta}</span>}
+          </button>
+          {r.actions?.map((a) => (
+            <button key={a.label} className="btn" onClick={a.run}>
+              {a.label}
+            </button>
+          ))}
+        </div>
       ))}
     </div>
   );

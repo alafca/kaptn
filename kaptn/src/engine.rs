@@ -103,12 +103,33 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Approve { id, allow } => crate::captain::decide(st, id, allow),
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
-        Req::Diff { id } => {
+        Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: left(&st2).into_iter().map(crate::worktrees::ahead).collect() }),
+        Req::Diff { path: Some(path), .. } => {
+            return blocking(move || left_at(&st2, &path).and_then(|t| crate::worktrees::changes(&t.path, Some(&t))).map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
+        }
+        Req::Diff { id, .. } => {
+            let id = id.unwrap_or_default();
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             let (dir, tree) = (p.tree.as_ref().map_or_else(|| PathBuf::from(&*p.cwd.lock().unwrap()), |t| t.path.clone()), p.tree.clone());
             return blocking(move || crate::worktrees::changes(&dir, tree.as_ref()).map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
         }
-        Req::WorktreeEnd { id, merge } => {
+        Req::WorktreeEnd { path: Some(path), merge, .. } => {
+            if let Some(c) = helper(st, by) {
+                return Answer::Now(Msg::error(format!("pane {c} is a helper: it ends only its own panes' worktrees")));
+            }
+            let end = move || -> anyhow::Result<()> {
+                let t = left_at(&st2, &path)?;
+                if merge {
+                    crate::worktrees::merge_back(&t)?;
+                }
+                crate::worktrees::discard(&t);
+                crate::worktrees::keep(&t, false);
+                Ok(())
+            };
+            return blocking(move || end().map_or_else(Msg::error, |()| Msg::Ok));
+        }
+        Req::WorktreeEnd { id, merge, .. } => {
+            let id = id.unwrap_or_default();
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             if let Err(e) = may_drive(st, by, &p) {
                 return Answer::Now(Msg::error(e));
@@ -130,6 +151,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
                     return Msg::error(format!("pane {id} didn't end: its worktree {} stays", tree.path.display()));
                 }
                 crate::worktrees::discard(&tree);
+                crate::worktrees::keep(&tree, false);
                 Msg::Ok
             });
         }
@@ -300,7 +322,7 @@ fn flows(st: &Arc<St>, req: Req) -> Msg {
             Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, |r| Msg::Run(Box::new(r))),
             Err(e) => Msg::error(e),
         },
-        Req::FlowRuns => Msg::Runs { runs: st.runs.lock().unwrap().values().map(crate::runner::summary).collect() },
+        Req::FlowRuns => Msg::Runs { runs: crate::runner::all(st) },
         Req::FlowShow { run, cwd } => crate::runner::show(st, &run, Path::new(&cwd)).map_or_else(Msg::error, |r| Msg::Run(Box::new(r))),
         Req::FlowMerge { run, merged } => crate::runner::resolve(st, &run, merged).map_or_else(Msg::error, |()| Msg::Ok),
         Req::FlowBudget { run, node, tokens } => crate::runner::raise(st, &run, node, tokens).map_or_else(Msg::error, |()| Msg::Ok),
@@ -550,6 +572,11 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
     };
     made.0 = None; // started: the worktree is the pane's now
+    // Kept, so it's listed as left behind if the pane goes without ending it (one brought back
+    // after a restart is kept again: worktrees from before the list was kept get on it so).
+    if let Some(t) = &s.tree {
+        crate::worktrees::keep(t, true);
+    }
     if let Some(sess) = &resumed {
         p.set_session(sess);
     }
@@ -684,6 +711,18 @@ fn memory_files(st: &St, cwd: &str) -> Vec<crate::memory::File> {
         })
         .collect();
     crate::memory::list(&accounts, &crate::flowfile::folder(cwd))
+}
+
+/// The panes' worktrees left behind: kept, and no open or held pane's (worktrees.rs `left`).
+fn left(st: &St) -> Vec<crate::worktrees::Tree> {
+    let mut live: Vec<PathBuf> = st.all_panes().iter().filter_map(|p| p.tree.as_ref().map(|t| t.path.clone())).collect();
+    live.extend(st.held.lock().unwrap().values().filter_map(|h| h.tree.as_ref().map(|t| t.path.clone())));
+    crate::worktrees::left(crate::worktrees::kept(), &live)
+}
+
+/// The worktree left behind at `path`: only those, never any folder a request names.
+fn left_at(st: &St, path: &Path) -> anyhow::Result<crate::worktrees::Tree> {
+    left(st).into_iter().find(|t| crate::sessions::same_dir(&t.path, path)).ok_or_else(|| anyhow::anyhow!("{} isn't a worktree left behind", path.display()))
 }
 
 fn projects_msg(st: &St) -> Msg {

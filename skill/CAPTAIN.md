@@ -18,6 +18,7 @@ kaptn home group <name> --root <dir>        # make or extend a group (--folder <
 kaptn home workspaces                       # workspaces: id, name, folder
 kaptn home open <folder> [--name <name>]    # a workspace for that folder (the one there is, else a new one)
 kaptn home sessions [--folder <dir>]        # past conversations: agent, account, id, when, folder, first message
+kaptn home worktrees                        # pane worktrees left behind: folder, branch, repo, commits and files ahead
 
 kaptn pane list                             # every pane: id, state, agent, title, folder
 kaptn pane spawn --agent claude --cwd <folder> --prompt "<task>"   # an agent on a task, in that folder's workspace; prints its id

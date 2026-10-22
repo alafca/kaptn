@@ -8,8 +8,9 @@ import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
 import { shortPath } from "./format";
 
-/** `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them). */
-type Props = { id: number; name: string; agent: boolean; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
+/** `id`: the pane, or the folder of a worktree left behind (its pane is gone: nothing to send to).
+ *  `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them). */
+type Props = { id: number | string; name: string; agent: boolean; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
 type Got = { files: FileDiff[]; against: string } | { error: string } | null;
 type Editing = { path: string; line: Line } | null;
 
@@ -118,11 +119,12 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
   );
 }
 
-/** The foot: the comments so far, or (closing with some) whether to drop them; Send. */
-function Foot({ comments, leaving, name, agent, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; agent: boolean; onClose: () => void; close: () => void; send: () => void }) {
+/** The foot: the comments so far, or (closing with some) whether to drop them; Send. `none`: why
+ *  comments can't be sent, if they can't. */
+function Foot({ comments, leaving, name, none, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; none?: string; onClose: () => void; close: () => void; send: () => void }) {
   const n = comments.length;
   const some = `${n} comment${n > 1 ? "s" : ""}`;
-  const said = !agent ? "A shell runs in this pane. Comments only go to an agent's pane." : leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.";
+  const said = none ?? (leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.");
   return (
     <>
       <span>{said}</span>
@@ -130,7 +132,7 @@ function Foot({ comments, leaving, name, agent, onClose, close, send }: { commen
       <button className={"btn" + (leaving ? " danger" : "")} onClick={leaving ? onClose : close}>
         {leaving ? "Close without sending" : "Close"}
       </button>
-      <button className="btn primary" disabled={!n || !agent} onClick={send}>
+      <button className="btn primary" disabled={!n || !!none} onClick={send}>
         Send to {name}
       </button>
     </>
@@ -143,18 +145,19 @@ export function Review(p: Props) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [editing, setEditing] = useState<Editing>(null);
   const [leaving, setLeaving] = useState(false);
-  useEffect(() => void client.request({ t: "diff", id: p.id }).then((m) => setGot({ files: parseDiff(m.text), against: m.against }), (e: Error) => setGot({ error: e.message })), []);
+  useEffect(() => void client.request(typeof p.id === "number" ? { t: "diff", id: p.id } : { t: "diff", path: p.id }).then((m) => setGot({ files: parseDiff(m.text), against: m.against }), (e: Error) => setGot({ error: e.message })), []);
   // Escape: the comment being written goes first; comments not sent are asked about.
   const close = useLatest(() => (editing ? setEditing(null) : comments.length && !leaving ? setLeaving(true) : p.onClose()));
   useEscape(close);
   // The same functions each time: the lines (memo) draw again only when theirs change.
   const add = useCallback((c: Comment) => setComments((cs) => [...cs, c]), []);
   const remove = useCallback((c: Comment) => setComments((cs) => cs.filter((x) => x !== c)), []);
-  const send = () => client.request({ t: "send", id: p.id, text: message(comments) }).then(() => (p.onSent(comments.length), p.onClose()), p.report);
+  const none = typeof p.id === "string" ? "Its pane is closed, so comments can't be sent." : !p.agent ? "A shell runs in this pane. Comments only go to an agent's pane." : undefined;
+  const send = () => client.request({ t: "send", id: p.id as number, text: message(comments) }).then(() => (p.onSent(comments.length), p.onClose()), p.report);
 
   const f = got && "files" in got ? got.files[sel] : undefined;
   return (
-    <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} agent={p.agent} onClose={p.onClose} close={close} send={send} />}>
+    <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} none={none} onClose={p.onClose} close={close} send={send} />}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Changed files">
           <FileList got={got} sel={sel} onSel={setSel} />

@@ -843,6 +843,29 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.js(`document.querySelector(".workspace").click()`); // back where the panes are, for the steps after
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
+step("a worktree whose pane closed without ending it: in Home's Needs you, reviewed there, then deleted", async (t) => {
+  const repo = join(state, "wt-repo");
+  const c = `(await import("/src/client.ts")).client`;
+  const spawned = await t.js(`(async () => ${c}.request({ t: "spawn", cwd: ${JSON.stringify(repo)}, worktree: true }))()`);
+  const tree = join(state, `wt-repo-${spawned.worktree.slice("kaptn/".length)}`);
+  writeFileSync(join(tree, "left.txt"), "left behind\n");
+  await t.js(`(async () => ${c}.request({ t: "kill", id: ${spawned.id} }).then(() => 1))()`);
+  await t.until(`(async () => !(await ${c}.request({ t: "list" })).panes.some((p) => p.id === ${spawned.id}))()`, "its pane gone");
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
+  const line = `[...document.querySelectorAll(".home .needs-line")].find((e) => e.textContent.includes(${JSON.stringify(spawned.worktree)}))`;
+  await t.until(`${line}?.textContent.includes("1 file not committed")`, "the worktree in Needs you, how far it's ahead");
+  await t.js(`${line}.querySelector(".needs-row").click()`);
+  await t.until(`[...document.querySelectorAll(".review .vs-account .rv-path")].some((e) => e.textContent === "left.txt")`, "its changes");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".review")`, "the review closed");
+  await t.js(`[...${line}.querySelectorAll(".btn")].find((b) => b.textContent === "Delete…").click()`);
+  await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
+  await t.click(".confirm .btn.danger");
+  await t.until(`!${line}`, "gone from Needs you");
+  assert.ok(!existsSync(tree), "its folder gone");
+  await t.js(`document.querySelector(".workspace").click()`);
+  await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder…", "Open in File Explorer", "Move down", "Close workspace"]);

@@ -2,7 +2,8 @@
 //! was started (`flow.toml`), its input, its log (`events.jsonl`), and each node's task and typed
 //! result (`<node>.<round>.in.md`, `<node>.<round>.json`). Its own thread drives the runs every
 //! second: what flow.rs says comes next, it does; what the nodes report, it records. The runs still
-//! going are listed in `<state>/runs.json`, so after a restart they carry on from their logs.
+//! going are listed in `<state>/runs.json`, so after a restart they carry on from their logs; the
+//! newest ended ones in `<state>/runs-ended.json`, so Runs still lists them.
 use crate::engine::{spawn_pane, St};
 use crate::flow::{self, Event, Flow, Kind, Next, Role, Status, Verdict};
 use crate::protocol::{Msg, PaneState, SpawnReq};
@@ -411,6 +412,44 @@ fn save_list(st: &Arc<St>) {
     }
 }
 
+/// The runs that ended, newest first, in `<state>/runs-ended.json`, so Runs lists them after a
+/// restart too (each read back from its folder, as `show` does).
+fn ended_list() -> PathBuf {
+    crate::state_dir().join("runs-ended.json")
+}
+
+// ponytail: the newest 50 only; older runs are still in their folders' .kaptn/runs (`kaptn flow show`).
+const ENDED_KEPT: usize = 50;
+
+/// `ended` (newest last) at the front of `list`, each once, the newest `ENDED_KEPT` kept.
+fn remember(list: &mut Vec<(String, PathBuf)>, ended: &[(String, PathBuf)]) {
+    for e in ended {
+        list.retain(|x| x != e);
+        list.insert(0, e.clone());
+    }
+    list.truncate(ENDED_KEPT);
+}
+
+fn save_ended(ended: &[(String, PathBuf)]) {
+    let mut list: Vec<(String, PathBuf)> = crate::files::read_json(&ended_list()).unwrap_or_default();
+    remember(&mut list, ended);
+    if let Err(e) = crate::files::write_atomic(&ended_list(), &serde_json::to_vec_pretty(&list).unwrap()) {
+        eprintln!("saving the ended runs: {e}");
+    }
+}
+
+/// The runs going, then the ended ones (those whose folder still has them).
+pub fn all(st: &Arc<St>) -> Vec<RunInfo> {
+    let mut out: Vec<RunInfo> = st.runs.lock().unwrap().values().map(summary).collect();
+    let list: Vec<(String, PathBuf)> = crate::files::read_json(&ended_list()).unwrap_or_default();
+    for (id, cwd) in list {
+        if !out.iter().any(|r| r.id == id) {
+            out.extend(load(&id, &cwd).ok().map(|a| summary(&a)));
+        }
+    }
+    out
+}
+
 /// After a restart: every run still going, rebuilt from its log. An agent node that was running
 /// carries on in its pane (panes come back with their old ids, see saved.rs), told so; one whose
 /// pane is gone fails. A check runs again; a checkpoint still waits. The time the daemon was down
@@ -508,16 +547,17 @@ pub fn tick(st: &Arc<St>) {
         }
         if let Some((_, why)) = &a.run.ended {
             eprintln!("run {id}: {why}");
-            ended.push(id.clone());
+            ended.push((id.clone(), a.cwd.clone()));
             if !a.trees.nodes.is_empty() || a.trees.conflict.is_some() {
                 a.clear_trees();
             }
         }
     }
-    ended.iter().for_each(|id| drop(runs.remove(id)));
+    ended.iter().for_each(|(id, _)| drop(runs.remove(id)));
     drop(runs);
     if !ended.is_empty() {
         save_list(st);
+        save_ended(&ended);
     }
 }
 
@@ -1243,5 +1283,18 @@ mod tests {
         assert!(judge(&coder, r#"{"summary": "it's maths"}"#, &routes).is_err(), "it has to choose");
         assert!(judge(&coder, r#"{"summary": "x", "route": "elsewhere"}"#, &routes).is_err(), "one of its routes");
         assert!(chrono_id().len() == 15 && chrono_id().starts_with("20"));
+    }
+
+    #[test]
+    fn ended_runs_kept_newest_first_each_once_up_to_the_cap() {
+        let run = |n: usize| (format!("r{n}"), PathBuf::from("/code/x"));
+        let mut list = vec![];
+        remember(&mut list, &(0..ENDED_KEPT).map(run).collect::<Vec<_>>());
+        assert_eq!((list.len(), &list[0].0), (ENDED_KEPT, &format!("r{}", ENDED_KEPT - 1)));
+        remember(&mut list, &[run(3), run(100)]);
+        assert_eq!(list.len(), ENDED_KEPT, "the oldest one dropped");
+        assert_eq!((&list[0].0[..], &list[1].0[..]), ("r100", "r3"), "newest first, r3 once");
+        assert!(!list.iter().any(|x| x.0 == "r0"));
+        assert_eq!(list.iter().filter(|x| x.0 == "r3").count(), 1);
     }
 }

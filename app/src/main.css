@@ -709,7 +709,9 @@ label.set-row { cursor: pointer; }
 .convo-when { flex: none; color: var(--muted); font-size: var(--text-xs); }
 
 .needs { display: flex; flex-direction: column; gap: var(--sp-1); }
-.needs-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); text-align: left; }
+.needs-line { display: flex; align-items: center; gap: var(--sp-3); }
+.needs-row { display: flex; align-items: center; gap: var(--sp-4); flex: 1; min-width: 0; padding: var(--sp-3) var(--sp-4); text-align: left; }
+.needs-meta { color: var(--muted); font-size: var(--text-xs); }
 .recent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
 .recent-head .home-title { margin: 0; }
 .chip-input { width: 120px; }

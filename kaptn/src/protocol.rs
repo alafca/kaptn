@@ -90,11 +90,14 @@ pub enum Req {
     Memory { cwd: String },
     /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).
     MemorySave { path: PathBuf, was: String, text: String, cwd: String },
-    /// What a pane changed, to review (worktrees.rs `changes`).
-    Diff { id: u32 },
+    /// What a pane changed, to review (worktrees.rs `changes`); or, by `path`, a worktree left behind.
+    Diff { id: Option<u32>, path: Option<PathBuf> },
     /// Closes a pane that has a worktree of its own, then merges its branch into the repository's
     /// (or deletes it, `merge: false`): its folder and branch go either way, unless the merge fails.
-    WorktreeEnd { id: u32, merge: bool },
+    /// By `path`: a worktree left behind (its pane is gone), merged or deleted the same way.
+    WorktreeEnd { id: Option<u32>, path: Option<PathBuf>, merge: bool },
+    /// The panes' worktrees left behind: their pane closed, or never came back (worktrees.rs `left`).
+    Worktrees,
     /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
     SwitchAccount { id: u32, account: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
@@ -397,6 +400,7 @@ pub enum Msg {
     /// A unified diff, and what it's against ("kaptn/claude-3 since it branched from main").
     Diff { text: String, against: String },
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
+    Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
     /// A workspace's id.
     Workspace { id: String },
     /// One event of a Captain thread, as it happens.

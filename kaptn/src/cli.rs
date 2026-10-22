@@ -343,6 +343,9 @@ enum HomeCmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Pane worktrees left behind (their pane closed without merging or deleting them), newest
+    /// first: folder, branch, repository, commits ahead, files changed but not committed.
+    Worktrees,
     /// Past conversations, newest first: agent, account, id, when (unix ms), folder, first message.
     Sessions {
         #[arg(long)]
@@ -394,6 +397,10 @@ fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
             let l = &r["layout"];
             let rows = l["workspaces"].as_array().into_iter().flatten();
             rows.map(|w| [s(&w["id"]), s(&w["name"]), s(&w["path"]), if w["id"] == l["workspace"] { "the user's".into() } else { String::new() }].join("\t")).collect::<Vec<_>>().join("\n")
+        }),
+        HomeCmd::Worktrees => out(&ask(json!({"t": "worktrees"}))?, &|r| {
+            let rows = r["worktrees"].as_array().into_iter().flatten();
+            rows.map(|w| [s(&w["path"]), s(&w["branch"]), s(&w["repo"]), format!("{} commits, {} uncommitted", w["commits"], w["changed"])].join("\t")).collect::<Vec<_>>().join("\n")
         }),
         HomeCmd::Open { folder, name } => out(&ask(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}))?, &|r| s(&r["id"])),
         HomeCmd::Sessions { folder } => out(&ask(json!({"t": "sessions"}))?, &|r| {

@@ -23,6 +23,9 @@ export type Project = { path: string; updated: number; agents: string[]; panes: 
 /** Project groups: a group is every project under one of its `roots`, plus its `folders`. */
 export type Group = { name: string; roots: string[]; folders: string[] };
 export type Groups = { groups: Group[]; hidden: string[] };
+/** A pane's worktree left behind (its pane closed without merging or deleting it): how far it's
+ *  ahead, in commits and in files changed but not committed. */
+export type Leftover = { repo: string; path: string; branch: string; base: string; commits: number; changed: number };
 /** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). */
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
@@ -110,9 +113,13 @@ export type Req =
   | { t: "captainthread"; id: number }
   | { t: "approve"; id: number; allow: boolean }
   | { t: "memory"; cwd: string }
+  /** By `path`: a worktree left behind. */
   | { t: "worktreeend"; id: number; merge: boolean }
+  | { t: "worktreeend"; path: string; merge: boolean }
+  | { t: "worktrees" }
   | { t: "switchaccount"; id: number; account: string }
   | { t: "diff"; id: number }
+  | { t: "diff"; path: string }
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }
@@ -163,6 +170,7 @@ export type Msg =
   | { t: "usage"; days: number; accounts: AccountUsage[] }
   | { t: "sessions"; sessions: Conversation[] }
   | { t: "projects"; projects: Project[]; groups: Groups }
+  | { t: "worktrees"; worktrees: Leftover[] }
   /** A Captain thread's event, as it happens. */
   | { t: "captain"; thread: number; event: CaptainEvent }
   | { t: "captainthreads"; threads: Thread[] }
@@ -193,7 +201,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; approve: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; approve: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

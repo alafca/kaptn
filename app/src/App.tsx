@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
@@ -37,7 +37,8 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { commands: true }
   | { settings: true; section?: Section }
-  | { review: number }
+  /** A pane's changes, or (a path) those of a worktree left behind. */
+  | { review: number | string }
   | { flows: (id: number) => void }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
   | null;
@@ -362,17 +363,21 @@ export default function App() {
     askClose([id], "Close this pane?", "Close pane", () => killPane(id));
   };
   /** A pane with a worktree of its own closes keeping it, merging it back, or deleting it. */
-  const closeWorktree = (id: number, branch: string) => {
-    const end = (merge: boolean) =>
-      client.request({ t: "worktreeend", id, merge }).then(() => setStatus(merge ? `Merged ${branch} and removed the worktree` : `Deleted ${branch} and the worktree`, "note"), report);
+  const closeWorktree = (id: number, branch: string) =>
     setModal({
       title: `Close ${paneName(ref.current, panes, id)}. What happens to the worktree on ${branch}?`,
       items: [
         { label: "Keep the branch and folder", hint: "Come back to them later, or merge them yourself", run: () => killPane(id) },
-        { label: "Merge into the repo's branch", hint: "Keeps the commits, then removes the branch and folder", run: () => end(true) },
-        { label: "Delete the branch and folder…", hint: "Work that isn't merged is lost", run: () => setModal({ confirm: { title: `Delete ${branch}?`, body: "The branch and folder are removed. Anything not merged is lost.", action: "Delete", run: () => end(false) } }) },
+        { label: "Merge into the repo's branch", hint: "Keeps the commits, then removes the branch and folder", run: () => endWorktree({ id }, branch, true) },
+        { label: "Delete the branch and folder…", hint: "Work that isn't merged is lost", run: () => endWorktree({ id }, branch, false) },
       ],
     });
+  /** Merges a worktree back, or deletes it (asked first): a pane's (closing it), or one left behind
+   *  (by its folder). `then`: once it's done. */
+  const endWorktree = (on: { id: number } | { path: string }, branch: string, merge: boolean, then?: () => void) => {
+    const end = () => client.request({ t: "worktreeend", ...on, merge }).then(() => (setStatus(merge ? `Merged ${branch} and removed the worktree` : `Deleted ${branch} and the worktree`, "note"), then?.()), report);
+    if (merge) return void end();
+    setModal({ confirm: { title: `Delete ${branch}?`, body: "The branch and folder are removed. Anything not merged is lost.", action: "Delete", run: () => void end() } });
   };
   /** Stopped on a usage limit, a pane can offer another account to go on in. */
   const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
@@ -649,8 +654,9 @@ export default function App() {
       );
     }
     if ("review" in modal) {
-      const name = paneName(layout, panes, modal.review);
-      return <Review id={modal.review} name={name} agent={!!panes[modal.review]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, "note")} report={report} />;
+      const r = modal.review;
+      const name = typeof r === "number" ? paneName(layout, panes, r) : basename(r);
+      return <Review id={r} name={name} agent={typeof r === "number" && !!panes[r]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, "note")} report={report} />;
     }
     if ("confirm" in modal) {
       const c = modal.confirm;
@@ -703,6 +709,8 @@ export default function App() {
       onProject={openProject}
       onPane={revealPane}
       onRuns={() => go("runs")}
+      onReview={(path) => setModal({ review: path })}
+      onEndWorktree={(path, branch, merge, then) => endWorktree({ path }, branch, merge, then)}
       accounts={agentInfo.accounts}
       onSetUp={() => setModal({ settings: true, section: "accounts" })}
       opens={(path) => layout.workspaces[wsAt(path)]}

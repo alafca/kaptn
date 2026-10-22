@@ -291,6 +291,56 @@ pub fn discard(t: &Tree) {
     delete_branch(&t.repo, &t.branch);
 }
 
+/// The panes' worktrees not ended yet, in `<state>/worktrees.json`, oldest first: one whose pane
+/// closed keeping it (or never came back) is still there, for Home to list as left behind.
+fn kept_file() -> PathBuf {
+    crate::state_dir().join("worktrees.json")
+}
+
+pub fn kept() -> Vec<Tree> {
+    crate::files::read_json(&kept_file()).unwrap_or_default()
+}
+
+/// Adds `t` to the kept ones, or with `keep: false` takes it out; ones whose folder went go too.
+pub fn keep(t: &Tree, keep: bool) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    let mut all = kept();
+    all.retain(|k| k.path != t.path && k.path.exists());
+    if keep {
+        all.push(t.clone());
+    }
+    if let Err(e) = crate::files::write_atomic(&kept_file(), &serde_json::to_vec_pretty(&all).unwrap()) {
+        eprintln!("saving the worktrees: {e}");
+    }
+}
+
+/// A worktree left behind, and how far it is ahead of the branch it came from.
+#[derive(serde::Serialize, Debug)]
+pub struct Leftover {
+    #[serde(flatten)]
+    pub tree: Tree,
+    /// Its commits since it branched off, and the files it changed but didn't commit.
+    pub commits: u32,
+    pub changed: u32,
+}
+
+/// The kept worktrees that no pane works in (`live`: the open and held panes' folders) and that are
+/// still there, newest first.
+pub fn left(kept: Vec<Tree>, live: &[PathBuf]) -> Vec<Tree> {
+    let mut out: Vec<Tree> = kept.into_iter().filter(|t| t.path.exists() && !live.iter().any(|l| crate::sessions::same_dir(l, &t.path))).collect();
+    out.reverse();
+    out
+}
+
+/// `t`, with its commits ahead and its uncommitted files (what setup copied in not counted).
+pub fn ahead(t: Tree) -> Leftover {
+    let base = if t.base.is_empty() { "HEAD" } else { &t.base };
+    let commits = run(git(&t.repo).args(["rev-list", "--count", &format!("{base}..{}", t.branch)])).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let changed = run(git(&t.path).args(["status", "--porcelain"]).args(pathspecs(&untracked_copies(&t.repo)))).map_or(0, |s| s.lines().count() as u32);
+    Leftover { tree: t, commits, changed }
+}
+
 /// Where a run's node works: `<folder>/.kaptn/worktrees/<run>-<node>` (inside the folder, so
 /// agents that trust the folder trust it too; .kaptn is out of git).
 pub fn path_for(cwd: &Path, run: &str, node: &str) -> PathBuf {
@@ -344,6 +394,20 @@ mod tests {
     }
 
     #[test]
+    fn left_behind_is_kept_not_open_and_still_there_newest_first() {
+        let base = std::env::temp_dir().join(format!("kaptn-left-{}", std::process::id()));
+        let tree = |name: &str| Tree { repo: base.clone(), path: base.join(name), branch: format!("kaptn/{name}"), base: "main".into() };
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let kept = vec![tree("a"), tree("b"), tree("gone"), tree("c")];
+        let open = [base.join("b").join("")];
+        let names: Vec<_> = left(kept, &open).into_iter().map(|t| t.branch).collect();
+        assert_eq!(names, ["kaptn/c", "kaptn/a"], "b's pane is open; gone's folder isn't there");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn setup_copies_only_from_inside_the_repository() {
         for ok in [".env*", "local/*", "config/local.json", "./a"] {
             assert!(inside(ok), "{ok}");
@@ -391,6 +455,8 @@ mod tests {
         sh(&t.path, &["add", "app"]);
         sh(&t.path, &["commit", "-q", "-m", "the agent's commit"]);
         std::fs::write(t.path.join("app/b.txt"), "new\n").unwrap();
+        let l = ahead(t.clone());
+        assert_eq!((l.commits, l.changed), (1, 1), "one commit and one new file ahead; the copied .env and local/ not counted");
         sh(&repo, &["config", "user.name", "the user"]);
         sh(&repo, &["config", "user.email", "u@u"]);
         merge_back(&t).unwrap();
