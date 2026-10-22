@@ -9,11 +9,11 @@
 // reading and the web, and reading daemon.json is denied to Claude (Codex and opencode can't deny a
 // read), but a determined agent could get round that.
 use crate::engine::{Answer, Caller, St};
-use crate::protocol::{Msg, PaneState, Req, Target};
-use crate::wake::{Child as Helper, Parent};
+use crate::protocol::{Msg, Req, Target};
+use crate::wake::Parent;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -46,12 +46,19 @@ pub struct Thread {
 pub struct Listed {
     #[serde(flatten)]
     pub thread: Thread,
-    /// On a turn.
+    /// On a turn, or a run of its own.
     pub working: bool,
     /// Its requests waiting for the user.
-    pub asks: usize,
+    pub asks: Vec<Asked>,
     /// Its last event (unix ms).
     pub active: i64,
+}
+
+/// A request waiting for the user, as Needs you lists it.
+#[derive(Serialize)]
+pub struct Asked {
+    pub id: u64,
+    pub what: String,
 }
 
 /// A thread that's going: its agent ran in the last IDLE, so news of what it started is a turn of
@@ -60,6 +67,11 @@ struct Running {
     proc: Proc,
     /// On a turn: from its message to its end (a stream's `result`, a turn's process ending).
     on_turn: bool,
+    /// Off a turn, its stream is on a run of its own (a background task it started finished): until
+    /// that run's result, a message waits, or that result would be taken for its answer.
+    unprompted: bool,
+    /// Its model changed during a turn: its stream ends before the next, which resumes on the new one.
+    restart: bool,
     /// Messages that came during that turn: they go as the next.
     pending: Vec<String>,
     /// Signs its `kaptn` requests (as a pane's token does).
@@ -104,13 +116,18 @@ impl Proc {
 
 impl Running {
     fn new(allowed: BTreeSet<Kind>) -> Running {
-        Running { proc: Proc::None, on_turn: false, pending: vec![], token: crate::lifecycle::secret(), allowed, last: Instant::now() }
+        Running { proc: Proc::None, on_turn: false, unprompted: false, restart: false, pending: vec![], token: crate::lifecycle::secret(), allowed, last: Instant::now() }
     }
 
-    /// Takes `message`: Some, a turn on it now; None, it's the next turn's (one is going).
+    /// On a turn, or on a run of its own.
+    fn busy(&self) -> bool {
+        self.on_turn || self.unprompted
+    }
+
+    /// Takes `message`: Some, a turn on it now; None, it's the next turn's (it's busy).
     fn take(&mut self, message: String) -> Option<String> {
         self.last = Instant::now();
-        if self.on_turn {
+        if self.busy() {
             self.pending.push(message);
             return None;
         }
@@ -118,17 +135,24 @@ impl Running {
         Some(message)
     }
 
-    /// Its turn is over: what came meanwhile, as the next turn, if anything did.
+    /// Its turn (or run of its own) is over: what came meanwhile, as the next turn, if anything did.
     fn next(&mut self) -> Option<String> {
-        (self.on_turn, self.last) = (false, Instant::now());
+        (self.on_turn, self.unprompted, self.last) = (false, false, Instant::now());
         let next = std::mem::take(&mut self.pending);
         (!next.is_empty()).then(|| next.join("\n\n")).and_then(|m| self.take(m))
     }
 
-    /// Process `slot` said its turn's result: a stream's turn is over (a turn's own process's isn't
-    /// until it exits). The next turn, if there's one.
+    /// Process `slot` said a result: a stream's turn, or its run of its own, is over (a turn's own
+    /// process's isn't until it exits). The next turn, if there's one.
     fn answered(&mut self, slot: &Slot) -> Option<String> {
-        (self.on_turn && matches!(&self.proc, Proc::Stream { child, .. } if Arc::ptr_eq(child, slot))).then(|| self.next()).flatten()
+        (self.busy() && matches!(&self.proc, Proc::Stream { child, .. } if Arc::ptr_eq(child, slot))).then(|| self.next()).flatten()
+    }
+
+    /// Process `slot` said something off a turn: a run of its own. Whether that's news.
+    fn stirred(&mut self, slot: &Slot) -> bool {
+        let new = !self.busy() && self.proc.is(slot);
+        self.unprompted |= new;
+        new
     }
 
     /// Process `slot` ended. If it's this thread's: whether it was on a turn (now over), and the next.
@@ -137,7 +161,7 @@ impl Running {
             return (false, None);
         }
         self.proc = Proc::None;
-        if self.on_turn { (true, self.next()) } else { (false, None) }
+        (self.on_turn, if self.busy() { self.next() } else { None })
     }
 }
 
@@ -146,15 +170,20 @@ pub struct Captain {
     /// One change to `threads.json` at a time.
     changing: Mutex<()>,
     running: Mutex<HashMap<u64, Running>>,
-    /// Requests waiting for the user: id → (thread, its kind, the answer's way back).
+    /// Requests waiting for the user, by id.
     approvals: Mutex<HashMap<u64, Waiting>>,
-    /// What each thread started (its news goes there, wake.rs) → (that thread, the last news of a
-    /// run: a run tells of every change, and the same news isn't told twice).
-    // ponytail: kept while the daemon runs (a few entries per thread); a restart forgets them.
-    started: Mutex<HashMap<Helper, (u64, String)>>,
+    /// Threads deleted while the daemon runs: what still comes for one (its process's last events,
+    /// a helper's news) isn't kept, so its log doesn't come back.
+    deleted: Mutex<HashSet<u64>>,
 }
 
-type Waiting = (u64, Kind, tokio::sync::oneshot::Sender<bool>);
+/// A request waiting for the user: its thread, kind, what it does, and the answer's way back.
+struct Waiting {
+    thread: u64,
+    kind: Kind,
+    what: String,
+    tx: tokio::sync::oneshot::Sender<bool>,
+}
 
 /// A kind of request the Captain asks the user about first (`gate`), as the card and the chat say
 /// it: what "Allow for this conversation" allows. Logs keep it as said, older ones too.
@@ -213,15 +242,24 @@ fn threads_in(dir: &Path) -> Vec<Thread> {
     t
 }
 
-/// The threads as the window lists them.
+/// The threads as the window lists them (read from disk first: the locks are the tick's and every
+/// `kaptn` request's).
 pub fn listed(st: &St) -> Vec<Listed> {
+    let mtime = |id: u64| std::fs::metadata(dir().join(format!("{id}.jsonl"))).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64);
+    let threads: Vec<(i64, Thread)> = threads().into_iter().map(|t| (mtime(t.id).unwrap_or(t.updated), t)).collect();
     let running = st.captain.running.lock().unwrap();
     let approvals = st.captain.approvals.lock().unwrap();
-    let mtime = |id: u64| std::fs::metadata(dir().join(format!("{id}.jsonl"))).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64);
-    threads()
-        .into_iter()
-        .map(|t| Listed { working: running.get(&t.id).is_some_and(|r| r.on_turn), asks: approvals.values().filter(|(of, ..)| *of == t.id).count(), active: mtime(t.id).unwrap_or(t.updated), thread: t })
-        .collect()
+    let asks = |id: u64| {
+        let mut asks: Vec<(&u64, &Waiting)> = approvals.iter().filter(|(_, w)| w.thread == id).collect();
+        asks.sort_by_key(|(id, _)| **id);
+        asks.into_iter().map(|(&id, w)| Asked { id, what: w.what.clone() }).collect()
+    };
+    threads.into_iter().map(|(active, t)| Listed { working: running.get(&t.id).is_some_and(Running::busy), asks: asks(t.id), active, thread: t }).collect()
+}
+
+/// Every window hears how the threads are now (one went on or off a turn, asks or got its answer).
+fn tell_threads(st: &St) {
+    st.emit(0, &Msg::CaptainThreads { threads: listed(st) });
 }
 
 /// Changes one thread (`new`, if it isn't there yet), under the lock; the thread as it is now.
@@ -272,12 +310,17 @@ pub fn edit(st: &St, id: u64, title: Option<String>, pinned: Option<bool>) -> an
     })
 }
 
-/// Thread `id` deleted: its agent stopped, then its chat gone.
+/// Thread `id` deleted: its agent stopped, its helpers' news dropped, then its chat gone.
 pub fn delete(st: &St, id: u64) -> anyhow::Result<()> {
     stop(st, id);
-    st.captain.started.lock().unwrap().retain(|_, (thread, _)| *thread != id);
-    let _g = st.captain.changing.lock().unwrap();
-    remove_in(&dir(), id)
+    st.captain.deleted.lock().unwrap().insert(id);
+    st.news.lock().unwrap().remove(&Parent::Thread(id));
+    let gone = {
+        let _g = st.captain.changing.lock().unwrap();
+        remove_in(&dir(), id)
+    };
+    tell_threads(st);
+    gone
 }
 
 /// Thread `id`'s events as kaptn kept them (the last 5000).
@@ -324,10 +367,13 @@ fn missed(id: u64) -> Option<String> {
 }
 
 /// Keeps an event of thread `id`, stamped with when (unix ms, for the chat's times), and tells every
-/// window.
+/// window. Nothing, for a thread deleted.
 fn log(st: &St, id: u64, mut event: Value) {
+    if st.captain.deleted.lock().unwrap().contains(&id) {
+        return;
+    }
     if let Some(e) = event.as_object_mut() {
-        e.insert("at".into(), json!(crate::resume::now() * 1000));
+        e.insert("at".into(), json!(crate::resume::now_ms()));
     }
     if let Err(e) = crate::files::append_line(&dir().join(format!("{id}.jsonl")), &event.to_string()) {
         eprintln!("captain {id}: keeping an event: {e}");
@@ -344,19 +390,19 @@ pub fn thread_of(st: &St, token: &str) -> Option<u64> {
 pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread> {
     anyhow::ensure!(!text.trim().is_empty(), "the message is empty");
     let s = st.settings.lock().unwrap().clone();
-    let now = crate::resume::now() * 1000;
+    let now = crate::resume::now_ms();
     let id = id.unwrap_or(now as u64);
     let title = title_of(text).unwrap_or_default();
     let some = |s: String| (!s.is_empty()).then_some(s);
     let new = Thread { id, title, agent: s.captain_agent.clone(), account: some(s.captain(&s.captain_agent).account), session: None, model: None, updated: now, pinned: false };
     // It keeps its agent and account; its model is the one picked for that agent now. Another one:
-    // a stream between turns ends, and the conversation is resumed on it.
+    // its stream ends before its next turn (`write`), which resumes the conversation on it.
     let mut was = None;
     let thread = change(&st.captain, id, Some(new), |t| (t.updated, was) = (now, Some(std::mem::replace(&mut t.model, some(s.captain(&t.agent).model)))))?;
     if was.is_some_and(|m| m != thread.model)
-        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id).filter(|r| !r.on_turn)
+        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id)
     {
-        r.proc.end();
+        r.restart = true;
     }
     // News it missed while it wasn't going comes first, so it knows; then what the message's mentions
     // stand for. The chat keeps the message as typed, once it went (if it isn't sent, the news is
@@ -420,40 +466,40 @@ fn mentioned(text: &str, name: &str) -> bool {
     lower.match_indices(&at).any(|(i, m)| !text[..i].chars().next_back().is_some_and(word) && !text[i + m.len()..].chars().next().is_some_and(word))
 }
 
-/// Gives thread `id`'s agent `message`: a turn now, or the next one if it's on a turn.
+/// Gives thread `id`'s agent `message`: a turn now, or the next one if it's busy.
 fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
     // A thread that wasn't going starts with what its log allows (read outside the lock, which the
     // tick and every `kaptn` request take).
     let fresh = (!st.captain.running.lock().unwrap().contains_key(&id)).then(|| allowed(&kept(id)));
     let now = st.captain.running.lock().unwrap().entry(id).or_insert_with(|| Running::new(fresh.unwrap_or_default())).take(message);
-    match now {
-        Some(message) => turn(st, id, message),
-        None => Ok(()),
-    }
+    let Some(message) = now else { return Ok(()) };
+    tell_threads(st);
+    turn(st, id, message)
 }
 
 /// Stops thread `id`'s agent (the next message resumes its conversation); what it waited on the
 /// user for is refused, and what was waiting to go to it is dropped.
 pub fn stop(st: &St, id: u64) {
-    st.captain.approvals.lock().unwrap().retain(|_, (thread, _, _)| *thread != id);
+    st.captain.approvals.lock().unwrap().retain(|_, w| w.thread != id);
     let Some(mut r) = st.captain.running.lock().unwrap().remove(&id) else { return };
     r.proc.end();
     log(st, id, json!({"type": "kaptn_stopped"}));
+    tell_threads(st);
 }
 
 /// Every second: a thread idle for IDLE stops going, and its process (a stream's) ends; the next
 /// message resumes its conversation.
 pub fn tick(st: &St) {
     let mut running = st.captain.running.lock().unwrap();
-    let idle: Vec<u64> = running.iter().filter(|(_, r)| !r.on_turn && r.last.elapsed() >= IDLE).map(|(&id, _)| id).collect();
+    let idle: Vec<u64> = running.iter().filter(|(_, r)| !r.busy() && r.last.elapsed() >= IDLE).map(|(&id, _)| id).collect();
     let mut idle: Vec<Running> = idle.iter().filter_map(|id| running.remove(id)).collect();
     drop(running);
     idle.iter_mut().for_each(|r| r.proc.end());
 }
 
-/// Whether thread `id` is on a turn (its news waits for the end of it, wake.rs).
+/// Whether thread `id` is busy (its news waits for the end of that, wake.rs).
 pub fn busy(st: &St, id: u64) -> bool {
-    st.captain.running.lock().unwrap().get(&id).is_some_and(|r| r.on_turn)
+    st.captain.running.lock().unwrap().get(&id).is_some_and(Running::busy)
 }
 
 /// News for thread `id` (wake.rs): a turn of its own if the thread is going, else only in its chat,
@@ -462,35 +508,6 @@ pub fn hear(st: &Arc<St>, id: u64, text: String) {
     let going = st.captain.running.lock().unwrap().contains_key(&id);
     let sent = going && deliver(st, id, text.clone()).inspect_err(|e| eprintln!("captain {id}: news: {e}")).is_ok();
     log(st, id, json!({"type": "kaptn_news", "text": text, "sent": sent}));
-}
-
-/// The thread that started `what` (its news goes there, wake.rs).
-pub fn started_by(st: &St, what: &Helper) -> Option<u64> {
-    st.captain.started.lock().unwrap().get(what).map(|(thread, _)| *thread)
-}
-
-/// Flow run `r` changed: news for the thread that started it, if one did, unless it's what it last
-/// heard of it.
-pub fn run_news(st: &St, r: &crate::runner::RunInfo) {
-    let who = format!("flow run {} ({})", r.id, r.flow);
-    let text = match (&r.ended, r.nodes.iter().find(|n| n.state == "needs")) {
-        (Some((true, _)), _) => format!("{who} is done"),
-        (Some((false, why)), _) => format!("{who} failed: {why}"),
-        (None, Some(n)) => format!("{who} needs you at step {}", n.id),
-        (None, None) => String::new(),
-    };
-    let what = Helper::Run(r.id.clone());
-    let mut started = st.captain.started.lock().unwrap();
-    let Some((thread, last)) = started.get_mut(&what) else { return };
-    if text == *last {
-        return;
-    }
-    *last = text.clone();
-    let thread = *thread;
-    drop(started);
-    if !text.is_empty() {
-        crate::wake::put(st, Parent::Thread(thread), what, 0, text);
-    }
 }
 
 /// Thread `id`'s turn (taken: `on_turn`) on `message`: written to its stream's stdin, or to a
@@ -503,8 +520,10 @@ fn turn(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
     })
 }
 
-/// The turn after one that's over, if one came for it meanwhile (marked in the chat: it's working).
+/// A turn is over: the windows hear so, and the turn after it goes, if one came for it meanwhile
+/// (marked in the chat: it's working).
 fn go_on(st: &Arc<St>, id: u64, next: Option<String>) {
+    tell_threads(st);
     if let Some(message) = next {
         log(st, id, json!({"type": "kaptn_turn"}));
         let _ = turn(st, id, message);
@@ -519,23 +538,7 @@ fn write(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
         Some(m) => format!("{}\n", m.replace("{text}", &serde_json::to_string(&text)?)),
         None => text,
     };
-    let (stream, token) = {
-        let running = st.captain.running.lock().unwrap();
-        let r = running.get(&id).ok_or_else(|| anyhow::anyhow!("the Captain was stopped"))?;
-        (if let Proc::Stream { stdin, .. } = &r.proc { Some(stdin.clone()) } else { None }, r.token.clone())
-    };
-    let stdin = match stream {
-        Some(stdin) => stdin,
-        None => {
-            let (child, stdin) = spawn(st, &t, &h, &token)?;
-            let mut proc = if h.message.is_some() { Proc::Stream { child, stdin: stdin.clone() } } else { Proc::Turn(child) };
-            match st.captain.running.lock().unwrap().get_mut(&id) {
-                Some(r) => r.proc = proc,
-                None => proc.end(), // stopped meanwhile
-            }
-            stdin
-        }
-    };
+    let stdin = ensure_process(st, &t, &h)?;
     // Its own thread: a pipe holds only so much until the agent reads it. A turn's own process has
     // its stdin closed once written (that's its whole message); a stream's stays open for the next.
     // If it can't be written, the process is gone, and its end ends the turn.
@@ -544,6 +547,28 @@ fn write(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
         drop(stdin.write_all(input.as_bytes()).and_then(|()| stdin.flush()));
     });
     Ok(())
+}
+
+/// Thread `t`'s stream's stdin (ended first if its model changed), or a process started for its turn.
+fn ensure_process(st: &Arc<St>, t: &Thread, h: &crate::agents::Headless) -> anyhow::Result<Pipe> {
+    let (stream, token) = {
+        let mut running = st.captain.running.lock().unwrap();
+        let r = running.get_mut(&t.id).ok_or_else(|| anyhow::anyhow!("the Captain was stopped"))?;
+        if std::mem::take(&mut r.restart) {
+            r.proc.end();
+        }
+        (if let Proc::Stream { stdin, .. } = &r.proc { Some(stdin.clone()) } else { None }, r.token.clone())
+    };
+    if let Some(stdin) = stream {
+        return Ok(stdin);
+    }
+    let (child, stdin) = spawn(st, t, h, &token)?;
+    let mut proc = if h.message.is_some() { Proc::Stream { child, stdin: stdin.clone() } } else { Proc::Turn(child) };
+    match st.captain.running.lock().unwrap().get_mut(&t.id) {
+        Some(r) => r.proc = proc,
+        None => proc.end(), // stopped meanwhile
+    }
+    Ok(stdin)
 }
 
 /// Starts thread `t`'s agent process, signing with `token`; its events go to the thread as they come.
@@ -565,19 +590,31 @@ fn spawn(st: &Arc<St>, t: &Thread, h: &crate::agents::Headless, token: &str) -> 
             };
             for mut event in claude_like(events, event) {
                 mark_denied(&mut event);
-                let result = event["type"] == "result";
-                answered |= result;
+                answered |= event["type"] == "result";
                 heard(&st, id, &event, &mut session);
+                let kind = event["type"].clone();
                 log(&st, id, event);
-                if result {
-                    let next = st.captain.running.lock().unwrap().get_mut(&id).and_then(|r| r.answered(&reaped));
-                    go_on(&st, id, next);
-                }
+                after(&st, id, &reaped, &kind);
             }
         }
         exited(&st, id, &reaped, answered, &said);
     });
     Ok((slot, Arc::new(Mutex::new(Box::new(stdin)))))
+}
+
+/// What an event of thread `id`'s process (in `slot`) of type `kind` changes: a result ends a turn
+/// (or a run of its own); the agent saying something off a turn starts a run of its own.
+fn after(st: &Arc<St>, id: u64, slot: &Slot, kind: &Value) {
+    let mut running = st.captain.running.lock().unwrap();
+    let Some(r) = running.get_mut(&id) else { return };
+    if kind == "result" {
+        let next = r.answered(slot);
+        drop(running);
+        go_on(st, id, next);
+    } else if kind == "assistant" && r.stirred(slot) {
+        drop(running);
+        tell_threads(st);
+    }
 }
 
 /// An agent process's last lines that aren't events (stderr, and what else it prints): why it
@@ -752,8 +789,7 @@ fn now_block(st: &St) -> String {
     let l = st.layout.lock().unwrap().layout.clone();
     let mut out = vec!["<kaptn-now>".to_string(), "Workspaces:".into()];
     for w in &l.workspaces {
-        let name = w.name.clone().unwrap_or_else(|| Path::new(&w.path).file_name().map_or("Scratch".into(), |n| n.to_string_lossy().into()));
-        out.push(format!("- {name}: {}{}", if w.path.is_empty() { "~" } else { &w.path }, if w.id == l.workspace { " (the user is here)" } else { "" }));
+        out.push(format!("- {}: {}{}", w.display_name(), if w.path.is_empty() { "~" } else { &w.path }, if w.id == l.workspace { " (the user is here)" } else { "" }));
     }
     let mut panes = st.all_panes();
     panes.sort_by_key(|p| p.id);
@@ -769,40 +805,83 @@ fn now_block(st: &St) -> String {
 /// If it asks: the kind of request it is (what "Allow for this conversation" allows), and what it
 /// does, as the card says it.
 fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
-    let pane = |id: &u32| st.pane(*id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", named(&p)));
+    match req {
+        Req::Send { .. } | Req::Spawn(_) | Req::Kill { .. } => describe_pane(st, req),
+        Req::WorktreeEnd { .. } | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } => describe_ship(st, req),
+        Req::Archive { .. } | Req::Restore { .. } | Req::ArchivedRemove { .. } => describe_archive(st, req),
+        Req::Restart => Some((Kind::Restart, "Restart kaptn".into())),
+        _ => describe_flow(req),
+    }
+}
+
+/// Typing into a shell, opening one, closing a pane.
+fn describe_pane(st: &St, req: &Req) -> Option<(Kind, String)> {
     let shell = |id: &u32| st.pane(*id).is_none_or(|p| p.agent.is_none());
-    let tree = |of: &Target| match of {
-        Target::Pane(id) => format!("{}'s worktree", pane(id)),
-        Target::Path(path) => format!("the worktree left behind at {}", path.display()),
-    };
+    Some(match req {
+        Req::Send { id, text, .. } if shell(id) => (Kind::TypeIntoShell, format!("Type into {}: {text}", pane_called(st, *id))),
+        Req::Spawn(s) if s.agent.is_none() => (Kind::OpenShell, format!("Open a shell in {}{}", s.cwd.as_deref().unwrap_or("its folder"), s.cmd.as_ref().map_or_else(String::new, |c| format!(", running {}", c.join(" "))))),
+        Req::Kill { id } => (Kind::ClosePane, format!("Close {}", pane_called(st, *id))),
+        _ => return None,
+    })
+}
+
+/// A worktree's work merged or deleted, committed, pushed, or opened as a pull request.
+fn describe_ship(st: &St, req: &Req) -> Option<(Kind, String)> {
     // The branch a push publishes, by name when kaptn knows it.
     let branch = |of: &Target| match of {
-        Target::Pane(id) => st.pane(*id).and_then(|p| p.tree.as_ref().map(|t| format!("branch {} of {}", t.branch, pane(id)))),
+        Target::Pane(id) => st.pane(*id).and_then(|p| p.tree.as_ref().map(|t| format!("branch {} of {}", t.branch, pane_called(st, *id)))),
         Target::Path(_) => None,
     };
-    let or_none = |some: bool, s: String| if some { s } else { String::new() };
-    let archived = |at: i64| crate::archive::list().into_iter().find(|a| a.at == at).map_or_else(|| at.to_string(), |a| format!("{} of {}", a.tree.branch, a.tree.repo.display()));
     Some(match req {
-        Req::Send { id, text, .. } if shell(id) => (Kind::TypeIntoShell, format!("Type into {}: {text}", pane(id))),
-        Req::Spawn(s) if s.agent.is_none() => (Kind::OpenShell, format!("Open a shell in {}{}", s.cwd.as_deref().unwrap_or("its folder"), s.cmd.as_ref().map_or_else(String::new, |c| format!(", running {}", c.join(" "))))),
-        Req::Kill { id } => (Kind::ClosePane, format!("Close {}", pane(id))),
-        Req::WorktreeEnd { of, merge: true } => (Kind::EndWorktree, format!("Merge {} into its repository, then delete it", tree(of))),
-        Req::WorktreeEnd { of, .. } => (Kind::EndWorktree, format!("Delete {} and its branch, with its work", tree(of))),
-        Req::Archive { of } => (Kind::Archive, format!("Archive {}: close its pane, delete its folder and branch, with what isn't pushed", tree(of))),
-        Req::Restore { at } => (Kind::Restore, format!("Restore the archived worktree {} and open its agent", archived(*at))),
-        Req::ArchivedRemove { at } => (Kind::ForgetArchived, format!("Take the archived worktree {} off the list", archived(*at))),
-        Req::Commit { of, message } => (Kind::Commit, format!("Commit what changed in {}, as you: {message}", tree(of))),
-        Req::Push { of } => (Kind::Push, format!("Push {} to origin", branch(of).unwrap_or_else(|| format!("the branch of {}", tree(of))))),
-        Req::PrCreate { of, title, .. } => (Kind::OpenPr, format!("Open a pull request of the branch of {}{}", tree(of), or_none(!title.trim().is_empty(), format!(": {title}")))),
-        Req::FlowRun { flow, cwd, set, .. } => (Kind::RunFlow, format!("Run flow {flow} in {cwd}{}", or_none(!set.is_empty(), format!(", with {}", set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "))))),
+        Req::WorktreeEnd { of, merge: true } => (Kind::EndWorktree, format!("Merge {} into its repository, then delete it", tree_called(st, of))),
+        Req::WorktreeEnd { of, .. } => (Kind::EndWorktree, format!("Delete {} and its branch, with its work", tree_called(st, of))),
+        Req::Commit { of, message } => (Kind::Commit, format!("Commit what changed in {}, as you: {message}", tree_called(st, of))),
+        Req::Push { of } => (Kind::Push, format!("Push {} to origin", branch(of).unwrap_or_else(|| format!("the branch of {}", tree_called(st, of))))),
+        Req::PrCreate { of, title, .. } => (Kind::OpenPr, format!("Open a pull request of the branch of {}{}", tree_called(st, of), said_if(!title.trim().is_empty(), format!(": {title}")))),
+        _ => return None,
+    })
+}
+
+/// A worktree archived, restored, or taken off the archived list.
+fn describe_archive(st: &St, req: &Req) -> Option<(Kind, String)> {
+    let archived = |at: &i64| crate::archive::list().into_iter().find(|a| a.at == *at).map_or_else(|| at.to_string(), |a| format!("{} of {}", a.tree.branch, a.tree.repo.display()));
+    Some(match req {
+        Req::Archive { of } => (Kind::Archive, format!("Archive {}: close its pane, delete its folder and branch, with what isn't pushed", tree_called(st, of))),
+        Req::Restore { at } => (Kind::Restore, format!("Restore the archived worktree {} and open its agent", archived(at))),
+        Req::ArchivedRemove { at } => (Kind::ForgetArchived, format!("Take the archived worktree {} off the list", archived(at))),
+        _ => return None,
+    })
+}
+
+/// A flow run, saved, or its run decided, merged or stopped; a role saved.
+fn describe_flow(req: &Req) -> Option<(Kind, String)> {
+    Some(match req {
+        Req::FlowRun { flow, cwd, set, .. } => (Kind::RunFlow, format!("Run flow {flow} in {cwd}{}", said_if(!set.is_empty(), format!(", with {}", set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "))))),
         Req::FlowSave { name, .. } => (Kind::SaveFlow, format!("Save flow {name}")),
         Req::RoleSave { name, .. } => (Kind::SaveRole, format!("Save role {name}")),
         Req::FlowDecide { run, node, approve, .. } => (Kind::DecideStep, format!("{} step {node} of flow run {run}", if *approve { "Approve" } else { "Reject" })),
         Req::FlowMerge { run, merged } => (Kind::FinishMerge, format!("{} flow run {run}'s merge", if *merged { "Finish" } else { "Leave out" })),
         Req::FlowStop { run } => (Kind::StopFlow, format!("Stop flow run {run}")),
-        Req::Restart => (Kind::Restart, "Restart kaptn".into()),
         _ => return None,
     })
+}
+
+/// `s` when `some`, else nothing.
+fn said_if(some: bool, s: String) -> String {
+    if some { s } else { String::new() }
+}
+
+/// Pane `id` as a card names it: "pane 4 (Codex · review #69)".
+fn pane_called(st: &St, id: u32) -> String {
+    st.pane(id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", named(&p)))
+}
+
+/// The worktree `of` names, as a card says it.
+fn tree_called(st: &St, of: &Target) -> String {
+    match of {
+        Target::Pane(id) => format!("{}'s worktree", pane_called(st, *id)),
+        Target::Path(path) => format!("the worktree left behind at {}", path.display()),
+    }
 }
 
 /// A pane as a card names it: its agent and title ("Codex · review #69"), or a shell's title.
@@ -817,56 +896,23 @@ fn named(p: &crate::pane::Pane) -> String {
 /// the window's numbers.
 fn fresh_id() -> u64 {
     static LAST: AtomicI64 = AtomicI64::new(0);
-    let id = (crate::resume::now() * 1000).max(LAST.load(Ordering::Relaxed) + 1);
+    let id = crate::resume::now_ms().max(LAST.load(Ordering::Relaxed) + 1);
     LAST.store(id, Ordering::Relaxed);
     id as u64
 }
 
 /// A `kaptn` request from thread `thread`'s Captain. One that asks waits for the user to allow it
 /// (or passes, with a line in the chat, if they allowed its kind for this conversation). What it
-/// starts is remembered, so the thread hears when that's done or needs the user.
+/// starts has the thread for its parent (`by`), so the thread hears when that's done or needs the
+/// user (wake.rs).
 pub async fn request(st: &Arc<St>, thread: u64, req: Req, by: Caller) -> Msg {
-    let starts = matches!(req, Req::Spawn(_) | Req::FlowRun { .. });
-    let looks = match req {
-        Req::Wait { id, .. } | Req::Result { id } => Some(id),
-        _ => None,
-    };
-    let reply = match gate(st, &req) {
+    match gate(st, &req) {
         Some((kind, what)) if st.captain.running.lock().unwrap().get(&thread).is_some_and(|r| r.allowed.contains(&kind)) => {
             log(st, thread, json!({"type": "kaptn_allowed", "kind": kind, "what": what}));
             run(st, req, by).await
         }
         Some((kind, what)) => approval(st, thread, kind, what, req, by).await,
         None => run(st, req, by).await,
-    };
-    if starts {
-        started(st, thread, &reply);
-    }
-    // It saw that pane as it is itself: no news of it to come.
-    if let Some(id) = looks {
-        crate::wake::seen(st, Parent::Thread(thread), id);
-    }
-    reply
-}
-
-/// The pane or flow run thread `thread`'s Captain started (its `reply`) is remembered, so the thread
-/// hears when it's done or needs the user; told at once of how it is now, as it may have got there
-/// while it was being started.
-fn started(st: &Arc<St>, thread: u64, reply: &Msg) {
-    match reply {
-        Msg::Spawned(p) => {
-            st.captain.started.lock().unwrap().insert(Helper::Pane(p.id), (thread, String::new()));
-            if let Some(p) = st.pane(p.id).filter(|p| matches!(p.state(), PaneState::Done | PaneState::Needs)) {
-                crate::wake::tell(st, &p, Some(p.state()));
-            }
-        }
-        Msg::Run(r) => {
-            st.captain.started.lock().unwrap().insert(Helper::Run(r.id.clone()), (thread, String::new()));
-            if let Ok(r) = crate::runner::show(st, &r.id, &r.cwd) {
-                run_news(st, &r);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -894,8 +940,9 @@ fn mark_denied(event: &mut Value) {
 async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req, by: Caller) -> Msg {
     let id = fresh_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    st.captain.approvals.lock().unwrap().insert(id, (thread, kind, tx));
+    st.captain.approvals.lock().unwrap().insert(id, Waiting { thread, kind, what: what.clone(), tx });
     log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": what}));
+    tell_threads(st);
     if !rx.await.unwrap_or(false) {
         return Msg::error(SAID_NO);
     }
@@ -904,7 +951,7 @@ async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req,
 
 /// The user's answer to approval `id` (`always`: its kind passes for the rest of the thread).
 pub fn decide(st: &St, id: u64, allow: bool, always: bool) -> Msg {
-    let Some((thread, kind, tx)) = st.captain.approvals.lock().unwrap().remove(&id) else { return Msg::error("that isn't waiting any more") };
+    let Some(Waiting { thread, kind, tx, .. }) = st.captain.approvals.lock().unwrap().remove(&id) else { return Msg::error("that isn't waiting any more") };
     let always = allow && always;
     if always && let Some(r) = st.captain.running.lock().unwrap().get_mut(&thread) {
         r.allowed.insert(kind);
@@ -912,6 +959,7 @@ pub fn decide(st: &St, id: u64, allow: bool, always: bool) -> Msg {
     // The Captain's command may have given up waiting meanwhile: then nothing happens.
     let heard = tx.send(allow).is_ok();
     log(st, thread, json!({"type": "kaptn_decided", "id": id, "allow": allow, "always": always, "kind": kind, "gone": !heard}));
+    tell_threads(st);
     if always {
         tell_allowed(st, thread);
     }
@@ -927,9 +975,11 @@ pub fn revoke(st: &St, thread: u64, kind: Kind) {
     tell_allowed(st, thread);
 }
 
-/// Every window hears what thread `thread` may do unasked now (as its log says).
+/// Every window hears what thread `thread` may do unasked now: as it runs with, or (not going) as
+/// its log says.
 fn tell_allowed(st: &St, thread: u64) {
-    st.emit(0, &Msg::CaptainAllowed { thread, allowed: allowed(&kept(thread)) });
+    let going = st.captain.running.lock().unwrap().get(&thread).map(|r| r.allowed.clone());
+    st.emit(0, &Msg::CaptainAllowed { thread, allowed: going.unwrap_or_else(|| allowed(&kept(thread))) });
 }
 
 #[cfg(test)]
@@ -963,6 +1013,21 @@ mod tests {
         assert!(!r.on_turn && matches!(r.proc, Proc::Stream { .. }), "idle, still running");
         assert_eq!(r.ended(&child), (false, None), "it ended between turns: the next starts another");
         assert!(matches!(r.proc, Proc::None));
+    }
+
+    #[test]
+    fn a_message_during_a_streams_run_of_its_own_waits_for_that_runs_result() {
+        let (mut r, child) = (Running::new(BTreeSet::new()), Slot::default());
+        r.take("one".into());
+        r.proc = Proc::Stream { child: child.clone(), stdin: Arc::new(Mutex::new(Box::new(std::io::sink()))) };
+        assert!(!r.stirred(&child), "on a turn: what it says is the turn's");
+        assert_eq!(r.answered(&child), None, "the turn's over");
+        assert!(!r.stirred(&Slot::default()) && !r.busy(), "another process's");
+        assert!(r.stirred(&child) && r.busy(), "a background task finished: a run of its own");
+        assert!(!r.stirred(&child), "told once");
+        assert!(r.take("two".into()).is_none(), "the user's message waits: that run's result isn't its answer");
+        assert_eq!(r.answered(&child).as_deref(), Some("two"), "its run's over: the message's turn");
+        assert!(r.on_turn && !r.unprompted);
     }
 
     #[test]

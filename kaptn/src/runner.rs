@@ -7,6 +7,8 @@
 use crate::engine::{spawn_pane, St};
 use crate::flow::{self, Event, Flow, Kind, Next, Role, Status, Verdict};
 use crate::protocol::{Msg, PaneState, SpawnReq};
+use crate::resume::now_ms;
+use crate::wake::{Child, Parent};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +49,10 @@ pub struct Active {
     /// The folder is in a git repository: nodes that edit at the same time get worktrees (else they
     /// take turns).
     repo: bool,
+    /// The pane or Captain thread that started it (kept in its folder, `parent.json`), and the news
+    /// it last had of it (wake.rs).
+    parent: Option<Parent>,
+    news: Option<String>,
 }
 
 /// The worktrees of a run's nodes that edit at the same time (worktrees.rs), kept in its folder
@@ -170,10 +176,6 @@ pub struct Decision {
     pub note: String,
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
 fn runs_list() -> PathBuf {
     crate::state_dir().join("runs.json")
 }
@@ -181,7 +183,7 @@ fn runs_list() -> PathBuf {
 impl Active {
     fn new(id: String, cwd: PathBuf, flow: Flow, input: String, run: flow::Run) -> Active {
         let repo = crate::worktrees::is_repo(&cwd);
-        Active { id, cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default(), trees: Default::default(), repo }
+        Active { id, cwd, flow, input, run, panes: BTreeMap::new(), started: BTreeMap::new(), since: now_ms(), retried: BTreeMap::new(), checks: Default::default(), before: BTreeMap::new(), notes: BTreeMap::new(), needing: Default::default(), told: String::new(), spend: Default::default(), waits: Default::default(), trees: Default::default(), repo, parent: None, news: None }
     }
 
     fn dir(&self) -> PathBuf {
@@ -366,7 +368,7 @@ fn parse_table(mut t: toml::Table, cwd: &Path) -> anyhow::Result<Flow> {
 
 /// Starts a run of `flow` in `cwd`, with `set` over its vars; its id. The run keeps the flow as it
 /// started (vars set), so editing the file later changes nothing for it.
-pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, String>, cwd: PathBuf) -> anyhow::Result<String> {
+pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, String>, cwd: PathBuf, parent: Option<Parent>) -> anyhow::Result<String> {
     for (k, v) in set {
         anyhow::ensure!(flow.vars.contains_key(&k), "the flow has no var {k} (it has: {})", flow.vars.keys().cloned().collect::<Vec<_>>().join(", "));
         flow.vars.insert(k, v);
@@ -381,8 +383,11 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     }
     crate::files::write_atomic(&dir.join("flow.toml"), src.as_bytes())?;
     crate::files::write_atomic(&dir.join("input.md"), input.as_bytes())?;
+    if let Some(p) = parent {
+        crate::files::write_atomic(&dir.join("parent.json"), &serde_json::to_vec(&p)?)?;
+    }
     let run = flow::replay(&flow, &[]);
-    let a = Active::new(id.clone(), cwd, flow, input, run);
+    let a = Active { parent, ..Active::new(id.clone(), cwd, flow, input, run) };
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
@@ -519,6 +524,7 @@ fn load(id: &str, cwd: &Path) -> anyhow::Result<Active> {
         notes: crate::files::read_json(&dir.join("notes.json")).unwrap_or_default(),
         spend: crate::files::read_json(&dir.join("spend.json")).unwrap_or_default(),
         trees: crate::files::read_json(&dir.join("trees.json")).unwrap_or_default(),
+        parent: crate::files::read_json(&dir.join("parent.json")),
         ..Active::new(id.into(), cwd.into(), flow, input, run)
     })
 }
@@ -535,7 +541,7 @@ pub fn tick(st: &Arc<St>) {
         let now = serde_json::to_string(&info).unwrap_or_default();
         if now != a.told {
             a.told = now;
-            crate::captain::run_news(st, &info);
+            news(st, a, &info);
             st.emit(0, &Msg::Run(Box::new(info.clone())));
         }
         if let Some((_, why)) = &a.run.ended {
@@ -551,6 +557,23 @@ pub fn tick(st: &Arc<St>) {
     if !ended.is_empty() {
         save_list(st);
         save_ended(ended);
+    }
+}
+
+/// News of run `r` for whoever started it (wake.rs): done, failed, or needing the user at a step;
+/// going on again, none.
+fn news(st: &St, a: &mut Active, r: &RunInfo) {
+    let Some(parent) = a.parent else { return };
+    let who = format!("Your flow run {} ({})", r.id, r.flow);
+    let text = match (&r.ended, r.nodes.iter().find(|n| n.state == "needs")) {
+        (Some((true, _)), _) => Some(format!("{who} is done.")),
+        (Some((false, why)), _) => Some(format!("{who} failed: {why}")),
+        (None, Some(n)) => Some(format!("{who} needs the user at step {}.", n.id)),
+        (None, None) => None,
+    };
+    if text != a.news {
+        a.news = text.clone();
+        crate::wake::put(st, parent, Child::Run(r.id.clone()), 0, text);
     }
 }
 

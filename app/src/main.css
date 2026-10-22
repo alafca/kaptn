@@ -366,6 +366,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 
 /* sessions: a search and the agents over the conversations, by day */
 .sessions-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sessions-body[hidden] { display: none; }
 .sessions-bar { display: flex; gap: var(--sp-5); align-items: center; padding: var(--sp-5) var(--sp-6); border-bottom: 1px solid var(--border); }
 .sessions-bar input { flex: 1; min-width: 0; padding: var(--sp-3) var(--sp-4); }
 .chips { display: flex; gap: var(--sp-2); }

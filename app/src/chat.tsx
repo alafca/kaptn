@@ -9,6 +9,7 @@ import { agentName, type Panes } from "./names";
 import { captainPick, type Agent, type CaptainEvent, type Groups, type KaptnSettings, type Listed, type ModelInfo, type Project } from "./protocol";
 import { shortPath } from "./format";
 import { store, stored } from "./util";
+import { Dot, STATE_LABEL } from "./widgets";
 
 // ---- what a thread shows ----
 
@@ -80,21 +81,8 @@ export function read(events: CaptainEvent[]) {
   return items;
 }
 
-/** The events that change how a thread is listed (working, asking, done): the list is read again. */
-export const LISTED_CHANGES = ["kaptn_user", "kaptn_turn", "kaptn_news", "result", "kaptn_exit", "kaptn_stopped", "kaptn_approval", "kaptn_decided"];
-
-/** Whether the Captain is working on the thread's last message (yours, or kaptn's news it was sent), or
- *  on what came while it was on the one before (`kaptn_turn`). */
-export const working = (events: CaptainEvent[]) => {
-  const turns = events.map((e) => e.type === "kaptn_user" || e.type === "kaptn_turn" || (e.type === "kaptn_news" && e.sent !== false));
-  const last = turns.lastIndexOf(true);
-  return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
-};
-
-/** The requests of the threads this window has events of that wait for the user (Needs you). */
-export function captainAsks(log: Record<number, CaptainEvent[]>) {
-  return Object.entries(log).flatMap(([thread, events]) => read(events).flatMap((it) => (it.kind === "ask" && it.allow === undefined && !it.gone ? [{ thread: +thread, item: it }] : [])));
-}
+/** The newest request of the chat's that waits for the user. */
+export const pendingAsk = (items: Item[]) => items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone).pop();
 
 /** Items as shown: a turn's tool steps folded into one group. */
 export type Shown = Item | { kind: "steps"; steps: Tool[] };
@@ -137,15 +125,6 @@ export function lastReply(ts: Turn[], busy: boolean) {
 
 // ---- the threads ----
 
-/** The threads, newest first: read once `connected` (the daemon's there), and again (`load`) when
- *  one changes. */
-export function useThreads(connected: boolean, report: (e: Error) => void) {
-  const [threads, setThreads] = useState<Listed[]>([]);
-  const load = () => void client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), report);
-  useEffect(() => void (connected && load()), [connected]);
-  return [threads, load] as const;
-}
-
 /** When the user last looked at each thread (unix ms; "*": anything older counts as seen). The
  *  window's own, kept across restarts. */
 export type Seen = Record<string, number>;
@@ -171,9 +150,32 @@ export function useSeen() {
 
 export type ThreadState = "working" | "needs" | "done" | undefined;
 /** A thread as its mark shows it: asking the user, working, or done since the user last looked. */
-export const stateOf = (t: Listed, seen: Seen): ThreadState => (t.asks ? "needs" : t.working ? "working" : t.active > (seen[t.id] ?? seen["*"] ?? 0) ? "done" : undefined);
-/** What each state is called in the Captain's views. */
-export const STATE_NAME = { working: "working", needs: "needs you", done: "done" } as const;
+export const stateOf = (t: Listed, seen: Seen): ThreadState => (t.asks.length ? "needs" : t.working ? "working" : t.active > (seen[t.id] ?? seen["*"] ?? 0) ? "done" : undefined);
+
+/** A chat's state as its header says it: its mark and name. */
+export function StateChip({ state }: { state: ThreadState }) {
+  if (!state) return null;
+  return (
+    <span className={"cap-state " + state}>
+      <span aria-hidden>
+        <Dot state={state} />
+      </span>
+      {STATE_LABEL[state]}
+    </span>
+  );
+}
+
+/** What a chat's views do with it (the open one, `thread`; none: a new one) and how it is now (as
+ *  listed, `t`): send to it (`sent`: once it went, with its thread), stop its turn. */
+export function chatActions(thread: number | null, t: Listed | undefined, report: (e: Error) => void, sent: (id: number) => void) {
+  const busy = !!t?.working;
+  return {
+    busy,
+    state: (t?.asks.length ? "needs" : busy ? "working" : undefined) as ThreadState,
+    send: (text: string) => void client.request({ t: "captainsend", thread: thread ?? undefined, text }).then((m) => sent(m.thread.id), report),
+    stop: () => void client.request({ t: "captainstop", thread: thread! }).catch(report),
+  };
+}
 
 // ---- the projects ----
 

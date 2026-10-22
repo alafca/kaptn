@@ -3,6 +3,7 @@
 use crate::engine::{dispatch, Answer, Caller, St};
 use crate::pane::Pane;
 use crate::protocol::{Msg, Req};
+use crate::wake::Parent;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -30,13 +31,13 @@ fn authed(st: &St, q: &HashMap<String, String>) -> bool {
 /// Who signed a `/cli` request: the daemon's token (a terminal), a pane's (`pane_token`: that pane),
 /// or a Captain's (the same parameter: its thread, the second). Neither: refused.
 fn signer(st: &St, q: &HashMap<String, String>) -> Option<(Caller, Option<u64>)> {
-    let by = |pane| Caller { conn: 0, pane };
+    let by = |pane: Option<u32>| Caller { conn: 0, pane, parent: pane.map(Parent::Pane) };
     if authed(st, q) {
         return Some((by(None), None));
     }
     let t = q.get("pane_token")?;
     let pane = st.all_panes().iter().find(|p| same(t, &p.token)).map(|p| (by(Some(p.id)), None));
-    pane.or_else(|| crate::captain::thread_of(st, t).map(|thread| (by(None), Some(thread))))
+    pane.or_else(|| crate::captain::thread_of(st, t).map(|thread| (Caller { parent: Some(Parent::Thread(thread)), ..by(None) }, Some(thread))))
 }
 
 pub fn same(a: &str, b: &str) -> bool {
@@ -115,7 +116,7 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 }
                 None => Msg::error(format!("no pane {id}")),
             }),
-            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None }),
+            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None, parent: None }),
         };
         match answer {
             Answer::Now(m) => reply(&out, m, rid).await,

@@ -56,15 +56,16 @@ export type Target = { pane: number } | { path: string };
 /** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). `pinned`: at the top
  *  of the list. */
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number; pinned?: boolean };
-/** A thread as listed: on a turn (`working`), its requests waiting for the user (`asks`), its last
- *  event (`active`, unix ms). */
-export type Listed = Thread & { working: boolean; asks: number; active: number };
+/** A thread as listed: on a turn or a run of its own (`working`), its requests waiting for the user
+ *  (`asks`), its last event (`active`, unix ms). */
+export type Listed = Thread & { working: boolean; asks: { id: number; what: string }[]; active: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
 export type CaptainEvent = { type: string; [k: string]: unknown };
 /** An agent's account ("": its only one, or its usual login) and model ("": its own) as the Captain. */
 export type CaptainPick = { account: string; model: string };
-/** What's picked for `agent` as the Captain. */
-export const captainPick = (s: KaptnSettings | null, agent: string): CaptainPick => ({ account: "", model: "", ...s?.captain[agent] });
+/** What's picked for `agent` as the Captain (an older daemon, still running after an update, has
+ *  no `captain`: the defaults). */
+export const captainPick = (s: KaptnSettings | null, agent: string): CaptainPick => ({ account: "", model: "", ...s?.captain?.[agent] });
 /** kaptn's own settings (settings.rs). */
 export type KaptnSettings = {
   auto_continue: boolean;

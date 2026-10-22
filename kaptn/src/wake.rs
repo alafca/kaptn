@@ -11,13 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Who started a helper: an agent's pane, or a Captain thread.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Parent {
     Pane(u32),
     Thread(u64),
 }
 
-/// A helper: a pane, or a flow run (only the Captain's are told of).
+/// A helper: a pane, or a flow run.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Child {
     Pane(u32),
@@ -35,28 +36,37 @@ pub struct News {
 /// How long the user's last keystroke in the parent's pane keeps news out (they may be typing).
 const TYPING: Duration = Duration::from_secs(5);
 
-/// The helper `p` finished or needs the user (`state`), or ended (None).
+/// The helper `p` is in `state` now, or ended (None): its parent's news of it. Back at work, what
+/// it had of it is old.
 pub fn tell(st: &St, p: &Pane, state: Option<PaneState>) {
-    let Some(parent) = p.parent.map(Parent::Pane).or_else(|| crate::captain::started_by(st, &Child::Pane(p.id)).map(Parent::Thread)) else { return };
+    let Some(parent) = p.parent else { return };
     let who = format!("Your helper pane {} ({})", p.id, p.title);
     let text = match state {
-        Some(PaneState::Done) => format!("{who} finished: read its answer with `kaptn pane result {}`.", p.id),
+        Some(PaneState::Done) => Some(format!("{who} finished: read its answer with `kaptn pane result {}`.", p.id)),
         Some(PaneState::Needs) => {
             let what = p.asking().map_or_else(String::new, |a| format!(" ({a})"));
-            format!("{who} needs the user{what}. Tell the user, then `kaptn pane wait {}` again.", p.id)
+            Some(format!("{who} needs the user{what}. Tell the user, then `kaptn pane wait {}` again.", p.id))
         }
-        Some(_) => return,
-        None => format!("{who} ended."),
+        Some(PaneState::Working) => None,
+        Some(PaneState::Idle) => return,
+        None => Some(format!("{who} ended.")),
     };
     put(st, parent, Child::Pane(p.id), p.seq(), text);
 }
 
-/// News of `child` (as of its `seq`) for `parent`, in place of what it had of it.
-pub fn put(st: &St, parent: Parent, child: Child, seq: u64, text: String) {
-    st.news.lock().unwrap().entry(parent).or_default().insert(child, News { seq, text });
+/// News of `child` (as of its `seq`) for `parent`, in place of what it had of it; None takes that away.
+pub fn put(st: &St, parent: Parent, child: Child, seq: u64, text: Option<String>) {
+    set(&mut st.news.lock().unwrap(), parent, child, seq, text);
 }
 
-/// The parent has seen helper pane `child` as it is now (its `wait` returned, it read the `result`).
+fn set(board: &mut Board, parent: Parent, child: Child, seq: u64, text: Option<String>) {
+    match text {
+        Some(text) => drop(board.entry(parent).or_default().insert(child, News { seq, text })),
+        None => drop(board.get_mut(&parent).map(|n| n.remove(&child))),
+    }
+}
+
+// The parent has seen helper pane `child` as it is now (its `wait` returned, it read the `result`).
 pub fn seen(st: &St, parent: Parent, child: u32) {
     let seq = st.pane(child).map_or(u64::MAX, |c| c.seq());
     st.seen.lock().unwrap().insert((parent, child), seq);
@@ -80,8 +90,10 @@ pub fn deliver(st: &Arc<St>) {
                 }
             }
             Parent::Thread(t) => {
+                // Off the tick: hearing it may start the thread's agent, and writes its log.
                 if let Some(text) = (!crate::captain::busy(st, t)).then(|| fresh(st, parent)).flatten() {
-                    crate::captain::hear(st, t, text);
+                    let st = st.clone();
+                    std::thread::spawn(move || crate::captain::hear(&st, t, text));
                 }
             }
         }
@@ -109,13 +121,16 @@ mod tests {
     #[test]
     fn a_thread_gets_the_latest_of_each_helper_but_what_it_saw() {
         let mut board = Board::default();
-        let mut put = |parent, child, seq, text: &str| board.entry(parent).or_default().insert(child, News { seq, text: text.into() });
+        let mut put = |parent, child, seq, text: Option<&str>| set(&mut board, parent, child, seq, text.map(String::from));
         let (thread, pane) = (Parent::Thread(7), Parent::Pane(1));
-        put(thread, Child::Pane(4), 2, "pane 4 needs the user");
-        put(thread, Child::Pane(4), 5, "pane 4 finished");
-        put(thread, Child::Run("r".into()), 0, "flow run r is done");
-        put(thread, Child::Pane(5), 3, "pane 5 finished");
-        put(pane, Child::Pane(5), 3, "pane 5 finished");
+        put(thread, Child::Pane(4), 2, Some("pane 4 needs the user"));
+        put(thread, Child::Pane(4), 5, Some("pane 4 finished"));
+        put(thread, Child::Run("r".into()), 0, Some("flow run r is done"));
+        put(thread, Child::Pane(5), 3, Some("pane 5 finished"));
+        put(pane, Child::Pane(5), 3, Some("pane 5 finished"));
+        // Pane 6 needed the user, then went back to work: that news is old.
+        put(thread, Child::Pane(6), 1, Some("pane 6 needs the user"));
+        put(thread, Child::Pane(6), 1, None);
         // The thread read pane 5's result (as far as its news); pane 1 didn't.
         let seen = HashMap::from([((thread, 5), 3)]);
         assert_eq!(take(&mut board, &seen, thread).as_deref(), Some("[kaptn] pane 4 finished\n[kaptn] flow run r is done"));

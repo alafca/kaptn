@@ -293,7 +293,7 @@ pub struct SpawnReq {
     #[serde(skip)]
     pub answer: Option<String>,
     #[serde(skip)]
-    pub parent: Option<u32>,
+    pub parent: Option<crate::wake::Parent>,
     /// Takes this pane's place in the layout (the same conversation, in another account).
     #[serde(skip)]
     pub instead: Option<u32>,

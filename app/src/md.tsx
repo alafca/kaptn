@@ -4,7 +4,7 @@
 // elements, never HTML from the text, so nothing in an answer can run in the window. Links open
 // through `open` (the browser), not in the window. A reply cut short (an unclosed fence, a table of
 // only its head) still reads sensibly.
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import { Check, Copy as CopyIcon, Square, SquareCheck } from "lucide-react";
 
 type Open = (url: string) => void;
@@ -288,7 +288,7 @@ export function Copy({ text, what }: { text: string; what: string }) {
   );
 }
 
-/** `text` as Markdown. */
-export function Markdown({ text, open }: { text: string; open: Open }) {
+/** `text` as Markdown, read again only when it (or `open`) changes. */
+export const Markdown = memo(function Markdown({ text, open }: { text: string; open: Open }) {
   return <div className="md">{blocks(text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"), open)}</div>;
-}
+});

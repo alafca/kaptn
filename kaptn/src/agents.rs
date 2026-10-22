@@ -127,8 +127,7 @@ pub struct Agent {
     pub headless: Option<Headless>,
 }
 
-/// An agent without its screen: messages in on stdin, its events out as JSON
-/// lines (captain.rs).
+/// An agent without its screen: messages in on stdin, its events out as JSON lines (captain.rs).
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Headless {
@@ -544,7 +543,7 @@ mod tests {
         assert_eq!(claude.continues_itself.as_deref(), Some("autoContinueAtUsageLimit"));
         assert_eq!(claude.skills_dir.as_deref(), Some("skills"));
         assert!(!claude.asks.is_empty(), "Claude's trust question");
-        assert!(agents().iter().filter(|a| a.id != "amp").all(|a| a.prompt.iter().any(|p| p.contains("{prompt}"))), "every agent but Amp takes a first prompt");
+        assert!(agents().iter().all(|a| a.prompt.is_empty() || a.prompt.iter().any(|p| p.contains("{prompt}"))), "a first prompt, where an agent takes one, goes where {{prompt}} is");
         assert_eq!(agent("gemini").unwrap().store, Store::Unread, "a store kaptn doesn't read is left out");
         assert!(agents().iter().all(|a| !a.limits_help.is_empty()), "every agent says where its limits come from");
         assert_eq!(agent("opencode").unwrap().session, SessionSource::Newest, "opencode doesn't report its conversation");

@@ -89,7 +89,7 @@ pub fn edit_group(g: &mut Groups, name: &str, roots: Vec<String>, folders: Vec<S
 /// The projects, newest first.
 pub fn list(st: &St) -> Vec<Project> {
     let mut seen: Vec<(String, i64, Option<String>)> = crate::engine::conversations(st).into_iter().map(|c| (c.found.cwd, c.found.updated, Some(c.agent))).collect();
-    let now = crate::resume::now() * 1000;
+    let now = crate::resume::now_ms();
     let panes = st.all_panes();
     for p in panes.iter().filter(|p| !p.login && p.tree.is_none()) {
         seen.push((p.cwd.lock().unwrap().clone(), now, p.agent.as_ref().map(|(a, _)| a.clone())));

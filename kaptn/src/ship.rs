@@ -74,15 +74,23 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
 #[derive(serde::Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Status {
     pub pr: Option<String>,
-    /// "open", "merged" or "closed" (without merging).
-    pub pr_state: Option<&'static str>,
+    pub pr_state: Option<PrState>,
     pub ci: Option<Ci>,
+}
+
+/// A pull request's state; closed is without merging.
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PrState {
+    Open,
+    Merged,
+    Closed,
 }
 
 impl Status {
     /// Its pull request is merged or closed: it won't change again.
     pub fn pr_done(&self) -> bool {
-        matches!(self.pr_state, Some("merged" | "closed"))
+        matches!(self.pr_state, Some(PrState::Merged | PrState::Closed))
     }
 }
 
@@ -93,11 +101,11 @@ pub struct Ci {
     pub url: String,
 }
 
-// ponytail: one cache for every window, per branch: a minute while it may change (not pushed, no
-// PR, CI running), ten once it's settled (a PR and CI done, or the PR merged or closed); pushing or
-// opening a PR forgets it. A merge is noticed up to ten minutes late so. gh is
-// asked at most that often per pushed branch, whoever polls. A webhook or `gh run watch` if that's
-// too slow.
+// ponytail: one cache for every window, per branch: a minute while it may change (not pushed, CI
+// running, a PR open: its merge is noticed within the minute), ten once it's settled (the PR merged
+// or closed, or no PR and no CI running: one opened outside kaptn shows up to ten minutes late);
+// pushing or opening a PR forgets it. gh is asked at most that often per pushed branch, whoever
+// polls. A webhook or `gh run watch` if that's too slow.
 const FRESH: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(10 * 60);
 static ASKED: Mutex<BTreeMap<(PathBuf, String), (Instant, Status)>> = Mutex::new(BTreeMap::new());
@@ -110,37 +118,46 @@ fn forget(t: &Tree) {
 /// as often as the cache says. gh missing or signed out: no PR, no CI, as for a branch without them.
 pub fn status(t: &Tree) -> Status {
     let key = (t.repo.clone(), t.branch.clone());
-    let settled = |s: &Status| s.pr_done() || s.pr.is_some() && s.ci.as_ref().is_some_and(|c| c.state != "pending");
+    let settled = |s: &Status| s.pr_done() || s.pr.is_none() && s.ci.as_ref().is_none_or(|c| c.state != "pending");
     let fresh = |(at, s): &&(Instant, Status)| at.elapsed() < if settled(s) { SETTLED } else { FRESH };
     if let Some((_, s)) = ASKED.lock().unwrap().get(&key).filter(fresh) {
         return s.clone();
     }
-    let pushed = run(git(&t.path).args(["rev-parse", "--verify", "-q", &format!("refs/remotes/origin/{}", t.branch)])).is_ok();
-    let s = if pushed { on_github(t) } else { Status::default() };
+    // Not pushed: nothing to ask, and nothing kept (a push from a terminal shows at the next look).
+    if crate::worktrees::commit_of(&t.repo, &format!("refs/remotes/origin/{}", t.branch)).is_none() {
+        return Status::default();
+    }
+    let s = on_github(t);
     ASKED.lock().unwrap().insert(key, (Instant::now(), s.clone()));
     s
 }
 
-/// The pushed branch's pull request and latest CI run, gh asked for both at once.
+/// The pushed branch's pull request and latest CI run, gh asked for both at once. A pull request
+/// whose head isn't in the branch's history is an older branch's of the same name, not this one's.
 fn on_github(t: &Tree) -> Status {
-    let ask = |args: &[&str]| out(gh(&t.path).args(args)).ok();
+    let ask = |args: &[&str]| out(gh(&t.repo).args(args)).ok();
     std::thread::scope(|s| {
-        let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url,state"]).and_then(|j| pr_of(&j)));
+        let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url,state,headRefOid"]).and_then(|j| pr_of(&j)).filter(|(.., head)| ours(t, head)));
         let ci = ask(&["run", "list", "--branch", &t.branch, "--limit", "1", "--json", "status,conclusion,url"]).and_then(|j| latest_run(&j));
-        let (pr, pr_state) = pr.join().unwrap_or_default().unzip();
+        let (pr, pr_state) = pr.join().unwrap_or_default().map(|(url, state, _)| (url, state)).unzip();
         Status { pr, pr_state, ci }
     })
 }
 
-/// `gh pr view --json url,state`: its address and state.
-fn pr_of(json: &str) -> Option<(String, &'static str)> {
+/// Commit `head` is the branch's, or in its history, here or on origin.
+fn ours(t: &Tree, head: &str) -> bool {
+    ["refs/heads", "refs/remotes/origin"].iter().any(|at| run(git(&t.repo).args(["merge-base", "--is-ancestor", head, &format!("{at}/{}", t.branch)])).is_ok())
+}
+
+/// `gh pr view --json url,state,headRefOid`: its address, state and head commit.
+fn pr_of(json: &str) -> Option<(String, PrState, String)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let state = match v["state"].as_str()? {
-        "MERGED" => "merged",
-        "CLOSED" => "closed",
-        _ => "open",
+        "MERGED" => PrState::Merged,
+        "CLOSED" => PrState::Closed,
+        _ => PrState::Open,
     };
-    Some((v["url"].as_str()?.into(), state))
+    Some((v["url"].as_str()?.into(), state, v["headRefOid"].as_str().unwrap_or_default().into()))
 }
 
 /// `gh run list --json status,conclusion,url`: the first run's state.
@@ -169,9 +186,10 @@ mod tests {
         assert_eq!(ci(r#"[{"conclusion":"","status":"queued","url":"u"}]"#), Some("pending"));
         assert_eq!(ci(r#"[{"conclusion":"cancelled","status":"completed","url":"u"}]"#), Some("failing"));
         assert_eq!(ci("[]"), None, "no runs on the branch");
-        assert_eq!(pr_of(r#"{"state":"MERGED","url":"https://github.com/cli/cli/pull/1"}"#), Some(("https://github.com/cli/cli/pull/1".into(), "merged")));
-        assert_eq!(pr_of(r#"{"state":"CLOSED","url":"https://github.com/cli/cli/pull/14765"}"#).map(|p| p.1), Some("closed"));
-        assert_eq!(pr_of(r#"{"state":"OPEN","url":"https://github.com/cli/cli/pull/14783"}"#).map(|p| p.1), Some("open"));
+        assert_eq!(pr_of(r#"{"headRefOid":"f00d","state":"MERGED","url":"https://github.com/cli/cli/pull/1"}"#), Some(("https://github.com/cli/cli/pull/1".into(), PrState::Merged, "f00d".into())));
+        assert_eq!(pr_of(r#"{"state":"CLOSED","url":"https://github.com/cli/cli/pull/14765"}"#).map(|p| p.1), Some(PrState::Closed));
+        assert_eq!(pr_of(r#"{"state":"OPEN","url":"https://github.com/cli/cli/pull/14783"}"#).map(|p| p.1), Some(PrState::Open));
+        assert_eq!(serde_json::json!(PrState::Merged), "merged", "as the window reads it");
         assert_eq!(pr_of("no pull requests found"), None);
     }
 
@@ -215,7 +233,16 @@ mod tests {
         git(&base, &["init", "-q", "--bare", bare.to_str().unwrap()]);
         git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
         push(&t).unwrap();
-        assert_eq!(git(&bare, &["rev-parse", &t.branch]), git(&t.path, &["rev-parse", "HEAD"]));
+        let head = git(&t.path, &["rev-parse", "HEAD"]);
+        assert_eq!(git(&bare, &["rev-parse", &t.branch]), head);
+        // A pull request by this branch's name is its own only if its head is in its history: one an
+        // older branch of that name had (here, a commit on main since) isn't.
+        assert!(ours(&t, &head) && ours(&t, &git(&t.path, &["rev-parse", "HEAD~1"])));
+        std::fs::write(repo.join("c.txt"), "c\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "elsewhere"]);
+        assert!(!ours(&t, &git(&repo, &["rev-parse", "HEAD"])), "not in its history");
+        assert!(!ours(&t, "0123456789abcdef0123456789abcdef01234567"), "not known here");
         crate::worktrees::discard(&t);
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -1,5 +1,5 @@
 // Small helpers shared across the UI.
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 
 /** A stable function that always runs the latest `fn`: for handlers registered once (window keys,
  *  daemon events) that must still see current state. */
@@ -41,4 +41,11 @@ export function tokens(n: number, fixed = false) {
 export function parseTokens(s: string) {
   const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
   return m ? Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1)) : NaN;
+}
+
+/** A window's on/off choice kept across restarts: on while `key` holds `on`. Its state, and a toggle. */
+export function useStoredFlag(key: string, on: string) {
+  const [flag, setFlag] = useState(() => stored(key, "") === on);
+  const toggle = () => setFlag((f) => (store(key, f ? "" : on), !f));
+  return [flag, toggle] as const;
 }

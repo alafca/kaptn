@@ -188,6 +188,9 @@ export function Palette(props: { title: string; items: Item[]; start?: number; f
 }
 
 /** Asks before something that can't be undone. `confirm` names the action ("Close pane"). */
+/** What a confirmation asks: its title and words, its button (`action`), and what that does. */
+export type Confirmation = { title: string; body: string; action: string; run: () => void };
+
 export function Confirm(props: { title: string; body: string; confirm: string; onConfirm: () => void; onClose: () => void }) {
   useEscape(props.onClose);
   return (
@@ -223,6 +226,17 @@ export function rowKeys(activate: () => void, menu: (e: React.KeyboardEvent) => 
     },
   };
 }
+
+/** A key handler for a list of rows (those `selector` matches, inside the element it's on): from one
+ *  of them, the arrows move to the next or the one before. Whether it took the key. */
+export const arrowRows = (selector: string) => (e: React.KeyboardEvent<HTMLElement>) => {
+  const row = e.target as HTMLElement;
+  if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || !row.matches(selector)) return false;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(selector)];
+  all[all.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+  e.preventDefault();
+  return true;
+};
 
 /** A keycap, written as the shortcut is (words, one style everywhere): <Keys k="Ctrl+Shift+D" />;
  *  arrows and page keys shortened. */
@@ -384,13 +398,26 @@ export function Rename(props: { value: string; onDone: (v: string | null) => voi
   );
 }
 
-const STATE_LABEL: Record<string, string> = { working: "working", needs: "needs you", done: "done" };
+/** What each state is called (its mark, a chat's header). */
+export const STATE_LABEL: Record<string, string> = { working: "working", needs: "needs you", done: "done" };
 
 /** Status mark; nothing for idle. Each state has its own shape (ring, diamond, dot), not only its
  *  own color, and says its name to screen readers. */
 export function Dot({ state }: { state?: string }) {
   if (!state || !STATE_LABEL[state]) return null;
   return <span className={"dot " + state} role="img" aria-label={STATE_LABEL[state]} title={STATE_LABEL[state]} />;
+}
+
+/** A line saying `who` needs an agent account first, and the way to set one up. */
+export function NeedsAccount({ who, className, onSetUp }: { who: string; className: string; onSetUp: () => void }) {
+  return (
+    <p className={className}>
+      {who} needs an agent account first.{" "}
+      <button className="btn" onClick={onSetUp}>
+        Set up an account
+      </button>
+    </p>
+  );
 }
 
 /** Where an account-based view starts: what it is, and the way to set an account up. */

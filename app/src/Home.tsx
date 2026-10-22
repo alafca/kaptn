@@ -7,11 +7,11 @@ import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
 import type { Account, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
-import { approve, Ask, captainAsks, Composer, fold, lastReply, read, STATE_NAME, turns, useKnown, working, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
+import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
-import { Dot, Page } from "./widgets";
+import { arrowRows, Dot, NeedsAccount, Page } from "./widgets";
 import { useLatest } from "./util";
-import { ago, lasted, plural, prName, shortBranch, shortPath } from "./format";
+import { ago, lasted, needsYou, plural, prName, shortBranch, shortPath } from "./format";
 
 type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   name: (id: number) => string;
@@ -43,26 +43,32 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
   /** A worktree whose pull request is done, archived (asked first when that loses work). */
   onArchive: (f: Finished, then: () => void) => void;
+  /** The worktrees whose pull request is done (the daemon says each minute; `setFinished`: read again). */
+  finished: Finished[];
+  setFinished: (f: Finished[]) => void;
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   /** A note in the window's toast, with an Undo. */
   note: (text: string, undo: () => void) => void;
 };
 
-/** What Home reads once for its sections: the worktrees left behind, the projects and groups. */
-type Shared = { trees: Leftover[]; finished: Finished[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void; knownFailed: boolean; loadKnown: () => void; now: number };
+/** What Home reads once for its sections: the worktrees left behind, the projects and groups; and
+ *  the current chat's events read (`items`), and what it asks on its card. */
+type Shared = { trees: Leftover[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void; knownFailed: boolean; loadKnown: () => void; now: number; items: Item[]; onCard?: AskItem };
 
 export function Home(p: Props) {
-  const [{ trees, finished }, reloadTrees] = useLeftovers(p.panes, p.report);
+  const [trees, reloadTrees] = useLeftovers(p.panes, p.setFinished, p.report);
   const [known, setKnown, knownFailed, loadKnown] = useKnown(p.report);
   const now = useNow();
-  const s: Shared = { trees, finished, reloadTrees, known, setKnown, knownFailed, loadKnown, now };
+  const id = p.thread;
+  const items = useMemo(() => (id === null ? [] : read(p.log[id] ?? [])), [p.log, id]);
   // What the current chat asks is on the card, not again under Needs you.
-  const onCard = captainAsks(p.log).some((a) => a.thread === p.thread && p.threads.some((t) => t.id === p.thread));
+  const onCard = p.threads.some((t) => t.id === id) ? pendingAsk(items) : undefined;
+  const s: Shared = { trees, reloadTrees, known, setKnown, knownFailed, loadKnown, now, items, onCard };
   return (
     <Page title="Home" className="home">
-      <div className="home-body" onKeyDown={rowArrows}>
-        <CaptainCard {...p} known={known} />
+      <div className="home-body" onKeyDown={arrowRows("[data-row]")}>
+        <CaptainCard {...p} {...s} />
         <div className="home-grid">
           <div className="home-col">
             <Rows title="Needs you" rows={needsRows({ ...p, ...s })} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
@@ -79,14 +85,6 @@ export function Home(p: Props) {
   );
 }
 
-/** Arrows move through Home's rows (from one, not from a field). */
-function rowArrows(e: React.KeyboardEvent<HTMLElement>) {
-  if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || !(e.target as HTMLElement).matches("[data-row]")) return;
-  const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
-  all[all.indexOf(e.target as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
-  e.preventDefault();
-}
-
 /** The time now, a minute at a time (how long things have been running). */
 function useNow() {
   const [now, setNow] = useState(Date.now);
@@ -101,24 +99,14 @@ function useNow() {
 
 /** The current chat: your last message and the Captain's last reply (or what it waits on you for),
  *  and the box to message it; sending opens the Captain view. */
-function CaptainCard(p: Props & { known: Known | null }) {
+function CaptainCard(p: Props & Shared) {
   const id = p.thread;
   const t = p.threads.find((x) => x.id === id);
-  const events = useMemo(() => (id === null ? [] : (p.log[id] ?? [])), [p.log, id]);
   // Its events, read back once if this window has none yet.
   useEffect(() => {
     if (id !== null && !p.log[id]) client.request({ t: "captainthread", id }).then(p.setLog, p.report);
   }, [id]);
-  const items = useMemo(() => read(events), [events]);
-  const busy = working(events);
-  const ask = items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone).pop();
-  const send = (text: string) =>
-    client.request({ t: "captainsend", thread: id ?? undefined, text }).then((m) => {
-      p.setThread(m.thread.id);
-      p.loadThreads();
-      p.onCaptain();
-    }, p.report);
-  const state = ask ? "needs" : busy ? "working" : undefined;
+  const { busy, state, send, stop } = chatActions(id, t, p.report, (thread) => (p.setThread(thread), p.loadThreads(), p.onCaptain()));
   return (
     <section className="home-captain" aria-label="Captain">
       <header className="home-captain-head">
@@ -128,21 +116,14 @@ function CaptainCard(p: Props & { known: Known | null }) {
             {t.title}
           </span>
         )}
-        {state && (
-          <span className={"cap-state " + state}>
-            <span aria-hidden>
-              <Dot state={state} />
-            </span>
-            {STATE_NAME[state]}
-          </span>
-        )}
+        <StateChip state={state} />
         <span className="grow" />
         <button className="btn" data-row onClick={p.onCaptain}>
           {t ? "Open chat" : "Open the Captain"}
         </button>
       </header>
-      {t ? <Said items={items} busy={busy} ask={ask} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
-      <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={(text) => void send(text)} onStop={() => void client.request({ t: "captainstop", thread: id! }).catch(p.report)} />
+      {t ? <Said items={p.items} busy={busy} ask={p.onCard} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
+      <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={send} onStop={stop} />
     </section>
   );
 }
@@ -177,15 +158,7 @@ function Said({ items, busy, ask, acts }: { items: Item[]; busy: boolean; ask?: 
 
 /** No chat yet: what the Captain is for (or, with no account, the way to set one up). */
 function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts" | "onSetUp">) {
-  if (agents.length > 0 && !accounts.length)
-    return (
-      <p className="home-captain-none">
-        The Captain needs an agent account first.{" "}
-        <button className="btn" onClick={onSetUp}>
-          Set up an account
-        </button>
-      </p>
-    );
+  if (agents.length > 0 && !accounts.length) return <NeedsAccount who="The Captain" className="home-captain-none" onSetUp={onSetUp} />;
   return <p className="home-captain-none">The Captain runs kaptn for you: ask it to look into a project, or to get agents working on something.</p>;
 }
 
@@ -234,22 +207,17 @@ function Rows({ title, rows, empty }: { title: string; rows: Row[]; empty: strin
   );
 }
 
-/** The panes' worktrees left behind, and those whose pull request is done, read again as worktree
- *  panes come and go (one closing may leave one), and every minute while shown (a PR merged on
- *  GitHub). */
-function useLeftovers(panes: Panes, report: (e: Error) => void) {
+/** The panes' worktrees left behind, and those whose pull request is done (`setFinished`), read
+ *  again as worktree panes come and go (one closing may leave one). A PR merged on GitHub: the
+ *  daemon says so (`finished`). */
+function useLeftovers(panes: Panes, setFinished: (f: Finished[]) => void, report: (e: Error) => void) {
   const [trees, setTrees] = useState<Leftover[]>([]);
-  const [finished, setFinished] = useState<Finished[]>([]);
   const load = () => {
     client.request({ t: "worktrees" }).then((m) => setTrees(m.worktrees), report);
     client.request({ t: "finished" }).then((m) => setFinished(m.worktrees), report);
   };
   useEffect(load, [Object.keys(panes).filter((id) => panes[+id].worktree).join()]);
-  useEffect(() => {
-    const timer = setInterval(() => document.hidden || load(), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return [{ trees, finished }, load] as const;
+  return [trees, load] as const;
 }
 
 const ahead = (w: Leftover) => [w.commits && `${plural(w.commits, "commit")} ahead`, w.changed && `${plural(w.changed, "file")} not committed`].filter(Boolean).join(", ");
@@ -296,21 +264,17 @@ function finishedRow(f: Finished, p: Pick<Props, "name" | "onPane" | "onReview" 
 
 /** What waits for the user: what the Captain asks, panes that ask or are out of usage, flows
  *  waiting, worktrees whose pull request is done, worktrees left behind. */
-function needsRows({ panes, runs, log, thread: current, threads, onRuns, setThread, onCaptain, trees, finished, reloadTrees, ...p }: Props & Shared): Row[] {
+function needsRows({ panes, runs, threads, onCard, onRuns, setThread, onCaptain, trees, finished, reloadTrees, ...p }: Props & Shared): Row[] {
   const { name, onPane } = p;
   // What the current chat asks is on the Captain's card above, with its buttons.
-  const onCard = (thread: number) => thread === current && threads.some((t) => t.id === current);
-  const rows: Row[] = captainAsks(log)
-    .filter(({ thread }) => !onCard(thread))
-    .map(({ thread, item }) => ({ key: `a${item.id}`, state: "needs", text: `The Captain asks: ${item.what}?`, go: () => (setThread(thread), onCaptain()) }));
+  const asks = threads.flatMap((t) => t.asks.filter((a) => a.id !== onCard?.id).map((a) => ({ thread: t.id, ...a })));
+  const rows: Row[] = asks.map(({ thread, id, what }) => ({ key: `a${id}`, state: "needs", text: `The Captain asks: ${what}?`, go: () => (setThread(thread), onCaptain()) }));
+  const waiting = needsYou(panes, runs);
+  for (const [id, x] of waiting.panes) rows.push({ key: `n${id}`, state: "needs", text: `${name(+id)} needs you`, meta: x.asking, go: () => onPane(+id) });
   for (const [id, x] of Object.entries(panes)) {
-    const go = () => onPane(+id);
-    if (x.state === "needs") rows.push({ key: `n${id}`, state: "needs", text: `${name(+id)} needs you`, meta: x.asking, go });
-    if (x.switch_to || x.resume_at) rows.push({ key: `l${id}`, state: "needs", text: `${name(+id)} is out of usage`, go });
+    if (x.switch_to || x.resume_at) rows.push({ key: `l${id}`, state: "needs", text: `${name(+id)} is out of usage`, go: () => onPane(+id) });
   }
-  for (const r of Object.values(runs)) {
-    if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, state: "needs", text: `Flow ${r.flow} waits for you`, go: onRuns });
-  }
+  for (const r of waiting.runs) rows.push({ key: `r${r.id}`, state: "needs", text: `Flow ${r.flow} waits for you`, go: onRuns });
   const done = finished.map((f) => finishedRow(f, p, reloadTrees));
   const left = trees.filter((w) => !finished.some((f) => f.path === w.path)).map((w) => treeRow(w, p, reloadTrees));
   return [...rows, ...done, ...left];
@@ -340,9 +304,9 @@ function runningRows({ panes, name, where, agents, runs, onPane, onRuns, now }: 
 const CI_NAME = { pending: "CI running", passing: "CI passed", failing: "CI failed" } as const;
 
 /** The branches being worked on: each worktree pane's (its pull request and CI, when GitHub has
- *  them) and each left behind (how far it's ahead). */
-function branchRows({ panes, name, ships, onPane, onReview, openUrl, trees }: Props & Shared): Row[] {
-  const rows: Row[] = Object.entries(panes).flatMap(([id, x]) => {
+ *  them). Those left behind are under Needs you. */
+function branchRows({ panes, name, ships, onPane, openUrl }: Props & Shared): Row[] {
+  return Object.entries(panes).flatMap(([id, x]) => {
     if (!x.worktree) return [];
     const ship = ships[+id];
     const pr = ship?.pr;
@@ -358,7 +322,6 @@ function branchRows({ panes, name, ships, onPane, onReview, openUrl, trees }: Pr
       },
     ];
   });
-  return [...rows, ...trees.map((w) => ({ key: `t${w.path}`, text: w.branch, mono: true, meta: [basename(w.repo), ahead(w) || "nothing new", "left behind"].join(" · "), title: `${w.path}. Click to review its changes.`, go: () => onReview(w.path) }))];
 }
 
 /** The last few conversations of every account, to continue (as the Conversations view does). */

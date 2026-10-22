@@ -13,6 +13,11 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
 
+/// Now in unix ms.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
 /// When `pane` (an agent that just finished) can continue, if it stopped on a usage limit.
 /// Only the agent's own reported numbers count: guessing from screen text misfires on ordinary
 /// replies (e.g. "add rate limiting") and on old messages still on screen.

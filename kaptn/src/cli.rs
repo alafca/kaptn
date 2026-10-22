@@ -395,48 +395,68 @@ pub fn home(args: &[String]) -> i32 {
 }
 
 fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
-    let out = |reply: &Value, text: &dyn Fn(&Value) -> String| println!("{}", if as_json { reply.to_string() } else { text(reply) });
-    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let absolute = |d: &str| std::path::absolute(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned());
+    let out = |req: Value, text: &dyn Fn(&Value) -> String| ask(req).map(|reply| println!("{}", if as_json { reply.to_string() } else { text(&reply) }));
     match cmd {
-        HomeCmd::Projects { group } => out(&ask(json!({"t": "projects"}))?, &|r| {
-            let now = crate::resume::now() * 1000;
-            let rows = r["projects"].as_array().into_iter().flatten().filter(|p| group.as_ref().is_none_or(|g| p["groups"].as_array().is_some_and(|gs| gs.iter().any(|x| x == g.as_str()))));
-            let ago = |ms: i64| if ms == 0 { "-".into() } else { format!("{}h ago", (now - ms) / 3_600_000) };
-            let join = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(",");
-            rows.map(|p| [s(&p["path"]), ago(p["updated"].as_i64().unwrap_or(0)), join(&p["agents"]), format!("{} panes, {} need you", p["panes"], p["needs"]), s(&p["branch"]), join(&p["groups"])].join("\t")).collect::<Vec<_>>().join("\n")
-        }),
-        HomeCmd::Groups => out(&ask(json!({"t": "projects"}))?, &|r| {
-            let rows = r["groups"]["groups"].as_array().into_iter().flatten();
-            rows.map(|g| format!("{}\troots: {}\tfolders: {}", s(&g["name"]), g["roots"], g["folders"])).collect::<Vec<_>>().join("\n")
-        }),
-        HomeCmd::Group { name, root, folder, remove } => {
-            let mut groups: crate::projects::Groups = serde_json::from_value(ask(json!({"t": "projects"}))?["groups"].take())?;
-            let (root, folder): (Vec<String>, Vec<String>) = (root.iter().map(|d| absolute(d)).collect(), folder.iter().map(|d| absolute(d)).collect());
-            crate::projects::edit_group(&mut groups, &name, root, folder, remove)?;
-            quiet(ask(json!({"t": "projectssave", "groups": groups}))?, as_json);
-        }
-        HomeCmd::Workspaces => out(&ask(json!({"t": "layout"}))?, &|r| {
-            let l = &r["layout"];
-            let rows = l["workspaces"].as_array().into_iter().flatten();
-            rows.map(|w| [s(&w["id"]), s(&w["name"]), s(&w["path"]), if w["id"] == l["workspace"] { "the user's".into() } else { String::new() }].join("\t")).collect::<Vec<_>>().join("\n")
-        }),
-        HomeCmd::Worktrees => out(&ask(json!({"t": "worktrees"}))?, &|r| {
-            let rows = r["worktrees"].as_array().into_iter().flatten();
-            rows.map(|w| [s(&w["path"]), s(&w["branch"]), s(&w["repo"]), format!("{} commits, {} uncommitted", w["commits"], w["changed"])].join("\t")).collect::<Vec<_>>().join("\n")
-        }),
-        HomeCmd::Archived => out(&ask(json!({"t": "archives"}))?, &|r| {
-            let rows = r["archived"].as_array().into_iter().flatten();
-            rows.map(|a| [a["at"].to_string(), s(&a["branch"]), s(&a["repo"]), s(&a["pr"]), s(&a["workspace_name"]), s(&a["title"])].join("\t")).collect::<Vec<_>>().join("\n")
-        }),
-        HomeCmd::Open { folder, name } => out(&ask(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}))?, &|r| s(&r["id"])),
-        HomeCmd::Sessions { folder } => out(&ask(json!({"t": "sessions"}))?, &|r| {
-            let here = |c: &Value| folder.as_ref().is_none_or(|f| crate::sessions::same_dir(std::path::Path::new(&s(&c["cwd"])), std::path::Path::new(&absolute(f))));
-            let rows = r["sessions"].as_array().into_iter().flatten().filter(|c| here(c));
-            rows.map(|c| [s(&c["agent"]), s(&c["account"]), s(&c["id"]), c["updated"].to_string(), s(&c["cwd"]), s(&c["title"])].join("\t")).collect::<Vec<_>>().join("\n")
-        }),
+        HomeCmd::Projects { group } => out(json!({"t": "projects"}), &|r| projects_text(r, group.as_deref())),
+        HomeCmd::Groups => out(json!({"t": "projects"}), &groups_text),
+        HomeCmd::Group { name, root, folder, remove } => group_command(&name, &root, &folder, remove, as_json),
+        HomeCmd::Workspaces => out(json!({"t": "layout"}), &workspaces_text),
+        HomeCmd::Worktrees => out(json!({"t": "worktrees"}), &worktrees_text),
+        HomeCmd::Archived => out(json!({"t": "archives"}), &archived_text),
+        HomeCmd::Open { folder, name } => out(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}), &|r| text_of(&r["id"])),
+        HomeCmd::Sessions { folder } => out(json!({"t": "sessions"}), &|r| sessions_text(r, folder.as_deref())),
     }
+}
+
+fn text_of(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+fn absolute(d: &str) -> String {
+    std::path::absolute(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// Lines of tab-separated fields, one per item of `list`.
+fn lines(list: &Value, row: impl Fn(&Value) -> Vec<String>) -> String {
+    list.as_array().into_iter().flatten().map(|x| row(x).join("\t")).collect::<Vec<_>>().join("\n")
+}
+
+fn projects_text(r: &Value, group: Option<&str>) -> String {
+    let now = crate::resume::now_ms();
+    let ago = |ms: i64| if ms == 0 { "-".into() } else { format!("{}h ago", (now - ms) / 3_600_000) };
+    let join = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(",");
+    let rows = r["projects"].as_array().into_iter().flatten().filter(|p| group.is_none_or(|g| p["groups"].as_array().is_some_and(|gs| gs.iter().any(|x| x == g))));
+    rows.map(|p| [text_of(&p["path"]), ago(p["updated"].as_i64().unwrap_or(0)), join(&p["agents"]), format!("{} panes, {} need you", p["panes"], p["needs"]), text_of(&p["branch"]), join(&p["groups"])].join("\t")).collect::<Vec<_>>().join("\n")
+}
+
+fn groups_text(r: &Value) -> String {
+    lines(&r["groups"]["groups"], |g| vec![text_of(&g["name"]), format!("roots: {}", g["roots"]), format!("folders: {}", g["folders"])])
+}
+
+fn group_command(name: &str, root: &[String], folder: &[String], remove: bool, as_json: bool) -> anyhow::Result<()> {
+    let mut groups: crate::projects::Groups = serde_json::from_value(ask(json!({"t": "projects"}))?["groups"].take())?;
+    crate::projects::edit_group(&mut groups, name, root.iter().map(|d| absolute(d)).collect(), folder.iter().map(|d| absolute(d)).collect(), remove)?;
+    quiet(ask(json!({"t": "projectssave", "groups": groups}))?, as_json);
     Ok(())
+}
+
+fn workspaces_text(r: &Value) -> String {
+    let l = &r["layout"];
+    lines(&l["workspaces"], |w| vec![text_of(&w["id"]), text_of(&w["name"]), text_of(&w["path"]), if w["id"] == l["workspace"] { "the user's".into() } else { String::new() }])
+}
+
+fn worktrees_text(r: &Value) -> String {
+    lines(&r["worktrees"], |w| vec![text_of(&w["path"]), text_of(&w["branch"]), text_of(&w["repo"]), format!("{} commits, {} uncommitted", w["commits"], w["changed"])])
+}
+
+fn archived_text(r: &Value) -> String {
+    lines(&r["archived"], |a| vec![a["at"].to_string(), text_of(&a["branch"]), text_of(&a["repo"]), text_of(&a["pr"]), text_of(&a["workspace_name"]), text_of(&a["title"])])
+}
+
+fn sessions_text(r: &Value, folder: Option<&str>) -> String {
+    let here = |c: &Value| folder.is_none_or(|f| crate::sessions::same_dir(std::path::Path::new(&text_of(&c["cwd"])), std::path::Path::new(&absolute(f))));
+    let rows = r["sessions"].as_array().into_iter().flatten().filter(|c| here(c));
+    rows.map(|c| [text_of(&c["agent"]), text_of(&c["account"]), text_of(&c["id"]), c["updated"].to_string(), text_of(&c["cwd"]), text_of(&c["title"])].join("\t")).collect::<Vec<_>>().join("\n")
 }
 
 /// Runs one `kaptn flow` command; the exit code.

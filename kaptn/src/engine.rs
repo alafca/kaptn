@@ -70,11 +70,14 @@ pub enum Answer {
 }
 
 /// Who sent a request: a window's connection (0: over HTTP), and the pane it came from when that
-/// pane's own token signed it (`kaptn pane` or a hook running inside the pane).
+/// pane's own token signed it (`kaptn pane` or a hook running inside the pane); `parent`: that pane,
+/// or the Captain thread whose token signed it: the parent of what it starts, and what has seen a
+/// helper it waits on (wake.rs).
 #[derive(Clone, Copy)]
 pub struct Caller {
     pub conn: u64,
     pub pane: Option<u32>,
+    pub parent: Option<crate::wake::Parent>,
 }
 
 /// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
@@ -85,15 +88,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
-        Req::Spawn(mut s) => {
-            if let Some(c) = by.pane {
-                if ancestors(st, c).len() >= MAX_DEPTH {
-                    return Answer::Now(Msg::error(format!("pane {c} is a helper's helper: it can't start more panes")));
-                }
-                (s.parent, s.near) = (Some(c), s.near.or(Some(c)));
-            }
-            return blocking(move || spawn_pane(&st2, s, from));
-        }
+        Req::Spawn(s) => return spawn_for(st, s, by),
         Req::Usage { offset } => return blocking(move || usage_msg(&st2, offset)),
         Req::Projects => return blocking(move || projects_msg(&st2)),
         Req::WorkspaceOpen { path, name } => Msg::Workspace { id: crate::layout::open_workspace(st, &path, name.as_deref()) },
@@ -108,22 +103,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
         Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: crate::worktrees::ahead(left(&st2)) }),
-        Req::Diff { of } => {
-            // A pane without a worktree of its own: what isn't committed in its folder.
-            let dir = match &of {
-                Target::Pane(id) => match st.pane(*id) {
-                    Some(p) if p.tree.is_none() => Some(PathBuf::from(&*p.cwd.lock().unwrap())),
-                    Some(_) => None,
-                    None => return Answer::Now(Msg::error(format!("no pane {id}"))),
-                },
-                Target::Path(_) => None,
-            };
-            let diff = move || match dir {
-                Some(dir) => crate::worktrees::changes(&dir, None),
-                None => tree_for(&st2, by, &of).and_then(|t| crate::worktrees::changes(&t.path, Some(&t))),
-            };
-            return blocking(move || diff().map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
-        }
+        Req::Diff { of } => return diff(st, of, by),
         Req::WorktreeEnd { of, merge } => return blocking(move || end_tree(&st2, by, &of, merge).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Commit { of, message } => return on_tree(st, by, of, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),
         Req::Push { of } => return on_tree(st, by, of, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
@@ -131,41 +111,18 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Ship { of } => return on_tree(st, by, of, |t| Ok(Msg::Ship(crate::ship::status(&t)))),
         Req::Finished => return blocking(move || Msg::Finished { worktrees: crate::archive::finished(&st2) }),
         Req::Archives => return blocking(|| Msg::Archives { archived: crate::archive::list() }),
-        Req::Archive { of } => {
-            // The other windows hear of it, as of one kaptn archived by itself.
-            return blocking(move || crate::archive::archive(&st2, by, &of).map_or_else(Msg::error, |a| {
-                let m = Msg::Archived(Box::new(a));
-                st2.emit(from, &m);
-                m
-            }));
-        }
+        Req::Archive { of } => return blocking(move || archive_msg(&st2, by, &of)),
         Req::Restore { .. } | Req::ArchivedRemove { .. } if helper(st, by).is_some() => Msg::error("a helper can't restore or forget archived worktrees"),
         Req::Restore { at } => return blocking(move || crate::archive::restore(&st2, at, from).unwrap_or_else(Msg::error)),
         Req::ArchivedRemove { at } => return blocking(move || crate::archive::forget(at).map_or_else(Msg::error, |_| Msg::Ok)),
-        Req::PrKeep { pr } => return blocking(move || (crate::archive::keep(&pr), Msg::Ok).1),
-        Req::SwitchAccount { id, account } => {
-            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-            if let Err(e) = may_drive(st, by, &p) {
-                return Answer::Now(Msg::error(e));
-            }
-            // Offered after a usage limit stopped it: it goes on with what it was doing.
-            return blocking(move || crate::switch::go(&st2, &p, &account, true).map_or_else(Msg::error, |_| Msg::Ok));
-        }
+        Req::PrKeep { pr } => return blocking(move || crate::archive::keep(&pr).map_or_else(Msg::error, |()| Msg::Ok)),
+        Req::SwitchAccount { id, account } => return switch_account(st, id, account, by),
         Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
         Req::MemorySave { path, was, text, cwd } => return blocking(move || crate::memory::save(&memory_files(&st2, &cwd), &path, &was, &text).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
         Req::RoleSave { name, role, to_folder, cwd } => return blocking(move || crate::roles::save(&name, &role, to_folder, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |_| Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) })),
         Req::Roles { cwd } => return blocking(move || Msg::Roles { roles: crate::roles::list(&crate::flowfile::folder(&cwd)) }),
-        Req::Wait { id, text, timeout } => {
-            return Answer::Later(Box::pin(async move {
-                let reply = wait_pane(&st2, id, text, timeout).await;
-                // What the wait said, the pane that asked won't be told again (wake.rs).
-                if let Some(c) = by.pane {
-                    crate::wake::seen(&st2, crate::wake::Parent::Pane(c), id);
-                }
-                reply
-            }));
-        }
+        Req::Wait { id, text, timeout } => return wait_for(st, id, text, timeout, by),
         Req::List => {
             let mut panes: Vec<_> = st.all_panes().iter().map(|p| p.info()).collect();
             panes.sort_by_key(|p| p.id);
@@ -191,9 +148,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
         Req::Result { id } => on_pane(id, &|p| {
-            if let Some(c) = by.pane {
-                crate::wake::seen(st, crate::wake::Parent::Pane(c), id);
-            }
+            by.parent.inspect(|&parent| crate::wake::seen(st, parent, id));
             prompt::read_result(p)
         }),
         Req::Seen { id } => on_pane(id, &|p| {
@@ -204,7 +159,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         }),
         // Flows read and write files: on the blocking pool, not the connection's task.
         Req::FlowDecide { .. } | Req::FlowStop { .. } if by.pane.is_some() => Msg::error("that's for the user to decide"),
-        req @ (Req::FlowRun { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req)),
+        req @ (Req::FlowRun { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req, by.parent)),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
         Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| {
             if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
@@ -243,16 +198,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         },
         Req::OpenFolder { .. } | Req::OpenLink { .. } if by.pane.is_some() => Msg::error("a pane can't open folders or links"),
         Req::OpenFolder { path } => crate::links::open_folder(&path).map_or_else(Msg::error, |()| Msg::Ok),
-        Req::OpenLink { id, target } => {
-            // No pane: a link outside them (the Captain's answers), a web address.
-            let cwd = match id.map(|id| st.pane(id).ok_or(id)) {
-                Some(Ok(p)) => PathBuf::from(&*p.cwd.lock().unwrap()),
-                Some(Err(id)) => return Answer::Now(Msg::error(format!("no pane {id}"))),
-                None if target.starts_with("https://") || target.starts_with("http://") => PathBuf::new(),
-                None => return Answer::Now(Msg::error("only a web address opens from outside a pane")),
-            };
-            return blocking(move || crate::links::open(&cwd, &target).map_or_else(Msg::error, |()| Msg::Ok));
-        }
+        Req::OpenLink { id, target } => return open_link(st, id, target),
         Req::LinkPaths { id, paths } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
@@ -270,13 +216,87 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
     })
 }
 
+/// A pane started for the caller: a pane's helper is placed beside it, and no deeper than
+/// MAX_DEPTH; what the caller starts has it for its parent (wake.rs).
+fn spawn_for(st: &Arc<St>, mut s: SpawnReq, by: Caller) -> Answer {
+    if let Some(c) = by.pane {
+        if ancestors(st, c).len() >= MAX_DEPTH {
+            return Answer::Now(Msg::error(format!("pane {c} is a helper's helper: it can't start more panes")));
+        }
+        s.near = s.near.or(Some(c));
+    }
+    s.parent = by.parent;
+    let st = st.clone();
+    blocking(move || spawn_pane(&st, s, by.conn))
+}
+
+/// `wait_pane`; what it said, the caller won't be told again (wake.rs).
+fn wait_for(st: &Arc<St>, id: u32, text: Option<String>, timeout: Option<u64>, by: Caller) -> Answer {
+    let st = st.clone();
+    Answer::Later(Box::pin(async move {
+        let reply = wait_pane(&st, id, text, timeout).await;
+        by.parent.inspect(|&parent| crate::wake::seen(&st, parent, id));
+        reply
+    }))
+}
+
+/// Archives a worktree; the other windows hear of it, as of one kaptn archived by itself.
+fn archive_msg(st: &St, by: Caller, of: &Target) -> Msg {
+    crate::archive::archive(st, by, of).map_or_else(Msg::error, |a| {
+        let m = Msg::Archived(Box::new(a));
+        st.emit(by.conn, &m);
+        m
+    })
+}
+
+/// Pane `id` goes on in `account` (offered after a usage limit stopped it), with what it was doing.
+fn switch_account(st: &Arc<St>, id: u32, account: String, by: Caller) -> Answer {
+    let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+    if let Err(e) = may_drive(st, by, &p) {
+        return Answer::Now(Msg::error(e));
+    }
+    let st = st.clone();
+    blocking(move || crate::switch::go(&st, &p, &account, true).map_or_else(Msg::error, |_| Msg::Ok))
+}
+
+/// Opens a link a pane shows (from its folder), or, outside the panes (the Captain's answers), a web
+/// or mail address.
+fn open_link(st: &St, id: Option<u32>, target: String) -> Answer {
+    let cwd = match id.map(|id| st.pane(id).ok_or(id)) {
+        Some(Ok(p)) => PathBuf::from(&*p.cwd.lock().unwrap()),
+        Some(Err(id)) => return Answer::Now(Msg::error(format!("no pane {id}"))),
+        None if crate::links::is_address(&target) => PathBuf::new(),
+        None => return Answer::Now(Msg::error("only a web or mail address opens from outside a pane")),
+    };
+    blocking(move || crate::links::open(&cwd, &target).map_or_else(Msg::error, |()| Msg::Ok))
+}
+
+/// What the worktree `of` names changed, to review; a pane without a worktree of its own: what isn't
+/// committed in its folder.
+fn diff(st: &Arc<St>, of: Target, by: Caller) -> Answer {
+    let dir = match &of {
+        Target::Pane(id) => match st.pane(*id) {
+            Some(p) if p.tree.is_none() => Some(PathBuf::from(&*p.cwd.lock().unwrap())),
+            Some(_) => None,
+            None => return Answer::Now(Msg::error(format!("no pane {id}"))),
+        },
+        Target::Path(_) => None,
+    };
+    let st = st.clone();
+    let diff = move || match dir {
+        Some(dir) => crate::worktrees::changes(&dir, None),
+        None => tree_for(&st, by, &of).and_then(|t| crate::worktrees::changes(&t.path, Some(&t))),
+    };
+    blocking(move || diff().map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }))
+}
+
 /// The panes above `id`: the one that started it, the one that started that, and so on.
 fn ancestors(st: &St, id: u32) -> Vec<u32> {
     let mut up = vec![];
-    let mut cur = st.pane(id).and_then(|p| p.parent);
+    let mut cur = st.pane(id).and_then(|p| p.parent_pane());
     while let Some(p) = cur.filter(|p| !up.contains(p) && up.len() < 16) {
         up.push(p);
-        cur = st.pane(p).and_then(|p| p.parent);
+        cur = st.pane(p).and_then(|p| p.parent_pane());
     }
     up
 }
@@ -340,17 +360,17 @@ pub(crate) fn end_tree(st: &St, by: Caller, of: &Target, merge: bool) -> anyhow:
 
 /// The helper pane (one an agent started) the request comes from, if it does.
 fn helper(st: &St, by: Caller) -> Option<u32> {
-    by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent.is_some()))
+    by.pane.filter(|&c| st.pane(c).is_some_and(|c| c.parent_pane().is_some()))
 }
 
-/// The flow requests (runner.rs).
-fn flows(st: &Arc<St>, req: Req) -> Msg {
+/// The flow requests (runner.rs); a run started has `parent` for its parent (wake.rs).
+fn flows(st: &Arc<St>, req: Req, parent: Option<crate::wake::Parent>) -> Msg {
     match req {
         Req::FlowRun { flow, from, input, input_file, cwd, set } => match crate::runner::find(&flow, from.as_deref(), &crate::flowfile::folder(&cwd)).and_then(|f| {
             let cwd = crate::flowfile::folder(&cwd);
             let input = crate::runner::input_for(&f, &input, input_file.as_deref(), &cwd)?;
             anyhow::ensure!(!input.trim().is_empty(), "the run needs its input: a task, or a file (--file)");
-            crate::runner::start(st, f, input, set, cwd)
+            crate::runner::start(st, f, input, set, cwd, parent)
         }) {
             Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, |r| Msg::Run(Box::new(r))),
             Err(e) => Msg::error(e),
@@ -548,9 +568,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     };
     let st3 = st.clone();
     let emit = move |m: Msg| {
-        // A helper finished or needs the user: the pane or Captain thread that started it hears of it (wake.rs).
-        if let (Msg::State { state: s @ (PaneState::Done | PaneState::Needs), .. }, Some(p)) = (&m, st3.pane(id)) {
-            crate::wake::tell(&st3, &p, Some(*s));
+        // A helper finished, needs the user, or works again: the pane or Captain thread that started
+        // it hears of it (wake.rs).
+        if let (Msg::State { state, .. }, Some(p)) = (&m, st3.pane(id)) {
+            crate::wake::tell(&st3, &p, Some(*state));
         }
         match &m {
             Msg::State { state: PaneState::Done, .. } => {

@@ -111,6 +111,14 @@ fn migrate(v: &mut Value) {
 }
 
 /// Sets one setting; unknown keys and wrong types are refused (the client is untrusted input).
+impl Settings {
+    /// Sizes and lengths a window could only send by mistake (or worse) are refused.
+    fn in_range(&self) -> bool {
+        let short = |s: &String| s.len() <= 200;
+        (6..=40).contains(&self.font_size) && self.scrollback <= 100_000 && short(&self.font_family) && self.switch_accounts.len() <= 100 && self.switch_accounts.iter().all(short) && short(&self.captain_agent) && self.captain.len() <= 100 && self.captain.iter().all(|(a, p)| [a, &p.account, &p.model].into_iter().all(short))
+    }
+}
+
 pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
     let mut s = st.settings.lock().unwrap();
     let mut v = serde_json::to_value(&*s).unwrap();
@@ -122,7 +130,7 @@ pub fn set(st: &St, key: &str, value: serde_json::Value) -> Msg {
         Ok(n) => n,
         Err(e) => return Msg::error(e),
     };
-    if !(6..=40).contains(&new.font_size) || new.scrollback > 100_000 || new.font_family.len() > 200 || new.switch_accounts.len() > 100 || new.switch_accounts.iter().any(|a| a.len() > 200) || new.captain_agent.len() > 200 || new.captain.len() > 100 || new.captain.iter().any(|(a, p)| [a, &p.account, &p.model].iter().any(|s| s.len() > 200)) {
+    if !new.in_range() {
         return Msg::error(format!("{key}: out of range"));
     }
     if let Err(e) = crate::files::write_atomic(&path(), &serde_json::to_vec_pretty(&new).unwrap()) {

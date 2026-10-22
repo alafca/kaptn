@@ -10,6 +10,7 @@
 //! a single node's edits are. Only git plumbing: the user's index, branch and hooks are never
 //! touched, and the commits kaptn makes live on its own branches (`kaptn/<run>/<node>`), removed
 //! once merged.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -38,6 +39,11 @@ pub(crate) fn run(c: &mut Command) -> anyhow::Result<String> {
 /// The folder is in a git repository (else parallel editing nodes take turns).
 pub fn is_repo(dir: &Path) -> bool {
     run(git(dir).args(["rev-parse", "--is-inside-work-tree"])).is_ok_and(|s| s == "true")
+}
+
+/// The commit `rev` (a ref like `refs/heads/x`, or a commit) is in the repository at `dir`.
+pub fn commit_of(dir: &Path, rev: &str) -> Option<String> {
+    run(git(dir).args(["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")])).ok()
 }
 
 /// The root of the repository `dir` is in: git names files from there, wherever in it `dir` is.
@@ -184,7 +190,8 @@ pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
     anyhow::ensure!(is_repo(cwd), "{} isn't in a git repository", cwd.display());
     let repo = root(cwd)?;
     let (Some(parent), Some(stem)) = (repo.parent(), repo.file_name()) else { anyhow::bail!("{} has no folder beside it", repo.display()) };
-    let free = |(path, branch): &(PathBuf, String)| !path.exists() && run(git(&repo).args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])).is_err();
+    let archived: Vec<(PathBuf, String)> = crate::archive::list().into_iter().map(|a| (a.tree.repo, a.tree.branch)).collect();
+    let free = |(path, branch): &(PathBuf, String)| !path.exists() && !taken(&repo, branch, &archived);
     let (path, branch) = (1..)
         .map(|n| if n == 1 { name.to_string() } else { format!("{name}-{n}") })
         .map(|n| (parent.join(format!("{}-{n}", stem.to_string_lossy())), format!("kaptn/{n}")))
@@ -198,6 +205,13 @@ pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
     Ok((Tree { repo, path, branch, base }, start))
 }
 
+/// A branch name a new worktree can't have: one the repository or origin has, or an archived
+/// worktree's (`archived`: their repositories and branches). A pull request found by that name would
+/// be taken as the new one's, and archive it.
+fn taken(repo: &Path, branch: &str, archived: &[(PathBuf, String)]) -> bool {
+    ["refs/heads", "refs/remotes/origin"].iter().any(|at| commit_of(repo, &format!("{at}/{branch}")).is_some()) || archived.iter().any(|(r, b)| b == branch && crate::sessions::same_dir(r, repo))
+}
+
 /// What git doesn't give a new worktree, copied in (`copied`).
 fn set_up(repo: &Path, path: &Path) {
     for rel in copied(repo) {
@@ -207,27 +221,44 @@ fn set_up(repo: &Path, path: &Path) {
     }
 }
 
-/// An archived worktree (archive.rs) made again, at its old folder, set up as a new one is: its
-/// branch as origin has it (fetched), else at `commit` (GitHub may delete a branch once it's merged).
+/// An archived worktree (archive.rs) made again, at its old folder, set up as a new one is: at
+/// `commit`, its branch's last, so what wasn't pushed comes back too; at its branch as origin has it
+/// (fetched) when that has `commit` in it (more came on GitHub) or `commit` isn't there.
 pub fn restore(t: &Tree, commit: &str) -> anyhow::Result<()> {
     anyhow::ensure!(!t.path.exists(), "{} is there already", t.path.display());
-    let has = |rev: &str| run(git(&t.repo).args(["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")])).is_ok();
-    anyhow::ensure!(!has(&format!("refs/heads/{}", t.branch)), "the repository has a branch {} already", t.branch);
+    anyhow::ensure!(commit_of(&t.repo, &format!("refs/heads/{}", t.branch)).is_none(), "the repository has a branch {} already", t.branch);
     let remote = format!("refs/remotes/origin/{}", t.branch);
+    // A failed fetch (the branch deleted on GitHub) leaves the ref as it was, maybe stale: `commit` wins then.
     let _ = run(git(&t.repo).args(["fetch", "-q", "origin", &format!("+refs/heads/{}:{remote}", t.branch)]));
-    let from = [remote.as_str(), commit].into_iter().find(|c| !c.is_empty() && has(c));
-    let from = from.ok_or_else(|| anyhow::anyhow!("{} isn't on origin any more, nor in the repository", t.branch))?;
+    let origin = commit_of(&t.repo, &remote);
+    let mine = Some(commit).filter(|c| !c.is_empty() && commit_of(&t.repo, c).is_some());
+    let from = match (mine, origin.as_deref()) {
+        (Some(c), Some(o)) if run(git(&t.repo).args(["merge-base", "--is-ancestor", c, o])).is_err() => c,
+        (Some(c), None) => c,
+        (_, Some(o)) => o,
+        (None, None) => anyhow::bail!("{} isn't on origin any more, nor in the repository", t.branch),
+    };
     add(&t.repo, &t.path, from, Some(&t.branch))?;
     set_up(&t.repo, &t.path);
     Ok(())
 }
 
 /// What removing a pushed worktree would lose: its commits that aren't on origin's copy of its
-/// branch, and its uncommitted files (what setup copied in not counted). Can't tell: one commit.
-pub fn unpushed(t: &Tree) -> (u32, u32) {
+/// branch, and its uncommitted files (but `exclude`, what setup copied in: `copies`). Can't tell: one
+/// commit.
+pub fn unpushed(t: &Tree, exclude: &[String]) -> (u32, u32) {
     let range = format!("refs/remotes/origin/{0}..refs/heads/{0}", t.branch);
     let commits = run(git(&t.repo).args(["rev-list", "--count", &range])).ok().and_then(|n| n.parse().ok()).unwrap_or(1);
-    (commits, uncommitted(t, &untracked_copies(&t.repo)))
+    (commits, uncommitted(t, exclude))
+}
+
+/// `untracked_copies` of each repository `trees` are in, worked out once each.
+pub fn copies<'a>(trees: impl IntoIterator<Item = &'a Tree>) -> HashMap<PathBuf, Vec<String>> {
+    let mut out = HashMap::new();
+    for t in trees {
+        out.entry(t.repo.clone()).or_insert_with(|| untracked_copies(&t.repo));
+    }
+    out
 }
 
 /// The files it changed but didn't commit, but `exclude` (`untracked_copies`).
@@ -379,15 +410,14 @@ pub fn left(kept: Vec<Tree>, live: &[PathBuf]) -> Vec<Tree> {
 /// Each of `trees`, with its commits ahead and its uncommitted files (what setup copied in not
 /// counted, worked out once per repository).
 pub fn ahead(trees: Vec<Tree>) -> Vec<Leftover> {
-    let mut copies: std::collections::HashMap<PathBuf, Vec<String>> = Default::default();
-    let mut one = |t: Tree| {
+    let copies = copies(&trees);
+    let one = |t: Tree| {
         let base = if t.base.is_empty() { "HEAD" } else { &t.base };
         let commits = run(git(&t.repo).args(["rev-list", "--count", &format!("{base}..{}", t.branch)])).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let exclude = copies.entry(t.repo.clone()).or_insert_with(|| untracked_copies(&t.repo));
-        let changed = uncommitted(&t, exclude);
+        let changed = uncommitted(&t, &copies[&t.repo]);
         Leftover { tree: t, commits, changed }
     };
-    trees.into_iter().map(&mut one).collect()
+    trees.into_iter().map(one).collect()
 }
 
 /// Where a run's node works: `<folder>/.kaptn/worktrees/<run>-<node>` (inside the folder, so
@@ -460,25 +490,41 @@ mod tests {
         sh(&t.path, &["add", "a.txt"]);
         sh(&t.path, &["commit", "-q", "-m", "a"]);
         sh(&t.path, &["push", "-q", "origin", &t.branch]);
+        let unpushed = |t: &Tree| unpushed(t, &copies([t])[&t.repo]);
         assert_eq!(unpushed(&t), (0, 0), "all on origin");
+        let pushed = sh(&repo, &["rev-parse", &t.branch]);
         std::fs::write(t.path.join("b.txt"), "b\n").unwrap();
         sh(&t.path, &["add", "b.txt"]);
         sh(&t.path, &["commit", "-q", "-m", "b"]);
         std::fs::write(t.path.join("c.txt"), "c\n").unwrap();
         assert_eq!(unpushed(&t), (1, 1), "a commit not pushed, a file not committed");
 
-        // Archived (removed), then made again: origin's branch, .env copied in again.
+        // Archived (removed), then made again: at its last commit, the one not pushed too; .env
+        // copied in again.
         let commit = sh(&repo, &["rev-parse", &t.branch]);
         discard(&t);
+        // Its name isn't a new worktree's while origin or the archive has it.
+        assert!(taken(&repo, &t.branch, &[]), "on origin");
+        let archived = [(repo.clone(), "kaptn/old".to_string())];
+        assert!(taken(&repo, "kaptn/old", &archived) && !taken(&base, "kaptn/old", &archived) && !taken(&repo, "kaptn/new", &archived));
         restore(&t, &commit).unwrap();
-        assert!(t.path.join("a.txt").exists() && !t.path.join("b.txt").exists() && t.path.join(".env").exists(), "as origin has it");
+        assert!(t.path.join("b.txt").exists() && t.path.join(".env").exists(), "its unpushed commit kept");
         assert!(restore(&t, &commit).unwrap_err().to_string().contains("is there already"));
-        // Gone from origin (deleted once merged): from the commit it had.
+        // Origin has more than the commit kept: origin's.
+        sh(&t.path, &["push", "-q", "origin", &t.branch]);
+        discard(&t);
+        restore(&t, &pushed).unwrap();
+        assert!(t.path.join("b.txt").exists(), "as origin has it");
+        // Gone from origin (deleted once merged), its ref here stale: from the commit it had.
         discard(&t);
         sh(&repo, &["push", "-q", "origin", "--delete", &t.branch]);
+        sh(&repo, &["update-ref", &format!("refs/remotes/origin/{}", t.branch), &pushed]);
         restore(&t, &commit).unwrap();
         assert!(t.path.join("b.txt").exists(), "at the commit it had");
         discard(&t);
+        assert!(restore(&t, "").is_ok_and(|()| !t.path.join("b.txt").exists()), "no commit kept: origin's, stale as it is");
+        discard(&t);
+        sh(&repo, &["update-ref", "-d", &format!("refs/remotes/origin/{}", t.branch)]);
         assert!(restore(&t, "").is_err(), "nowhere to come back from");
         let _ = std::fs::remove_dir_all(&base);
     }

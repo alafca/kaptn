@@ -24,9 +24,6 @@ function dayGroup(t: number, today: number) {
   return month(t);
 }
 
-/** What the folders list picks to show the archived worktrees instead (no folder's key). */
-const ARCHIVED = "\u0000archived";
-
 /** The folder a conversation was in, as one key (the OS's case and separators aside). */
 const folderKey = (cwd: string) => cwd.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
 
@@ -61,6 +58,8 @@ export function Conversations(p: Props) {
   const [all, setAll] = useState<Conversation[] | null>(null);
   const [q, setQ] = useState("");
   const [folder, setFolder] = useState<string>();
+  /** The archived worktrees shown instead of the conversations. */
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [agent, setAgent] = useState<string>();
   const [sel, setSel] = useState(0);
   const [archived, setArchived] = useState<Archived[] | null>(null);
@@ -96,80 +95,78 @@ export function Conversations(p: Props) {
   return (
     <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder.</span>}>
       <div className="vs">
-        <FolderNav all={all} folder={folder} setFolder={setFolder} archived={archived} />
-        {folder === ARCHIVED ? (
-          <ArchivedList list={archived} today={today} onRestore={p.onRestore} onRemove={unarchive} openUrl={p.openUrl} />
-        ) : (
-          <section className="sessions-body">
-            <div className="sessions-bar">
-              <input
-                autoFocus
-                type="search"
-                role="combobox"
-                aria-label="Search conversations"
-                aria-expanded
-                aria-controls={id}
-                aria-activedescendant={shown[sel] ? `${id}-${sel}` : undefined}
-                placeholder="Search what was asked, a folder, an account…"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={onKey}
-              />
-              {agentsHere.length > 1 && (
-                <div className="chips" role="group" aria-label="Agents">
-                  {[undefined, ...agentsHere].map((a) => (
-                    <button key={a ?? ""} className="chip" aria-pressed={agent === a} onClick={() => setAgent(a)}>
-                      {a ? agentName(p.agents, a) : "All"}
-                    </button>
-                  ))}
+        <FolderNav all={all} folder={folder} setFolder={setFolder} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} archived={archived} />
+        {archivedOpen && <ArchivedList list={archived} today={today} onRestore={p.onRestore} onRemove={unarchive} openUrl={p.openUrl} />}
+        <section className="sessions-body" hidden={archivedOpen}>
+          <div className="sessions-bar">
+            <input
+              autoFocus
+              type="search"
+              role="combobox"
+              aria-label="Search conversations"
+              aria-expanded
+              aria-controls={id}
+              aria-activedescendant={shown[sel] ? `${id}-${sel}` : undefined}
+              placeholder="Search what was asked, a folder, an account…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={onKey}
+            />
+            {agentsHere.length > 1 && (
+              <div className="chips" role="group" aria-label="Agents">
+                {[undefined, ...agentsHere].map((a) => (
+                  <button key={a ?? ""} className="chip" aria-pressed={agent === a} onClick={() => setAgent(a)}>
+                    {a ? agentName(p.agents, a) : "All"}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
+            {!shown.length && <p className="palette-none">{empty}</p>}
+            {byDay(shown, today).map((g) => (
+              <div key={g.name} role="group" aria-label={g.name}>
+                <div className="ses-day" aria-hidden>
+                  {g.name}
                 </div>
-              )}
-            </div>
-            <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
-              {!shown.length && <p className="palette-none">{empty}</p>}
-              {byDay(shown, today).map((g) => (
-                <div key={g.name} role="group" aria-label={g.name}>
-                  <div className="ses-day" aria-hidden>
-                    {g.name}
+                {g.rows.map(([c, n]) => (
+                  <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>
+                    <span className="ses-title" title={c.title}>
+                      {c.title}
+                    </span>
+                    <span className="ses-when">{when(c.updated, today)}</span>
+                    <span className="ses-meta">
+                      {who(c)}
+                      {!folder && <span title={c.cwd}> · {basename(c.cwd) || c.cwd}</span>}
+                    </span>
                   </div>
-                  {g.rows.map(([c, n]) => (
-                    <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>
-                      <span className="ses-title" title={c.title}>
-                        {c.title}
-                      </span>
-                      <span className="ses-when">{when(c.updated, today)}</span>
-                      <span className="ses-meta">
-                        {who(c)}
-                        {!folder && <span title={c.cwd}> · {basename(c.cwd) || c.cwd}</span>}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </Page>
   );
 }
 
-/** The folders, newest first, to narrow to; then the archived worktrees (`ARCHIVED`). */
-function FolderNav({ all, folder, setFolder, archived }: { all: Conversation[] | null; folder?: string; setFolder: (f?: string) => void; archived: Archived[] | null }) {
+/** The folders, newest first, to narrow to; then the archived worktrees (`archivedOpen`). */
+function FolderNav({ all, folder, setFolder, archivedOpen, setArchivedOpen, archived }: { all: Conversation[] | null; folder?: string; setFolder: (f?: string) => void; archivedOpen: boolean; setArchivedOpen: (open: boolean) => void; archived: Archived[] | null }) {
+  const pick = (f?: string) => (setFolder(f), setArchivedOpen(false));
   return (
     <nav className="vs-nav" aria-label="Folders">
-      <button className={"nav-item" + (folder ? "" : " on")} aria-current={!folder} onClick={() => setFolder(undefined)}>
+      <button className={"nav-item" + (folder || archivedOpen ? "" : " on")} aria-current={!folder && !archivedOpen} onClick={() => pick(undefined)}>
         <span className="nav-name">All folders</span>
         <span className="nav-count">{all?.length ?? ""}</span>
       </button>
       {foldersOf(all ?? []).map(([k, f]) => (
-        <button key={k} className={"nav-item" + (k === folder ? " on" : "")} aria-current={k === folder} title={f.cwd} onClick={() => setFolder(k)}>
+        <button key={k} className={"nav-item" + (k === folder && !archivedOpen ? " on" : "")} aria-current={k === folder && !archivedOpen} title={f.cwd} onClick={() => pick(k)}>
           <span className="nav-name">{basename(f.cwd) || f.cwd}</span>
           <span className="nav-count">{f.n}</span>
           <span className="nav-sub">{shortPath(f.cwd)}</span>
         </button>
       ))}
-      <button className={"nav-item arch-nav" + (folder === ARCHIVED ? " on" : "")} aria-current={folder === ARCHIVED} onClick={() => setFolder(ARCHIVED)}>
+      <button className={"nav-item arch-nav" + (archivedOpen ? " on" : "")} aria-current={archivedOpen} onClick={() => setArchivedOpen(true)}>
         <span className="nav-name">Archived worktrees</span>
         <span className="nav-count">{archived?.length}</span>
         <span className="nav-sub">Archived once their pull request was done</span>

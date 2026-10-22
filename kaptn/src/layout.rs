@@ -161,11 +161,18 @@ impl Layout {
         }
         let new = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
         let active = self.workspace.clone();
-        let folder = |w: &Workspace| cwd.is_some_and(|c| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), std::path::Path::new(c)));
-        let w = self.workspaces.iter().position(|w| w.tabs.iter().any(holds)).or_else(|| self.workspaces.iter().position(folder)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
+        let w = self.workspace_for(near, cwd.map(std::path::Path::new)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
         if let Some(w) = w {
             self.workspaces[w].tabs.push(new);
         }
+    }
+
+    /// The workspace pane `pane` is in, else the one on folder `dir`.
+    fn workspace_for(&self, pane: Option<u32>, dir: Option<&std::path::Path>) -> Option<usize> {
+        let ws = &self.workspaces;
+        let holds = |w: &Workspace| pane.is_some_and(|p| w.tabs.iter().any(|t| t.leaves().contains(&p)));
+        let on = |w: &Workspace| dir.is_some_and(|d| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), d));
+        ws.iter().position(holds).or_else(|| ws.iter().position(on))
     }
 
     /// A `cd` in a workspace's focused pane moves the workspace's folder (where new panes start).
@@ -304,10 +311,16 @@ pub fn open_workspace(st: &St, path: &str, name: Option<&str>) -> String {
 /// shows it.
 pub fn workspace_of(st: &St, id: Option<u32>, dir: &std::path::Path) -> Option<(String, String)> {
     let l = &st.layout.lock().unwrap().layout;
-    let w = l.workspaces.iter().find(|w| id.is_some_and(|id| w.tabs.iter().any(|t| t.leaves().contains(&id))));
-    let w = w.or_else(|| l.workspaces.iter().find(|w| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), dir)))?;
-    let folder = std::path::Path::new(&w.path).file_name().map(|n| n.to_string_lossy().into_owned());
-    Some((w.id.clone(), w.name.clone().or(folder).unwrap_or_else(|| "Scratch".into())))
+    let w = &l.workspaces[l.workspace_for(id, Some(dir))?];
+    Some((w.id.clone(), w.display_name()))
+}
+
+impl Workspace {
+    /// Its name as the window shows it: the one given, else its folder's.
+    pub fn display_name(&self) -> String {
+        let folder = std::path::Path::new(&self.path).file_name().map(|n| n.to_string_lossy().into_owned());
+        self.name.clone().or(folder).unwrap_or_else(|| "Scratch".into())
+    }
 }
 
 /// An id for a new view: the window that asked records what it shows (`views`) as it places it, in

@@ -37,8 +37,8 @@ fn has_usage(st: &St, agent: &agents::Agent, a: &Account) -> bool {
 fn movable(st: &St, p: &Pane) -> Option<(&'static agents::Agent, String)> {
     let agent = agents::agent(&p.agent.as_ref()?.0)?;
     let in_run = st.runs.lock().unwrap().values().any(|a| a.panes.values().any(|&id| id == p.id));
-    let helped = st.all_panes().iter().any(|h| h.parent == Some(p.id));
-    let ok = p.parent.is_none() && !in_run && !helped && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
+    let helped = st.all_panes().iter().any(|h| h.parent_pane() == Some(p.id));
+    let ok = p.parent_pane().is_none() && !in_run && !helped && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
     Some((agent, p.account.clone().filter(|_| ok)?))
 }
 

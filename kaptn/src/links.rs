@@ -22,10 +22,15 @@ pub fn open_folder(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A web or mail address (the browser or the mail app opens it), not a path.
+pub fn is_address(target: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|s| target.starts_with(s))
+}
+
 /// Opens link `target`, as the pane in `cwd` shows it.
 pub fn open(cwd: &Path, target: &str) -> anyhow::Result<()> {
-    if target.starts_with("https://") || target.starts_with("http://") {
-        anyhow::ensure!(!target.contains(|c: char| c.is_whitespace() || c == '"'), "{target} isn't a web address");
+    if is_address(target) {
+        anyhow::ensure!(!target.contains(|c: char| c.is_whitespace() || c == '"'), "{target} isn't a web or mail address");
         Command::new(OPENER).arg(target).spawn()?;
         return Ok(());
     }
@@ -124,5 +129,8 @@ mod tests {
         assert!(resolve(Path::new("/elsewhere"), &uri).is_some(), "{uri}");
         assert_eq!(existing(&dir, vec!["src".into(), "and/or".into()]), vec!["src".to_string()]);
         std::fs::remove_dir_all(dir).unwrap();
+        // What opens outside a pane (the Captain's links, md.tsx's SAFE): web and mail addresses only.
+        assert!(is_address("https://x.dev") && is_address("mailto:a@b.c") && !is_address("C:\\x") && !is_address("file:///x"));
+        assert!(open(Path::new(""), "mailto:a@b.c\" /x").is_err(), "a quote isn't an address's");
     }
 }

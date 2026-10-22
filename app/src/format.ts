@@ -1,6 +1,7 @@
 // Dates and numbers as the UI writes them: in English, as the rest of it is, whatever the system's
 // language; the clock (12 or 24 hours) as the system has it.
-import type { Archived } from "./protocol";
+import type { Archived, RunInfo } from "./protocol";
+import type { Panes } from "./names";
 
 const hour12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
 const en = (o: Intl.DateTimeFormatOptions) => {
@@ -64,3 +65,8 @@ export const prName = (url: string) => `PR #${/\/pull\/(\d+)/.exec(url)?.[1] ?? 
 export const shortBranch = (branch: string) => branch.replace(/^kaptn\//, "");
 /** What the toast says of a worktree archived: "Archived claude-3: PR #71 merged". */
 export const archivedNote = (a: Archived) => `Archived ${shortBranch(a.branch)}${a.pr ? `: ${prName(a.pr)} ${a.merged ? "merged" : "closed"}` : ""}`;
+
+/** What waits for the user: the panes asking something (by id), and the flow runs with a step waiting. */
+export function needsYou(panes: Panes, runs: Record<string, RunInfo>) {
+  return { panes: Object.entries(panes).filter(([, x]) => x.state === "needs"), runs: Object.values(runs).filter((r) => !r.ended && r.nodes.some((n) => n.state === "needs")) };
+}

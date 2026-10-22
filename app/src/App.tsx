@@ -7,14 +7,14 @@ import { client, MAC } from "./client";
 import { chordMatches, commands, type Command, type Main } from "./commands";
 import { activeTab, activeWs, basename, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
-import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
+import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
 import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
-import { archivedNote } from "./format";
+import { archivedNote, needsYou as waiting } from "./format";
 import { Captain } from "./Captain";
-import { LISTED_CHANGES, stateOf, useSeen, useThreads, type ThreadState } from "./chat";
+import { stateOf, useSeen, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -30,7 +30,7 @@ const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.
 const FlowPane = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPane })));
 const FlowPicker = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPicker })));
 import { isDirty, sameFile, type FlowView } from "./flowModel";
-import { store, stored, useLatest } from "./util";
+import { store, stored, useLatest, useStoredFlag } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
  *  A conversation resumed: its folder and id. */
@@ -43,7 +43,7 @@ type Modal =
   /** A pane's changes, or (a path) those of a worktree left behind; `ship`: with that form open. */
   | { review: number | string; ship?: "commit" | "pr" }
   | { flows: (id: number) => void }
-  | { confirm: { title: string; body: string; action: string; run: () => void } }
+  | { confirm: Confirmation }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
@@ -189,7 +189,8 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
  *  since seen), and Home's when something needs the user. */
 function sidebarMarks(chats: ThreadState[], panes: Panes, runs: Record<string, RunInfo>) {
   const captainMark = (["needs", "working", "done"] as const).find((s) => chats.includes(s));
-  const needsYou = chats.includes("needs") || Object.values(panes).some((x) => x.state === "needs") || Object.values(runs).some((r) => !r.ended && r.nodes.some((n) => n.state === "needs"));
+  const w = waiting(panes, runs);
+  const needsYou = chats.includes("needs") || w.panes.length > 0 || w.runs.length > 0;
   return { captainMark, needsYou };
 }
 
@@ -204,32 +205,25 @@ export default function App() {
     if (settings?.sound) chime();
   });
   // The Captain asks for something while you're not looking at it: a notification, as for panes.
-  // What changes how a chat is listed (working, asking, done) reads the list again.
   const onCaptain = useLatest((_thread: number, e: CaptainEvent) => {
-    if (LISTED_CHANGES.includes(e.type)) loadThreads();
     if (e.type !== "kaptn_approval" || (document.hasFocus() && main === "captain")) return;
     if (settings?.notifications) void mayNotify().then((ok) => ok && sendNotification({ title: "The Captain asks", body: String(e.what) }));
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog } = useDaemon(replace, onState, onCaptain);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished } = useDaemon(replace, onState, onCaptain);
   // The Captain's chat open: the window's, kept across restarts.
   const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);
   const setCaptainThread = (id: number | null) => (setThreadState(id), store("captain-thread", id === null ? "" : String(id)));
-  const [threads, loadThreads] = useThreads(!!layout, (e) => setStatus(e.message));
+  const loadThreads = () => void client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), (e) => setStatus(e.message));
   const [seen, markSeen] = useSeen();
-  // A chat waiting on the user has its events read, so Needs you and Home's card can show what it asks.
-  useEffect(() => {
-    for (const t of threads) if (t.asks && !captainLog[t.id]) client.request({ t: "captainthread", id: t.id }).then(setCaptainLog, () => {});
-  }, [threads]);
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
-  const [narrow, setNarrow] = useState(stored("sidebar", "") === "narrow");
-  const toggleSidebar = () => setNarrow((n) => (store("sidebar", n ? "" : "narrow"), !n));
-  const [captainList, setCaptainList] = useState(stored("captain-list", "") !== "hidden");
+  const [narrow, toggleSidebar] = useStoredFlag("sidebar", "narrow");
+  const [captainListHidden, toggleCaptainList] = useStoredFlag("captain-list", "hidden");
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
   // draft is the layout's). kaptn starts on Home when no workspace has a pane.
   const [main, setMain] = useState<Main>(null);
@@ -631,7 +625,7 @@ export default function App() {
     nextTheme,
     toggleSidebar,
     // Shown on the Captain view, so the change is seen.
-    toggleCaptainList: () => (go("captain"), setCaptainList((v) => (store("captain-list", v ? "hidden" : ""), !v))),
+    toggleCaptainList: () => (go("captain"), toggleCaptainList()),
     moveFocus: onStage(moveFocus),
     movePane: onStage(movePane),
     cycleArea,
@@ -796,11 +790,13 @@ export default function App() {
       onReview={(path) => setModal({ review: path })}
       onEndWorktree={(path, branch, merge, then) => endWorktree({ path }, branch, merge, then)}
       onArchive={archive}
+      finished={finished}
+      setFinished={setFinished}
       opens={(path) => layout.workspaces[wsAt(path)]}
       note={(text, undo) => setStatus(text, "note", undo)}
     />
   );
-  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={captainList} toggleList={cmd.captainList.run} />;
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>

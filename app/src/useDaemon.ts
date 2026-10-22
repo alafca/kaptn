@@ -4,7 +4,7 @@ import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
 import { archivedNote } from "./format";
-import type { Account, Agent, CaptainEvent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
+import type { Account, Agent, CaptainEvent, Event, Finished, KaptnSettings, Listed, Msg, PaneState, RunInfo } from "./protocol";
 
 /** The toast. "error": stays until dismissed; "note": goes by itself; "wait" (reconnecting…): stays
  *  until something replaces it. `undo`: a button on it. */
@@ -33,10 +33,16 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [captainLog, setCaptainLogs] = useState<Record<number, CaptainEvent[]>>({});
   /** And the kinds of request each may make without asking now. */
   const [captainAllowed, setCaptainAllowed] = useState<Record<number, string[]>>({});
+  // A thread read back: what came while it was being read (newer than all it has) stays after it.
   const setCaptainLog = useCallback(({ thread, events, allowed }: Event<"captainlog">) => {
-    setCaptainLogs((c) => ({ ...c, [thread]: events }));
+    const last = Math.max(-Infinity, ...events.map((e) => Number(e.at ?? -Infinity)));
+    setCaptainLogs((c) => ({ ...c, [thread]: [...events, ...(c[thread] ?? []).filter((e) => Number(e.at) > last)] }));
     setCaptainAllowed((a) => ({ ...a, [thread]: allowed }));
   }, []);
+  /** The Captain's threads as listed, as the daemon says they change (`setThreads`: read again). */
+  const [threads, setThreads] = useState<Listed[]>([]);
+  /** Worktrees whose pull request is done, as the daemon's sweep says each minute (`setFinished`: read again). */
+  const [finished, setFinished] = useState<Finished[]>([]);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -61,6 +67,8 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
       captain: (m) => (setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })), onCaptain(m.thread, m.event)),
       captainallowed: (m) => setCaptainAllowed((a) => ({ ...a, [m.thread]: m.allowed })),
+      captainthreads: (m) => setThreads(m.threads),
+      finished: (m) => setFinished(m.worktrees),
       // kaptn archived a worktree whose pull request was merged (or another window did): said quietly.
       archived: (m) => setStatus(archivedNote(m), "note"),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
@@ -77,6 +85,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       client.request({ t: "agents" }).then((am) => setAgentInfo({ agents: am.agents, accounts: am.accounts }), fail);
       client.request({ t: "settings" }).then((sm) => setSettings(sm.settings), fail);
       client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
+      client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), fail);
       try {
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
         // Panes that ended while this window was away: their terminals, and whoever waits on them, go.
@@ -93,5 +102,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState, onCaptain, setStatus]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished };
 }

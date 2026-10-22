@@ -91,8 +91,8 @@ pub struct Pane {
     pub started_ms: i64,
     /// The user closed it (`kill`), as opposed to its program ending on its own or being killed by the OS.
     killed: AtomicBool,
-    /// The pane whose agent started this one (`kaptn pane spawn`); None: the user did.
-    pub parent: Option<u32>,
+    /// Who started it: an agent's pane (`kaptn pane spawn`) or a Captain thread (wake.rs); None: the user.
+    pub parent: Option<crate::wake::Parent>,
     /// Its own secret, in its env (`KAPTN_PANE_TOKEN`): `kaptn pane` and hooks inside it sign with it,
     /// so the daemon knows which pane asks.
     pub token: String,
@@ -144,7 +144,7 @@ pub struct Spawn<'a> {
     /// A sign-in pane (settings → accounts), not part of any layout.
     pub login: bool,
     pub account: Option<String>,
-    pub parent: Option<u32>,
+    pub parent: Option<crate::wake::Parent>,
     pub token: String,
     pub opts: crate::protocol::AgentOpts,
     pub tree: Option<crate::worktrees::Tree>,
@@ -274,7 +274,7 @@ impl Pane {
             login,
             account,
             session: Mutex::new(None),
-            started_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+            started_ms: crate::resume::now_ms(),
             killed: AtomicBool::new(false),
             parent,
             token,
@@ -317,7 +317,7 @@ impl Pane {
             switch_to: self.switch_to.lock().unwrap().clone(),
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
-            parent: self.parent,
+            parent: self.parent_pane(),
             asking: self.asking(),
             worktree: self.tree.as_ref().map(|t| t.branch.clone()),
             since: *self.since.lock().unwrap(),
@@ -383,9 +383,10 @@ impl Pane {
         if changed && matches!(s, PaneState::Done | PaneState::Needs) {
             self.seq.fetch_add(1, Ordering::Relaxed);
         }
+        // Working: since it started (kept while it works on); otherwise none.
         let since = {
             let mut since = self.since.lock().unwrap();
-            *since = working_since(*since, s, crate::resume::now() * 1000);
+            *since = (s == PaneState::Working).then(|| since.unwrap_or_else(crate::resume::now_ms));
             *since
         };
         // After the watch's lock is released (see ARCHITECTURE.md, locks).
@@ -406,7 +407,7 @@ impl Pane {
     /// The bottom of the screen says its agent still works in the background (`Agent::background`).
     fn behind(&self) -> bool {
         let Some(marks) = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).map(|a| &a.background).filter(|m| !m.is_empty()) else { return false };
-        self.text(3).lines().any(|l| marks.iter().any(|m| shows(l, m)))
+        self.text(3).lines().any(|l| marks.iter().any(|m| shows_mark(l, m)))
     }
 
     /// Schedules (or with None cancels) an automatic "continue".
@@ -448,9 +449,21 @@ impl Pane {
             session: self.session.lock().unwrap().clone(),
             cols,
             rows,
-            parent: self.parent,
+            parent: self.parent_pane(),
+            thread: match self.parent {
+                Some(crate::wake::Parent::Thread(t)) => Some(t),
+                _ => None,
+            },
             opts: self.opts.clone(),
             tree: self.tree.clone(),
+        }
+    }
+
+    /// The pane whose agent started it, if one did: it's a helper.
+    pub fn parent_pane(&self) -> Option<u32> {
+        match self.parent {
+            Some(crate::wake::Parent::Pane(p)) => Some(p),
+            _ => None,
         }
     }
 
@@ -686,10 +699,9 @@ fn plain(text: &str) -> String {
     text.replace("\r\n", "\n").chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
 }
 
-/// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
 /// Whether `line` has `pattern` in it, `#` in the pattern standing for a number ("· # shell" is in
 /// "auto mode on · 2 shells").
-fn shows(line: &str, pattern: &str) -> bool {
+fn shows_mark(line: &str, pattern: &str) -> bool {
     let Some((head, tail)) = pattern.split_once('#') else { return line.contains(pattern) };
     line.match_indices(head).any(|(i, _)| {
         let rest = &line[i + head.len()..];
@@ -698,6 +710,7 @@ fn shows(line: &str, pattern: &str) -> bool {
     })
 }
 
+/// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
 fn is_terminal_report(b: &[u8]) -> bool {
     b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
 }
@@ -711,12 +724,6 @@ fn answer(b: &[u8]) -> Option<PaneState> {
         b'\r' | b'1'..=b'9' => Some(PaneState::Working),
         _ => None,
     }
-}
-
-/// Since when a pane in `state` has worked (`was`: as it stood): kept while it works on, `now` when
-/// it starts, none once it stops.
-fn working_since(was: Option<i64>, state: PaneState, now: i64) -> Option<i64> {
-    (state == PaneState::Working).then(|| was.unwrap_or(now))
 }
 
 fn cursor_line<T>(term: &Term<T>) -> String {
@@ -783,14 +790,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn working_since_is_when_it_started_working() {
-        assert_eq!(working_since(None, PaneState::Working, 5), Some(5), "starts now");
-        assert_eq!(working_since(Some(5), PaneState::Working, 9), Some(5), "works on: still since then");
-        assert_eq!(working_since(Some(5), PaneState::Needs, 9), None, "stopped");
-        assert_eq!(working_since(None, PaneState::Done, 9), None);
-    }
-
-    #[test]
     fn cwd_detection() {
         assert_eq!(osc7_path(b"x\x1b]7;file://localhost/tmp/my%20repo\x07y").as_deref(), Some("/tmp/my repo"));
         assert_eq!(osc7_path(b"\x1b]7;file:///C:/Users/me\x1b\\").as_deref(), Some("C:/Users/me"));
@@ -815,8 +814,8 @@ mod tests {
         assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
         assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
         assert!([&b"\x1b"[..], b"\x03"].iter().all(|b| answer(b) == Some(PaneState::Idle)), "Escape, Ctrl+C: interrupted");
-        assert!(shows("▸▸ auto mode on · 2 shells", "· # shell") && shows("· 1 shell", "· # shell"), "a number where # is");
-        assert!(!shows("· shell", "· # shell") && !shows("a shell", "· # shell") && shows("1 shell still running", "still running"));
+        assert!(shows_mark("▸▸ auto mode on · 2 shells", "· # shell") && shows_mark("· 1 shell", "· # shell"), "a number where # is");
+        assert!(!shows_mark("· shell", "· # shell") && !shows_mark("a shell", "· # shell") && shows_mark("1 shell still running", "still running"));
         assert!([&b"\r"[..], b"2", b"2\r", b"\x1b[B\r"].iter().all(|b| answer(b) == Some(PaneState::Working)), "Enter, an option, keys that came together");
         assert!(answer(b"\x1b[B").is_none() && answer(b"x").is_none() && answer(b"\x1b[200~2\x1b[201~").is_none() && answer(b"").is_none(), "moving between options, typing, a paste");
     }

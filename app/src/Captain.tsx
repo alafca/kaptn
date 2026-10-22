@@ -1,18 +1,17 @@
 // The Captain view: the chats with the Captain (an agent that runs kaptn for you, captain.rs), listed
 // on the left (pinned, then recent; the list can be hidden), the open one beside it with the message
 // box under it. Home has a card of the current chat; sending there opens this view.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Anchor, ArrowDown, ChevronRight, CircleAlert, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search } from "lucide-react";
 import { client } from "./client";
 import { K } from "./commands";
 import { Copy, Markdown } from "./md";
 import type { Account, CaptainEvent, Event, Listed } from "./protocol";
-import { approve, Ask, Composer, firstLine, fold, lastReply, read, saidIn, stateOf, STATE_NAME, StopAllowing, turns, useKnown, working, type Acts, type AskItem, type ComposerProps, type Item, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
-import { Dot, Page, Rename, rowKeys, type MenuItem } from "./widgets";
+import { approve, Ask, chatActions, Composer, firstLine, fold, lastReply, read, saidIn, StateChip, stateOf, StopAllowing, turns, useKnown, type Acts, type ComposerProps, type Item, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
+import { arrowRows, Dot, NeedsAccount, Page, Rename, rowKeys, type Confirmation, type MenuItem } from "./widgets";
 import { ago, dateTime, plural, time } from "./format";
 import { basename } from "./layout";
-
-type Confirm = { title: string; body: string; action: string; run: () => void };
+import { useLatest } from "./util";
 
 type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   /** None at all (a first run): the view leads to setting one up (`onSetUp`). */
@@ -32,7 +31,7 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   markSeen: (id: number, at: number) => void;
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent | React.KeyboardEvent, items: MenuItem[]) => void;
-  confirm: (c: Confirm) => void;
+  confirm: (c: Confirmation) => void;
   /** The list of chats shown (the window remembers it); hidden, the chat takes the full width. */
   listOpen: boolean;
   toggleList: () => void;
@@ -66,8 +65,6 @@ export function Captain(p: Props) {
           const next = (rows[at + 1] ?? rows[at - 1])?.dataset.thread;
           if (p.thread === x.id) p.setThread(null);
           requestAnimationFrame(() => document.querySelector<HTMLElement>(next ? `.cap-thread[data-thread="${next}"]` : ".cap-search input, .captain .composer textarea")?.focus());
-          // Nothing of it waits on the user any more (Needs you).
-          p.setLog({ t: "captainlog", thread: x.id, events: [], allowed: [] });
           p.loadThreads();
         }, p.report),
     });
@@ -109,12 +106,9 @@ function ChatList({ threads, current, open, seen, renaming, onRenamed, tools, on
   const [q, setQ] = useState("");
   const shown = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.active - a.active);
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const row = e.target as HTMLElement;
-    const t = threads.find((x) => String(x.id) === row.dataset.thread);
-    if (!t) return;
-    const all = [...e.currentTarget.querySelectorAll<HTMLElement>(".cap-thread")];
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") all[all.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
-    else if (e.key === "F2") tools.rename(t);
+    const t = threads.find((x) => String(x.id) === (e.target as HTMLElement).dataset.thread);
+    if (!t || arrowRows(".cap-thread")(e)) return;
+    if (e.key === "F2") tools.rename(t);
     else if (e.key === "Delete") tools.remove(t);
     else return;
     e.preventDefault();
@@ -180,32 +174,31 @@ function Chat(p: ChatProps) {
   const events = useMemo(() => (p.thread === null ? [] : (p.log[p.thread] ?? [])), [p.log, p.thread]);
   const items = useMemo(() => read(events), [events]);
   const ts = useMemo(() => turns(fold(items)), [items]);
-  const busy = working(events);
   const [seed, setSeed] = useState<{ text: string }>();
-  const send = (text: string) =>
-    client.request({ t: "captainsend", thread: p.thread ?? undefined, text }).then((m) => {
-      p.setThread(m.thread.id);
-      p.loadThreads();
-    }, p.report);
-  const allowed = p.allowed[p.thread ?? -1] ?? [];
-  const acts: Acts = {
-    open: p.openUrl,
-    approve: approve(p.report),
-    revoke: (kind) => (allowed.includes(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
-  };
-  const asking = items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone).pop();
-  const stop = () => void client.request({ t: "captainstop", thread: p.thread! }).catch(p.report);
+  const { busy, state, send, stop } = chatActions(p.thread, p.t, p.report, (id) => (p.setThread(id), p.loadThreads()));
+  const allowed = p.allowed[p.thread ?? -1];
+  // The same while what they read stays: the turns shown don't draw again for every event.
+  const [open, report, retry] = [useLatest(p.openUrl), useLatest(p.report), useLatest(send)];
+  const acts: Acts = useMemo(
+    () => ({
+      open,
+      approve: approve(report),
+      revoke: (kind) => (allowed?.includes(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(report) : undefined),
+    }),
+    [allowed, p.thread],
+  );
+  const asking = p.t?.asks[p.t.asks.length - 1];
   return (
     <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
-      <ChatHead t={p.t} state={asking ? "needs" : busy ? "working" : undefined} listOpen={p.listOpen} onShow={p.toggleList} onNew={p.onNew} />
+      <ChatHead t={p.t} state={state} listOpen={p.listOpen} onShow={p.toggleList} onNew={p.onNew} />
       {/* What the Captain asks, that it's working, or its last finished reply, read out as it changes
           (not every re-render of the log); a chat opened isn't announced. */}
       <p className="sr-only" aria-live="polite">
         {asking ? `The Captain asks: ${asking.what}?` : busy ? "The Captain is working" : lastReply(ts, busy)}
       </p>
-      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={(text) => void send(text)} />}
+      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} />}
       <div className="cap-dock">
-        <Composer {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={(text) => void send(text)} onStop={stop} seed={seed} autoFocus />
+        <Composer {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} autoFocus />
       </div>
     </section>
   );
@@ -228,14 +221,7 @@ function ChatHead({ t, state, listOpen, onShow, onNew }: { t?: Listed; state: Th
       <h2 className="cap-chat-title" title={t?.title}>
         {t?.title ?? "New chat"}
       </h2>
-      {state && (
-        <span className={"cap-state " + state}>
-          <span aria-hidden>
-            <Dot state={state} />
-          </span>
-          {STATE_NAME[state]}
-        </span>
-      )}
+      <StateChip state={state} />
     </header>
   );
 }
@@ -262,14 +248,7 @@ function Start({ known, accounts, agents, onSetUp, onExample }: { known: Known |
         <Mark said={false} />
         <h2 className="cap-start-title">What should the crew work on?</h2>
         <p className="cap-start-line">The Captain runs kaptn for you: it looks into your projects, gets agents working in panes, and asks before anything risky.</p>
-        {agents.length > 0 && !accounts.length && (
-          <p className="cap-start-line">
-            It needs an agent account first.{" "}
-            <button className="btn" onClick={onSetUp}>
-              Set up an account
-            </button>
-          </p>
-        )}
+        {agents.length > 0 && !accounts.length && <NeedsAccount who="It" className="cap-start-line" onSetUp={onSetUp} />}
         {examples.length > 0 && (
           <div className="cap-examples" role="group" aria-label="Try asking">
             {examples.map((x) => (
@@ -345,7 +324,7 @@ const When = ({ at }: { at?: number }) => (at ? <time className="msg-time" dateT
 
 /** A turn: your message (on the right), then the Captain's (on the left, by its mark): its steps in
  *  one line, its replies, cards and notes; when it's over, when, Copy and Retry under them. */
-function TurnView({ turn, acts, going, latest, onRetry }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void }) {
+const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void }) {
   const steps = turn.captain.flatMap((it) => (it.kind === "steps" ? it.steps : []));
   const ps = parts(turn.captain);
   const user = turn.user;
@@ -385,7 +364,7 @@ function TurnView({ turn, acts, going, latest, onRetry }: { turn: Turn; acts: Ac
       )}
     </div>
   );
-}
+});
 
 function ReplyActs({ latest, at, text, retry }: { latest: boolean; at?: number; text: string; retry?: () => void }) {
   return (
