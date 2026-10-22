@@ -1,16 +1,20 @@
 // Review: what a pane changed (the daemon's diff: its worktree's branch since it branched off, or
 // what isn't committed), file by file. A click on a line comments on it; the comments go to the
-// pane's agent as one message (diff.ts).
+// pane's agent as one message (diff.ts). A pane in a worktree of its own also commits, pushes and
+// opens a pull request from here (ship.rs).
 import { memo, useCallback, useEffect, useState } from "react";
 import { client } from "./client";
+import type { Ship } from "./protocol";
 import { message, parseDiff, where, type Comment, type FileDiff, type Line } from "./diff";
 import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
 import { shortPath } from "./format";
 
 /** `id`: the pane, or the folder of a worktree left behind (its pane is gone: nothing to send to).
- *  `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them). */
-type Props = { id: number | string; name: string; agent: boolean; onClose: () => void; onSent: (n: number) => void; report: (e: Error) => null };
+ *  `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them).
+ *  `branch`: its own worktree's; `ship`: the form to open with. `note`: says what was done. */
+type Props = { id: number | string; name: string; agent: boolean; branch?: string; ship?: Form; onClose: () => void; note: (text: string) => void; report: (e: Error) => null };
+type Form = "commit" | "pr";
 type Got = { files: FileDiff[]; against: string } | { error: string } | null;
 type Editing = { path: string; line: Line } | null;
 
@@ -139,6 +143,64 @@ function Foot({ comments, leaving, name, none, onClose, close, send }: { comment
   );
 }
 
+/** A worktree pane's branch out to GitHub: Commit… (stages everything), Push, Open PR… (or View PR,
+ *  once there is one). Commit and Open PR open their form here. */
+function ShipBar({ id, branch, start, note, report }: { id: number; branch: string; start?: Form; note: (t: string) => void; report: (e: Error) => null }) {
+  const [ship, setShip] = useState<Ship | null>(null);
+  const [form, setForm] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState({ message: "", title: "", body: "" });
+  useEffect(() => void client.request({ t: "ship", id }).then(setShip, report), []);
+  const act = <T,>(req: Promise<T>, done: (r: T) => void) => {
+    setBusy(true);
+    req.then((r) => (setForm(undefined), done(r)), report).finally(() => setBusy(false));
+  };
+  const commit = () => act(client.request({ t: "commit", id, message: text.message }), () => (setText((t) => ({ ...t, message: "" })), note(`Committed on ${branch}`)));
+  const push = () => act(client.request({ t: "push", id }), () => (setShip((s) => s && { ...s, pushed: true }), note(`Pushed ${branch}`)));
+  const open = () => act(client.request({ t: "prcreate", id, title: text.title, body: text.body }), (m) => (setShip((s) => s && { ...s, pr: m.text }), note(`Opened a pull request of ${branch}`)));
+  const view = (url: string) => void client.request({ t: "openlink", target: url }).catch(report);
+  const field = (k: keyof typeof text) => ({ value: text[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText((t) => ({ ...t, [k]: e.target.value })) });
+  const ctrlEnter = (go: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.ctrlKey && (e.preventDefault(), go());
+  return (
+    <div className="rv-ship">
+      <div className="rv-ship-actions">
+        <button className="btn" disabled={busy} aria-expanded={form === "commit"} onClick={() => setForm(form === "commit" ? undefined : "commit")}>
+          Commit…
+        </button>
+        <button className="btn" disabled={busy} onClick={push}>
+          Push
+        </button>
+        {ship?.pr ? (
+          <button className="btn" onClick={() => view(ship.pr!)}>
+            View PR
+          </button>
+        ) : (
+          <button className="btn" disabled={busy} aria-expanded={form === "pr"} onClick={() => setForm(form === "pr" ? undefined : "pr")}>
+            Open PR…
+          </button>
+        )}
+      </div>
+      {form === "commit" && (
+        <div className="rv-box">
+          <textarea autoFocus rows={3} aria-label="Commit message" placeholder="Commit message" {...field("message")} onKeyDown={ctrlEnter(commit)} />
+          <button className="btn primary" disabled={busy || !text.message.trim()} onClick={commit}>
+            Commit all changes
+          </button>
+        </div>
+      )}
+      {form === "pr" && !ship?.pr && (
+        <div className="rv-box">
+          <input autoFocus aria-label="Pull request title" placeholder="Title (empty: from the commits)" {...field("title")} />
+          <textarea rows={3} aria-label="Pull request description" placeholder="Description (with a title)" disabled={!text.title.trim()} {...field("body")} onKeyDown={ctrlEnter(open)} />
+          <button className="btn primary" disabled={busy} onClick={open}>
+            Open pull request
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Review(p: Props) {
   const [got, setGot] = useState<Got>(null);
   const [sel, setSel] = useState(0);
@@ -153,13 +215,15 @@ export function Review(p: Props) {
   const add = useCallback((c: Comment) => setComments((cs) => [...cs, c]), []);
   const remove = useCallback((c: Comment) => setComments((cs) => cs.filter((x) => x !== c)), []);
   const none = typeof p.id === "string" ? "Its pane is closed, so comments can't be sent." : !p.agent ? "A shell runs in this pane. Comments only go to an agent's pane." : undefined;
-  const send = () => client.request({ t: "send", id: p.id as number, text: message(comments) }).then(() => (p.onSent(comments.length), p.onClose()), p.report);
+  const n = comments.length;
+  const send = () => client.request({ t: "send", id: p.id as number, text: message(comments) }).then(() => (p.note(`Sent ${n} comment${n > 1 ? "s" : ""} to ${p.name}`), p.onClose()), p.report);
 
   const f = got && "files" in got ? got.files[sel] : undefined;
   return (
     <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} none={none} onClose={p.onClose} close={close} send={send} />}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Changed files">
+          {typeof p.id === "number" && p.branch && <ShipBar id={p.id} branch={p.branch} start={p.ship} note={p.note} report={p.report} />}
           <FileList got={got} sel={sel} onSel={setSel} />
         </nav>
         {f && (

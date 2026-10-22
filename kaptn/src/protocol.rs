@@ -106,6 +106,20 @@ pub enum Req {
     WorktreeEnd { id: Option<u32>, path: Option<PathBuf>, merge: bool },
     /// The panes' worktrees left behind: their pane closed, or never came back (worktrees.rs `left`).
     Worktrees,
+    /// A pane with a worktree of its own (ship.rs): commits all it changed on its branch, as the user.
+    Commit { id: u32, message: String },
+    /// Pushes its branch to origin.
+    Push { id: u32 },
+    /// Opens a pull request of its branch; no title: gh fills it in. The reply: its address.
+    PrCreate {
+        id: u32,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    /// Its branch on GitHub: pushed, its pull request, its latest CI run.
+    Ship { id: u32 },
     /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
     SwitchAccount { id: u32, account: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
@@ -409,6 +423,7 @@ pub enum Msg {
     Diff { text: String, against: String },
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
     Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
+    Ship(crate::ship::Status),
     /// A workspace's id.
     Workspace { id: String },
     /// One event of a Captain thread, as it happens.

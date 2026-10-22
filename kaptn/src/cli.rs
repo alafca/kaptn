@@ -98,6 +98,23 @@ enum Cmd {
         #[arg(long)]
         delete: bool,
     },
+    /// A pane in a worktree of its own: commits all it changed on its branch, as you.
+    Commit {
+        id: u32,
+        #[arg(short, long)]
+        message: String,
+    },
+    /// Pushes the pane's worktree branch to origin.
+    Push { id: u32 },
+    /// Opens a pull request of the pane's pushed branch (gh); prints its address. No --title: gh
+    /// fills it in from the commits.
+    Pr {
+        id: u32,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, default_value = "")]
+        body: String,
+    },
     /// The agents' accounts: agent, name, id.
     Accounts,
     /// Each account's usage limits, as its agent last reported them.
@@ -145,6 +162,9 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
             out(&r, &|r| format!("{}\n\n{}", r["against"].as_str().unwrap_or_default(), r["text"].as_str().unwrap_or("(no changes)")));
         }
         Cmd::End { id, merge, .. } => quiet(ask(json!({"t": "worktreeend", "id": id, "merge": merge}))?, as_json),
+        Cmd::Commit { id, message } => quiet(ask(json!({"t": "commit", "id": id, "message": message}))?, as_json),
+        Cmd::Push { id } => quiet(ask(json!({"t": "push", "id": id}))?, as_json),
+        Cmd::Pr { id, title, body } => out(&ask(json!({"t": "prcreate", "id": id, "title": title.unwrap_or_default(), "body": body}))?, &field("text")),
         Cmd::Accounts => out(&ask(json!({"t": "agents"}))?, &accounts_text),
         Cmd::Usage => out(&ask(json!({"t": "usage"}))?, &usage_text),
     }

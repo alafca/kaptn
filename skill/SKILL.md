@@ -28,6 +28,8 @@ kaptn pane read <id> [--lines 80]                 # its screen as text, when you
 kaptn pane wait <id> --text "…"                   # (shells) until that text shows after what you last sent
 kaptn pane close <id>
 kaptn pane diff <id>                              # what it changed (its worktree, or its folder's uncommitted changes)
+kaptn pane commit <id> -m "…" | push <id>         # a worktree pane: commit all it changed, as the user; push its branch
+kaptn pane pr <id> [--title "…" --body "…"]       # a pull request of its pushed branch (gh); prints its address
 kaptn pane accounts                               # which accounts each agent has
 kaptn pane usage                                  # each account's limits, before you start a big job
 kaptn home projects [--group <name>]              # the user's projects: folder, last active, agents, panes, branch, groups

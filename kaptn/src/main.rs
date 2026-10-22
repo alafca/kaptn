@@ -21,6 +21,7 @@ mod saved;
 mod server;
 mod sessions;
 mod settings;
+mod ship;
 mod statusline;
 mod switch;
 mod usage;

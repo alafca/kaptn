@@ -8,7 +8,7 @@ import { chordMatches, commands, type Command, type Main } from "./commands";
 import { activeTab, activeWs, basename, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
-import { nearestPane, SplitView, useFileDrop, usePaneDrag, type Zone } from "./Panes";
+import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
 import type { Account, Agent, CaptainEvent, Conversation, PaneState } from "./protocol";
 import { captainState, Home } from "./Home";
@@ -37,8 +37,8 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { commands: true }
   | { settings: true; section?: Section }
-  /** A pane's changes, or (a path) those of a worktree left behind. */
-  | { review: number | string }
+  /** A pane's changes, or (a path) those of a worktree left behind; `ship`: with that form open. */
+  | { review: number | string; ship?: "commit" | "pr" }
   | { flows: (id: number) => void }
   | { confirm: { title: string; body: string; action: string; run: () => void } }
   | null;
@@ -381,6 +381,19 @@ export default function App() {
   };
   /** Stopped on a usage limit, a pane can offer another account to go on in. */
   const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
+  const ships = useShips(Object.entries(panes).flatMap(([id, p]) => (p.worktree ? [+id] : [])));
+  const openUrl = (url: string) => void client.request({ t: "openlink", target: url }).catch(report);
+  /** A worktree pane's way out to GitHub: commit, push, a pull request (ship.rs). */
+  const shipItems = (id: number | undefined): { label: string; run: () => void }[] => {
+    const branch = id === undefined ? undefined : panes[id]?.worktree;
+    if (id === undefined || !branch) return [];
+    const pr = ships[id]?.pr;
+    return [
+      { label: "Commit…", run: () => setModal({ review: id, ship: "commit" }) },
+      { label: "Push", run: () => void client.request({ t: "push", id }).then(() => setStatus(`Pushed ${branch}`, "note"), report) },
+      pr ? { label: "View pull request", run: () => openUrl(pr) } : { label: "Open pull request…", run: () => setModal({ review: id, ship: "pr" }) },
+    ];
+  };
   const switchAccount = (id: number) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report);
   /** That offer, for the pane's menu and the palette (its header has a button). */
   const continueIn = (id: number | undefined): { label: string; run: () => void }[] => {
@@ -510,6 +523,7 @@ export default function App() {
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
         ...continueIn(id),
         { ...cmd.review, run: () => setModal({ review: id }) },
+        ...shipItems(id),
         cmd.splitRight,
         cmd.splitDown,
         { ...cmd.closePane, danger: true, run: () => closePane(id) },
@@ -656,13 +670,14 @@ export default function App() {
     if ("review" in modal) {
       const r = modal.review;
       const name = typeof r === "number" ? paneName(layout, panes, r) : basename(r);
-      return <Review id={r} name={name} agent={typeof r === "number" && !!panes[r]?.agent} onClose={closeModal} onSent={(n) => setStatus(`Sent ${n} comment${n > 1 ? "s" : ""} to ${name}`, "note")} report={report} />;
+      const pane = typeof r === "number" ? panes[r] : undefined;
+      return <Review id={r} name={name} agent={!!pane?.agent} branch={pane?.worktree} ship={modal.ship} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
     }
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...continueIn(focused(layout)).map((c) => ({ ...c, group: "Pane" })), ...listed]} onClose={closeModal} />;
+    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...[...continueIn(focused(layout)), ...shipItems(focused(layout))].map((c) => ({ ...c, group: "Pane" })), ...listed]} onClose={closeModal} />;
     return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.items} onClose={closeModal} />;
   };
 
@@ -774,6 +789,8 @@ export default function App() {
           onSwitch={switchAccount}
           branch={(id) => panes[id]?.worktree}
           onReview={(id) => setModal({ review: id })}
+          ci={(id) => ships[id]?.ci}
+          onOpen={openUrl}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
           onRename={onRename}
           onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}

@@ -156,6 +156,10 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
                 Msg::Ok
             });
         }
+        Req::Commit { id, message } => return on_tree(st, by, id, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),
+        Req::Push { id } => return on_tree(st, by, id, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
+        Req::PrCreate { id, title, body } => return on_tree(st, by, id, move |t| crate::ship::pr_create(&t, &title, &body).map(|text| Msg::Text { text })),
+        Req::Ship { id } => return on_tree(st, by, id, |t| Ok(Msg::Ship(crate::ship::status(&t)))),
         Req::SwitchAccount { id, account } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             if let Err(e) = may_drive(st, by, &p) {
@@ -304,6 +308,16 @@ fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id))
+}
+
+/// `f` on pane `id`'s own worktree, off the request loop (git and gh can take a while).
+fn on_tree(st: &St, by: Caller, id: u32, f: impl FnOnce(crate::worktrees::Tree) -> anyhow::Result<Msg> + Send + 'static) -> Answer {
+    let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+    if let Err(e) = may_drive(st, by, &p) {
+        return Answer::Now(Msg::error(e));
+    }
+    let Some(t) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree of its own"))) };
+    blocking(move || f(t).unwrap_or_else(Msg::error))
 }
 
 /// The helper pane (one an agent started) the request comes from, if it does.

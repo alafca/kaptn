@@ -235,6 +235,15 @@ fn inside(p: &str) -> bool {
     !p.is_empty() && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
 }
 
+/// Stages everything in a pane's worktree but what setup copied in; whether anything is staged.
+pub fn stage(t: &Tree) -> anyhow::Result<bool> {
+    if run(git(&t.path).args(["status", "--porcelain"]))?.is_empty() {
+        return Ok(false);
+    }
+    run(git(&t.path).args(["add", "-A"]).args(pathspecs(&untracked_copies(&t.repo))))?;
+    Ok(!run(git(&t.path).args(["diff", "--cached", "--name-only"]))?.is_empty())
+}
+
 /// The pane's work into the branch it branched from, which the repository must have checked out: a
 /// merge, as the user would make it (their name on it, the pane's commits kept; what it left
 /// uncommitted is committed first, as kaptn, without what setup copied in). A conflict changes
@@ -244,12 +253,8 @@ pub fn merge_back(t: &Tree) -> anyhow::Result<()> {
     let into = run(git(&t.repo).args(["branch", "--show-current"]))?;
     anyhow::ensure!(!into.is_empty(), "{} has no branch checked out to merge into", t.repo.display());
     anyhow::ensure!(t.base.is_empty() || t.base == into, "the repository is on {into} now, not {}, which {} branched from: switch back to {} to merge it there, or merge it yourself", t.base, t.branch, t.base);
-    if !run(git(&t.path).args(["status", "--porcelain"]))?.is_empty() {
-        run(git(&t.path).args(["add", "-A"]).args(pathspecs(&untracked_copies(&t.repo))))?;
-        let staged = run(git(&t.path).args(["diff", "--cached", "--name-only"]))?;
-        if !staged.is_empty() {
-            run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
-        }
+    if stage(t)? {
+        run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
     }
     let mut merge = Command::new("git");
     merge.current_dir(&t.repo).args(["merge", "--no-edit", &t.branch]).stdin(Stdio::null());

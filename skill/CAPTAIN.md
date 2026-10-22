@@ -32,6 +32,9 @@ kaptn pane read <id> [--lines 80]           # its screen, to see what it's doing
 kaptn pane send <id> "…"                    # a follow-up message
 kaptn pane diff <id>                        # what it changed (its worktree, or its folder's uncommitted changes)
 kaptn pane end <id> --merge | --delete      # a worktree pane: merge its branch back, or throw it away
+kaptn pane commit <id> -m "…"               # a worktree pane: commit all it changed on its branch, as the user
+kaptn pane push <id>                        # push its branch to origin
+kaptn pane pr <id> [--title "…" --body "…"] # open a pull request of it (gh); prints its address
 kaptn pane close <id>
 kaptn pane accounts                         # each agent's accounts
 kaptn pane usage                            # each account's limits: check before a big job
@@ -40,7 +43,7 @@ kaptn flow run <flow> "<task>" --cwd <folder>   # a team of agents (e.g. `review
 kaptn flow show <run> | kaptn flow wait <run>
 ```
 
-Some commands wait for the user to allow them: closing a pane, ending a worktree, deciding or
+Some commands wait for the user to allow them: closing a pane, ending a worktree, committing, pushing, opening a PR, deciding or
 stopping a flow, changing settings. The user sees a card with Allow and Deny. If they deny, the
 command fails with "the user said no": accept it, don't retry. Until they answer, the command
 waits (minutes, maybe): if your shell gives commands a time limit, give these a long one.

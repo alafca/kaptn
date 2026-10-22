@@ -4,7 +4,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { ArrowRightLeft, GitBranch, Hourglass, X } from "lucide-react";
+import { ArrowRightLeft, Check, CircleDashed, GitBranch, Hourglass, X } from "lucide-react";
+import type { Ship } from "./protocol";
 import { Dot, Rename } from "./widgets";
 import { time } from "./format";
 
@@ -113,6 +114,9 @@ type SplitProps = {
   branch: (id: number) => string | undefined;
   /** Opens what the pane changed, to review. */
   onReview: (id: number) => void;
+  /** The latest CI run on its worktree's branch, once pushed; `onOpen` opens its page. */
+  ci: (id: number) => Ship["ci"] | undefined;
+  onOpen: (url: string) => void;
   renaming?: number;
   onRename: (v: string | null) => void;
   /** Double-click on a pane's title: edit it in place. */
@@ -196,7 +200,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
-function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, ci, onOpen, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -213,6 +217,7 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
           <GitBranch size={11} aria-hidden /> {branch(id)}
         </button>
       )}
+      {pane && <CiBadge ci={ci(id)} onOpen={onOpen} />}
       {pane && <ResumeBadge at={resumeAt(id)} />}
       {pane && switchTo(id) && (
         <button className="leaf-switch" tabIndex={-1} title="This account is out of usage. Click to continue the conversation in another account, in this pane." onMouseDown={(e) => e.stopPropagation()} onClick={() => onSwitch(id)}>
@@ -250,6 +255,33 @@ function Leaf(props: SplitProps & { id: number; view: React.ReactNode | null }) 
       {view ? <div className="leaf-body view-body">{view}</div> : <Terminal id={id} />}
     </div>
   );
+}
+
+const CI = { pending: CircleDashed, passing: Check, failing: X };
+
+function CiBadge({ ci, onOpen }: { ci?: Ship["ci"]; onOpen: (url: string) => void }) {
+  if (!ci) return null;
+  const Icon = CI[ci.state];
+  return (
+    <button className={"leaf-ci " + ci.state} tabIndex={-1} title="The latest CI run on this branch. Click to open it." onMouseDown={(e) => e.stopPropagation()} onClick={() => onOpen(ci.url)}>
+      <Icon size={11} aria-hidden /> CI {ci.state}
+    </button>
+  );
+}
+
+/** How each of `ids` (panes in a worktree of their own) is on GitHub, asked every minute while the
+ *  window is shown. Cheap: the daemon asks gh only for a pushed branch, and at most once a minute. */
+export function useShips(ids: number[]) {
+  const [ships, setShips] = useState<Record<number, Ship>>({});
+  const key = ids.join(",");
+  useEffect(() => {
+    if (!key) return;
+    const ask = () => document.hidden || key.split(",").forEach((id) => void client.request({ t: "ship", id: +id }).then((s) => setShips((m) => ({ ...m, [id]: s })), () => {}));
+    ask();
+    const timer = setInterval(ask, 60_000);
+    return () => clearInterval(timer);
+  }, [key]);
+  return ships;
 }
 
 function ResumeBadge({ at }: { at?: number }) {

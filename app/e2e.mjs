@@ -815,7 +815,7 @@ step("usage limits: switching accounts lists them to tick and order", async (t) 
   await set("switch_accounts", []);
   await set("switch_auto", false);
 });
-step("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent; closing it merges its work back", async (t) => {
+step("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent, committed, a push without a remote said plainly; closing it merges its work back", async (t) => {
   // A repo, and a workspace on it (as "Choose folder…" would make).
   const repo = join(state, "wt-repo");
   mkdirSync(repo, { recursive: true });
@@ -825,6 +825,8 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   writeFileSync(join(repo, "README.md"), "hi\n");
   git("add", "-A");
   git("commit", "-q", "-m", "init");
+  git("config", "user.name", "e2e"); // the user's commits from the review: never the machine's identity
+  git("config", "user.email", "e2e@e2e");
   writeFileSync(join(repo, ".env"), "KEY=1\n");
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => { const c = ${c}; const { layout, rev } = await c.request({ t: "layout" }); const tab = "t-repo";
@@ -858,6 +860,19 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.until(`!document.querySelector(".review") && (document.querySelector(".status")?.textContent ?? "").startsWith("Sent 1 comment")`, "sent");
   const paneId = await t.js(`+document.querySelector(".stage [data-pane]").dataset.pane`);
   await t.until(`(async () => { const r = await ${c}.request({ t: "read", id: ${paneId}, lines: 80 }); return r.text.includes("E2E-REVIEW: say more") && r.text.includes("work.txt:1"); })()`, "the pane got it, where it is");
+  // Committed from the review, as the user; pushing with no remote says what to do.
+  await t.click(".leaf-branch");
+  await t.until(`!!document.querySelector(".review .rv-ship")`, "the branch's actions");
+  await t.js(`[...document.querySelectorAll(".rv-ship .btn")].find((b) => b.textContent === "Commit…").click()`);
+  await t.until(`document.activeElement?.matches(".rv-ship textarea")`, "the commit message box");
+  await t.type("E2E commit");
+  await t.key("Ctrl+Enter");
+  await t.until(`(document.querySelector(".status")?.textContent ?? "").startsWith("Committed on ${branch}")`, "committed");
+  assert.equal(execFileSync("git", ["log", "-1", "--format=%s %an", branch], { cwd: repo, encoding: "utf8" }).trim(), "E2E commit e2e");
+  await t.js(`[...document.querySelectorAll(".rv-ship .btn")].find((b) => b.textContent === "Push").click()`);
+  await t.until(`(document.querySelector(".status")?.textContent ?? "").includes("no remote called origin")`, "no remote: said plainly");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".review")`, "the review closed");
   await t.click(".stage [data-pane] .leaf-head .x");
   await t.until(`document.querySelector(".palette-title")?.textContent.includes("the worktree on ${branch}")`, "asked: keep, merge or delete");
   await t.key("2"); // merge
