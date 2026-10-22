@@ -127,7 +127,7 @@ pub struct Agent {
     pub headless: Option<Headless>,
 }
 
-/// An agent without its screen: a process a turn, the message in on stdin, its events out as JSON
+/// An agent without its screen: messages in on stdin, its events out as JSON
 /// lines (captain.rs).
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -137,7 +137,8 @@ pub struct Headless {
     /// After the resume arguments (Codex's `-`: the message is its stdin).
     #[serde(default)]
     pub last: Vec<String>,
-    /// The message as a line on its stdin: `{text}` is it as a JSON string. None: as it is.
+    /// A message as a line on its stdin (`{text}`: it as a JSON string): one process takes message after
+    /// message, a turn ending on its `result`. None: a process a turn, the message its whole stdin.
     pub message: Option<String>,
     /// How its events read: kaptn keeps Claude's stream-json, and turns the others' into it.
     #[serde(default)]

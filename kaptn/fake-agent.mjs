@@ -22,7 +22,7 @@
 //                              through `kaptn statusline`): it stops without its answer
 //   fake: if <text> then <directive>   only when the message contains <text> (e.g. round=2)
 //
-// With --headless it's kaptn's Captain instead (captain.rs): a turn's message comes in on stdin as a JSON line,
+// With --headless it's kaptn's Captain instead (captain.rs): messages come in on stdin as JSON lines,
 // its events go out as Claude's stream-json. A message line `fake: run <kaptn args…>` runs that
 // `kaptn` command as a tool; it answers "done: " and the message's first other line.
 import { spawnSync } from "node:child_process";
@@ -127,7 +127,7 @@ async function handle(message) {
 
 if (process.argv.includes("--headless")) await headless();
 
-/** The Captain's stand-in: a turn per stdin line (kaptn sends one, then closes it), as Claude's stream-json prints them. */
+/** The Captain's stand-in: a turn per stdin line, as Claude's stream-json prints them. */
 async function headless() {
   const say = (e) => process.stdout.write(JSON.stringify(e) + "\n");
   let buf = "";

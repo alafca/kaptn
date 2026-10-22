@@ -143,9 +143,10 @@ function read(events: CaptainEvent[]) {
   return items;
 }
 
-/** Whether the Captain is working on the thread's last message (yours, or kaptn's news it was sent). */
+/** Whether the Captain is working on the thread's last message (yours, or kaptn's news it was sent), or
+ *  on what came while it was on the one before (`kaptn_turn`). */
 const working = (events: CaptainEvent[]) => {
-  const turns = events.map((e) => e.type === "kaptn_user" || (e.type === "kaptn_news" && e.sent !== false));
+  const turns = events.map((e) => e.type === "kaptn_user" || e.type === "kaptn_turn" || (e.type === "kaptn_news" && e.sent !== false));
   const last = turns.lastIndexOf(true);
   return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
 };

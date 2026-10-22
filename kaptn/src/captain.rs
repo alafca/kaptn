@@ -1,7 +1,7 @@
 //! The Captain (Home): one of the user's agents, run headless in its own folder (`<state>/captain/`),
 //! that runs kaptn for them through the `kaptn` command (skill/CAPTAIN.md). A conversation is a
-//! thread. Each turn of it is a process of its agent, resuming the agent's conversation, the message
-//! on its stdin; it prints its events as JSON lines, and those, as Claude's (`claude_like`), go to
+//! thread. Its agent takes a turn's message on stdin (one process taking message after message, or a
+//! process a turn: `Proc`) and prints its events as JSON lines; those, as Claude's (`claude_like`), go to
 //! every window and into `<thread>.jsonl` (kaptn's own copy: the chat reads back as it was). What it
 //! asks kaptn that destroys or publishes waits for the user to allow it (`gate`): a card in the chat,
 //! whichever agent it is.
@@ -41,9 +41,9 @@ pub struct Thread {
 /// A thread that's going: its agent ran in the last IDLE, so news of what it started is a turn of
 /// its own (else only in its chat, for the user's next message to carry).
 struct Running {
-    /// The process of the turn it's on, if it is (shared with the thread reading its events, which
-    /// reaps it).
-    turn: Option<Slot>,
+    proc: Proc,
+    /// On a turn: from its message to its end (a stream's `result`, a turn's process ending).
+    on_turn: bool,
     /// Messages that came during that turn: they go as the next.
     pending: Vec<String>,
     /// Signs its `kaptn` requests (as a pane's token does).
@@ -54,38 +54,74 @@ struct Running {
     last: Instant,
 }
 
+/// A thread's agent process, as its `[headless]` runs it. Each is shared (`Slot`) with the thread
+/// reading its events, which reaps it if it ends by itself.
+enum Proc {
+    /// None now: the next turn starts one, resuming the conversation.
+    None,
+    /// One that takes message after message on stdin (`message` in `[headless]`: Claude), so a turn
+    /// costs no startup: a turn ends on its `result`. It ends when the thread stops going.
+    Stream { child: Slot, stdin: Pipe },
+    /// The turn's own (Codex, opencode: a run a message, the message its stdin): the turn ends when
+    /// it exits.
+    Turn(Slot),
+}
+
 type Slot = Arc<Mutex<Option<Child>>>;
+type Pipe = Arc<Mutex<Box<dyn Write + Send>>>;
+
+impl Proc {
+    fn is(&self, slot: &Slot) -> bool {
+        matches!(self, Proc::Stream { child: s, .. } | Proc::Turn(s) if Arc::ptr_eq(s, slot))
+    }
+
+    /// Ends its process now, if it has one (whoever reads its events then finds it gone).
+    fn end(&mut self) {
+        if let Proc::Stream { child: s, .. } | Proc::Turn(s) = std::mem::replace(self, Proc::None)
+            && let Some(mut child) = s.lock().unwrap().take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 
 impl Running {
     fn new(allowed: BTreeSet<Kind>) -> Running {
-        Running { turn: None, pending: vec![], token: crate::lifecycle::secret(), allowed, last: Instant::now() }
+        Running { proc: Proc::None, on_turn: false, pending: vec![], token: crate::lifecycle::secret(), allowed, last: Instant::now() }
     }
 
-    /// Takes `message`: a turn now (its message, and the slot its process goes in), or, if a turn
-    /// is going, the next one's.
-    fn take(&mut self, message: String) -> Option<(String, Slot)> {
+    /// Takes `message`: Some, a turn on it now; None, it's the next turn's (one is going).
+    fn take(&mut self, message: String) -> Option<String> {
         self.last = Instant::now();
-        if self.turn.is_some() {
+        if self.on_turn {
             self.pending.push(message);
             return None;
         }
-        let slot = Slot::default();
-        self.turn = Some(slot.clone());
-        Some((message, slot))
+        self.on_turn = true;
+        Some(message)
     }
 
-    /// The turn in `slot` is over: what came meanwhile, as the next turn, if anything did.
-    fn over(&mut self, slot: &Slot) -> Option<(String, Slot)> {
-        if !self.turn.as_ref().is_some_and(|t| Arc::ptr_eq(t, slot)) {
-            return None;
-        }
-        self.turn = None;
+    /// Its turn is over: what came meanwhile, as the next turn, if anything did.
+    fn next(&mut self) -> Option<String> {
+        (self.on_turn, self.last) = (false, Instant::now());
         let next = std::mem::take(&mut self.pending);
-        if next.is_empty() {
-            self.last = Instant::now();
-            return None;
+        (!next.is_empty()).then(|| next.join("\n\n")).and_then(|m| self.take(m))
+    }
+
+    /// Process `slot` said its turn's result: a stream's turn is over (a turn's own process's isn't
+    /// until it exits). The next turn, if there's one.
+    fn answered(&mut self, slot: &Slot) -> Option<String> {
+        (self.on_turn && matches!(&self.proc, Proc::Stream { child, .. } if Arc::ptr_eq(child, slot))).then(|| self.next()).flatten()
+    }
+
+    /// Process `slot` ended. If it's this thread's: whether it was on a turn (now over), and the next.
+    fn ended(&mut self, slot: &Slot) -> (bool, Option<String>) {
+        if !self.proc.is(slot) {
+            return (false, None);
         }
-        self.take(next.join("\n\n"))
+        self.proc = Proc::None;
+        if self.on_turn { (true, self.next()) } else { (false, None) }
     }
 }
 
@@ -231,9 +267,15 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let title: String = text.lines().next().unwrap_or_default().chars().take(80).collect();
     let some = |s: String| (!s.is_empty()).then_some(s);
     let new = Thread { id, title, agent: s.captain_agent.clone(), account: some(s.captain(&s.captain_agent).account), session: None, model: None, updated: now };
-    // It keeps its agent and account; its model is the one picked for that agent now (from its next
-    // turn: the conversation is resumed on it).
-    let thread = change(&st.captain, id, Some(new), |t| (t.updated, t.model) = (now, some(s.captain(&t.agent).model)))?;
+    // It keeps its agent and account; its model is the one picked for that agent now. Another one:
+    // a stream between turns ends, and the conversation is resumed on it.
+    let mut was = None;
+    let thread = change(&st.captain, id, Some(new), |t| (t.updated, was) = (now, Some(std::mem::replace(&mut t.model, some(s.captain(&t.agent).model)))))?;
+    if was.is_some_and(|m| m != thread.model)
+        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id).filter(|r| !r.on_turn)
+    {
+        r.proc.end();
+    }
     // News it missed while it wasn't going comes first, so it knows; then what the message's mentions
     // stand for. The chat keeps the message as typed, once it went (if it isn't sent, the news is
     // still missed).
@@ -301,13 +343,9 @@ fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
     // A thread that wasn't going starts with what its log allows (read outside the lock, which the
     // tick and every `kaptn` request take).
     let fresh = (!st.captain.running.lock().unwrap().contains_key(&id)).then(|| allowed(&kept(id)));
-    let now = {
-        let mut running = st.captain.running.lock().unwrap();
-        let r = running.entry(id).or_insert_with(|| Running::new(fresh.unwrap_or_default()));
-        r.take(message).map(|(m, slot)| (m, slot, r.token.clone()))
-    };
+    let now = st.captain.running.lock().unwrap().entry(id).or_insert_with(|| Running::new(fresh.unwrap_or_default())).take(message);
     match now {
-        Some((message, slot, token)) => turn(st, id, slot, &token, &message),
+        Some(message) => turn(st, id, message),
         None => Ok(()),
     }
 }
@@ -316,22 +354,24 @@ fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
 /// user for is refused, and what was waiting to go to it is dropped.
 pub fn stop(st: &St, id: u64) {
     st.captain.approvals.lock().unwrap().retain(|_, (thread, _, _)| *thread != id);
-    let Some(r) = st.captain.running.lock().unwrap().remove(&id) else { return };
-    if let Some(mut child) = r.turn.and_then(|slot| slot.lock().unwrap().take()) {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    let Some(mut r) = st.captain.running.lock().unwrap().remove(&id) else { return };
+    r.proc.end();
     log(st, id, json!({"type": "kaptn_stopped"}));
 }
 
-/// Every second: a thread idle for IDLE stops going.
+/// Every second: a thread idle for IDLE stops going, and its process (a stream's) ends; the next
+/// message resumes its conversation.
 pub fn tick(st: &St) {
-    st.captain.running.lock().unwrap().retain(|_, r| r.turn.is_some() || r.last.elapsed() < IDLE);
+    let mut running = st.captain.running.lock().unwrap();
+    let idle: Vec<u64> = running.iter().filter(|(_, r)| !r.on_turn && r.last.elapsed() >= IDLE).map(|(&id, _)| id).collect();
+    let mut idle: Vec<Running> = idle.iter().filter_map(|id| running.remove(id)).collect();
+    drop(running);
+    idle.iter_mut().for_each(|r| r.proc.end());
 }
 
 /// Whether thread `id` is on a turn (its news waits for the end of it, wake.rs).
 pub fn busy(st: &St, id: u64) -> bool {
-    st.captain.running.lock().unwrap().get(&id).is_some_and(|r| r.turn.is_some())
+    st.captain.running.lock().unwrap().get(&id).is_some_and(|r| r.on_turn)
 }
 
 /// News for thread `id` (wake.rs): a turn of its own if the thread is going, else only in its chat,
@@ -371,17 +411,25 @@ pub fn run_news(st: &St, r: &crate::runner::RunInfo) {
     }
 }
 
-/// Runs a turn of thread `id`'s agent on `message` (its process into `slot`, signing its `kaptn`
-/// requests with `token`), in the Captain's folder, resuming its conversation. Its events go to the
-/// thread as they come. If it doesn't start, the turn is over.
-fn turn(st: &Arc<St>, id: u64, slot: Slot, token: &str, message: &str) -> anyhow::Result<()> {
-    spawn(st, id, &slot, token, message).inspect_err(|e| {
+/// Thread `id`'s turn (taken: `on_turn`) on `message`: written to its stream's stdin, or to a
+/// process started for it, which resumes its conversation. If it can't be, the turn is over.
+fn turn(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
+    write(st, id, message).inspect_err(|e| {
         log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()}));
-        over(st, id, &slot);
+        let next = st.captain.running.lock().unwrap().get_mut(&id).and_then(Running::next);
+        go_on(st, id, next);
     })
 }
 
-fn spawn(st: &Arc<St>, id: u64, slot: &Slot, token: &str, message: &str) -> anyhow::Result<()> {
+/// The turn after one that's over, if one came for it meanwhile (marked in the chat: it's working).
+fn go_on(st: &Arc<St>, id: u64, next: Option<String>) {
+    if let Some(message) = next {
+        log(st, id, json!({"type": "kaptn_turn"}));
+        let _ = turn(st, id, message);
+    }
+}
+
+fn write(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
     let t = threads().into_iter().find(|t| t.id == id).ok_or_else(|| anyhow::anyhow!("no conversation {id}"))?;
     let h = crate::agents::agent(&t.agent).and_then(|a| a.headless.clone()).ok_or_else(|| anyhow::anyhow!("{} can't be the Captain", t.agent))?;
     let text = format!("{}\n\n{message}", now_block(st));
@@ -389,16 +437,43 @@ fn spawn(st: &Arc<St>, id: u64, slot: &Slot, token: &str, message: &str) -> anyh
         Some(m) => format!("{}\n", m.replace("{text}", &serde_json::to_string(&text)?)),
         None => text,
     };
-    let mut child = command(st, &t, token)?.spawn()?;
-    let (mut stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    *slot.lock().unwrap() = Some(child);
-    // Its own thread: a pipe holds only so much until the agent reads it. Closed once written: that's
-    // the turn's whole message.
-    std::thread::spawn(move || drop(stdin.write_all(input.as_bytes())));
+    let (stream, token) = {
+        let running = st.captain.running.lock().unwrap();
+        let r = running.get(&id).ok_or_else(|| anyhow::anyhow!("the Captain was stopped"))?;
+        (if let Proc::Stream { stdin, .. } = &r.proc { Some(stdin.clone()) } else { None }, r.token.clone())
+    };
+    let stdin = match stream {
+        Some(stdin) => stdin,
+        None => {
+            let (child, stdin) = spawn(st, &t, &h, &token)?;
+            let mut proc = if h.message.is_some() { Proc::Stream { child, stdin: stdin.clone() } } else { Proc::Turn(child) };
+            match st.captain.running.lock().unwrap().get_mut(&id) {
+                Some(r) => r.proc = proc,
+                None => proc.end(), // stopped meanwhile
+            }
+            stdin
+        }
+    };
+    // Its own thread: a pipe holds only so much until the agent reads it. A turn's own process has
+    // its stdin closed once written (that's its whole message); a stream's stays open for the next.
+    // If it can't be written, the process is gone, and its end ends the turn.
+    std::thread::spawn(move || {
+        let mut stdin = stdin.lock().unwrap();
+        drop(stdin.write_all(input.as_bytes()).and_then(|()| stdin.flush()));
+    });
+    Ok(())
+}
+
+/// Starts thread `t`'s agent process, signing with `token`; its events go to the thread as they come.
+/// The process and its stdin.
+fn spawn(st: &Arc<St>, t: &Thread, h: &crate::agents::Headless, token: &str) -> anyhow::Result<(Slot, Pipe)> {
+    let mut child = command(st, t, token)?.spawn()?;
+    let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let slot = Slot::new(Mutex::new(Some(child)));
     let said: Arc<Said> = Default::default();
     let said2 = said.clone();
     std::thread::spawn(move || BufReader::new(stderr).lines().map_while(Result::ok).for_each(|l| said2.keep(l)));
-    let (st, slot, mut session) = (st.clone(), slot.clone(), t.session);
+    let (st, reaped, id, events, mut session) = (st.clone(), slot.clone(), t.id, h.events, t.session.clone());
     std::thread::spawn(move || {
         let mut answered = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -406,15 +481,20 @@ fn spawn(st: &Arc<St>, id: u64, slot: &Slot, token: &str, message: &str) -> anyh
                 said.keep(line);
                 continue;
             };
-            for event in claude_like(h.events, event) {
-                answered |= event["type"] == "result";
+            for event in claude_like(events, event) {
+                let result = event["type"] == "result";
+                answered |= result;
                 heard(&st, id, &event, &mut session);
                 log(&st, id, event);
+                if result {
+                    let next = st.captain.running.lock().unwrap().get_mut(&id).and_then(|r| r.answered(&reaped));
+                    go_on(&st, id, next);
+                }
             }
         }
-        exited(&st, id, &slot, answered, &said);
+        exited(&st, id, &reaped, answered, &said);
     });
-    Ok(())
+    Ok((slot, Arc::new(Mutex::new(Box::new(stdin)))))
 }
 
 /// An agent process's last lines that aren't events (stderr, and what else it prints): why it
@@ -432,27 +512,20 @@ impl Said {
     }
 }
 
-/// Thread `id`'s turn (its process in `slot`) ended its output: done, failed, or stopped (whoever
-/// stopped it took it from `slot` and reaped it). `answered`: it said its turn's result.
+/// Thread `id`'s agent process (in `slot`) ended its output: a turn's done, it failed, or it was
+/// stopped (whoever stopped it took it from `slot` and reaped it). `answered`: it said a result.
 fn exited(st: &Arc<St>, id: u64, slot: &Slot, answered: bool, said: &Said) {
     let Some(mut child) = slot.lock().unwrap().take() else { return };
     let ok = child.wait().is_ok_and(|s| s.success());
+    let (on_turn, next) = st.captain.running.lock().unwrap().get_mut(&id).map_or((false, None), |r| r.ended(slot));
     if !ok {
         let error = said.0.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
         log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": error}));
-    } else if !answered {
+    } else if on_turn && !answered {
         // opencode doesn't say its turn is done: it is when it exits.
         log(st, id, json!({"type": "result", "subtype": "success"}));
     }
-    over(st, id, slot);
-}
-
-/// Thread `id`'s turn in `slot` is over: what came for it meanwhile goes as the next.
-fn over(st: &Arc<St>, id: u64, slot: &Slot) {
-    let next = st.captain.running.lock().unwrap().get_mut(&id).and_then(|r| r.over(slot).map(|(m, slot)| (m, slot, r.token.clone())));
-    if let Some((message, slot, token)) = next {
-        let _ = turn(st, id, slot, &token, &message);
-    }
+    go_on(st, id, next);
 }
 
 /// An agent's event as kaptn keeps it: Claude's stream-json as it is; Codex's and opencode's turned
@@ -752,16 +825,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_message_during_a_turn_goes_as_the_next() {
-        let mut r = Running::new(BTreeSet::new());
-        let (m, first) = r.take("one".into()).expect("a turn now");
-        assert_eq!(m, "one");
+    fn a_message_during_a_turn_of_its_own_process_goes_when_that_exits() {
+        let (mut r, slot) = (Running::new(BTreeSet::new()), Slot::default());
+        assert_eq!(r.take("one".into()).as_deref(), Some("one"), "a turn now");
+        r.proc = Proc::Turn(slot.clone());
         assert!(r.take("two".into()).is_none() && r.take("three".into()).is_none(), "queued: a turn is going");
-        assert!(r.over(&Slot::default()).is_none(), "another turn's end changes nothing");
-        let (m, second) = r.over(&first).expect("what came meanwhile, as one turn");
-        assert_eq!(m, "two\n\nthree");
-        assert!(r.over(&second).is_none() && r.turn.is_none(), "nothing more: no turn");
-        assert!(r.take("four".into()).is_some());
+        assert_eq!(r.answered(&slot), None, "its result: the turn goes on until the process exits");
+        assert_eq!(r.ended(&Slot::default()), (false, None), "another process's end changes nothing");
+        assert_eq!(r.ended(&slot), (true, Some("two\n\nthree".into())), "what came meanwhile, as one turn");
+        assert!(matches!(r.proc, Proc::None) && r.on_turn, "the next turn starts its own process");
+        assert_eq!(r.next(), None);
+        assert!(!r.on_turn && r.take("four".into()).is_some());
+    }
+
+    #[test]
+    fn a_message_during_a_streams_turn_goes_on_its_result() {
+        let (mut r, child) = (Running::new(BTreeSet::new()), Slot::default());
+        assert!(r.take("one".into()).is_some());
+        r.proc = Proc::Stream { child: child.clone(), stdin: Arc::new(Mutex::new(Box::new(std::io::sink()))) };
+        assert!(r.take("two".into()).is_none(), "queued");
+        assert_eq!(r.answered(&Slot::default()), None, "another process's result");
+        assert_eq!(r.answered(&child).as_deref(), Some("two"), "its result: the next turn, on the same process");
+        assert!(matches!(r.proc, Proc::Stream { .. }) && r.on_turn);
+        assert_eq!(r.answered(&child), None);
+        assert!(!r.on_turn && matches!(r.proc, Proc::Stream { .. }), "idle, still running");
+        assert_eq!(r.ended(&child), (false, None), "it ended between turns: the next starts another");
+        assert!(matches!(r.proc, Proc::None));
     }
 
     #[test]
