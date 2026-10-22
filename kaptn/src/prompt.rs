@@ -40,8 +40,11 @@ pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool) -> std::io:
     ignore_kaptn(cwd)?;
     let task = if own_answer { format!("{prompt}\n") } else { format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n") };
     crate::files::write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
-    Ok(format!("Your task is in the file .kaptn/in/{id}.md in this folder. Read it and do it."))
+    Ok(format!("{HANDED}{id}.md in this folder. Read it and do it."))
 }
+
+/// How a helper's conversation opens: kaptn started it, not you (sessions.rs leaves those out).
+pub const HANDED: &str = "Your task is in the file .kaptn/in/";
 
 /// While one of the agent's own questions is on screen (`asks` in its TOML, e.g. trust this folder?),
 /// the pane needs the user: agents ask these before any hook runs, and a question on screen looks

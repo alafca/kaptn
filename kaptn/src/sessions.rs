@@ -135,13 +135,15 @@ pub fn browse(source: Store, dir: &Path) -> Vec<Found> {
     }
 }
 
-/// The newest NEWEST files, each read by `head` (None: not a conversation to list).
+/// The newest NEWEST files, each read by `head` (None: not a conversation to list). Helpers kaptn
+/// handed a task to aren't listed: you didn't start them.
 fn heads(files: Vec<PathBuf>, head: fn(&Path) -> Option<(String, String, String)>) -> Vec<Found> {
     let ms = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let mut dated: Vec<(i64, PathBuf)> = files.into_iter().filter_map(|p| Some((ms(p.metadata().ok()?.modified().ok()?), p))).collect();
     dated.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     dated.truncate(NEWEST);
-    dated.into_iter().filter_map(|(updated, p)| head(&p).map(|(id, cwd, title)| Found { id, cwd, title, updated })).collect()
+    let found = dated.into_iter().filter_map(|(updated, p)| head(&p).map(|(id, cwd, title)| Found { id, cwd, title, updated }));
+    found.filter(|f| !f.title.starts_with(crate::prompt::HANDED)).collect()
 }
 
 /// The first HEAD lines of a JSONL file, parsed (lines that aren't JSON skipped).
@@ -334,8 +336,10 @@ mod tests {
         std::fs::write(project.join("empty.jsonl"), line(serde_json::json!({"type": "mode"}))).unwrap();
         let scripted = line(serde_json::json!({"type": "user", "entrypoint": "sdk-cli", "cwd": "C:\\tmp", "message": {"content": "Say hi"}}));
         std::fs::write(project.join("p.jsonl"), scripted).unwrap();
+        let helper = line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": crate::prompt::hand_off(&dir, 7, "x", true).unwrap()}}));
+        std::fs::write(project.join("h.jsonl"), helper).unwrap();
         let found = browse(Store::ClaudeTranscripts, &dir);
-        assert_eq!(found.len(), 1, "a transcript with nothing typed, or a scripted one, isn't listed");
+        assert_eq!(found.len(), 1, "a transcript with nothing typed, a scripted one, or a helper's isn't listed");
         assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("s1", "C:\\work\\x", "Fix the login bug"));
 
         let day = dir.join("sessions/2026/10/19");
