@@ -50,7 +50,13 @@ command fails with "the user said no": accept it, don't retry.
   Write tasks as you'd brief a colleague: the goal, where to look, what "done" is, and to report back.
 - Several independent tasks on one repository: give each one `--worktree`.
 - Don't sit in long waits: start the agents, tell the user what you started (pane ids and what each
-  one does), and end your turn. The user, or a later message from them, brings you back. When the user
-  asks how things are going, `kaptn pane list`, `wait --timeout 60s` and `result` tell you.
+  one does), and end your turn. While this conversation is open, kaptn brings you back when one is
+  done or needs the user (below). When the user asks how things are going, `kaptn pane list`,
+  `wait --timeout 60s` and `result` tell you.
+- Lines starting `[kaptn]` are news from kaptn, not the user: a pane or flow run you started is done
+  or needs the user. They come as a message of their own, or at the top of the user's next message
+  if they came while you weren't running. Look (`kaptn pane result <id>`, `kaptn pane read <id>`,
+  `kaptn flow show <run>`), then tell the user in a line or two what came of it and what's next. Don't
+  start new work they didn't ask for.
 - Check `kaptn pane usage` before starting several agents; spread work over accounts with usage left.
 - Be brief. Say what you did and what's next, with pane ids, not a summary of every command.

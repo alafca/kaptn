@@ -732,6 +732,18 @@ step("Home: a recent project's card; the Captain answers, runs a kaptn command, 
   await t.until(`document.querySelector(".cap-ask.answered .muted")?.textContent === "Denied" && !!document.querySelector(".cap-tool.failed")`, "denied: the command failed");
   await t.until(`document.querySelector(".msg-steps.failed")?.open && document.querySelector(".msg-steps.failed summary").textContent.trim().startsWith("Failed: ")`, "the failed step open by itself, saying why");
   assert.equal(await t.js(`document.querySelectorAll(".chat .turn-mark").length`), 3, "the anchor once per Captain turn");
+  // Allowed for this conversation: the next close passes with a quiet line, until that's stopped.
+  const open = `document.querySelector(".cap-ask:not(.answered)")`;
+  await say("fake: run pane close 99998");
+  await t.until(`${open}?.textContent.includes("Close pane 99998")`, "it asks again");
+  await t.js(`[...${open}.querySelectorAll("button")].find((b) => b.textContent === "Allow for this conversation").click()`);
+  await t.until(`[...document.querySelectorAll(".cap-ask.answered .muted")].some((e) => e.textContent.startsWith("Allowed for this conversation"))`, "allowed for the conversation");
+  await say("fake: run pane close 99997");
+  const line = `[...document.querySelectorAll(".chat .msg-note")].find((e) => e.textContent.startsWith("Allowed: Close pane 99997"))`;
+  await t.until(`!!${line}?.querySelector(".stop-allowing")`, "passed without a card, a quiet line saying so");
+  assert.equal(await t.js(`!${open}`), true, "no card for it");
+  await t.js(`${line}.querySelector(".stop-allowing").click()`);
+  await t.until(`!document.querySelector(".chat .stop-allowing")`, "no longer allowed");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "home-chat.png"));
   // Below the chat: scrolled to, as scrolling on past it does.
   await t.js(`document.querySelector(${JSON.stringify(card)}).scrollIntoView()`);

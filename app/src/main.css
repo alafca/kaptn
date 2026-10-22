@@ -667,6 +667,7 @@ label.set-row { cursor: pointer; }
 .turn { position: relative; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-1) 0 var(--sp-1) var(--sp-6); border-left: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .turn-mark { position: absolute; left: -8px; top: 0; padding-bottom: var(--sp-1); background: var(--bg); color: var(--accent); }
 .msg-note { color: var(--muted); font-size: var(--text-xs); }
+.stop-allowing { margin-left: var(--sp-2); font-size: var(--text-xs); }
 .msg-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--danger); background: var(--danger-subtle); border-radius: var(--radius-lg); }
 .msg-error svg { flex: none; margin-top: var(--sp-1); color: var(--danger); }
 .msg-steps summary { cursor: pointer; color: var(--muted); font-size: var(--text-xs); }

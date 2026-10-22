@@ -100,7 +100,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::CaptainStop { thread } => (crate::captain::stop(st, thread), Msg::Ok).1,
         Req::CaptainThreads => Msg::CaptainThreads { threads: crate::captain::threads() },
         Req::CaptainThread { id } => return blocking(move || Msg::CaptainLog { thread: id, events: crate::captain::events(&st2, id) }),
-        Req::Approve { id, allow } => crate::captain::decide(st, id, allow),
+        Req::Approve { id, allow, always } => crate::captain::decide(st, id, allow, always),
+        Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, &kind), Msg::Ok).1,
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
         Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: left(&st2).into_iter().map(crate::worktrees::ahead).collect() }),
@@ -518,6 +519,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         // A helper finished or needs the user: the pane that started it hears of it (wake.rs).
         if let (Msg::State { state: s @ (PaneState::Done | PaneState::Needs), .. }, Some(p)) = (&m, st3.pane(id)) {
             crate::wake::tell(&st3, &p, Some(*s));
+        }
+        // And the Captain's thread that started it (captain.rs).
+        if let (Msg::State { state, .. }, Some(p)) = (&m, st3.pane(id)) {
+            crate::captain::pane_news(&st3, &p, *state);
         }
         match &m {
             Msg::State { state: PaneState::Done, .. } => {

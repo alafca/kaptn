@@ -69,8 +69,8 @@ async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) 
     let reply = match serde_json::from_str::<Req>(&body) {
         Err(e) => Msg::error(e),
         Ok(req) if !cli_may(&req) => Msg::error("not something kaptn pane can do"),
-        // What the Captain may only do with the user's say-so (captain.rs).
-        Ok(req) if let Some(thread) = captain.filter(|_| crate::captain::asks(&st, &req)) => crate::captain::approval(&st, thread, req, by).await,
+        // The Captain's: some wait for the user's say-so (captain.rs).
+        Ok(req) if let Some(thread) = captain => crate::captain::request(&st, thread, req, by).await,
         Ok(req) => match dispatch(&st, req, by) {
             Answer::Now(m) => m,
             Answer::Later(f) => f.await,

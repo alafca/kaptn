@@ -82,7 +82,12 @@ type Item =
   | { kind: "say"; text: string }
   | { kind: "note"; text: string; error?: boolean }
   | { kind: "tool"; id: string; what: string; result?: string; error?: boolean }
-  | { kind: "ask"; id: number; what: string; allow?: boolean; gone?: boolean };
+  /** `of`: the kind of request (what "Allow for this conversation" allows). */
+  | { kind: "ask"; id: number; what: string; of: string; allow?: boolean; always?: boolean; gone?: boolean }
+  /** One that passed without asking, its kind allowed for the conversation. */
+  | { kind: "allowed"; what: string; of: string }
+  /** kaptn's news of a pane or flow run the Captain started: it starts a turn, as a message does. */
+  | { kind: "news"; text: string };
 
 /** A tool step in a line: a command as it was run, anything else as its name. */
 const toolLine = (name: string, input: Record<string, unknown>) => (typeof input?.command === "string" ? input.command : `${name} ${Object.values(input ?? {}).filter((v) => typeof v === "string").join(" ")}`.trim());
@@ -110,11 +115,13 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
     }
   },
   result: (items, e) => void (e.subtype !== "success" && items.push({ kind: "note", error: true, text: `The Captain stopped. ${String(e.result ?? e.subtype)}` })),
-  kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what) }),
+  kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what), of: String(e.kind ?? "") }),
   kaptn_decided: (items, e) => {
     const a = items.find((i): i is Extract<Item, { kind: "ask" }> => i.kind === "ask" && i.id === e.id);
-    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow });
+    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow, always: !!e.always });
   },
+  kaptn_allowed: (items, e) => items.push({ kind: "allowed", what: String(e.what), of: String(e.kind) }),
+  kaptn_news: (items, e) => items.push({ kind: "news", text: String(e.text) }),
   kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", error: true, text: `The Captain ended with an error.${e.error ? ` ${String(e.error)}` : ""}` })),
   kaptn_stopped: (items) => items.push({ kind: "note", text: "Stopped." }),
 };
@@ -125,11 +132,22 @@ function read(events: CaptainEvent[]) {
   return items;
 }
 
-/** Whether the Captain is working on the thread's last message. */
+/** Whether the Captain is working on the thread's last message (yours, or kaptn's news it was sent). */
 const working = (events: CaptainEvent[]) => {
-  const last = events.map((e) => e.type).lastIndexOf("kaptn_user");
+  const turns = events.map((e) => e.type === "kaptn_user" || (e.type === "kaptn_news" && e.sent !== false));
+  const last = turns.lastIndexOf(true);
   return last >= 0 && !events.slice(last).some((e) => ["result", "kaptn_exit", "kaptn_stopped"].includes(e.type));
 };
+
+/** The kinds of request the thread's Captain may make without asking now. */
+function allowedKinds(events: CaptainEvent[]) {
+  const kinds = new Set<string>();
+  for (const e of events) {
+    if (e.type === "kaptn_decided" && e.always) kinds.add(String(e.kind));
+    if (e.type === "kaptn_revoked") kinds.delete(String(e.kind));
+  }
+  return kinds;
+}
 
 /** Every thread's requests waiting for the user, and whether any thread is working (the sidebar's
  *  Home row, and Needs you). */
@@ -161,7 +179,7 @@ type Turn = { user?: string; captain: Shown[] };
 function turns(shown: Shown[]): Turn[] {
   const out: Turn[] = [];
   for (const it of shown) {
-    if (it.kind === "user" || !out.length) out.push({ user: it.kind === "user" ? it.text : undefined, captain: [] });
+    if (it.kind === "user" || it.kind === "news" || !out.length) out.push({ user: it.kind === "user" ? it.text : undefined, captain: [] });
     if (it.kind !== "user") out[out.length - 1].captain.push(it);
   }
   return out;
@@ -314,8 +332,12 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
   }, [items.length, busy]);
   const send = useSend(p);
   const t = p.threads.find((x) => x.id === p.thread);
-  const open = (url: string) => void client.request({ t: "openlink", target: url }).catch(p.report);
-  const approve = (id: number, allow: boolean) => void client.request({ t: "approve", id, allow }).catch(p.report);
+  const allowed = useMemo(() => allowedKinds(events), [events]);
+  const acts: Acts = {
+    open: (url) => void client.request({ t: "openlink", target: url }).catch(p.report),
+    approve: (id, allow, always) => void client.request({ t: "approve", id, allow, always }).catch(p.report),
+    revoke: (kind) => (allowed.has(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
+  };
   return (
     <section className="chat" aria-label="Captain">
       <PageHead title={<ThreadSwitch threads={p.threads} current={t} open={p.setThread} />}>
@@ -338,7 +360,7 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
                 <div className="turn">
                   <Anchor size={14} className="turn-mark" aria-label="Captain" />
                   {turn.captain.map((it, j) => (
-                    <ChatItem key={j} item={it} open={open} approve={approve} />
+                    <ChatItem key={j} item={it} acts={acts} />
                   ))}
                 </div>
               )}
@@ -401,14 +423,37 @@ function ThreadSwitch({ threads, current, open }: { threads: Thread[]; current?:
   );
 }
 
+/** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
+ *  (undefined: it isn't allowed now). */
+type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined };
+
+/** "Stop allowing", while the kind is allowed for the conversation. */
+function StopAllowing({ of, acts }: { of: string; acts: Acts }) {
+  const stop = acts.revoke(of);
+  return stop ? (
+    <button className="link stop-allowing" onClick={stop} title={`Ask again before the Captain does this (${of})`}>
+      Stop allowing
+    </button>
+  ) : null;
+}
+
 /** One thing in the Captain's part of a turn: a reply as plain text in the column; boxes only for
  *  what asks for you (approvals) and errors. */
-function ChatItem({ item, open, approve }: { item: Shown; open: (url: string) => void; approve: (id: number, allow: boolean) => void }) {
+function ChatItem({ item, acts }: { item: Shown; acts: Acts }) {
   switch (item.kind) {
     case "say":
       return (
         <div className="msg-captain">
-          <Markdown text={item.text} open={open} />
+          <Markdown text={item.text} open={acts.open} />
+        </div>
+      );
+    case "news":
+      return <div className="msg-note">{item.text}</div>;
+    case "allowed":
+      return (
+        <div className="msg-note">
+          Allowed: {item.what}
+          <StopAllowing of={item.of} acts={acts} />
         </div>
       );
     case "note":
@@ -422,7 +467,7 @@ function ChatItem({ item, open, approve }: { item: Shown; open: (url: string) =>
     case "steps":
       return <Steps steps={item.steps} />;
     case "ask":
-      return <Ask item={item} approve={approve} />;
+      return <Ask item={item} acts={acts} />;
     default:
       return null; // a message of yours (the turn shows it) or a tool step (in steps)
   }
@@ -454,19 +499,27 @@ function Steps({ steps }: { steps: Extract<Item, { kind: "tool" }>[] }) {
 }
 
 /** What the Captain waits for the user to allow, and the answer once given. */
-function Ask({ item, approve }: { item: Extract<Item, { kind: "ask" }>; approve: (id: number, allow: boolean) => void }) {
-  const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.allow ? "Allowed" : "Denied";
+function Ask({ item, acts }: { item: Extract<Item, { kind: "ask" }>; acts: Acts }) {
+  const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.always ? "Allowed for this conversation" : item.allow ? "Allowed" : "Denied";
   return (
     <div className={"cap-ask" + (answer ? " answered" : "")} role="group" aria-label="The Captain asks">
       <span>{item.what}?</span>
       {answer ? (
-        <span className="muted">{answer}</span>
+        <span className="muted">
+          {answer}
+          {item.always && <StopAllowing of={item.of} acts={acts} />}
+        </span>
       ) : (
         <span className="cap-ask-btns">
-          <button className="btn" onClick={() => approve(item.id, false)}>
+          <button className="btn" onClick={() => acts.approve(item.id, false)}>
             Deny
           </button>
-          <button className="btn primary" onClick={() => approve(item.id, true)}>
+          {item.of && (
+            <button className="btn" onClick={() => acts.approve(item.id, true, true)} title={`Let the Captain ${item.of} without asking, for the rest of this chat`}>
+              Allow for this conversation
+            </button>
+          )}
+          <button className="btn primary" onClick={() => acts.approve(item.id, true)}>
             Allow
           </button>
         </span>

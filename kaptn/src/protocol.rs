@@ -78,8 +78,16 @@ pub enum Req {
     CaptainThreads,
     /// A thread's events.
     CaptainThread { id: u64 },
-    /// The user's answer to a Captain's request that waits for it.
-    Approve { id: u64, allow: bool },
+    /// The user's answer to a Captain's request that waits for it (`always`: requests of its kind
+    /// pass without asking for the rest of the thread).
+    Approve {
+        id: u64,
+        allow: bool,
+        #[serde(default)]
+        always: bool,
+    },
+    /// Thread `thread`'s Captain asks again before requests of kind `kind`.
+    CaptainRevoke { thread: u64, kind: String },
     /// Saves the groups (and hidden folders); the reply is the projects again.
     ProjectsSave { groups: crate::projects::Groups },
     /// Opens what pane `id` shows as a link (links.rs): a web address, or a path in its folder.

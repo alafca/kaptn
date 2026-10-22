@@ -543,6 +543,7 @@ pub fn tick(st: &Arc<St>) {
         let now = serde_json::to_string(&info).unwrap_or_default();
         if now != a.told {
             a.told = now;
+            crate::captain::run_news(st, &info);
             st.emit(0, &Msg::Run(Box::new(info)));
         }
         if let Some((_, why)) = &a.run.ended {
