@@ -39,7 +39,10 @@ const RECHECK_MS = 10_000;
  *  opens one. */
 export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string[]>, open: (target: string) => void) {
   const key = navigator.userAgent.includes("Mac") ? "Cmd" : "Ctrl";
-  const go = (e: MouseEvent, target: string) => (e.ctrlKey || e.metaKey) && open(target);
+  // A program that takes the mouse (Claude Code full screen) gets the click and opens its own links:
+  // opening it here too opened it twice. ponytail: such a program that doesn't open links leaves
+  // Ctrl+click doing nothing; it can be told apart only by watching whether it opened one.
+  const go = (e: MouseEvent, target: string) => (e.ctrlKey || e.metaKey) && term.modes.mouseTrackingMode === "none" && open(target);
   // Links a program marks itself (OSC 8): the same click.
   term.options.linkHandler = { activate: go, allowNonHttpProtocols: true };
   /** Path → 0 if it's there, else when it was found missing. */
