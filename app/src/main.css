@@ -141,7 +141,18 @@ kbd {
   line-height: 1.3;
 }
 /* the wordmark: the display face at the head of the sidebar, well apart from the section labels */
-.brand { font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.04em; color: var(--text); padding: var(--sp-2) var(--sp-4) var(--sp-7); }
+.brand { display: flex; align-items: center; justify-content: space-between; font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.04em; color: var(--text); padding: var(--sp-2) var(--sp-2) var(--sp-7) var(--sp-4); }
+.brand .icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; color: var(--muted); border-radius: var(--radius); }
+.brand .icon-btn:hover { color: var(--text); background: var(--hover); }
+.ws-initial { display: none; }
+/* Collapsed: a rail of icons, workspace initials and their dots (the names are in the tooltips). */
+.sidebar.narrow { width: 56px; padding: var(--sp-6) var(--sp-2); }
+.sidebar.narrow :is(.side-label, .section, .workspace-text) { display: none; }
+.sidebar.narrow .brand { justify-content: center; padding: var(--sp-2) 0 var(--sp-7); }
+.sidebar.narrow :is(.workspace, .action) { justify-content: center; padding: var(--sp-3) 0; }
+.sidebar.narrow .ws-initial { display: block; font: 600 var(--text-xs)/1 var(--ui); }
+.sidebar.narrow :is(.workspace, .action) .dot-slot, .sidebar.narrow .action > .dot { position: absolute; top: var(--sp-1); right: var(--sp-1); }
+.sidebar.narrow .action > .grow { display: none; }
 .section { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 /* Plain square rows, names dim until active or hovered. Only the active one (none while Home or the
    flow factory fills the main side) is outlined, tinted, with a bar. */

@@ -18,6 +18,7 @@ export const K = {
   theme: "Ctrl+Shift+L",
   settings: "Ctrl+Shift+,",
   usage: "Ctrl+Shift+U",
+  sidebar: "Ctrl+Shift+B",
   nextArea: "F6",
   prevArea: "Shift+F6",
   nextWs: "Ctrl+Alt+PageDown",
@@ -74,6 +75,8 @@ type CommandActions = {
   review: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
+  /** The sidebar: its names, or only icons and dots. */
+  toggleSidebar: () => void;
   moveFocus: (dx: number, dy: number) => void;
   /** Swaps the focused pane with its neighbour that way. */
   movePane: (dx: number, dy: number) => void;
@@ -120,6 +123,7 @@ export function commands(a: CommandActions) {
     settings: { label: "Settings", group: app, keys: K.settings, run: () => a.settings() },
     accounts: { label: "Agent accounts", group: app, run: () => a.settings("accounts") },
     nextTheme: { label: "Next theme", group: app, keys: K.theme, run: a.nextTheme },
+    sidebar: { label: "Collapse or expand the sidebar", group: app, keys: K.sidebar, run: a.toggleSidebar },
     nextArea: { label: "Focus the next area (sidebar, tabs, panes)", group: app, keys: K.nextArea, run: () => a.cycleArea(1) },
     prevArea: { label: "Focus the previous area", group: app, keys: K.prevArea, run: () => a.cycleArea(-1) },
     palette: { label: "Command palette", group: app, keys: K.palette, run: a.palette, hidden: true },

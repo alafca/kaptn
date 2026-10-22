@@ -955,6 +955,13 @@ step("the palette says when nothing matches", async (t) => {
   await t.key("Escape");
   await t.until(`!document.querySelector(".palette")`, "the palette to close");
 });
+step("the sidebar collapses to icons and initials, its button and Ctrl+Shift+B, and expands again", async (t) => {
+  await t.click(".sidebar .brand .icon-btn");
+  await t.until(`!!document.querySelector(".sidebar.narrow") && document.querySelector(".sidebar").offsetWidth < 80 && !!document.querySelector(".sidebar .workspace .ws-initial")?.offsetWidth`, "a narrow rail with initials");
+  await t.until(`document.querySelector(".sidebar .side-label")?.offsetWidth === 0`, "no names on it");
+  await t.key("Ctrl+Shift+B");
+  await t.until(`!document.querySelector(".sidebar.narrow") && document.querySelector(".sidebar .workspace-name")?.offsetWidth > 0`, "the names back");
+});
 // E2E_ONLY="orchestrator": only the steps whose name has it (or one of "a|b"), and the first two,
 // which every one needs.
 const only = process.env.E2E_ONLY?.split("|");
