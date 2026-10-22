@@ -1,5 +1,7 @@
 // Dates and numbers as the UI writes them: in English, as the rest of it is, whatever the system's
 // language; the clock (12 or 24 hours) as the system has it.
+import type { Archived } from "./protocol";
+
 const hour12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
 const en = (o: Intl.DateTimeFormatOptions) => {
   const f = new Intl.DateTimeFormat("en", o);
@@ -55,3 +57,10 @@ export function lasted(ms: number, now = Date.now()) {
   if (m < 1) return "under a minute";
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
 }
+
+/** A pull request by its number ("PR #71"), from its address. */
+export const prName = (url: string) => `PR #${/\/pull\/(\d+)/.exec(url)?.[1] ?? "?"}`;
+/** "claude-3", of branch "kaptn/claude-3". */
+export const shortBranch = (branch: string) => branch.replace(/^kaptn\//, "");
+/** What the toast says of a worktree archived: "Archived claude-3: PR #71 merged". */
+export const archivedNote = (a: Archived) => `Archived ${shortBranch(a.branch)}${a.pr ? `: ${prName(a.pr)} ${a.merged ? "merged" : "closed"}` : ""}`;

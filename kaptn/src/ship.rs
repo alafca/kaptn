@@ -70,11 +70,20 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
     a
 }
 
-/// Where a pane's branch is on GitHub: its pull request's address, its latest CI run.
+/// Where a pane's branch is on GitHub: its pull request's address and state, its latest CI run.
 #[derive(serde::Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Status {
     pub pr: Option<String>,
+    /// "open", "merged" or "closed" (without merging).
+    pub pr_state: Option<&'static str>,
     pub ci: Option<Ci>,
+}
+
+impl Status {
+    /// Its pull request is merged or closed: it won't change again.
+    pub fn pr_done(&self) -> bool {
+        matches!(self.pr_state, Some("merged" | "closed"))
+    }
 }
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq)]
@@ -85,7 +94,8 @@ pub struct Ci {
 }
 
 // ponytail: one cache for every window, per branch: a minute while it may change (not pushed, no
-// PR, CI running), ten once it's settled (a PR, CI done); pushing or opening a PR forgets it. gh is
+// PR, CI running), ten once it's settled (a PR and CI done, or the PR merged or closed); pushing or
+// opening a PR forgets it. A merge is noticed up to ten minutes late so. gh is
 // asked at most that often per pushed branch, whoever polls. A webhook or `gh run watch` if that's
 // too slow.
 const FRESH: Duration = Duration::from_secs(60);
@@ -100,7 +110,8 @@ fn forget(t: &Tree) {
 /// as often as the cache says. gh missing or signed out: no PR, no CI, as for a branch without them.
 pub fn status(t: &Tree) -> Status {
     let key = (t.repo.clone(), t.branch.clone());
-    let fresh = |(at, s): &&(Instant, Status)| at.elapsed() < if s.pr.is_some() && s.ci.as_ref().is_some_and(|c| c.state != "pending") { SETTLED } else { FRESH };
+    let settled = |s: &Status| s.pr_done() || s.pr.is_some() && s.ci.as_ref().is_some_and(|c| c.state != "pending");
+    let fresh = |(at, s): &&(Instant, Status)| at.elapsed() < if settled(s) { SETTLED } else { FRESH };
     if let Some((_, s)) = ASKED.lock().unwrap().get(&key).filter(fresh) {
         return s.clone();
     }
@@ -114,15 +125,22 @@ pub fn status(t: &Tree) -> Status {
 fn on_github(t: &Tree) -> Status {
     let ask = |args: &[&str]| out(gh(&t.path).args(args)).ok();
     std::thread::scope(|s| {
-        let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url"]).and_then(|j| pr_url(&j)));
+        let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url,state"]).and_then(|j| pr_of(&j)));
         let ci = ask(&["run", "list", "--branch", &t.branch, "--limit", "1", "--json", "status,conclusion,url"]).and_then(|j| latest_run(&j));
-        Status { pr: pr.join().unwrap_or_default(), ci }
+        let (pr, pr_state) = pr.join().unwrap_or_default().unzip();
+        Status { pr, pr_state, ci }
     })
 }
 
-/// `gh pr view --json url`.
-fn pr_url(json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(json).ok()?["url"].as_str().map(String::from)
+/// `gh pr view --json url,state`: its address and state.
+fn pr_of(json: &str) -> Option<(String, &'static str)> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let state = match v["state"].as_str()? {
+        "MERGED" => "merged",
+        "CLOSED" => "closed",
+        _ => "open",
+    };
+    Some((v["url"].as_str()?.into(), state))
 }
 
 /// `gh run list --json status,conclusion,url`: the first run's state.
@@ -151,8 +169,10 @@ mod tests {
         assert_eq!(ci(r#"[{"conclusion":"","status":"queued","url":"u"}]"#), Some("pending"));
         assert_eq!(ci(r#"[{"conclusion":"cancelled","status":"completed","url":"u"}]"#), Some("failing"));
         assert_eq!(ci("[]"), None, "no runs on the branch");
-        assert_eq!(pr_url(r#"{"url":"https://github.com/cli/cli/pull/1"}"#).as_deref(), Some("https://github.com/cli/cli/pull/1"));
-        assert_eq!(pr_url("no pull requests found"), None);
+        assert_eq!(pr_of(r#"{"state":"MERGED","url":"https://github.com/cli/cli/pull/1"}"#), Some(("https://github.com/cli/cli/pull/1".into(), "merged")));
+        assert_eq!(pr_of(r#"{"state":"CLOSED","url":"https://github.com/cli/cli/pull/14765"}"#).map(|p| p.1), Some("closed"));
+        assert_eq!(pr_of(r#"{"state":"OPEN","url":"https://github.com/cli/cli/pull/14783"}"#).map(|p| p.1), Some("open"));
+        assert_eq!(pr_of("no pull requests found"), None);
     }
 
     #[test]

@@ -10,8 +10,9 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent, CaptainEvent, Conversation, PaneState, RunInfo, Target } from "./protocol";
-import { Home } from "./Home";
+import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, PaneState, RunInfo, Target } from "./protocol";
+import { Home, unsaved } from "./Home";
+import { archivedNote } from "./format";
 import { Captain } from "./Captain";
 import { LISTED_CHANGES, stateOf, useSeen, useThreads, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
@@ -399,6 +400,24 @@ export default function App() {
     if (merge) return void end();
     setModal({ confirm: { title: `Delete ${branch}?`, body: "The branch and folder are removed. Anything not merged is lost.", action: "Delete", run: () => void end() } });
   };
+  /** Archives a worktree whose pull request is done; asked first, naming it, when that loses work
+   *  that isn't on GitHub. `then`: once it's done. */
+  const archive = (f: Finished, then: () => void) => {
+    const run = () => void client.request({ t: "archive", ...(f.pane === null ? { path: f.path } : { pane: f.pane }) }).then((a) => (setStatus(archivedNote(a), "note"), then()), report);
+    const lost = unsaved(f);
+    if (!lost) return run();
+    setModal({ confirm: { title: `Archive ${f.branch}?`, body: `It has ${lost}. Archiving deletes its folder and branch, and those with them.`, action: "Archive", run } });
+  };
+  /** An archived worktree made again, its agent on its conversation in a new tab: in its workspace,
+   *  or this one if that's gone. */
+  const restore = (a: Archived) =>
+    void client.request({ t: "restore", at: a.at }).then((m) => {
+      const at = ref.current!.workspaces.findIndex((w) => w.id === a.workspace);
+      if (at >= 0) gotoWorkspace(at);
+      setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
+      setMain(null);
+      update((l) => placeNew(l, m.id, "tab"));
+    }, report);
   /** Stopped on a usage limit, a pane can offer another account to go on in. */
   const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
   const [ships, refreshShip] = useShips(Object.entries(panes).flatMap(([id, p]) => (p.worktree ? [+id] : [])));
@@ -773,6 +792,7 @@ export default function App() {
       onResume={resume}
       onReview={(path) => setModal({ review: path })}
       onEndWorktree={(path, branch, merge, then) => endWorktree({ path }, branch, merge, then)}
+      onArchive={archive}
       opens={(path) => layout.workspaces[wsAt(path)]}
       note={(text, undo) => setStatus(text, "note", undo)}
     />
@@ -815,7 +835,7 @@ export default function App() {
   );
 
   /** The main views but Home and Flows. */
-  const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} report={report} />;
+  const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onRestore={restore} openUrl={openUrl} report={report} />;
   const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
   const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
 

@@ -1,4 +1,5 @@
 mod agents;
+mod archive;
 mod captain;
 mod cli;
 mod config;

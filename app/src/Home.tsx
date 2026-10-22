@@ -6,12 +6,12 @@ import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
-import type { Account, CaptainEvent, Conversation, Event, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
+import type { Account, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
 import { approve, Ask, captainAsks, Composer, fold, lastReply, read, STATE_NAME, turns, useKnown, working, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
 import { Dot, Page } from "./widgets";
 import { useLatest } from "./util";
-import { ago, lasted, plural, shortPath } from "./format";
+import { ago, lasted, plural, prName, shortBranch, shortPath } from "./format";
 
 type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   name: (id: number) => string;
@@ -41,6 +41,8 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   /** A worktree left behind (by its folder): its changes; merged back or deleted (`then`: once done). */
   onReview: (path: string) => void;
   onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
+  /** A worktree whose pull request is done, archived (asked first when that loses work). */
+  onArchive: (f: Finished, then: () => void) => void;
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   /** A note in the window's toast, with an Undo. */
@@ -48,13 +50,13 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
 };
 
 /** What Home reads once for its sections: the worktrees left behind, the projects and groups. */
-type Shared = { trees: Leftover[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void; knownFailed: boolean; loadKnown: () => void; now: number };
+type Shared = { trees: Leftover[]; finished: Finished[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void; knownFailed: boolean; loadKnown: () => void; now: number };
 
 export function Home(p: Props) {
-  const [trees, reloadTrees] = useLeftovers(p.panes, p.report);
+  const [{ trees, finished }, reloadTrees] = useLeftovers(p.panes, p.report);
   const [known, setKnown, knownFailed, loadKnown] = useKnown(p.report);
   const now = useNow();
-  const s: Shared = { trees, reloadTrees, known, setKnown, knownFailed, loadKnown, now };
+  const s: Shared = { trees, finished, reloadTrees, known, setKnown, knownFailed, loadKnown, now };
   // What the current chat asks is on the card, not again under Needs you.
   const onCard = captainAsks(p.log).some((a) => a.thread === p.thread && p.threads.some((t) => t.id === p.thread));
   return (
@@ -232,13 +234,22 @@ function Rows({ title, rows, empty }: { title: string; rows: Row[]; empty: strin
   );
 }
 
-/** The panes' worktrees left behind, read again as worktree panes come and go (one closing may
- *  leave one). */
+/** The panes' worktrees left behind, and those whose pull request is done, read again as worktree
+ *  panes come and go (one closing may leave one), and every minute while shown (a PR merged on
+ *  GitHub). */
 function useLeftovers(panes: Panes, report: (e: Error) => void) {
-  const [list, setList] = useState<Leftover[]>([]);
-  const load = () => void client.request({ t: "worktrees" }).then((m) => setList(m.worktrees), report);
+  const [trees, setTrees] = useState<Leftover[]>([]);
+  const [finished, setFinished] = useState<Finished[]>([]);
+  const load = () => {
+    client.request({ t: "worktrees" }).then((m) => setTrees(m.worktrees), report);
+    client.request({ t: "finished" }).then((m) => setFinished(m.worktrees), report);
+  };
   useEffect(load, [Object.keys(panes).filter((id) => panes[+id].worktree).join()]);
-  return [list, load] as const;
+  useEffect(() => {
+    const timer = setInterval(() => document.hidden || load(), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return [{ trees, finished }, load] as const;
 }
 
 const ahead = (w: Leftover) => [w.commits && `${plural(w.commits, "commit")} ahead`, w.changed && `${plural(w.changed, "file")} not committed`].filter(Boolean).join(", ");
@@ -260,9 +271,33 @@ function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, relo
   };
 }
 
+/** What removing a worktree would lose: "2 unpushed commits, 1 uncommitted file" ("": nothing). */
+export const unsaved = (f: Finished) => [f.unpushed && plural(f.unpushed, "unpushed commit"), f.changed && plural(f.changed, "uncommitted file")].filter(Boolean).join(", ");
+
+/** A worktree whose pull request is done, that kaptn didn't archive by itself: Archive, or Keep it
+ *  (not asked about again). */
+function finishedRow(f: Finished, p: Pick<Props, "name" | "onPane" | "onReview" | "onArchive" | "report">, reload: () => void): Row {
+  const lost = unsaved(f);
+  const who = f.pane === null ? shortBranch(f.branch) : p.name(f.pane);
+  const keep = () => void client.request({ t: "prkeep", pr: f.pr }).then(reload, p.report);
+  return {
+    key: `f${f.path}`,
+    state: "needs",
+    text: `${prName(f.pr)} ${f.merged ? "merged" : "closed"}${lost ? ` · ${who} has ${lost}` : ""}`,
+    meta: f.branch,
+    title: `${f.path}. Click to ${f.pane === null ? "review its changes" : "go to its pane"}.`,
+    go: () => (f.pane === null ? p.onReview(f.path) : p.onPane(f.pane)),
+    actions: [
+      { label: lost ? "Archive…" : "Archive", run: () => p.onArchive(f, reload) },
+      { label: "Keep", run: keep },
+    ],
+  };
+}
+
 /** What waits for the user: what the Captain asks, panes that ask or are out of usage, flows
- *  waiting, worktrees left behind. */
-function needsRows({ panes, name, runs, log, thread: current, threads, onPane, onRuns, setThread, onCaptain, trees, reloadTrees, ...p }: Props & Shared): Row[] {
+ *  waiting, worktrees whose pull request is done, worktrees left behind. */
+function needsRows({ panes, runs, log, thread: current, threads, onRuns, setThread, onCaptain, trees, finished, reloadTrees, ...p }: Props & Shared): Row[] {
+  const { name, onPane } = p;
   // What the current chat asks is on the Captain's card above, with its buttons.
   const onCard = (thread: number) => thread === current && threads.some((t) => t.id === current);
   const rows: Row[] = captainAsks(log)
@@ -276,7 +311,9 @@ function needsRows({ panes, name, runs, log, thread: current, threads, onPane, o
   for (const r of Object.values(runs)) {
     if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, state: "needs", text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
-  return [...rows, ...trees.map((w) => treeRow(w, p, reloadTrees))];
+  const done = finished.map((f) => finishedRow(f, p, reloadTrees));
+  const left = trees.filter((w) => !finished.some((f) => f.path === w.path)).map((w) => treeRow(w, p, reloadTrees));
+  return [...rows, ...done, ...left];
 }
 
 /** A pane's name with its agent's before it, unless it starts with it already ("Claude · work"). */
@@ -315,7 +352,7 @@ function branchRows({ panes, name, ships, onPane, onReview, openUrl, trees }: Pr
         state: x.state === "idle" ? undefined : x.state,
         text: x.worktree,
         mono: true,
-        meta: [name(+id), pr ? "pull request open" : "", ship?.ci ? CI_NAME[ship.ci.state] : ""].filter(Boolean).join(" · "),
+        meta: [name(+id), pr ? `pull request ${ship.pr_state ?? "open"}` : "", ship?.ci ? CI_NAME[ship.ci.state] : ""].filter(Boolean).join(" · "),
         go: () => onPane(+id),
         actions: pr ? [{ label: "View PR", run: () => openUrl(pr) }] : undefined,
       },

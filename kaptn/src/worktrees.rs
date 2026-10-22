@@ -192,14 +192,47 @@ pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
         .expect("a free name");
     let base = run(git(&repo).args(["branch", "--show-current"]))?;
     add(&repo, &path, "HEAD", Some(&branch))?;
-    for rel in copied(&repo) {
+    set_up(&repo, &path);
+    let at = prefix(cwd)?;
+    let start = if at.is_empty() { path.clone() } else { path.join(at) };
+    Ok((Tree { repo, path, branch, base }, start))
+}
+
+/// What git doesn't give a new worktree, copied in (`copied`).
+fn set_up(repo: &Path, path: &Path) {
+    for rel in copied(repo) {
         if let Err(e) = crate::sessions::copy_new(&repo.join(&rel), &path.join(&rel)) {
             eprintln!("setting up {}: copying {}: {e}", path.display(), rel.display());
         }
     }
-    let at = prefix(cwd)?;
-    let start = if at.is_empty() { path.clone() } else { path.join(at) };
-    Ok((Tree { repo, path, branch, base }, start))
+}
+
+/// An archived worktree (archive.rs) made again, at its old folder, set up as a new one is: its
+/// branch as origin has it (fetched), else at `commit` (GitHub may delete a branch once it's merged).
+pub fn restore(t: &Tree, commit: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(!t.path.exists(), "{} is there already", t.path.display());
+    let has = |rev: &str| run(git(&t.repo).args(["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")])).is_ok();
+    anyhow::ensure!(!has(&format!("refs/heads/{}", t.branch)), "the repository has a branch {} already", t.branch);
+    let remote = format!("refs/remotes/origin/{}", t.branch);
+    let _ = run(git(&t.repo).args(["fetch", "-q", "origin", &format!("+refs/heads/{}:{remote}", t.branch)]));
+    let from = [remote.as_str(), commit].into_iter().find(|c| !c.is_empty() && has(c));
+    let from = from.ok_or_else(|| anyhow::anyhow!("{} isn't on origin any more, nor in the repository", t.branch))?;
+    add(&t.repo, &t.path, from, Some(&t.branch))?;
+    set_up(&t.repo, &t.path);
+    Ok(())
+}
+
+/// What removing a pushed worktree would lose: its commits that aren't on origin's copy of its
+/// branch, and its uncommitted files (what setup copied in not counted). Can't tell: one commit.
+pub fn unpushed(t: &Tree) -> (u32, u32) {
+    let range = format!("refs/remotes/origin/{0}..refs/heads/{0}", t.branch);
+    let commits = run(git(&t.repo).args(["rev-list", "--count", &range])).ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    (commits, uncommitted(t, &untracked_copies(&t.repo)))
+}
+
+/// The files it changed but didn't commit, but `exclude` (`untracked_copies`).
+fn uncommitted(t: &Tree, exclude: &[String]) -> u32 {
+    run(git(&t.path).args(["status", "--porcelain"]).args(pathspecs(exclude))).map_or(0, |s| s.lines().count() as u32)
 }
 
 /// What a pane's new worktree gets that git doesn't give it, named from the repository's root:
@@ -351,7 +384,7 @@ pub fn ahead(trees: Vec<Tree>) -> Vec<Leftover> {
         let base = if t.base.is_empty() { "HEAD" } else { &t.base };
         let commits = run(git(&t.repo).args(["rev-list", "--count", &format!("{base}..{}", t.branch)])).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
         let exclude = copies.entry(t.repo.clone()).or_insert_with(|| untracked_copies(&t.repo));
-        let changed = run(git(&t.path).args(["status", "--porcelain"]).args(pathspecs(exclude))).map_or(0, |s| s.lines().count() as u32);
+        let changed = uncommitted(&t, exclude);
         Leftover { tree: t, commits, changed }
     };
     trees.into_iter().map(&mut one).collect()
@@ -406,6 +439,47 @@ mod tests {
         assert_eq!(against, "kaptn/r since it branched from main");
         discard(&t);
         assert!(changes(&base, None).is_err(), "not a repository");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_pushed_worktree_counts_what_isnt_on_origin_and_comes_back_from_it() {
+        let base = std::env::temp_dir().join(format!("kaptn-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, bare) = (base.join("repo"), base.join("bare.git"));
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&base, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), "").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-q", "-m", "init"]);
+        sh(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap(); // untracked, copied in: not counted
+        let (t, _) = for_pane(&repo, "c").unwrap();
+        std::fs::write(t.path.join("a.txt"), "a\n").unwrap();
+        sh(&t.path, &["add", "a.txt"]);
+        sh(&t.path, &["commit", "-q", "-m", "a"]);
+        sh(&t.path, &["push", "-q", "origin", &t.branch]);
+        assert_eq!(unpushed(&t), (0, 0), "all on origin");
+        std::fs::write(t.path.join("b.txt"), "b\n").unwrap();
+        sh(&t.path, &["add", "b.txt"]);
+        sh(&t.path, &["commit", "-q", "-m", "b"]);
+        std::fs::write(t.path.join("c.txt"), "c\n").unwrap();
+        assert_eq!(unpushed(&t), (1, 1), "a commit not pushed, a file not committed");
+
+        // Archived (removed), then made again: origin's branch, .env copied in again.
+        let commit = sh(&repo, &["rev-parse", &t.branch]);
+        discard(&t);
+        restore(&t, &commit).unwrap();
+        assert!(t.path.join("a.txt").exists() && !t.path.join("b.txt").exists() && t.path.join(".env").exists(), "as origin has it");
+        assert!(restore(&t, &commit).unwrap_err().to_string().contains("is there already"));
+        // Gone from origin (deleted once merged): from the commit it had.
+        discard(&t);
+        sh(&repo, &["push", "-q", "origin", "--delete", &t.branch]);
+        restore(&t, &commit).unwrap();
+        assert!(t.path.join("b.txt").exists(), "at the commit it had");
+        discard(&t);
+        assert!(restore(&t, "").is_err(), "nowhere to come back from");
         let _ = std::fs::remove_dir_all(&base);
     }
 

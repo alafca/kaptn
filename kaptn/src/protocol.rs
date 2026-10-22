@@ -148,6 +148,21 @@ pub enum Req {
         #[serde(flatten)]
         of: Target,
     },
+    /// The worktrees whose pull request is merged or closed, that wait for the user (archive.rs).
+    Finished,
+    /// Archives a worktree now: its pane closed, its folder and branch removed, a record kept.
+    Archive {
+        #[serde(flatten)]
+        of: Target,
+    },
+    /// The worktrees archived, newest first.
+    Archives,
+    /// Makes archived worktree `at` again, and opens its agent on its conversation.
+    Restore { at: i64 },
+    /// Takes archived worktree `at` off the list.
+    ArchivedRemove { at: i64 },
+    /// The user keeps the worktree of pull request `pr`: kaptn neither asks about it nor archives it.
+    PrKeep { pr: String },
     /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
     SwitchAccount { id: u32, account: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
@@ -322,10 +337,10 @@ impl AgentOpts {
 fn yes() -> bool {
     true
 }
-fn default_cols() -> u16 {
+pub(crate) fn default_cols() -> u16 {
     120
 }
-fn default_rows() -> u16 {
+pub(crate) fn default_rows() -> u16 {
     32
 }
 
@@ -473,6 +488,10 @@ pub enum Msg {
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
     Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
     Ship(crate::ship::Status),
+    Finished { worktrees: Vec<crate::archive::Finished> },
+    Archives { archived: Vec<crate::archive::Archived> },
+    /// A worktree archived: the reply to `archive`, and an event (kaptn archived one by itself).
+    Archived(Box<crate::archive::Archived>),
     /// A workspace's id.
     Workspace { id: String },
     /// One event of a Captain thread, as it happens.

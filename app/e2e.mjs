@@ -970,6 +970,39 @@ step("a worktree whose pane closed without ending it: in Home's Needs you, revie
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
+step("an archived worktree: under Conversations, restored from its branch on origin into a pane in its workspace, off the list", async (t) => {
+  // As kaptn leaves one archived: its branch pushed (to a local origin), its folder and local branch gone.
+  const repo = join(state, "wt-repo");
+  const bare = join(state, "wt-origin.git");
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git("remote", "add", "origin", bare);
+  git("branch", "kaptn/e2e-done");
+  git("push", "-q", "origin", "kaptn/e2e-done");
+  git("branch", "-D", "kaptn/e2e-done");
+  const path = join(state, "wt-repo-e2e-done");
+  const entry = { repo, path, branch: "kaptn/e2e-done", base: "main", commit: "", cwd: path, pr: "https://github.com/o/r/pull/71", merged: true, workspace: "w-repo", workspace_name: "wt-repo", agent: null, account: null, session: null, title: "E2E archived task", at: Date.now() };
+  writeFileSync(join(state, "archived.json"), JSON.stringify([entry]));
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Conversations").click()`);
+  await t.until(`!!document.querySelector(".sessions .arch-nav")`, "the archived worktrees, under the folders");
+  await t.click(".sessions .arch-nav");
+  const row = `[...document.querySelectorAll(".sessions .arch-row")].find((e) => e.querySelector(".ses-title")?.textContent === "E2E archived task")`;
+  await t.until(`!!${row}`, "the archived task");
+  assert.equal(await t.js(`${row}.querySelector(".ses-meta").textContent`), "kaptn/e2e-done · wt-repo · PR #71", "its branch, workspace and pull request");
+  await axe(t, "archived worktrees");
+  await t.js(`[...${row}.querySelectorAll(".btn")].find((b) => b.textContent === "Restore").click()`);
+  await t.until(`[...document.querySelectorAll(".stage .leaf-branch")].some((e) => e.textContent.trim() === "kaptn/e2e-done")`, "a pane on its branch");
+  await t.until(`document.querySelector(".workspace.active")?.textContent.includes("wt-repo")`, "in its workspace");
+  assert.ok(existsSync(join(path, "README.md")), "its folder made again from origin");
+  const c = `(await import("/src/client.ts")).client`;
+  assert.equal(await t.js(`(async () => (await ${c}.request({ t: "archives" })).archived.length)()`), 0, "off the list");
+  // Ended again, for the steps after.
+  const id = await t.js(`(async () => (await ${c}.request({ t: "list" })).panes.find((p) => p.worktree === "kaptn/e2e-done").id)()`);
+  await t.js(`(async () => ${c}.request({ t: "worktreeend", pane: ${id}, merge: false }).then(() => 1))()`);
+  await t.until(`!${panes}.includes(${id})`, "its pane closed");
+  await t.js(`document.querySelector(".workspace").click()`);
+  await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder…", "Open in File Explorer", "Move down", "Close workspace"]);

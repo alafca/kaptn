@@ -27,8 +27,30 @@ export type Groups = { groups: Group[]; hidden: string[] };
 /** A pane's worktree left behind (its pane closed without merging or deleting it): how far it's
  *  ahead, in commits and in files changed but not committed. */
 export type Leftover = { repo: string; path: string; branch: string; base: string; commits: number; changed: number };
-/** A pane's worktree branch on GitHub (ship.rs): its pull request's address, its latest CI run. */
-export type Ship = { pr: string | null; ci: { state: "pending" | "passing" | "failing"; url: string } | null };
+/** A pane's worktree branch on GitHub (ship.rs): its pull request's address and state, its latest CI run. */
+export type Ship = { pr: string | null; pr_state: "open" | "merged" | "closed" | null; ci: { state: "pending" | "passing" | "failing"; url: string } | null };
+/** A worktree whose pull request is merged or closed, waiting for the user (archive.rs): what removing
+ *  it would lose, in commits not pushed and files not committed. `pane`: its pane, if open. */
+export type Finished = { repo: string; path: string; branch: string; base: string; pane: number | null; pr: string; merged: boolean; unpushed: number; changed: number };
+/** A worktree archived (archive.rs): restoring makes it again and continues its conversation. `at`:
+ *  when (unix ms), also its id. `pr`: "" for none. */
+export type Archived = {
+  repo: string;
+  path: string;
+  branch: string;
+  base: string;
+  commit: string;
+  cwd: string;
+  pr: string;
+  merged: boolean;
+  workspace: string | null;
+  workspace_name: string | null;
+  agent: string | null;
+  account: string | null;
+  session: string | null;
+  title: string;
+  at: number;
+};
 /** The worktree a request is about: a pane's own, or one left behind (by its folder). */
 export type Target = { pane: number } | { path: string };
 /** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). `pinned`: at the top
@@ -136,6 +158,14 @@ export type Req =
   | ({ t: "push" } & Target)
   | ({ t: "prcreate"; title?: string; body?: string } & Target)
   | ({ t: "ship" } & Target)
+  /** Worktrees whose pull request is done (archive.rs): those waiting for the user, archiving one,
+   *  the ones archived, one restored or taken off the list, one kept (not asked about again). */
+  | { t: "finished" }
+  | ({ t: "archive" } & Target)
+  | { t: "archives" }
+  | { t: "restore"; at: number }
+  | { t: "archivedremove"; at: number }
+  | { t: "prkeep"; pr: string }
   | { t: "switchaccount"; id: number; account: string }
   | ({ t: "diff" } & Target)
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
@@ -190,6 +220,10 @@ export type Msg =
   | { t: "projects"; projects: Project[]; groups: Groups }
   | { t: "worktrees"; worktrees: Leftover[] }
   | ({ t: "ship" } & Ship)
+  | { t: "finished"; worktrees: Finished[] }
+  | { t: "archives"; archived: Archived[] }
+  /** A worktree archived: the reply to `archive`, and an event (kaptn archived one by itself). */
+  | ({ t: "archived" } & Archived)
   /** A Captain thread's event, as it happens. */
   | { t: "captain"; thread: number; event: CaptainEvent }
   | { t: "captainthreads"; threads: Listed[] }
@@ -222,7 +256,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

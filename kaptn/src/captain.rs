@@ -168,6 +168,12 @@ pub enum Kind {
     ClosePane,
     #[serde(rename = "end a worktree")]
     EndWorktree,
+    #[serde(rename = "archive a worktree")]
+    Archive,
+    #[serde(rename = "restore an archived worktree")]
+    Restore,
+    #[serde(rename = "forget an archived worktree")]
+    ForgetArchived,
     #[serde(rename = "commit")]
     Commit,
     #[serde(rename = "push")]
@@ -770,12 +776,16 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Target::Path(_) => None,
     };
     let or_none = |some: bool, s: String| if some { s } else { String::new() };
+    let archived = |at: i64| crate::archive::list().into_iter().find(|a| a.at == at).map_or_else(|| at.to_string(), |a| format!("{} of {}", a.tree.branch, a.tree.repo.display()));
     Some(match req {
         Req::Send { id, text, .. } if shell(id) => (Kind::TypeIntoShell, format!("Type into {}: {text}", pane(id))),
         Req::Spawn(s) if s.agent.is_none() => (Kind::OpenShell, format!("Open a shell in {}{}", s.cwd.as_deref().unwrap_or("its folder"), s.cmd.as_ref().map_or_else(String::new, |c| format!(", running {}", c.join(" "))))),
         Req::Kill { id } => (Kind::ClosePane, format!("Close {}", pane(id))),
         Req::WorktreeEnd { of, merge: true } => (Kind::EndWorktree, format!("Merge {} into its repository, then delete it", tree(of))),
         Req::WorktreeEnd { of, .. } => (Kind::EndWorktree, format!("Delete {} and its branch, with its work", tree(of))),
+        Req::Archive { of } => (Kind::Archive, format!("Archive {}: close its pane, delete its folder and branch, with what isn't pushed", tree(of))),
+        Req::Restore { at } => (Kind::Restore, format!("Restore the archived worktree {} and open its agent", archived(*at))),
+        Req::ArchivedRemove { at } => (Kind::ForgetArchived, format!("Take the archived worktree {} off the list", archived(*at))),
         Req::Commit { of, message } => (Kind::Commit, format!("Commit what changed in {}, as you: {message}", tree(of))),
         Req::Push { of } => (Kind::Push, format!("Push {} to origin", branch(of).unwrap_or_else(|| format!("the branch of {}", tree(of))))),
         Req::PrCreate { of, title, .. } => (Kind::OpenPr, format!("Open a pull request of the branch of {}{}", tree(of), or_none(!title.trim().is_empty(), format!(": {title}")))),

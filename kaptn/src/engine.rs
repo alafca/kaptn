@@ -129,6 +129,20 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Push { of } => return on_tree(st, by, of, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
         Req::PrCreate { of, title, body } => return on_tree(st, by, of, move |t| crate::ship::pr_create(&t, &title, &body).map(|text| Msg::Text { text })),
         Req::Ship { of } => return on_tree(st, by, of, |t| Ok(Msg::Ship(crate::ship::status(&t)))),
+        Req::Finished => return blocking(move || Msg::Finished { worktrees: crate::archive::finished(&st2) }),
+        Req::Archives => return blocking(|| Msg::Archives { archived: crate::archive::list() }),
+        Req::Archive { of } => {
+            // The other windows hear of it, as of one kaptn archived by itself.
+            return blocking(move || crate::archive::archive(&st2, by, &of).map_or_else(Msg::error, |a| {
+                let m = Msg::Archived(Box::new(a));
+                st2.emit(from, &m);
+                m
+            }));
+        }
+        Req::Restore { .. } | Req::ArchivedRemove { .. } if helper(st, by).is_some() => Msg::error("a helper can't restore or forget archived worktrees"),
+        Req::Restore { at } => return blocking(move || crate::archive::restore(&st2, at, from).unwrap_or_else(Msg::error)),
+        Req::ArchivedRemove { at } => return blocking(move || crate::archive::forget(at).map_or_else(Msg::error, |_| Msg::Ok)),
+        Req::PrKeep { pr } => return blocking(move || (crate::archive::keep(&pr), Msg::Ok).1),
         Req::SwitchAccount { id, account } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             if let Err(e) = may_drive(st, by, &p) {
@@ -287,7 +301,7 @@ fn on_tree(st: &Arc<St>, by: Caller, of: Target, f: impl FnOnce(Tree) -> anyhow:
 
 /// The worktree `of` names, if the caller may work on it: a pane's own, if it may drive that pane;
 /// one left behind, unless it's a helper (those only touch their own panes').
-fn tree_for(st: &St, by: Caller, of: &Target) -> anyhow::Result<Tree> {
+pub(crate) fn tree_for(st: &St, by: Caller, of: &Target) -> anyhow::Result<Tree> {
     match of {
         Target::Pane(id) => {
             let p = st.pane(*id).ok_or_else(|| anyhow::anyhow!("no pane {id}"))?;
@@ -303,7 +317,7 @@ fn tree_for(st: &St, by: Caller, of: &Target) -> anyhow::Result<Tree> {
 
 /// Ends the worktree `of` names: merged back first (`merge`; on a conflict nothing changes, and it
 /// stays, to sort out), its pane closed if it has one, then its folder and branch deleted.
-fn end_tree(st: &St, by: Caller, of: &Target, merge: bool) -> anyhow::Result<()> {
+pub(crate) fn end_tree(st: &St, by: Caller, of: &Target, merge: bool) -> anyhow::Result<()> {
     let t = tree_for(st, by, of)?;
     if merge {
         crate::worktrees::merge_back(&t)?;
@@ -733,7 +747,7 @@ fn memory_files(st: &St, cwd: &str) -> Vec<crate::memory::File> {
 }
 
 /// The panes' worktrees left behind: kept, and no open or held pane's (worktrees.rs `left`).
-fn left(st: &St) -> Vec<crate::worktrees::Tree> {
+pub(crate) fn left(st: &St) -> Vec<crate::worktrees::Tree> {
     let mut live: Vec<PathBuf> = st.all_panes().iter().filter_map(|p| p.tree.as_ref().map(|t| t.path.clone())).collect();
     live.extend(st.held.lock().unwrap().values().filter_map(|h| h.tree.as_ref().map(|t| t.path.clone())));
     crate::worktrees::left(crate::worktrees::kept(), &live)

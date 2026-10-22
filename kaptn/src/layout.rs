@@ -300,6 +300,16 @@ pub fn open_workspace(st: &St, path: &str, name: Option<&str>) -> String {
     id
 }
 
+/// The workspace pane `id` is in, else the one on folder `dir`: its id, and its name as the window
+/// shows it.
+pub fn workspace_of(st: &St, id: Option<u32>, dir: &std::path::Path) -> Option<(String, String)> {
+    let l = &st.layout.lock().unwrap().layout;
+    let w = l.workspaces.iter().find(|w| id.is_some_and(|id| w.tabs.iter().any(|t| t.leaves().contains(&id))));
+    let w = w.or_else(|| l.workspaces.iter().find(|w| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), dir)))?;
+    let folder = std::path::Path::new(&w.path).file_name().map(|n| n.to_string_lossy().into_owned());
+    Some((w.id.clone(), w.name.clone().or(folder).unwrap_or_else(|| "Scratch".into())))
+}
+
 /// An id for a new view: the window that asked records what it shows (`views`) as it places it, in
 /// one edit of the layout, as it places the panes it starts.
 pub fn view_id(st: &St) -> u32 {

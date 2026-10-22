@@ -1,15 +1,16 @@
 // Conversations: every account's recent conversations, to find one and continue it. Folders on the left
 // (newest first), the conversations on the right by day, a search over what was typed, the folder
-// and the account, and the agents to narrow to.
+// and the account, and the agents to narrow to. Below the folders, the worktrees archived once their
+// pull request was done, to restore.
 import { useEffect, useId, useRef, useState } from "react";
 import { client } from "./client";
 import { basename } from "./layout";
 import { agentName } from "./names";
-import type { Account, Agent, Conversation } from "./protocol";
+import type { Account, Agent, Archived, Conversation } from "./protocol";
 import { Page } from "./widgets";
-import { date, day, month, shortPath, time } from "./format";
+import { date, day, month, prName, shortPath, time } from "./format";
 
-type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; report: (e: Error) => void };
+type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; onRestore: (a: Archived) => void; openUrl: (url: string) => void; report: (e: Error) => void };
 
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
@@ -22,6 +23,9 @@ function dayGroup(t: number, today: number) {
   if (days < 30) return "Previous 30 days";
   return month(t);
 }
+
+/** What the folders list picks to show the archived worktrees instead (no folder's key). */
+const ARCHIVED = "\u0000archived";
 
 /** The folder a conversation was in, as one key (the OS's case and separators aside). */
 const folderKey = (cwd: string) => cwd.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
@@ -59,7 +63,10 @@ export function Conversations(p: Props) {
   const [folder, setFolder] = useState<string>();
   const [agent, setAgent] = useState<string>();
   const [sel, setSel] = useState(0);
+  const [archived, setArchived] = useState<Archived[] | null>(null);
   useEffect(() => void client.request({ t: "sessions" }).then((m) => setAll(m.sessions), p.report), []);
+  useEffect(() => void client.request({ t: "archives" }).then((m) => setArchived(m.archived), p.report), []);
+  const unarchive = (a: Archived) => void client.request({ t: "archivedremove", at: a.at }).then(() => setArchived((l) => l?.filter((x) => x.at !== a.at) ?? null), p.report);
 
   const who = (c: Conversation) => [agentName(p.agents, c.agent), p.accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -89,68 +96,124 @@ export function Conversations(p: Props) {
   return (
     <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder.</span>}>
       <div className="vs">
-        <nav className="vs-nav" aria-label="Folders">
-          <button className={"nav-item" + (folder ? "" : " on")} aria-current={!folder} onClick={() => setFolder(undefined)}>
-            <span className="nav-name">All folders</span>
-            <span className="nav-count">{all?.length ?? ""}</span>
-          </button>
-          {foldersOf(all ?? []).map(([k, f]) => (
-            <button key={k} className={"nav-item" + (k === folder ? " on" : "")} aria-current={k === folder} title={f.cwd} onClick={() => setFolder(k)}>
-              <span className="nav-name">{basename(f.cwd) || f.cwd}</span>
-              <span className="nav-count">{f.n}</span>
-              <span className="nav-sub">{shortPath(f.cwd)}</span>
-            </button>
-          ))}
-        </nav>
-        <section className="sessions-body">
-          <div className="sessions-bar">
-            <input
-              autoFocus
-              type="search"
-              role="combobox"
-              aria-label="Search conversations"
-              aria-expanded
-              aria-controls={id}
-              aria-activedescendant={shown[sel] ? `${id}-${sel}` : undefined}
-              placeholder="Search what was asked, a folder, an account…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={onKey}
-            />
-            {agentsHere.length > 1 && (
-              <div className="chips" role="group" aria-label="Agents">
-                {[undefined, ...agentsHere].map((a) => (
-                  <button key={a ?? ""} className="chip" aria-pressed={agent === a} onClick={() => setAgent(a)}>
-                    {a ? agentName(p.agents, a) : "All"}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
-            {!shown.length && <p className="palette-none">{empty}</p>}
-            {byDay(shown, today).map((g) => (
-              <div key={g.name} role="group" aria-label={g.name}>
-                <div className="ses-day" aria-hidden>
-                  {g.name}
+        <FolderNav all={all} folder={folder} setFolder={setFolder} archived={archived} />
+        {folder === ARCHIVED ? (
+          <ArchivedList list={archived} today={today} onRestore={p.onRestore} onRemove={unarchive} openUrl={p.openUrl} />
+        ) : (
+          <section className="sessions-body">
+            <div className="sessions-bar">
+              <input
+                autoFocus
+                type="search"
+                role="combobox"
+                aria-label="Search conversations"
+                aria-expanded
+                aria-controls={id}
+                aria-activedescendant={shown[sel] ? `${id}-${sel}` : undefined}
+                placeholder="Search what was asked, a folder, an account…"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={onKey}
+              />
+              {agentsHere.length > 1 && (
+                <div className="chips" role="group" aria-label="Agents">
+                  {[undefined, ...agentsHere].map((a) => (
+                    <button key={a ?? ""} className="chip" aria-pressed={agent === a} onClick={() => setAgent(a)}>
+                      {a ? agentName(p.agents, a) : "All"}
+                    </button>
+                  ))}
                 </div>
-                {g.rows.map(([c, n]) => (
-                  <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>
-                    <span className="ses-title" title={c.title}>
-                      {c.title}
-                    </span>
-                    <span className="ses-when">{when(c.updated, today)}</span>
-                    <span className="ses-meta">
-                      {who(c)}
-                      {!folder && <span title={c.cwd}> · {basename(c.cwd) || c.cwd}</span>}
-                    </span>
+              )}
+            </div>
+            <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
+              {!shown.length && <p className="palette-none">{empty}</p>}
+              {byDay(shown, today).map((g) => (
+                <div key={g.name} role="group" aria-label={g.name}>
+                  <div className="ses-day" aria-hidden>
+                    {g.name}
                   </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </section>
+                  {g.rows.map(([c, n]) => (
+                    <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>
+                      <span className="ses-title" title={c.title}>
+                        {c.title}
+                      </span>
+                      <span className="ses-when">{when(c.updated, today)}</span>
+                      <span className="ses-meta">
+                        {who(c)}
+                        {!folder && <span title={c.cwd}> · {basename(c.cwd) || c.cwd}</span>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </Page>
+  );
+}
+
+/** The folders, newest first, to narrow to; then the archived worktrees (`ARCHIVED`). */
+function FolderNav({ all, folder, setFolder, archived }: { all: Conversation[] | null; folder?: string; setFolder: (f?: string) => void; archived: Archived[] | null }) {
+  return (
+    <nav className="vs-nav" aria-label="Folders">
+      <button className={"nav-item" + (folder ? "" : " on")} aria-current={!folder} onClick={() => setFolder(undefined)}>
+        <span className="nav-name">All folders</span>
+        <span className="nav-count">{all?.length ?? ""}</span>
+      </button>
+      {foldersOf(all ?? []).map(([k, f]) => (
+        <button key={k} className={"nav-item" + (k === folder ? " on" : "")} aria-current={k === folder} title={f.cwd} onClick={() => setFolder(k)}>
+          <span className="nav-name">{basename(f.cwd) || f.cwd}</span>
+          <span className="nav-count">{f.n}</span>
+          <span className="nav-sub">{shortPath(f.cwd)}</span>
+        </button>
+      ))}
+      <button className={"nav-item arch-nav" + (folder === ARCHIVED ? " on" : "")} aria-current={folder === ARCHIVED} onClick={() => setFolder(ARCHIVED)}>
+        <span className="nav-name">Archived worktrees</span>
+        <span className="nav-count">{archived?.length}</span>
+        <span className="nav-sub">Archived once their pull request was done</span>
+      </button>
+    </nav>
+  );
+}
+
+/** The worktrees archived, newest first: what each was, Restore (its worktree made again, its agent
+ *  on its conversation), and Remove from list. */
+function ArchivedList({ list, today, onRestore, onRemove, openUrl }: { list: Archived[] | null; today: number; onRestore: (a: Archived) => void; onRemove: (a: Archived) => void; openUrl: (url: string) => void }) {
+  return (
+    <section className="sessions-body ses-list" aria-label="Archived worktrees">
+      {!list?.length && <p className="palette-none">{list ? "Nothing archived yet. kaptn archives a worktree once its pull request is merged and all its work is on GitHub." : "Reading…"}</p>}
+      {list?.map((a) => (
+        <div key={a.at} className="ses-row arch-row">
+          <span className="ses-title" title={a.title}>
+            {a.title}
+          </span>
+          <span className="ses-when">{when(a.at, today)}</span>
+          <span className="ses-meta">
+            <span className="mono" title={a.path}>
+              {a.branch}
+            </span>
+            {a.workspace_name && ` · ${a.workspace_name}`}
+            {a.pr && (
+              <>
+                {" · "}
+                <button className="link" onClick={() => openUrl(a.pr)}>
+                  {prName(a.pr)}
+                </button>
+              </>
+            )}
+          </span>
+          <span className="arch-actions">
+            <button className="btn" onClick={() => onRestore(a)}>
+              Restore
+            </button>
+            <button className="btn" onClick={() => onRemove(a)}>
+              Remove from list
+            </button>
+          </span>
+        </div>
+      ))}
+    </section>
   );
 }

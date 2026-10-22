@@ -35,6 +35,7 @@ kaptn pane usage                                  # each account's limits, befor
 kaptn home projects [--group <name>]              # the user's projects: folder, last active, agents, panes, branch, groups
 kaptn home workspaces | open <folder>             # workspaces; the one for a folder (made if there's none)
 kaptn home sessions [--folder <dir>]              # past conversations, to continue one with --session
+kaptn home archived                               # worktrees archived once their PR was merged (the user restores them)
 ```
 
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a

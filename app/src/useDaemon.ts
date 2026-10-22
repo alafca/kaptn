@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
+import { archivedNote } from "./format";
 import type { Account, Agent, CaptainEvent, Event, KaptnSettings, Msg, PaneState, RunInfo } from "./protocol";
 
 /** The toast. "error": stays until dismissed; "note": goes by itself; "wait" (reconnecting…): stays
@@ -60,6 +61,8 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       run: ({ t: _, ...r }) => setRuns((rs) => ({ ...rs, [r.id]: r })),
       captain: (m) => (setCaptainLogs((c) => ({ ...c, [m.thread]: [...(c[m.thread] ?? []), m.event] })), onCaptain(m.thread, m.event)),
       captainallowed: (m) => setCaptainAllowed((a) => ({ ...a, [m.thread]: m.allowed })),
+      // kaptn archived a worktree whose pull request was merged (or another window did): said quietly.
+      archived: (m) => setStatus(archivedNote(m), "note"),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
       // exit event says so, and the error is only noise.
       error: (m) => !/^no pane \d+$/.test(m.error) && setStatus(m.error),

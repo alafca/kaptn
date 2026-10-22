@@ -377,6 +377,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .ses-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .ses-when { color: var(--muted); font-size: var(--text-xs); align-self: center; font-variant-numeric: tabular-nums; }
 .ses-meta { grid-column: 1 / -1; color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* archived worktrees: under the folders; each row with its Restore and Remove from list */
+.sessions .arch-nav { margin-top: var(--sp-6); }
+.ses-row.arch-row { cursor: default; padding-top: var(--sp-5); }
+.ses-row.arch-row + .arch-row { border-top: 1px solid var(--border); }
+.arch-actions { grid-column: 1 / -1; display: flex; gap: var(--sp-3); margin-top: var(--sp-2); }
+.arch-actions .btn { padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); }
 .memory-actions { display: flex; align-items: center; gap: var(--sp-4); }
 
 /* right-click menu */
