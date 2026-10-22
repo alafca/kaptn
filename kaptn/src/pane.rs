@@ -481,6 +481,11 @@ impl Pane {
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
+            // Answering what it asked: a yes goes on to hooks or output that say it works again, but
+            // a no or Escape interrupts the turn and Claude says nothing (no Stop hook).
+            if self.state() == PaneState::Needs && answers(bytes) {
+                self.set_state(PaneState::Idle);
+            }
         }
         let mut w = self.writer.lock().unwrap();
         let _ = w.write_all(bytes);
@@ -636,6 +641,12 @@ fn is_terminal_report(b: &[u8]) -> bool {
     b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
 }
 
+/// Keys that answer a question on screen: Enter, Escape, Ctrl+C, or an option's number (arrows only
+/// move between options).
+fn answers(b: &[u8]) -> bool {
+    matches!(b, b"\r" | b"\x1b" | b"\x03" | [b'1'..=b'9'])
+}
+
 fn cursor_line<T>(term: &Term<T>) -> String {
     let g = term.grid();
     let row = &g[g.cursor.point.line];
@@ -723,5 +734,7 @@ mod tests {
         assert!(is_terminal_report(b"\x1b[I") && is_terminal_report(b"\x1b[O"), "focus in/out");
         assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
         assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
+        assert!([&b"\r"[..], b"\x1b", b"\x03", b"2"].iter().all(|b| answers(b)), "Enter, Escape, Ctrl+C, an option");
+        assert!(!answers(b"\x1b[B") && !answers(b"x") && !answers(b"12"), "moving between options, typing");
     }
 }
