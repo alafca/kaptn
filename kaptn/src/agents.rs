@@ -83,6 +83,10 @@ pub struct Agent {
     /// pane needs you until it's answered.
     #[serde(default)]
     pub asks: Vec<String>,
+    /// Screen text meaning it stopped its turn, said just after a question of its own was answered
+    /// no with Enter: it says so nowhere else (no hook).
+    #[serde(default)]
+    pub interrupted: Option<String>,
     /// How the agent's notification (Codex's `notify`) starts its first input message when the turn
     /// that ended was the agent's own background work, not the one it was given.
     #[serde(default)]

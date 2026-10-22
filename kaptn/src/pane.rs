@@ -100,6 +100,9 @@ pub struct Pane {
     seq: std::sync::atomic::AtomicU64,
     /// What it asks the user, while it needs them (`PaneInfo::asking`).
     asking: Mutex<Option<String>>,
+    /// The user answered its question yes or no with Enter: working, unless the screen soon says
+    /// the turn was interrupted (`Agent::interrupted`).
+    answered: AtomicBool,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
@@ -211,6 +214,15 @@ fn read_loop(p: Arc<Pane>, mut reader: Box<dyn Read + Send>, scrape_prompt: bool
             *p.last_output.lock().unwrap() = Instant::now();
             p.set_state(PaneState::Working);
         }
+        // Just after the user answered its question by Enter: a no shows as the turn interrupted.
+        // ponytail: its marker in the last lines, for 3 s; an older one that close by would count.
+        if p.answered.load(Ordering::Relaxed) {
+            if p.last_input().elapsed() > Duration::from_secs(3) {
+                p.answered.store(false, Ordering::Relaxed);
+            } else if p.interrupted() {
+                p.set_state(PaneState::Idle);
+            }
+        }
     }
 }
 
@@ -264,6 +276,7 @@ impl Pane {
             token,
             seq: Default::default(),
             asking: Mutex::new(None),
+            answered: AtomicBool::new(false),
             sent: Mutex::new(None),
             opts,
             tree,
@@ -338,6 +351,9 @@ impl Pane {
     pub fn set_state(&self, s: PaneState) {
         if s != PaneState::Needs {
             self.asking.lock().unwrap().take();
+        }
+        if s != PaneState::Working {
+            self.answered.store(false, Ordering::Relaxed);
         }
         if s == PaneState::Done {
             // Redraws after a finished turn aren't new work; only the next input starts some.
@@ -465,6 +481,12 @@ impl Pane {
         out.join("\n")
     }
 
+    /// The bottom of the screen says its agent's turn was interrupted (`Agent::interrupted`).
+    fn interrupted(&self) -> bool {
+        let mark = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).and_then(|a| a.interrupted.as_deref());
+        mark.is_some_and(|m| self.text(8).contains(m))
+    }
+
     /// A turn began without anything typed: the agent got its first prompt on the command line.
     pub fn began(&self) {
         *self.last_input.lock().unwrap() = Instant::now();
@@ -481,10 +503,14 @@ impl Pane {
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
-            // Answering what it asked: a yes goes on to hooks or output that say it works again, but
-            // a no or Escape interrupts the turn and Claude says nothing (no Stop hook).
-            if self.state() == PaneState::Needs && answers(bytes) {
-                self.set_state(PaneState::Idle);
+            // Answering what it asked: Escape interrupts the turn (and Claude says nothing: no Stop
+            // hook); Enter or an option's number goes on with it, the tool it allowed running before
+            // any hook says so. A no by Enter is read off the screen (`read_loop`).
+            if self.state() == PaneState::Needs
+                && let Some(s) = answer(bytes)
+            {
+                self.answered.store(s == PaneState::Working, Ordering::Relaxed);
+                self.set_state(s);
             }
         }
         let mut w = self.writer.lock().unwrap();
@@ -641,10 +667,15 @@ fn is_terminal_report(b: &[u8]) -> bool {
     b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
 }
 
-/// Keys that answer a question on screen: Enter, Escape, Ctrl+C, or an option's number (arrows only
-/// move between options).
-fn answers(b: &[u8]) -> bool {
-    matches!(b, b"\r" | b"\x1b" | b"\x03" | [b'1'..=b'9'])
+/// What a key answering a question on screen does to the turn, by the last one typed (a paste or
+/// keys that came together end with it): Escape or Ctrl+C interrupt it; Enter or an option's number
+/// go on with it. Arrows only move between options.
+fn answer(b: &[u8]) -> Option<PaneState> {
+    match b.last()? {
+        0x1b | 0x03 => Some(PaneState::Idle),
+        b'\r' | b'1'..=b'9' => Some(PaneState::Working),
+        _ => None,
+    }
 }
 
 fn cursor_line<T>(term: &Term<T>) -> String {
@@ -734,7 +765,8 @@ mod tests {
         assert!(is_terminal_report(b"\x1b[I") && is_terminal_report(b"\x1b[O"), "focus in/out");
         assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
         assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
-        assert!([&b"\r"[..], b"\x1b", b"\x03", b"2"].iter().all(|b| answers(b)), "Enter, Escape, Ctrl+C, an option");
-        assert!(!answers(b"\x1b[B") && !answers(b"x") && !answers(b"12"), "moving between options, typing");
+        assert!([&b"\x1b"[..], b"\x03"].iter().all(|b| answer(b) == Some(PaneState::Idle)), "Escape, Ctrl+C: interrupted");
+        assert!([&b"\r"[..], b"2", b"2\r", b"\x1b[B\r"].iter().all(|b| answer(b) == Some(PaneState::Working)), "Enter, an option, keys that came together");
+        assert!(answer(b"\x1b[B").is_none() && answer(b"x").is_none() && answer(b"\x1b[200~2\x1b[201~").is_none() && answer(b"").is_none(), "moving between options, typing, a paste");
     }
 }

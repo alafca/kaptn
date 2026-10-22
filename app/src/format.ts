@@ -22,6 +22,8 @@ export const date = en({ dateStyle: "medium" });
 export const dateTime = en({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12 });
 /** "100,000". */
 export const count = (n: number) => n.toLocaleString("en");
+/** "1 file", "3 files". */
+export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 const HOME = /^[A-Za-z]:\\Users\\[^\\]+|^\/(Users|home)\/[^/]+/;
 /** A path as the UI shows it: the home folder as ~, and one longer than `max` cut in the middle

@@ -1,7 +1,7 @@
 //! A pane's worktree out to GitHub: its work committed, its branch pushed, a pull request opened
 //! with `gh`, and how CI went on it. As the user would do it: their name on the commit, their hooks,
 //! their git and gh sign-ins (kaptn never reads those, and never prompts for them: it would hang).
-use crate::worktrees::Tree;
+use crate::worktrees::{as_user, git, run, Tree};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,28 +12,26 @@ const NO_GH: &str = "GitHub's gh isn't installed: get it from https://cli.github
 const NO_LOGIN: &str = "gh isn't signed in to GitHub: run `gh auth login` in a terminal, then try again";
 const NO_REMOTE: &str = "this repository has no remote called origin: add one (`git remote add origin <url>`), then push again";
 
-fn tool(program: &str, dir: &Path) -> Command {
-    let mut c = Command::new(program);
+fn gh(dir: &Path) -> Command {
+    let mut c = Command::new("gh");
     c.current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1").stdin(Stdio::null());
     c
 }
 
-/// What `c` printed, or what it said went wrong, said plainly where it's a known setup problem.
+/// What gh printed, or what it said went wrong, said plainly where it's a known setup problem.
 fn out(c: &mut Command) -> anyhow::Result<String> {
-    let gh = c.get_program() == "gh";
-    let o = c.output().map_err(|e| if gh && e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!(NO_GH) } else { e.into() })?;
-    let err = String::from_utf8_lossy(&o.stderr);
-    anyhow::ensure!(o.status.success(), "{}", plain(gh, err.trim()));
+    let o = c.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!(NO_GH) } else { e.into() })?;
+    anyhow::ensure!(o.status.success(), "{}", plain(String::from_utf8_lossy(&o.stderr).trim()));
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn plain(gh: bool, err: &str) -> String {
-    if gh && err.contains("gh auth login") {
+fn plain(err: &str) -> String {
+    if err.contains("gh auth login") {
         NO_LOGIN.into()
-    } else if gh && err.contains("no git remotes") {
+    } else if err.contains("no git remotes") {
         NO_REMOTE.into()
     } else {
-        format!("{}: {err}", if gh { "gh" } else { "git" })
+        format!("gh: {err}")
     }
 }
 
@@ -41,12 +39,12 @@ fn plain(gh: bool, err: &str) -> String {
 pub fn commit(t: &Tree, message: &str) -> anyhow::Result<()> {
     anyhow::ensure!(!message.trim().is_empty(), "the commit needs a message");
     anyhow::ensure!(crate::worktrees::stage(t)?, "nothing to commit: {} has no changes", t.branch);
-    out(tool("git", &t.path).args(["commit", "-q", "-m", message])).map(drop)
+    run(as_user(&t.path).args(["commit", "-q", "-m", message])).map(drop)
 }
 
 pub fn push(t: &Tree) -> anyhow::Result<()> {
-    anyhow::ensure!(out(tool("git", &t.path).arg("remote"))?.lines().any(|r| r == "origin"), NO_REMOTE);
-    out(tool("git", &t.path).args(["push", "-q", "-u", "origin", &t.branch]))?;
+    anyhow::ensure!(run(git(&t.path).arg("remote"))?.lines().any(|r| r == "origin"), NO_REMOTE);
+    run(as_user(&t.path).args(["push", "-q", "-u", "origin", &t.branch]))?;
     forget(t);
     Ok(())
 }
@@ -54,7 +52,7 @@ pub fn push(t: &Tree) -> anyhow::Result<()> {
 /// Opens a pull request of the pushed branch into the one it came from (none known: the
 /// repository's default); no title: gh fills it from the commits. Its address.
 pub fn pr_create(t: &Tree, title: &str, body: &str) -> anyhow::Result<String> {
-    let said = out(tool("gh", &t.path).args(pr_args(t, title, body)))?;
+    let said = out(gh(&t.path).args(pr_args(t, title, body)))?;
     forget(t);
     Ok(said.lines().last().unwrap_or_default().to_string())
 }
@@ -72,10 +70,9 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
     a
 }
 
-/// Where a pane's branch is on GitHub: pushed, its pull request's address, its latest CI run.
+/// Where a pane's branch is on GitHub: its pull request's address, its latest CI run.
 #[derive(serde::Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Status {
-    pub pushed: bool,
     pub pr: Option<String>,
     pub ci: Option<Ci>,
 }
@@ -87,9 +84,12 @@ pub struct Ci {
     pub url: String,
 }
 
-// ponytail: one cache for every window, a minute per branch; gh is asked at most that often per
-// pushed branch, whoever polls. A webhook or `gh run watch` if a minute is too slow.
+// ponytail: one cache for every window, per branch: a minute while it may change (not pushed, no
+// PR, CI running), ten once it's settled (a PR, CI done); pushing or opening a PR forgets it. gh is
+// asked at most that often per pushed branch, whoever polls. A webhook or `gh run watch` if that's
+// too slow.
 const FRESH: Duration = Duration::from_secs(60);
+const SETTLED: Duration = Duration::from_secs(10 * 60);
 static ASKED: Mutex<BTreeMap<(PathBuf, String), (Instant, Status)>> = Mutex::new(BTreeMap::new());
 
 fn forget(t: &Tree) {
@@ -97,21 +97,27 @@ fn forget(t: &Tree) {
 }
 
 /// The branch's status; gh is asked only once it's pushed (a local ref says so), and then at most
-/// once a minute. gh missing or signed out: no PR, no CI, as for a branch without them.
+/// as often as the cache says. gh missing or signed out: no PR, no CI, as for a branch without them.
 pub fn status(t: &Tree) -> Status {
     let key = (t.repo.clone(), t.branch.clone());
-    if let Some((_, s)) = ASKED.lock().unwrap().get(&key).filter(|(at, _)| at.elapsed() < FRESH) {
+    let fresh = |(at, s): &&(Instant, Status)| at.elapsed() < if s.pr.is_some() && s.ci.as_ref().is_some_and(|c| c.state != "pending") { SETTLED } else { FRESH };
+    if let Some((_, s)) = ASKED.lock().unwrap().get(&key).filter(fresh) {
         return s.clone();
     }
-    let pushed = out(tool("git", &t.path).args(["rev-parse", "--verify", "-q", &format!("refs/remotes/origin/{}", t.branch)])).is_ok();
-    if !pushed {
-        return Status::default();
-    }
-    let pr = out(tool("gh", &t.path).args(["pr", "view", &t.branch, "--json", "url"])).ok().and_then(|j| pr_url(&j));
-    let ci = out(tool("gh", &t.path).args(["run", "list", "--branch", &t.branch, "--limit", "1", "--json", "status,conclusion,url"])).ok().and_then(|j| latest_run(&j));
-    let s = Status { pushed, pr, ci };
+    let pushed = run(git(&t.path).args(["rev-parse", "--verify", "-q", &format!("refs/remotes/origin/{}", t.branch)])).is_ok();
+    let s = if pushed { on_github(t) } else { Status::default() };
     ASKED.lock().unwrap().insert(key, (Instant::now(), s.clone()));
     s
+}
+
+/// The pushed branch's pull request and latest CI run, gh asked for both at once.
+fn on_github(t: &Tree) -> Status {
+    let ask = |args: &[&str]| out(gh(&t.path).args(args)).ok();
+    std::thread::scope(|s| {
+        let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url"]).and_then(|j| pr_url(&j)));
+        let ci = ask(&["run", "list", "--branch", &t.branch, "--limit", "1", "--json", "status,conclusion,url"]).and_then(|j| latest_run(&j));
+        Status { pr: pr.join().unwrap_or_default(), ci }
+    })
 }
 
 /// `gh pr view --json url`.
@@ -158,9 +164,9 @@ mod tests {
 
     #[test]
     fn setup_problems_said_plainly() {
-        assert_eq!(plain(true, "To get started with GitHub CLI, please run:  gh auth login"), NO_LOGIN);
-        assert_eq!(plain(true, "no git remotes found"), NO_REMOTE);
-        assert_eq!(plain(false, "fatal: x"), "git: fatal: x");
+        assert_eq!(plain("To get started with GitHub CLI, please run:  gh auth login"), NO_LOGIN);
+        assert_eq!(plain("no git remotes found"), NO_REMOTE);
+        assert_eq!(plain("x"), "gh: x");
     }
 
     #[test]
@@ -169,7 +175,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let git = |dir: &Path, a: &[&str]| out(tool("git", dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a)).unwrap();
+        let git = |dir: &Path, a: &[&str]| run(as_user(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a)).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["config", "user.name", "the user"]);
         git(&repo, &["config", "user.email", "u@u"]);

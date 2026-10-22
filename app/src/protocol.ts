@@ -26,8 +26,10 @@ export type Groups = { groups: Group[]; hidden: string[] };
 /** A pane's worktree left behind (its pane closed without merging or deleting it): how far it's
  *  ahead, in commits and in files changed but not committed. */
 export type Leftover = { repo: string; path: string; branch: string; base: string; commits: number; changed: number };
-/** A pane's worktree branch on GitHub (ship.rs): pushed, its pull request's address, its latest CI run. */
-export type Ship = { pushed: boolean; pr: string | null; ci: { state: "pending" | "passing" | "failing"; url: string } | null };
+/** A pane's worktree branch on GitHub (ship.rs): its pull request's address, its latest CI run. */
+export type Ship = { pr: string | null; ci: { state: "pending" | "passing" | "failing"; url: string } | null };
+/** The worktree a request is about: a pane's own, or one left behind (by its folder). */
+export type Target = { pane: number } | { path: string };
 /** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). */
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
@@ -116,19 +118,16 @@ export type Req =
   | { t: "approve"; id: number; allow: boolean; always?: boolean }
   | { t: "captainrevoke"; thread: number; kind: string }
   | { t: "memory"; cwd: string }
-  /** By `path`: a worktree left behind. */
-  | { t: "worktreeend"; id: number; merge: boolean }
-  | { t: "worktreeend"; path: string; merge: boolean }
+  | ({ t: "worktreeend"; merge: boolean } & Target)
   | { t: "worktrees" }
-  /** A pane with a worktree of its own: commit all it changed (as the user), push, open a PR; how
-   *  its branch is on GitHub. */
-  | { t: "commit"; id: number; message: string }
-  | { t: "push"; id: number }
-  | { t: "prcreate"; id: number; title?: string; body?: string }
-  | { t: "ship"; id: number }
+  /** A pane's own worktree, or one left behind: commit all it changed (as the user), push, open a
+   *  PR; how its branch is on GitHub. */
+  | ({ t: "commit"; message: string } & Target)
+  | ({ t: "push" } & Target)
+  | ({ t: "prcreate"; title?: string; body?: string } & Target)
+  | ({ t: "ship" } & Target)
   | { t: "switchaccount"; id: number; account: string }
-  | { t: "diff"; id: number }
-  | { t: "diff"; path: string }
+  | ({ t: "diff" } & Target)
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
   | { t: "roles"; cwd: string }

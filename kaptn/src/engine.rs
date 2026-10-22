@@ -1,8 +1,9 @@
 //! What the daemon does: its state (`St`) and the answer to every request (`dispatch`), whoever sends
 //! it. Transport-free: server.rs carries requests in (WebSocket, HTTP) and answers out.
 use crate::pane::{Pane, Spawn};
-use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, WaitEnd};
+use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, Target, WaitEnd};
 use crate::settings::Settings;
+use crate::worktrees::Tree;
 use crate::{agents, config, prompt, resume, saved, sessions, usage};
 use std::collections::HashMap;
 use std::future::Future;
@@ -104,62 +105,28 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, &kind), Msg::Ok).1,
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
-        Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: left(&st2).into_iter().map(crate::worktrees::ahead).collect() }),
-        Req::Diff { path: Some(path), .. } => {
-            return blocking(move || left_at(&st2, &path).and_then(|t| crate::worktrees::changes(&t.path, Some(&t))).map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
-        }
-        Req::Diff { id, .. } => {
-            let id = id.unwrap_or_default();
-            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-            let (dir, tree) = (p.tree.as_ref().map_or_else(|| PathBuf::from(&*p.cwd.lock().unwrap()), |t| t.path.clone()), p.tree.clone());
-            return blocking(move || crate::worktrees::changes(&dir, tree.as_ref()).map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
-        }
-        Req::WorktreeEnd { path: Some(path), merge, .. } => {
-            if let Some(c) = helper(st, by) {
-                return Answer::Now(Msg::error(format!("pane {c} is a helper: it ends only its own panes' worktrees")));
-            }
-            let end = move || -> anyhow::Result<()> {
-                let t = left_at(&st2, &path)?;
-                if merge {
-                    crate::worktrees::merge_back(&t)?;
-                }
-                crate::worktrees::discard(&t);
-                crate::worktrees::keep(&t, false);
-                Ok(())
+        Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: crate::worktrees::ahead(left(&st2)) }),
+        Req::Diff { of } => {
+            // A pane without a worktree of its own: what isn't committed in its folder.
+            let dir = match &of {
+                Target::Pane(id) => match st.pane(*id) {
+                    Some(p) if p.tree.is_none() => Some(PathBuf::from(&*p.cwd.lock().unwrap())),
+                    Some(_) => None,
+                    None => return Answer::Now(Msg::error(format!("no pane {id}"))),
+                },
+                Target::Path(_) => None,
             };
-            return blocking(move || end().map_or_else(Msg::error, |()| Msg::Ok));
+            let diff = move || match dir {
+                Some(dir) => crate::worktrees::changes(&dir, None),
+                None => tree_for(&st2, by, &of).and_then(|t| crate::worktrees::changes(&t.path, Some(&t))),
+            };
+            return blocking(move || diff().map_or_else(Msg::error, |(text, against)| Msg::Diff { text, against }));
         }
-        Req::WorktreeEnd { id, merge, .. } => {
-            let id = id.unwrap_or_default();
-            let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-            if let Err(e) = may_drive(st, by, &p) {
-                return Answer::Now(Msg::error(e));
-            }
-            let Some(tree) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree"))) };
-            return blocking(move || {
-                // Merged while the pane is still open: on a conflict nothing changes, and it stays,
-                // to sort out there.
-                if let Err(e) = if merge { crate::worktrees::merge_back(&tree) } else { Ok(()) } {
-                    return Msg::error(e);
-                }
-                p.kill();
-                // Its program out of the folder before it goes (Windows won't remove a folder in use).
-                let ended = (0..100).any(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    st2.pane(id).is_none()
-                });
-                if !ended {
-                    return Msg::error(format!("pane {id} didn't end: its worktree {} stays", tree.path.display()));
-                }
-                crate::worktrees::discard(&tree);
-                crate::worktrees::keep(&tree, false);
-                Msg::Ok
-            });
-        }
-        Req::Commit { id, message } => return on_tree(st, by, id, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),
-        Req::Push { id } => return on_tree(st, by, id, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
-        Req::PrCreate { id, title, body } => return on_tree(st, by, id, move |t| crate::ship::pr_create(&t, &title, &body).map(|text| Msg::Text { text })),
-        Req::Ship { id } => return on_tree(st, by, id, |t| Ok(Msg::Ship(crate::ship::status(&t)))),
+        Req::WorktreeEnd { of, merge } => return blocking(move || end_tree(&st2, by, &of, merge).map_or_else(Msg::error, |()| Msg::Ok)),
+        Req::Commit { of, message } => return on_tree(st, by, of, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),
+        Req::Push { of } => return on_tree(st, by, of, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
+        Req::PrCreate { of, title, body } => return on_tree(st, by, of, move |t| crate::ship::pr_create(&t, &title, &body).map(|text| Msg::Text { text })),
+        Req::Ship { of } => return on_tree(st, by, of, |t| Ok(Msg::Ship(crate::ship::status(&t)))),
         Req::SwitchAccount { id, account } => {
             let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
             if let Err(e) = may_drive(st, by, &p) {
@@ -310,14 +277,49 @@ fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
     Err(format!("pane {c} didn't start pane {}: a helper drives only its own panes", p.id))
 }
 
-/// `f` on pane `id`'s own worktree, off the request loop (git and gh can take a while).
-fn on_tree(st: &St, by: Caller, id: u32, f: impl FnOnce(crate::worktrees::Tree) -> anyhow::Result<Msg> + Send + 'static) -> Answer {
-    let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-    if let Err(e) = may_drive(st, by, &p) {
-        return Answer::Now(Msg::error(e));
+/// `f` on the worktree `of` names (`tree_for`), off the request loop (git and gh can take a while).
+fn on_tree(st: &Arc<St>, by: Caller, of: Target, f: impl FnOnce(Tree) -> anyhow::Result<Msg> + Send + 'static) -> Answer {
+    let st = st.clone();
+    blocking(move || tree_for(&st, by, &of).and_then(f).unwrap_or_else(Msg::error))
+}
+
+/// The worktree `of` names, if the caller may work on it: a pane's own, if it may drive that pane;
+/// one left behind, unless it's a helper (those only touch their own panes').
+fn tree_for(st: &St, by: Caller, of: &Target) -> anyhow::Result<Tree> {
+    match of {
+        Target::Pane(id) => {
+            let p = st.pane(*id).ok_or_else(|| anyhow::anyhow!("no pane {id}"))?;
+            may_drive(st, by, &p).map_err(anyhow::Error::msg)?;
+            p.tree.clone().ok_or_else(|| anyhow::anyhow!("pane {id} has no worktree of its own"))
+        }
+        Target::Path(path) => match helper(st, by) {
+            Some(c) => anyhow::bail!("pane {c} is a helper: it works only on its own panes' worktrees"),
+            None => left_at(st, path),
+        },
     }
-    let Some(t) = p.tree.clone() else { return Answer::Now(Msg::error(format!("pane {id} has no worktree of its own"))) };
-    blocking(move || f(t).unwrap_or_else(Msg::error))
+}
+
+/// Ends the worktree `of` names: merged back first (`merge`; on a conflict nothing changes, and it
+/// stays, to sort out), its pane closed if it has one, then its folder and branch deleted.
+fn end_tree(st: &St, by: Caller, of: &Target, merge: bool) -> anyhow::Result<()> {
+    let t = tree_for(st, by, of)?;
+    if merge {
+        crate::worktrees::merge_back(&t)?;
+    }
+    if let Target::Pane(id) = *of
+        && let Some(p) = st.pane(id)
+    {
+        p.kill();
+        // Its program out of the folder before it goes (Windows won't remove a folder in use).
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            st.pane(id).is_none()
+        });
+        anyhow::ensure!(ended, "pane {id} didn't end: its worktree {} stays", t.path.display());
+    }
+    crate::worktrees::discard(&t);
+    crate::worktrees::keep(&t, false);
+    Ok(())
 }
 
 /// The helper pane (one an agent started) the request comes from, if it does.

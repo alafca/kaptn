@@ -270,18 +270,20 @@ function CiBadge({ ci, onOpen }: { ci?: Ship["ci"]; onOpen: (url: string) => voi
 }
 
 /** How each of `ids` (panes in a worktree of their own) is on GitHub, asked every minute while the
- *  window is shown. Cheap: the daemon asks gh only for a pushed branch, and at most once a minute. */
+ *  window is shown, and (`refresh`) once one was pushed or got a pull request. Cheap: the daemon asks
+ *  gh only for a pushed branch, and at most once a minute (ten, once it's settled). */
 export function useShips(ids: number[]) {
   const [ships, setShips] = useState<Record<number, Ship>>({});
+  const refresh = (id: number) => void client.request({ t: "ship", pane: id }).then((s) => setShips((m) => ({ ...m, [id]: s })), () => {});
   const key = ids.join(",");
   useEffect(() => {
     if (!key) return;
-    const ask = () => document.hidden || key.split(",").forEach((id) => void client.request({ t: "ship", id: +id }).then((s) => setShips((m) => ({ ...m, [id]: s })), () => {}));
+    const ask = () => document.hidden || key.split(",").forEach((id) => refresh(+id));
     ask();
     const timer = setInterval(ask, 60_000);
     return () => clearInterval(timer);
   }, [key]);
-  return ships;
+  return [ships, refresh] as const;
 }
 
 function ResumeBadge({ at }: { at?: number }) {

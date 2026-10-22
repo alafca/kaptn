@@ -12,7 +12,7 @@ import type { Account, Agent, CaptainEvent, Groups, KaptnSettings, Leftover, Mod
 import type { MenuItem } from "./widgets";
 import { Dot, PageHead, useEscape } from "./widgets";
 import { useLatest } from "./util";
-import { shortPath } from "./format";
+import { plural, shortPath } from "./format";
 
 type Props = {
   panes: Panes;
@@ -37,6 +37,7 @@ type Props = {
   /** A worktree left behind (by its folder): its changes; merged back or deleted (`then`: once done). */
   onReview: (path: string) => void;
   onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
+  openUrl: (url: string) => void;
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   report: (e: Error) => void;
   /** A note in the window's toast, with an Undo. */
@@ -47,6 +48,11 @@ export function Home(p: Props) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const loadThreads = () => client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), p.report);
   useEffect(() => void loadThreads(), []);
+  // Read once for all of Home: what's left behind, and the projects (for Recent and for @ mentions).
+  const [trees, reloadTrees] = useLeftovers(p.panes, p.report);
+  const [known, setKnown] = useState<Known | null>(null);
+  useEffect(() => void client.request({ t: "projects" }).then(setKnown, p.report), []);
+  const shared: Shared = { threads, loadThreads, trees, reloadTrees, known, setKnown };
   // The open thread's events, read back once (they then come as they happen).
   useEffect(() => {
     const id = p.thread;
@@ -57,22 +63,25 @@ export function Home(p: Props) {
   return (
     <div className={"home" + (chatting ? " chatting" : "")}>
       {chatting ? (
-        <Chat {...p} threads={threads} loadThreads={loadThreads} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} />
+        <Chat {...p} {...shared} onBelow={() => below.current?.scrollIntoView({ behavior: "smooth" })} />
       ) : (
         <>
           <PageHead title="Home" />
-          <Start {...p} threads={threads} loadThreads={loadThreads} />
+          <Start {...p} {...shared} />
         </>
       )}
       <div className="home-below" ref={below}>
         {chatting && <Conversations threads={threads} open={p.setThread} />}
-        <Recent {...p} />
+        <Recent {...p} {...shared} />
       </div>
     </div>
   );
 }
 
-type Threads = { threads: Thread[]; loadThreads: () => void };
+type Known = { projects: Project[]; groups: Groups };
+/** What Home reads once for the parts under it: the Captain's threads, the worktrees left behind,
+ *  the projects and groups (`setKnown`: as a change saved them). */
+type Shared = { threads: Thread[]; loadThreads: () => void; trees: Leftover[]; reloadTrees: () => void; known: Known | null; setKnown: (k: Known) => void };
 
 // ---- what a thread shows ----
 
@@ -211,16 +220,12 @@ function typing(text: string, caret: number) {
 
 /** The list `@` opens in the message box, filtered as you type: arrows move, Enter or Tab picks,
  *  Escape closes it. */
-function useMentions({ panes, agents, report }: Pick<Props, "panes" | "agents" | "report">, text: string, setText: (t: string) => void, box: React.RefObject<HTMLTextAreaElement | null>) {
+function useMentions({ panes, agents, known }: Pick<Props, "panes" | "agents"> & Pick<Shared, "known">, text: string, setText: (t: string) => void, box: React.RefObject<HTMLTextAreaElement | null>) {
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
   /** Where the `@` was whose list Escape closed. */
   const [closed, setClosed] = useState(-1);
-  const [known, setKnown] = useState<{ projects: Project[]; groups: Groups } | null>(null);
   const t = typing(text, caret);
-  useEffect(() => {
-    if (t && !known) client.request({ t: "projects" }).then(setKnown, report);
-  }, [!!t]);
   const all: Mention[] = [
     ...(known?.groups.groups ?? []).map((g) => ({ token: g.name, label: g.name, hint: "group" })),
     ...(known?.projects ?? []).map((pr) => ({ token: basename(pr.path), label: basename(pr.path), hint: shortPath(pr.path) })),
@@ -249,29 +254,20 @@ function useMentions({ panes, agents, report }: Pick<Props, "panes" | "agents" |
   return { list, at, pick, onKey, moved };
 }
 
-/** The message box: what's typed, the agent and its model (for a new conversation; a conversation
- *  keeps its agent), send or stop. */
-function Composer({ agents, settings, report, panes, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report" | "panes"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
+/** The message box: what's typed, the agent and its model, send or stop. */
+function Composer({ agents, settings, report, panes, known, locked, busy, onSend, onStop, autoFocus }: Pick<Props, "agents" | "settings" | "report" | "panes"> & Pick<Shared, "known"> & { locked?: string; busy: boolean; onSend: (text: string) => void; onStop: () => void; autoFocus?: boolean }) {
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
-  const mention = useMentions({ panes, agents, report }, text, setText, box);
-  const [models, setModels] = useState<ModelInfo[]>([]);
-  const agent = locked ?? settings?.captain_agent ?? "";
-  useEffect(() => {
-    setModels([]);
-    if (agent) client.request({ t: "models", agent }).then((m) => setModels(m.models), () => {});
-  }, [agent]);
-  const set = (key: string, value: string) => client.request({ t: "setsetting", key, value }).catch(report);
+  const mention = useMentions({ panes, agents, known }, text, setText, box);
+  const listed = mention.list.length > 0;
   const send = () => {
     if (!text.trim()) return;
     onSend(text.trim());
     setText("");
   };
-  const model = settings?.captain_model ?? "";
-  const captains = agents.filter((a) => a.captain);
   return (
     <div className="composer">
-      {mention.list.length > 0 && (
+      {listed && (
         <div className="mentions" id="mentions" role="listbox" aria-label="Mention">
           {mention.list.map((m, i) => (
             <div key={`${m.hint}${m.token}`} id={`mention-${i}`} role="option" aria-selected={i === mention.at} className={"mention" + (i === mention.at ? " sel" : "")} onMouseDown={(e) => (e.preventDefault(), mention.pick(m))}>
@@ -289,8 +285,8 @@ function Composer({ agents, settings, report, panes, locked, busy, onSend, onSto
         rows={2}
         autoFocus={autoFocus}
         aria-autocomplete="list"
-        aria-controls={mention.list.length ? "mentions" : undefined}
-        aria-activedescendant={mention.list.length ? `mention-${mention.at}` : undefined}
+        aria-controls={listed ? "mentions" : undefined}
+        aria-activedescendant={listed ? `mention-${mention.at}` : undefined}
         onChange={(e) => (setText(e.target.value), mention.moved(e))}
         onSelect={mention.moved}
         onKeyDown={(e) => {
@@ -300,27 +296,7 @@ function Composer({ agents, settings, report, panes, locked, busy, onSend, onSto
         }}
       />
       <div className="composer-bar">
-        <label className="composer-pick">
-          Agent
-          <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value)}>
-            {captains.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="composer-pick">
-          Model
-          <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="The Captain's model. A change applies from the next message.">
-            <option value="">Default</option>
-            {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Picks agents={agents} settings={settings} report={report} locked={locked} />
         <span className="grow" />
         {busy ? (
           <button className="composer-go" aria-label="Stop" title="Stop" onClick={onStop}>
@@ -336,8 +312,47 @@ function Composer({ agents, settings, report, panes, locked, busy, onSend, onSto
   );
 }
 
+/** The Captain's agent (for a new conversation: one keeps its agent, `locked`) and its model. */
+function Picks({ agents, settings, report, locked }: Pick<Props, "agents" | "settings" | "report"> & { locked?: string }) {
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const agent = locked ?? settings?.captain_agent ?? "";
+  useEffect(() => {
+    setModels([]);
+    if (agent) client.request({ t: "models", agent }).then((m) => setModels(m.models), () => {});
+  }, [agent]);
+  const set = (key: string, value: string) => client.request({ t: "setsetting", key, value }).catch(report);
+  const model = settings?.captain_model ?? "";
+  return (
+    <>
+      <label className="composer-pick">
+        Agent
+        <select value={agent} disabled={!!locked} title={locked ? "A Captain chat keeps the agent it started with. Start a new chat for another agent." : "Which agent is the Captain"} onChange={(e) => void set("captain_agent", e.target.value)}>
+          {agents
+            .filter((a) => a.captain)
+            .map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label className="composer-pick">
+        Model
+        <select value={model} onChange={(e) => void set("captain_model", e.target.value)} title="The Captain's model. A change applies from the next message.">
+          <option value="">Default</option>
+          {[...new Set([...models.map((m) => m.id), ...(model ? [model] : [])])].map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
 /** Sends to the open thread (none: a new one, which opens). */
-function useSend(p: Props & Threads) {
+function useSend(p: Props & Shared) {
   return (text: string) =>
     client.request({ t: "captainsend", thread: p.thread ?? undefined, text }).then((m) => {
       p.setThread(m.thread.id);
@@ -347,7 +362,7 @@ function useSend(p: Props & Threads) {
 
 // ---- before a conversation ----
 
-function Start(p: Props & Threads) {
+function Start(p: Props & Shared) {
   const send = useSend(p);
   return (
     <section className="home-start" aria-label="Captain">
@@ -387,7 +402,7 @@ function Conversations({ threads, open }: { threads: Thread[]; open: (id: number
 
 // ---- in a conversation ----
 
-function Chat(p: Props & Threads & { onBelow: () => void }) {
+function Chat(p: Props & Shared & { onBelow: () => void }) {
   const events = p.log[p.thread!] ?? [];
   const items = useMemo(() => fold(read(events)), [events]);
   const ts = useMemo(() => turns(items), [items]);
@@ -401,7 +416,7 @@ function Chat(p: Props & Threads & { onBelow: () => void }) {
   const t = p.threads.find((x) => x.id === p.thread);
   const allowed = useMemo(() => allowedKinds(events), [events]);
   const acts: Acts = {
-    open: (url) => void client.request({ t: "openlink", target: url }).catch(p.report),
+    open: p.openUrl,
     approve: (id, allow, always) => void client.request({ t: "approve", id, allow, always }).catch(p.report),
     revoke: (kind) => (allowed.has(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(p.report) : undefined),
   };
@@ -599,15 +614,14 @@ function Ask({ item, acts }: { item: Extract<Item, { kind: "ask" }>; acts: Acts 
 
 type Row = { key: string; text: string; meta?: string; title?: string; go: () => void; actions?: { label: string; run: () => void }[] };
 
-/** The panes' worktrees left behind, read again as panes come and go (one closing may leave one). */
+/** The panes' worktrees left behind, read again as worktree panes come and go (one closing may
+ *  leave one). */
 function useLeftovers(panes: Panes, report: (e: Error) => void) {
   const [list, setList] = useState<Leftover[]>([]);
   const load = () => void client.request({ t: "worktrees" }).then((m) => setList(m.worktrees), report);
-  useEffect(load, [Object.keys(panes).join()]);
+  useEffect(load, [Object.keys(panes).filter((id) => panes[+id].worktree).join()]);
   return [list, load] as const;
 }
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** A worktree left behind: a click reviews it; Merge, or Delete (asked first). */
 function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, reload: () => void): Row {
@@ -626,21 +640,25 @@ function treeRow(w: Leftover, p: Pick<Props, "onReview" | "onEndWorktree">, relo
   };
 }
 
-/** What waits for the user, above the message box. `compact` (in a chat): one that folds, folded
- *  when it's long, so the chat keeps the room. */
-function NeedsYou({ panes, name, runs, log, onPane, onRuns, setThread, compact, ...p }: Props & { compact?: boolean }) {
-  const [trees, reload] = useLeftovers(panes, p.report);
-  const rows: Row[] = [];
-  for (const a of captainState(log).asks) rows.push({ key: `a${a.id}`, text: `The Captain asks “${a.what}?”`, go: () => setThread(a.thread) });
-  for (const [id, p] of Object.entries(panes)) {
+/** What waits for the user: what the Captain asks, panes that need them or are out of usage, flows
+ *  waiting, worktrees left behind. */
+function needsRows({ panes, name, runs, log, onPane, onRuns, setThread, trees, reloadTrees, ...p }: Props & Shared): Row[] {
+  const rows: Row[] = captainState(log).asks.map((a) => ({ key: `a${a.id}`, text: `The Captain asks “${a.what}?”`, go: () => setThread(a.thread) }));
+  for (const [id, x] of Object.entries(panes)) {
     const go = () => onPane(+id);
-    if (p.state === "needs") rows.push({ key: `n${id}`, text: `${name(+id)} needs you`, go });
-    if (p.switch_to || p.resume_at) rows.push({ key: `l${id}`, text: `${name(+id)} is out of usage`, go });
+    if (x.state === "needs") rows.push({ key: `n${id}`, text: `${name(+id)} needs you`, go });
+    if (x.switch_to || x.resume_at) rows.push({ key: `l${id}`, text: `${name(+id)} is out of usage`, go });
   }
   for (const r of Object.values(runs)) {
     if (!r.ended && r.nodes.some((n) => n.state === "needs")) rows.push({ key: `r${r.id}`, text: `Flow ${r.flow} waits for you`, go: onRuns });
   }
-  for (const w of trees) rows.push(treeRow(w, p, reload));
+  return [...rows, ...trees.map((w) => treeRow(w, p, reloadTrees))];
+}
+
+/** What waits for the user, above the message box. `compact` (in a chat): one that folds, folded
+ *  when it's long, so the chat keeps the room. */
+function NeedsYou({ compact, ...p }: Props & Shared & { compact?: boolean }) {
+  const rows = needsRows(p);
   if (!rows.length) return null;
   const list = (
     <div className="needs">
@@ -686,14 +704,14 @@ function ago(ms: number) {
 }
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
-function Recent({ agents, onProject, opens, menu, report, note }: Props) {
-  const [projects, setProjects] = useState<Project[] | null>(null);
-  const [groups, setGroups] = useState<Groups>({ groups: [], hidden: [] });
+/** Recent before the projects are read. */
+const UNREAD: { projects: Project[] | null; groups: Groups } = { projects: null, groups: { groups: [], hidden: [] } };
+
+function Recent({ agents, onProject, opens, menu, report, note, known, setKnown }: Props & Shared) {
+  const { projects, groups } = known ?? UNREAD;
   const [group, setGroup] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
-  const take = (m: { projects: Project[]; groups: Groups }) => (setProjects(m.projects), setGroups(m.groups));
-  useEffect(() => void client.request({ t: "projects" }).then(take, report), []);
-  const save = (g: Groups) => client.request({ t: "projectssave", groups: g }).then(take, report);
+  const save = (g: Groups) => client.request({ t: "projectssave", groups: g }).then(setKnown, report);
   const inGroup = (name: string, path: string, add: boolean) =>
     save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => !samePath(f, path)) })) });
   // A project in a group by one of its root folders can't leave it on its own: only those picked by hand.

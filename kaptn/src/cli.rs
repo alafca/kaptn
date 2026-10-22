@@ -158,13 +158,13 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
         Cmd::Result { id } => out(&ask(json!({"t": "result", "id": id}))?, &field("text")),
         Cmd::Close { id } => quiet(ask(json!({"t": "kill", "id": id}))?, as_json),
         Cmd::Diff { id } => {
-            let r = ask(json!({"t": "diff", "id": id}))?;
+            let r = ask(json!({"t": "diff", "pane": id}))?;
             out(&r, &|r| format!("{}\n\n{}", r["against"].as_str().unwrap_or_default(), r["text"].as_str().unwrap_or("(no changes)")));
         }
-        Cmd::End { id, merge, .. } => quiet(ask(json!({"t": "worktreeend", "id": id, "merge": merge}))?, as_json),
-        Cmd::Commit { id, message } => quiet(ask(json!({"t": "commit", "id": id, "message": message}))?, as_json),
-        Cmd::Push { id } => quiet(ask(json!({"t": "push", "id": id}))?, as_json),
-        Cmd::Pr { id, title, body } => out(&ask(json!({"t": "prcreate", "id": id, "title": title.unwrap_or_default(), "body": body}))?, &field("text")),
+        Cmd::End { id, merge, .. } => quiet(ask(json!({"t": "worktreeend", "pane": id, "merge": merge}))?, as_json),
+        Cmd::Commit { id, message } => quiet(ask(json!({"t": "commit", "pane": id, "message": message}))?, as_json),
+        Cmd::Push { id } => quiet(ask(json!({"t": "push", "pane": id}))?, as_json),
+        Cmd::Pr { id, title, body } => out(&ask(json!({"t": "prcreate", "pane": id, "title": title.unwrap_or_default(), "body": body}))?, &field("text")),
         Cmd::Accounts => out(&ask(json!({"t": "agents"}))?, &accounts_text),
         Cmd::Usage => out(&ask(json!({"t": "usage"}))?, &usage_text),
     }

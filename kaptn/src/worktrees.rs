@@ -13,15 +13,24 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn git(dir: &Path) -> Command {
-    let mut c = Command::new("git");
+pub(crate) fn git(dir: &Path) -> Command {
+    let mut c = as_user(dir);
     // kaptn's own commits: never the user's identity, never their signing.
-    c.current_dir(dir).args(["-c", "user.name=kaptn", "-c", "user.email=kaptn@localhost", "-c", "commit.gpgsign=false"]).stdin(Stdio::null());
+    c.args(["-c", "user.name=kaptn", "-c", "user.email=kaptn@localhost", "-c", "commit.gpgsign=false"]);
     c
 }
 
-fn run(c: &mut Command) -> anyhow::Result<String> {
-    let out = c.output()?;
+/// git in `dir` as the user runs it: their name on a commit, their hooks and signing.
+pub(crate) fn as_user(dir: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.current_dir(dir).stdin(Stdio::null());
+    c
+}
+
+/// What git printed, or what it said went wrong. It never asks for a password (it would hang
+/// unseen): one it needs fails instead.
+pub(crate) fn run(c: &mut Command) -> anyhow::Result<String> {
+    let out = c.env("GIT_TERMINAL_PROMPT", "0").output()?;
     anyhow::ensure!(out.status.success(), "git: {}", String::from_utf8_lossy(&out.stderr).trim());
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -256,9 +265,7 @@ pub fn merge_back(t: &Tree) -> anyhow::Result<()> {
     if stage(t)? {
         run(git(&t.path).args(["commit", "-q", "--no-verify", "-m", &format!("Work left uncommitted in {}", t.branch)]))?;
     }
-    let mut merge = Command::new("git");
-    merge.current_dir(&t.repo).args(["merge", "--no-edit", &t.branch]).stdin(Stdio::null());
-    if let Err(e) = run(&mut merge) {
+    if let Err(e) = run(as_user(&t.repo).args(["merge", "--no-edit", &t.branch])) {
         let conflicts = run(git(&t.repo).args(["diff", "--name-only", "--diff-filter=U"])).unwrap_or_default();
         let _ = run(git(&t.repo).args(["merge", "--abort"]));
         anyhow::ensure!(conflicts.is_empty(), "{} conflicts with {into} in {}: nothing was merged, and the pane stays open", t.branch, conflicts.lines().collect::<Vec<_>>().join(", "));
@@ -311,13 +318,11 @@ pub fn keep(t: &Tree, keep: bool) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap();
     let mut all = kept();
-    all.retain(|k| k.path != t.path && k.path.exists());
+    all.retain(|k| !crate::sessions::same_dir(&k.path, &t.path) && k.path.exists());
     if keep {
         all.push(t.clone());
     }
-    if let Err(e) = crate::files::write_atomic(&kept_file(), &serde_json::to_vec_pretty(&all).unwrap()) {
-        eprintln!("saving the worktrees: {e}");
-    }
+    crate::files::write_json(&kept_file(), &all, "the worktrees");
 }
 
 /// A worktree left behind, and how far it is ahead of the branch it came from.
@@ -338,12 +343,18 @@ pub fn left(kept: Vec<Tree>, live: &[PathBuf]) -> Vec<Tree> {
     out
 }
 
-/// `t`, with its commits ahead and its uncommitted files (what setup copied in not counted).
-pub fn ahead(t: Tree) -> Leftover {
-    let base = if t.base.is_empty() { "HEAD" } else { &t.base };
-    let commits = run(git(&t.repo).args(["rev-list", "--count", &format!("{base}..{}", t.branch)])).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-    let changed = run(git(&t.path).args(["status", "--porcelain"]).args(pathspecs(&untracked_copies(&t.repo)))).map_or(0, |s| s.lines().count() as u32);
-    Leftover { tree: t, commits, changed }
+/// Each of `trees`, with its commits ahead and its uncommitted files (what setup copied in not
+/// counted, worked out once per repository).
+pub fn ahead(trees: Vec<Tree>) -> Vec<Leftover> {
+    let mut copies: std::collections::HashMap<PathBuf, Vec<String>> = Default::default();
+    let mut one = |t: Tree| {
+        let base = if t.base.is_empty() { "HEAD" } else { &t.base };
+        let commits = run(git(&t.repo).args(["rev-list", "--count", &format!("{base}..{}", t.branch)])).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let exclude = copies.entry(t.repo.clone()).or_insert_with(|| untracked_copies(&t.repo));
+        let changed = run(git(&t.path).args(["status", "--porcelain"]).args(pathspecs(exclude))).map_or(0, |s| s.lines().count() as u32);
+        Leftover { tree: t, commits, changed }
+    };
+    trees.into_iter().map(&mut one).collect()
 }
 
 /// Where a run's node works: `<folder>/.kaptn/worktrees/<run>-<node>` (inside the folder, so
@@ -460,7 +471,7 @@ mod tests {
         sh(&t.path, &["add", "app"]);
         sh(&t.path, &["commit", "-q", "-m", "the agent's commit"]);
         std::fs::write(t.path.join("app/b.txt"), "new\n").unwrap();
-        let l = ahead(t.clone());
+        let l = &ahead(vec![t.clone()])[0];
         assert_eq!((l.commits, l.changed), (1, 1), "one commit and one new file ahead; the copied .env and local/ not counted");
         sh(&repo, &["config", "user.name", "the user"]);
         sh(&repo, &["config", "user.email", "u@u"]);

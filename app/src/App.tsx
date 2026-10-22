@@ -10,7 +10,7 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section } from "./Settings";
-import type { Account, Agent, CaptainEvent, Conversation, PaneState } from "./protocol";
+import type { Account, Agent, CaptainEvent, Conversation, PaneState, Target } from "./protocol";
 import { captainState, Home } from "./Home";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
@@ -368,21 +368,23 @@ export default function App() {
       title: `Close ${paneName(ref.current, panes, id)}. What happens to the worktree on ${branch}?`,
       items: [
         { label: "Keep the branch and folder", hint: "Come back to them later, or merge them yourself", run: () => killPane(id) },
-        { label: "Merge into the repo's branch", hint: "Keeps the commits, then removes the branch and folder", run: () => endWorktree({ id }, branch, true) },
-        { label: "Delete the branch and folder…", hint: "Work that isn't merged is lost", run: () => endWorktree({ id }, branch, false) },
+        { label: "Merge into the repo's branch", hint: "Keeps the commits, then removes the branch and folder", run: () => endWorktree({ pane: id }, branch, true) },
+        { label: "Delete the branch and folder…", hint: "Work that isn't merged is lost", run: () => endWorktree({ pane: id }, branch, false) },
       ],
     });
   /** Merges a worktree back, or deletes it (asked first): a pane's (closing it), or one left behind
    *  (by its folder). `then`: once it's done. */
-  const endWorktree = (on: { id: number } | { path: string }, branch: string, merge: boolean, then?: () => void) => {
+  const endWorktree = (on: Target, branch: string, merge: boolean, then?: () => void) => {
     const end = () => client.request({ t: "worktreeend", ...on, merge }).then(() => (setStatus(merge ? `Merged ${branch} and removed the worktree` : `Deleted ${branch} and the worktree`, "note"), then?.()), report);
     if (merge) return void end();
     setModal({ confirm: { title: `Delete ${branch}?`, body: "The branch and folder are removed. Anything not merged is lost.", action: "Delete", run: () => void end() } });
   };
   /** Stopped on a usage limit, a pane can offer another account to go on in. */
   const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
-  const ships = useShips(Object.entries(panes).flatMap(([id, p]) => (p.worktree ? [+id] : [])));
+  const [ships, refreshShip] = useShips(Object.entries(panes).flatMap(([id, p]) => (p.worktree ? [+id] : [])));
   const openUrl = (url: string) => void client.request({ t: "openlink", target: url }).catch(report);
+  /** Pushes a worktree pane's branch (from its menu or its review); how it is on GitHub, read again. */
+  const push = (id: number, branch: string) => client.request({ t: "push", pane: id }).then(() => (setStatus(`Pushed ${branch}`, "note"), refreshShip(id)));
   /** A worktree pane's way out to GitHub: commit, push, a pull request (ship.rs). */
   const shipItems = (id: number | undefined): { label: string; run: () => void }[] => {
     const branch = id === undefined ? undefined : panes[id]?.worktree;
@@ -390,9 +392,17 @@ export default function App() {
     const pr = ships[id]?.pr;
     return [
       { label: "Commit…", run: () => setModal({ review: id, ship: "commit" }) },
-      { label: "Push", run: () => void client.request({ t: "push", id }).then(() => setStatus(`Pushed ${branch}`, "note"), report) },
+      { label: "Push", run: () => void push(id, branch).catch(report) },
       pr ? { label: "View pull request", run: () => openUrl(pr) } : { label: "Open pull request…", run: () => setModal({ review: id, ship: "pr" }) },
     ];
+  };
+  /** A pane's changes (a worktree pane's with its way out to GitHub), or those of a worktree left
+   *  behind (by its folder). */
+  const review = (r: number | string, form?: "commit" | "pr") => {
+    if (typeof r === "string") return <Review path={r} name={basename(r)} agent={false} openUrl={openUrl} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
+    const { agent, worktree: branch } = panes[r] ?? {};
+    const shipping = branch ? { ship: ships[r], refresh: () => refreshShip(r), push: () => push(r, branch) } : undefined;
+    return <Review pane={r} name={paneName(layout, panes, r)} agent={!!agent} branch={branch} form={form} shipping={shipping} openUrl={openUrl} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
   };
   const switchAccount = (id: number) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report);
   /** That offer, for the pane's menu and the palette (its header has a button). */
@@ -667,12 +677,7 @@ export default function App() {
         </Suspense>
       );
     }
-    if ("review" in modal) {
-      const r = modal.review;
-      const name = typeof r === "number" ? paneName(layout, panes, r) : basename(r);
-      const pane = typeof r === "number" ? panes[r] : undefined;
-      return <Review id={r} name={name} agent={!!pane?.agent} branch={pane?.worktree} ship={modal.ship} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
-    }
+    if ("review" in modal) return review(modal.review, modal.ship);
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
@@ -726,6 +731,7 @@ export default function App() {
       onRuns={() => go("runs")}
       onReview={(path) => setModal({ review: path })}
       onEndWorktree={(path, branch, merge, then) => endWorktree({ path }, branch, merge, then)}
+      openUrl={openUrl}
       accounts={agentInfo.accounts}
       onSetUp={() => setModal({ settings: true, section: "accounts" })}
       opens={(path) => layout.workspaces[wsAt(path)]}

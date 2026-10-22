@@ -407,13 +407,11 @@ fn chrono_id() -> String {
 /// The runs still going: their folders, in `<state>/runs.json`.
 fn save_list(st: &Arc<St>) {
     let list: Vec<(String, PathBuf)> = st.runs.lock().unwrap().values().map(|a| (a.id.clone(), a.cwd.clone())).collect();
-    if let Err(e) = crate::files::write_atomic(&runs_list(), &serde_json::to_vec_pretty(&list).unwrap()) {
-        eprintln!("saving the runs: {e}");
-    }
+    crate::files::write_json(&runs_list(), &list, "the runs");
 }
 
-/// The runs that ended, newest first, in `<state>/runs-ended.json`, so Runs lists them after a
-/// restart too (each read back from its folder, as `show` does).
+/// The runs that ended, newest first, as they ended, in `<state>/runs-ended.json`, so Runs lists
+/// them after a restart too.
 fn ended_list() -> PathBuf {
     crate::state_dir().join("runs-ended.json")
 }
@@ -422,32 +420,26 @@ fn ended_list() -> PathBuf {
 const ENDED_KEPT: usize = 50;
 
 /// `ended` (newest last) at the front of `list`, each once, the newest `ENDED_KEPT` kept.
-fn remember(list: &mut Vec<(String, PathBuf)>, ended: &[(String, PathBuf)]) {
+fn remember(list: &mut Vec<RunInfo>, ended: Vec<RunInfo>) {
     for e in ended {
-        list.retain(|x| x != e);
-        list.insert(0, e.clone());
+        list.retain(|x| x.id != e.id);
+        list.insert(0, e);
     }
     list.truncate(ENDED_KEPT);
 }
 
-fn save_ended(ended: &[(String, PathBuf)]) {
-    let mut list: Vec<(String, PathBuf)> = crate::files::read_json(&ended_list()).unwrap_or_default();
+fn save_ended(ended: Vec<RunInfo>) {
+    let mut list: Vec<RunInfo> = crate::files::read_json(&ended_list()).unwrap_or_default();
     remember(&mut list, ended);
-    if let Err(e) = crate::files::write_atomic(&ended_list(), &serde_json::to_vec_pretty(&list).unwrap()) {
-        eprintln!("saving the ended runs: {e}");
-    }
+    crate::files::write_json(&ended_list(), &list, "the ended runs");
 }
 
-/// The runs going, then the ended ones (those whose folder still has them).
+/// The runs going, then the ended ones.
 pub fn all(st: &Arc<St>) -> Vec<RunInfo> {
-    let mut out: Vec<RunInfo> = st.runs.lock().unwrap().values().map(summary).collect();
-    let list: Vec<(String, PathBuf)> = crate::files::read_json(&ended_list()).unwrap_or_default();
-    for (id, cwd) in list {
-        if !out.iter().any(|r| r.id == id) {
-            out.extend(load(&id, &cwd).ok().map(|a| summary(&a)));
-        }
-    }
-    out
+    let going: Vec<RunInfo> = st.runs.lock().unwrap().values().map(summary).collect();
+    let ended: Vec<RunInfo> = crate::files::read_json(&ended_list()).unwrap_or_default();
+    let ended: Vec<RunInfo> = ended.into_iter().filter(|e| !going.iter().any(|r| r.id == e.id)).collect();
+    [going, ended].concat()
 }
 
 /// After a restart: every run still going, rebuilt from its log. An agent node that was running
@@ -544,21 +536,21 @@ pub fn tick(st: &Arc<St>) {
         if now != a.told {
             a.told = now;
             crate::captain::run_news(st, &info);
-            st.emit(0, &Msg::Run(Box::new(info)));
+            st.emit(0, &Msg::Run(Box::new(info.clone())));
         }
         if let Some((_, why)) = &a.run.ended {
             eprintln!("run {id}: {why}");
-            ended.push((id.clone(), a.cwd.clone()));
+            ended.push(info);
             if !a.trees.nodes.is_empty() || a.trees.conflict.is_some() {
                 a.clear_trees();
             }
         }
     }
-    ended.iter().for_each(|(id, _)| drop(runs.remove(id)));
+    ended.iter().for_each(|r| drop(runs.remove(&r.id)));
     drop(runs);
     if !ended.is_empty() {
         save_list(st);
-        save_ended(&ended);
+        save_ended(ended);
     }
 }
 
@@ -1190,7 +1182,7 @@ pub fn decide(st: &Arc<St>, run: &str, node: &str, approve: bool, note: String) 
 }
 
 /// What windows and `kaptn flow show` know about a run.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RunInfo {
     pub id: String,
     pub flow: String,
@@ -1206,7 +1198,7 @@ pub struct RunInfo {
     pub conflict: Option<Conflict>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NodeInfo {
     pub id: String,
     pub after: Vec<String>,
@@ -1214,7 +1206,7 @@ pub struct NodeInfo {
     pub role: Role,
     pub round: u32,
     /// waiting, running, needs (its pane asks the user, or a checkpoint waits), done, skipped, failed.
-    pub state: &'static str,
+    pub state: String,
     pub verdict: Option<Verdict>,
     pub why: Option<String>,
     pub pane: Option<u32>,
@@ -1243,7 +1235,7 @@ pub fn summary(a: &Active) -> RunInfo {
                 Status::Skipped => ("skipped", None, None),
                 Status::Failed(w) => ("failed", None, Some(w.clone())),
             };
-            NodeInfo { id: n.id.clone(), after: n.befores().cloned().collect(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state, verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(Tree::work) }
+            NodeInfo { id: n.id.clone(), after: n.befores().cloned().collect(), agent: n.agent.clone(), role: n.role, round: a.run.round[&n.id], state: state.into(), verdict, why, pane: a.panes.get(&n.id).copied(), kind: n.kind(), budget: a.run.budgets.get(&n.id).copied(), spent: node_spent(a, &n.id), limited: a.waits.until.get(&n.id).copied(), worktree: a.trees.nodes.get(&n.id).map(Tree::work) }
         })
         .collect();
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone(), conflict: a.trees.conflict.clone() }
@@ -1288,14 +1280,23 @@ mod tests {
 
     #[test]
     fn ended_runs_kept_newest_first_each_once_up_to_the_cap() {
-        let run = |n: usize| (format!("r{n}"), PathBuf::from("/code/x"));
+        let run = |n: usize| RunInfo { id: format!("r{n}"), flow: "f".into(), cwd: "/code/x".into(), ended: Some((true, "done".into())), nodes: vec![], budget: None, spent: 0, paused: None, conflict: None };
         let mut list = vec![];
-        remember(&mut list, &(0..ENDED_KEPT).map(run).collect::<Vec<_>>());
-        assert_eq!((list.len(), &list[0].0), (ENDED_KEPT, &format!("r{}", ENDED_KEPT - 1)));
-        remember(&mut list, &[run(3), run(100)]);
+        remember(&mut list, (0..ENDED_KEPT).map(run).collect());
+        assert_eq!((list.len(), &list[0].id), (ENDED_KEPT, &format!("r{}", ENDED_KEPT - 1)));
+        remember(&mut list, vec![run(3), run(100)]);
         assert_eq!(list.len(), ENDED_KEPT, "the oldest one dropped");
-        assert_eq!((&list[0].0[..], &list[1].0[..]), ("r100", "r3"), "newest first, r3 once");
-        assert!(!list.iter().any(|x| x.0 == "r0"));
-        assert_eq!(list.iter().filter(|x| x.0 == "r3").count(), 1);
+        assert_eq!((&list[0].id[..], &list[1].id[..]), ("r100", "r3"), "newest first, r3 once");
+        assert!(!list.iter().any(|x| x.id == "r0"));
+        assert_eq!(list.iter().filter(|x| x.id == "r3").count(), 1);
+    }
+
+    /// An ended run is kept as windows were told of it, and read back the same.
+    #[test]
+    fn an_ended_runs_summary_reads_back_as_it_was() {
+        let node = NodeInfo { id: "check".into(), after: vec!["code".into()], agent: None, role: Role::Coder, round: 2, state: "failed".into(), verdict: Some(Verdict::Reject), why: Some("tests failed".into()), pane: Some(4), kind: Kind::Check, budget: Some(10), spent: 3, limited: None, worktree: Some("/w/x".into()) };
+        let run = RunInfo { id: "r1".into(), flow: "f".into(), cwd: "/code/x".into(), ended: Some((false, "check failed".into())), nodes: vec![node], budget: None, spent: 3, paused: None, conflict: None };
+        let json = serde_json::to_value(&run).unwrap();
+        assert_eq!(serde_json::to_value(serde_json::from_value::<RunInfo>(json.clone()).unwrap()).unwrap(), json);
     }
 }

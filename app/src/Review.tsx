@@ -4,17 +4,20 @@
 // opens a pull request from here (ship.rs).
 import { memo, useCallback, useEffect, useState } from "react";
 import { client } from "./client";
-import type { Ship } from "./protocol";
+import type { Ship, Target } from "./protocol";
 import { message, parseDiff, where, type Comment, type FileDiff, type Line } from "./diff";
 import { Keys, Sheet, useEscape } from "./widgets";
 import { useLatest } from "./util";
-import { shortPath } from "./format";
+import { plural, shortPath } from "./format";
 
-/** `id`: the pane, or the folder of a worktree left behind (its pane is gone: nothing to send to).
+/** `pane`, or `path`: the folder of a worktree left behind (its pane is gone: nothing to send to).
  *  `agent`: an agent runs in the pane (comments are sent only to one: a shell would run them).
- *  `branch`: its own worktree's; `ship`: the form to open with. `note`: says what was done. */
-type Props = { id: number | string; name: string; agent: boolean; branch?: string; ship?: Form; onClose: () => void; note: (text: string) => void; report: (e: Error) => null };
+ *  `branch`: its own worktree's, and `shipping` its way out to GitHub (App's); `form`: the one to
+ *  open with. `note`: says what was done. */
+type Props = { pane?: number; path?: string; name: string; agent: boolean; branch?: string; form?: Form; shipping?: Shipping; openUrl: (url: string) => void; onClose: () => void; note: (text: string) => void; report: (e: Error) => null };
 type Form = "commit" | "pr";
+/** How the branch is on GitHub (`refresh`: read it again), and Push (it says it pushed). */
+type Shipping = { ship?: Ship; refresh: () => void; push: () => Promise<unknown> };
 type Got = { files: FileDiff[]; against: string } | { error: string } | null;
 type Editing = { path: string; line: Line } | null;
 
@@ -127,7 +130,7 @@ function FileList({ got, sel, onSel }: { got: Got; sel: number; onSel: (i: numbe
  *  comments can't be sent, if they can't. */
 function Foot({ comments, leaving, name, none, onClose, close, send }: { comments: Comment[]; leaving: boolean; name: string; none?: string; onClose: () => void; close: () => void; send: () => void }) {
   const n = comments.length;
-  const some = `${n} comment${n > 1 ? "s" : ""}`;
+  const some = plural(n, "comment");
   const said = none ?? (leaving ? `${some} not sent.` : n ? `${some}: ${comments.map(where).join(", ")}` : "Click a line to comment on it.");
   return (
     <>
@@ -145,20 +148,16 @@ function Foot({ comments, leaving, name, none, onClose, close, send }: { comment
 
 /** A worktree pane's branch out to GitHub: Commit… (stages everything), Push, Open PR… (or View PR,
  *  once there is one). Commit and Open PR open their form here. */
-function ShipBar({ id, branch, start, note, report }: { id: number; branch: string; start?: Form; note: (t: string) => void; report: (e: Error) => null }) {
-  const [ship, setShip] = useState<Ship | null>(null);
+function ShipBar({ pane, branch, start, shipping: { ship, refresh, push }, openUrl, note, report }: { pane: number; branch: string; start?: Form; shipping: Shipping; openUrl: (url: string) => void; note: (t: string) => void; report: (e: Error) => null }) {
   const [form, setForm] = useState(start);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState({ message: "", title: "", body: "" });
-  useEffect(() => void client.request({ t: "ship", id }).then(setShip, report), []);
-  const act = <T,>(req: Promise<T>, done: (r: T) => void) => {
+  const act = (req: Promise<unknown>, done: () => void = () => {}) => {
     setBusy(true);
-    req.then((r) => (setForm(undefined), done(r)), report).finally(() => setBusy(false));
+    req.then(() => (setForm(undefined), done()), report).finally(() => setBusy(false));
   };
-  const commit = () => act(client.request({ t: "commit", id, message: text.message }), () => (setText((t) => ({ ...t, message: "" })), note(`Committed on ${branch}`)));
-  const push = () => act(client.request({ t: "push", id }), () => (setShip((s) => s && { ...s, pushed: true }), note(`Pushed ${branch}`)));
-  const open = () => act(client.request({ t: "prcreate", id, title: text.title, body: text.body }), (m) => (setShip((s) => s && { ...s, pr: m.text }), note(`Opened a pull request of ${branch}`)));
-  const view = (url: string) => void client.request({ t: "openlink", target: url }).catch(report);
+  const commit = () => act(client.request({ t: "commit", pane, message: text.message }), () => (setText((t) => ({ ...t, message: "" })), note(`Committed on ${branch}`)));
+  const open = () => act(client.request({ t: "prcreate", pane, title: text.title, body: text.body }), () => (refresh(), note(`Opened a pull request of ${branch}`)));
   const field = (k: keyof typeof text) => ({ value: text[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText((t) => ({ ...t, [k]: e.target.value })) });
   const ctrlEnter = (go: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.ctrlKey && (e.preventDefault(), go());
   return (
@@ -167,11 +166,11 @@ function ShipBar({ id, branch, start, note, report }: { id: number; branch: stri
         <button className="btn" disabled={busy} aria-expanded={form === "commit"} onClick={() => setForm(form === "commit" ? undefined : "commit")}>
           Commit…
         </button>
-        <button className="btn" disabled={busy} onClick={push}>
+        <button className="btn" disabled={busy} onClick={() => act(push())}>
           Push
         </button>
         {ship?.pr ? (
-          <button className="btn" onClick={() => view(ship.pr!)}>
+          <button className="btn" onClick={() => openUrl(ship.pr!)}>
             View PR
           </button>
         ) : (
@@ -207,23 +206,23 @@ export function Review(p: Props) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [editing, setEditing] = useState<Editing>(null);
   const [leaving, setLeaving] = useState(false);
-  useEffect(() => void client.request(typeof p.id === "number" ? { t: "diff", id: p.id } : { t: "diff", path: p.id }).then((m) => setGot({ files: parseDiff(m.text), against: m.against }), (e: Error) => setGot({ error: e.message })), []);
+  const of: Target = p.pane === undefined ? { path: p.path! } : { pane: p.pane };
+  useEffect(() => void client.request({ t: "diff", ...of }).then((m) => setGot({ files: parseDiff(m.text), against: m.against }), (e: Error) => setGot({ error: e.message })), []);
   // Escape: the comment being written goes first; comments not sent are asked about.
   const close = useLatest(() => (editing ? setEditing(null) : comments.length && !leaving ? setLeaving(true) : p.onClose()));
   useEscape(close);
   // The same functions each time: the lines (memo) draw again only when theirs change.
   const add = useCallback((c: Comment) => setComments((cs) => [...cs, c]), []);
   const remove = useCallback((c: Comment) => setComments((cs) => cs.filter((x) => x !== c)), []);
-  const none = typeof p.id === "string" ? "Its pane is closed, so comments can't be sent." : !p.agent ? "A shell runs in this pane. Comments only go to an agent's pane." : undefined;
-  const n = comments.length;
-  const send = () => client.request({ t: "send", id: p.id as number, text: message(comments) }).then(() => (p.note(`Sent ${n} comment${n > 1 ? "s" : ""} to ${p.name}`), p.onClose()), p.report);
+  const none = p.pane === undefined ? "Its pane is closed, so comments can't be sent." : !p.agent ? "A shell runs in this pane. Comments only go to an agent's pane." : undefined;
+  const send = () => client.request({ t: "send", id: p.pane!, text: message(comments) }).then(() => (p.note(`Sent ${plural(comments.length, "comment")} to ${p.name}`), p.onClose()), p.report);
 
   const f = got && "files" in got ? got.files[sel] : undefined;
   return (
     <Sheet title={`Changes · ${p.name}`} className="review" onClose={close} foot={<Foot comments={comments} leaving={leaving} name={p.name} none={none} onClose={p.onClose} close={close} send={send} />}>
       <div className="vs">
         <nav className="vs-nav" aria-label="Changed files">
-          {typeof p.id === "number" && p.branch && <ShipBar id={p.id} branch={p.branch} start={p.ship} note={p.note} report={p.report} />}
+          {p.pane !== undefined && p.branch && p.shipping && <ShipBar pane={p.pane} branch={p.branch} start={p.form} shipping={p.shipping} openUrl={p.openUrl} note={p.note} report={p.report} />}
           <FileList got={got} sel={sel} onSel={setSel} />
         </nav>
         {f && (

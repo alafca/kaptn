@@ -49,6 +49,13 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// `value` as `path`'s JSON, written whole (`write_atomic`); a failure is logged, as saving `what`.
+pub fn write_json<T: serde::Serialize>(path: &Path, value: &T, what: &str) {
+    if let Err(e) = serde_json::to_vec_pretty(value).map_err(std::io::Error::from).and_then(|b| write_atomic(path, &b)) {
+        eprintln!("saving {what}: {e}");
+    }
+}
+
 /// Copies a file the same way: `to` is the whole of `from` or isn't there.
 /// Appends one line to a JSON-lines file. A line an earlier write left half done (a crash) is ended
 /// first, so it doesn't swallow this one.

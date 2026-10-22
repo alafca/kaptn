@@ -10,7 +10,7 @@
 // read), but a determined agent could get round that.
 use crate::engine::{Answer, Caller, St};
 use std::sync::atomic::{AtomicI64, Ordering};
-use crate::protocol::{Msg, PaneState, Req};
+use crate::protocol::{Msg, PaneState, Req, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -99,24 +99,16 @@ impl Inbox {
         self.news.retain(|_, q| !q.is_empty());
     }
 
-    /// Takes the news of each thread that isn't working on a turn, a line each, and whether it goes
-    /// to its agent. `running`: the thread's agent is (Some), and busy with a turn (true). News for
-    /// one that isn't running is kept for its next message instead (it isn't started for news).
+    /// Takes the news of each thread that isn't working on a turn, a line each, and whether its agent
+    /// is running to take it. `running`: the thread's agent is (Some), and busy with a turn (true).
+    /// One that isn't running isn't started for news: its next message carries it (`unsent`).
     fn due(&mut self, running: impl Fn(u64) -> Option<bool>) -> Vec<(u64, String, bool)> {
         let ready: Vec<u64> = self.news.keys().copied().filter(|&t| running(t) != Some(true)).collect();
-        let mut out = vec![];
-        for t in ready {
-            let lines: Vec<String> = self.news.remove(&t).unwrap_or_default().into_iter().map(|(_, s)| format!("[kaptn] {s}")).collect();
-            let live = running(t).is_some();
-            if !live {
-                self.unsent.entry(t).or_default().extend(lines.iter().cloned());
-            }
-            out.push((t, lines.join("\n"), live));
-        }
-        out
+        let take = |q: Vec<(Started, String)>| q.into_iter().map(|(_, s)| format!("[kaptn] {s}")).collect::<Vec<_>>().join("\n");
+        ready.into_iter().map(|t| (t, take(self.news.remove(&t).unwrap_or_default()), running(t).is_some())).collect()
     }
 
-    /// What thread `t` missed while its agent wasn't running (the last few lines), taken.
+    /// What thread `t` missed while its agent wasn't running (the last few), taken.
     fn missed(&mut self, t: u64) -> Option<String> {
         self.unsent.remove(&t).map(|l| l[l.len().saturating_sub(10)..].join("\n"))
     }
@@ -214,34 +206,46 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let s = st.settings.lock().unwrap().clone();
     let now = crate::resume::now() * 1000;
     let id = id.unwrap_or(now as u64);
-    // One that takes a message a run can't take another while it works (Claude's queues it).
+    // Early, before its model changes: a run of one that takes a message a run would be ended
+    // (`claim` is what holds it to that).
     let on_one = st.captain.running.lock().unwrap().get(&id).is_some_and(|r| r.stdin.is_none() && r.busy);
     anyhow::ensure!(!on_one, "the Captain is still on the last message");
     let title: String = text.lines().next().unwrap_or_default().chars().take(80).collect();
     let account = (!s.captain_account.is_empty()).then(|| s.captain_account.clone());
     let model = (!s.captain_model.is_empty()).then(|| s.captain_model.clone());
     let new = Thread { id, title, agent: s.captain_agent.clone(), account, session: None, model: model.clone(), updated: now };
-    let before = threads().into_iter().find(|t| t.id == id).map(|t| t.model);
-    let thread = change(&st.captain, id, Some(new), |t| (t.updated, t.model) = (now, model.clone()))?;
+    // The model picked is the Captain's agent's: a thread of another agent keeps its own.
+    let mut was = None;
+    let thread = change(&st.captain, id, Some(new), |t| {
+        t.updated = now;
+        if t.agent == s.captain_agent {
+            was = Some(std::mem::replace(&mut t.model, model.clone()));
+        }
+    })?;
     // Another model picked since it started: it starts again on that one, its conversation resumed.
-    if before.is_some_and(|m| m != model)
+    if was.is_some_and(|m| m != thread.model)
         && let Some(r) = st.captain.running.lock().unwrap().remove(&id)
     {
         end(r);
     }
-    log(st, id, json!({"type": "kaptn_user", "text": text}));
     // News it missed while it wasn't running comes first, so it knows; then what the message's
-    // mentions stand for. The chat keeps the message as typed.
+    // mentions stand for. The chat keeps the message as typed, once it went.
     let missed = st.captain.inbox.lock().unwrap().missed(id);
-    let message = [missed, mentions(st, text), Some(text.to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-    deliver(st, &thread, &message)?;
+    let message = [missed.clone(), mentions(st, text), Some(text.to_string())].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+    if let Err(e) = deliver(st, &thread, &message) {
+        if let Some(m) = missed {
+            st.captain.inbox.lock().unwrap().unsent.entry(id).or_default().insert(0, m);
+        }
+        return Err(e);
+    }
+    log(st, id, json!({"type": "kaptn_user", "text": text}));
     Ok(thread)
 }
 
 /// What the `@` mentions in `text` stand for (`@in2ai` a group, `@api` a project by its folder's
 /// name, `@pane 4`), as a line for the Captain. None: it mentions nothing kaptn knows.
 fn mentions(st: &St, text: &str) -> Option<String> {
-    if !text.contains('@') {
+    if !may_mention(text) {
         return None;
     }
     let projects = crate::projects::list(st);
@@ -256,10 +260,26 @@ fn mentions(st: &St, text: &str) -> Option<String> {
         known.push((name, format!("{}{groups}", p.path)));
     }
     for p in st.all_panes().iter().filter(|p| !p.login) {
-        let state = format!("{:?}", p.state()).to_lowercase();
-        known.push((format!("pane {}", p.id), format!("{} \"{}\" in {}, {state}", p.agent.as_ref().map_or("shell", |(a, _)| a), p.title, p.cwd.lock().unwrap())));
+        known.push((format!("pane {}", p.id), pane_line(p)));
     }
     expand(text, &known)
+}
+
+/// A pane as the Captain reads of it: `pane 4: needs, asking: …, claude "fix" in C:\w`.
+fn pane_line(p: &crate::pane::Pane) -> String {
+    let state = format!("{:?}", p.state()).to_lowercase();
+    let asking = p.asking().map_or_else(String::new, |a| format!(", asking: {a}"));
+    format!("pane {}: {state}{asking}, {} \"{}\" in {}", p.id, p.agent.as_ref().map_or("shell", |(a, _)| a), p.title, p.cwd.lock().unwrap())
+}
+
+/// `text` has an `@` starting a word (not none, not only in an email): it may mention something.
+fn may_mention(text: &str) -> bool {
+    text.match_indices('@').any(|(i, _)| !text[..i].chars().next_back().is_some_and(word) && text[i + 1..].chars().next().is_some_and(word))
+}
+
+/// A character of a name (`@in2ai`, `@ASM2-client`).
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '-' || c == '_'
 }
 
 /// The `[context]` line for the names (`known`: each with what it stands for) `text` mentions.
@@ -270,7 +290,6 @@ fn expand(text: &str, known: &[(String, String)]) -> Option<String> {
 
 /// `text` has `@name` as a word of its own (not in an email, nor the start of a longer name), any case.
 fn mentioned(text: &str, name: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
     // ASCII lowercase keeps every byte where it was, so the indices stay good for `text`.
     let (lower, at) = (text.to_ascii_lowercase(), format!("@{}", name.to_ascii_lowercase()));
     lower.match_indices(&at).any(|(i, m)| !text[..i].chars().next_back().is_some_and(word) && !text[i + m.len()..].chars().next().is_some_and(word))
@@ -281,52 +300,71 @@ fn deliver(st: &Arc<St>, thread: &Thread, text: &str) -> anyhow::Result<()> {
     let id = thread.id;
     // Started outside the lock (the tick and every `kaptn` request take it); if another message
     // started one meanwhile, that one stays.
-    if !st.captain.running.lock().unwrap().contains_key(&id) {
-        let r = start(st, thread, thread.model.as_deref().unwrap_or_default()).inspect_err(|e| log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()})))?;
+    let running = st.captain.running.lock().unwrap().contains_key(&id);
+    let fresh = if running { None } else { Some(start(st, thread, thread.model.as_deref().unwrap_or_default()).inspect_err(|e| log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()})))?) };
+    let (to, spare) = {
         let mut running = st.captain.running.lock().unwrap();
-        match running.entry(id) {
-            std::collections::hash_map::Entry::Vacant(e) => drop(e.insert(r)),
-            std::collections::hash_map::Entry::Occupied(_) => {
-                drop(running);
-                end(r);
+        let spare = match fresh {
+            Some(r) if !running.contains_key(&id) => {
+                running.insert(id, r);
+                None
             }
-        }
+            other => other,
+        };
+        (claim(&mut running, id), spare)
+    };
+    if let Some(r) = spare {
+        end(r);
     }
-    write(st, thread, text)
+    write(st, thread, to?, text)
 }
 
-/// Writes `text` to thread `thread`'s running agent as a message (one that takes a message a run:
-/// a run of it for this one).
-fn write(st: &Arc<St>, thread: &Thread, text: &str) -> anyhow::Result<()> {
-    let id = thread.id;
-    let agent = crate::agents::agent(&thread.agent).and_then(|a| a.headless.as_ref()).ok_or_else(|| anyhow::anyhow!("{} can't be the Captain", thread.agent))?;
-    let message = format!("{}\n\n{text}", now_block(st));
-    let (stdin, turn) = {
-        let mut running = st.captain.running.lock().unwrap();
-        let r = running.get_mut(&id).ok_or_else(|| anyhow::anyhow!("the Captain isn't running"))?;
-        anyhow::ensure!(r.stdin.is_some() || !r.busy, "the Captain is still on the last message");
-        (r.busy, r.last) = (true, Instant::now());
-        if r.stdin.is_none() {
+/// Where a message to a thread's agent goes: its stdin, or a run of it of its own (into the slot,
+/// signing with the token).
+enum To {
+    Stdin(Arc<Mutex<ChildStdin>>),
+    Run(Slot, String),
+}
+
+/// Takes thread `id`'s running agent for a message, in the same hold of `running` it's checked in
+/// (so nothing else takes it meanwhile): busy from now. One that takes a message a run takes no
+/// other until that run has ended; one on stdin queues them.
+fn claim(running: &mut HashMap<u64, Running>, id: u64) -> anyhow::Result<To> {
+    let r = running.get_mut(&id).ok_or_else(|| anyhow::anyhow!("the Captain isn't running"))?;
+    anyhow::ensure!(r.stdin.is_some() || !r.busy, "the Captain is still on the last message");
+    (r.busy, r.last) = (true, Instant::now());
+    Ok(match &r.stdin {
+        Some(stdin) => To::Stdin(stdin.clone()),
+        None => {
             r.child = Slot::default();
+            To::Run(r.child.clone(), r.token.clone())
         }
-        (r.stdin.clone(), (r.child.clone(), r.token.clone()))
-    };
-    let Some(stdin) = stdin else {
-        let (slot, token) = turn;
-        let mut stdin = spawn(st, thread, thread.model.as_deref().unwrap_or_default(), &token, &slot).inspect_err(|e| {
-            if let Some(r) = st.captain.running.lock().unwrap().get_mut(&id) {
-                r.busy = false;
-            }
-            log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()}));
-        })?;
-        // Closed once written: that's its whole message.
-        return Ok(stdin.write_all(message.as_bytes())?);
-    };
-    let line = agent.message.as_deref().unwrap_or_default().replace("{text}", &serde_json::to_string(&message)?);
-    let mut stdin = stdin.lock().unwrap();
-    stdin.write_all(format!("{line}\n").as_bytes())?;
-    stdin.flush()?;
-    Ok(())
+    })
+}
+
+/// Writes `text` to thread `thread`'s agent as a message, where `claim` took it to.
+fn write(st: &Arc<St>, thread: &Thread, to: To, text: &str) -> anyhow::Result<()> {
+    let id = thread.id;
+    let message = format!("{}\n\n{text}", now_block(st));
+    match to {
+        To::Run(slot, token) => {
+            let mut stdin = spawn(st, thread, thread.model.as_deref().unwrap_or_default(), &token, &slot).inspect_err(|e| {
+                if let Some(r) = st.captain.running.lock().unwrap().get_mut(&id) {
+                    r.busy = false;
+                }
+                log(st, id, json!({"type": "kaptn_exit", "ok": false, "error": e.to_string()}));
+            })?;
+            // Closed once written: that's its whole message.
+            Ok(stdin.write_all(message.as_bytes())?)
+        }
+        To::Stdin(stdin) => {
+            let agent = crate::agents::agent(&thread.agent).and_then(|a| a.headless.as_ref()).ok_or_else(|| anyhow::anyhow!("{} can't be the Captain", thread.agent))?;
+            let line = agent.message.as_deref().unwrap_or_default().replace("{text}", &serde_json::to_string(&message)?);
+            let mut stdin = stdin.lock().unwrap();
+            stdin.write_all(format!("{line}\n").as_bytes())?;
+            Ok(stdin.flush()?)
+        }
+    }
 }
 
 /// Stops thread `id`'s agent (it's resumed by the next message); what it waited on the user for is
@@ -351,33 +389,47 @@ fn end(r: Running) {
 /// that isn't running only has it in its chat, and its next message carries it), and an agent idle
 /// for IDLE ends.
 pub fn tick(st: &Arc<St>) {
-    let (due, idle): (Vec<(u64, String, bool)>, Vec<Running>) = {
+    let all = threads();
+    let (due, idle) = {
         let mut running = st.captain.running.lock().unwrap();
-        let due = st.captain.inbox.lock().unwrap().due(|t| running.get(&t).map(|r| r.busy));
         let ids: Vec<u64> = running.iter().filter(|(_, r)| !r.busy && r.last.elapsed() >= IDLE).map(|(&id, _)| id).collect();
-        (due, ids.iter().filter_map(|id| running.remove(id)).collect())
+        let idle: Vec<Running> = ids.iter().filter_map(|id| running.remove(id)).collect();
+        // Each agent its news goes to is taken for it now, in this same hold (`claim`).
+        let due = st.captain.inbox.lock().unwrap().due(|t| running.get(&t).map(|r| r.busy));
+        let mut to = |t: u64, live: bool| Some((all.iter().find(|x| x.id == t).filter(|_| live)?.clone(), claim(&mut running, t).ok()?));
+        let due: Vec<_> = due.into_iter().map(|(t, text, live)| (t, text, to(t, live))).collect();
+        (due, idle)
     };
     idle.into_iter().for_each(end);
-    for (id, text, live) in due {
-        let Some(thread) = threads().into_iter().find(|t| t.id == id) else { continue };
-        log(st, id, json!({"type": "kaptn_news", "text": text, "sent": live}));
-        if live {
-            // Its own thread: writing to the agent may take a while.
-            let st = st.clone();
-            std::thread::spawn(move || write(&st, &thread, &text).inspect_err(|e| eprintln!("captain {id}: news: {e}")));
-        }
+    for (id, text, to) in due {
+        let Some((thread, to)) = to else {
+            not_sent(st, id, text);
+            continue;
+        };
+        // Its own thread: writing to the agent may take a while.
+        let st = st.clone();
+        std::thread::spawn(move || match write(&st, &thread, to, &text) {
+            Ok(()) => log(&st, id, json!({"type": "kaptn_news", "text": text, "sent": true})),
+            Err(e) => {
+                eprintln!("captain {id}: news: {e}");
+                not_sent(&st, id, text);
+            }
+        });
     }
+}
+
+/// News that didn't go to thread `id`'s agent: in its chat, and its next message carries it.
+fn not_sent(st: &St, id: u64, text: String) {
+    log(st, id, json!({"type": "kaptn_news", "text": text, "sent": false}));
+    st.captain.inbox.lock().unwrap().unsent.entry(id).or_default().push(text);
 }
 
 /// Pane `p` changed `state`: news for the thread that started it, if one did.
 pub fn pane_news(st: &St, p: &crate::pane::Pane, state: PaneState) {
-    let who = format!("pane {} ({}, {})", p.id, p.agent.as_ref().map_or("shell", |(a, _)| a), p.title);
-    let text = match state {
-        PaneState::Done => Some(format!("{who} is done")),
-        PaneState::Needs => Some(format!("{who} needs you{}", p.asking().map_or_else(String::new, |a| format!(": {a}")))),
-        _ => None,
-    };
-    tell(st, Started::Pane(p.id), text);
+    let what = Started::Pane(p.id);
+    if st.captain.started.lock().unwrap().contains_key(&what) {
+        tell(st, what, matches!(state, PaneState::Done | PaneState::Needs).then(|| pane_line(p)));
+    }
 }
 
 /// Flow run `r` changed: news for the thread that started it, if one did.
@@ -426,23 +478,15 @@ fn spawn(st: &Arc<St>, t: &Thread, model: &str, token: &str, slot: &Slot) -> any
     let (events, turn) = (h.events, h.message.is_none());
     let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     *slot.lock().unwrap() = Some(child);
-    // Its last lines that aren't events (stderr, and what else it prints): why it failed, if it does.
-    let said: Arc<Mutex<VecDeque<String>>> = Default::default();
-    let keep = |said: &Mutex<VecDeque<String>>, line: String| {
-        let mut s = said.lock().unwrap();
-        s.push_back(line);
-        if s.len() > 20 {
-            s.pop_front();
-        }
-    };
+    let said: Arc<Said> = Default::default();
     let said2 = said.clone();
-    std::thread::spawn(move || BufReader::new(stderr).lines().map_while(Result::ok).for_each(|l| keep(&said2, l)));
+    std::thread::spawn(move || BufReader::new(stderr).lines().map_while(Result::ok).for_each(|l| said2.keep(l)));
     let (st2, id, slot, mut session) = (st.clone(), t.id, slot.clone(), t.session.clone());
     std::thread::spawn(move || {
         let mut answered = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(event) = serde_json::from_str::<Value>(&line) else {
-                keep(&said, line);
+                said.keep(line);
                 continue;
             };
             for event in claude_like(events, event) {
@@ -451,28 +495,48 @@ fn spawn(st: &Arc<St>, t: &Thread, model: &str, token: &str, slot: &Slot) -> any
                 log(&st2, id, event);
             }
         }
-        // Ended: by itself (a turn's run done, an error, a crash), or stopped (whoever stopped it
-        // took it and reaped it).
-        let Some(mut child) = slot.lock().unwrap().take() else { return };
-        let ok = child.wait().is_ok_and(|s| s.success());
-        // One that takes message after message is gone from `running`; a turn's run leaves it idle.
-        // Unless it's another one there by now.
-        let mut running = st2.captain.running.lock().unwrap();
-        match running.get_mut(&id).filter(|r| Arc::ptr_eq(&r.child, &slot)) {
-            Some(r) if turn => (r.busy, r.last) = (false, Instant::now()),
-            Some(_) => drop(running.remove(&id)),
-            None => {}
-        }
-        drop(running);
-        if !ok || !turn {
-            let error = (!ok).then(|| said.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n"));
-            log(&st2, id, json!({"type": "kaptn_exit", "ok": ok, "error": error}));
-        } else if !answered {
-            // opencode doesn't say its turn is done: it is when it exits.
-            log(&st2, id, json!({"type": "result", "subtype": "success"}));
-        }
+        exited(&st2, id, &slot, turn, answered, &said);
     });
     Ok(stdin)
+}
+
+/// An agent process's last lines that aren't events (stderr, and what else it prints): why it
+/// failed, if it does.
+#[derive(Default)]
+struct Said(Mutex<VecDeque<String>>);
+
+impl Said {
+    fn keep(&self, line: String) {
+        let mut s = self.0.lock().unwrap();
+        s.push_back(line);
+        if s.len() > 20 {
+            s.pop_front();
+        }
+    }
+}
+
+/// Thread `id`'s agent process (in `slot`; `turn`: a run for one message) ended its output: by
+/// itself (a turn's run done, an error, a crash), or stopped (whoever stopped it took it and reaped
+/// it). `answered`: it said its turn's result.
+fn exited(st: &St, id: u64, slot: &Slot, turn: bool, answered: bool, said: &Said) {
+    let Some(mut child) = slot.lock().unwrap().take() else { return };
+    let ok = child.wait().is_ok_and(|s| s.success());
+    // One that takes message after message is gone from `running`; a turn's run leaves it idle.
+    // Unless it's another one there by now.
+    let mut running = st.captain.running.lock().unwrap();
+    match running.get_mut(&id).filter(|r| Arc::ptr_eq(&r.child, slot)) {
+        Some(r) if turn => (r.busy, r.last) = (false, Instant::now()),
+        Some(_) => drop(running.remove(&id)),
+        None => {}
+    }
+    drop(running);
+    if !ok || !turn {
+        let error = (!ok).then(|| said.0.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n"));
+        log(st, id, json!({"type": "kaptn_exit", "ok": ok, "error": error}));
+    } else if !answered {
+        // opencode doesn't say its turn is done: it is when it exits.
+        log(st, id, json!({"type": "result", "subtype": "success"}));
+    }
 }
 
 /// An agent's event as kaptn keeps it: Claude's stream-json as it is; Codex's and opencode's turned
@@ -609,8 +673,9 @@ fn heard(st: &St, id: u64, event: &Value, session: &mut Option<String>) {
         *session = Some(s.into());
         let _ = change(&st.captain, id, None, |t| t.session = Some(s.into()));
     }
+    // A turn's end; one run a turn is still on it until that run has ended (see `spawn`).
     if event["type"] == "result"
-        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id)
+        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id).filter(|r| r.stdin.is_some())
     {
         (r.busy, r.last) = (false, Instant::now());
     }
@@ -627,11 +692,7 @@ fn now_block(st: &St) -> String {
     let mut panes = st.all_panes();
     panes.sort_by_key(|p| p.id);
     out.push(if panes.iter().any(|p| !p.login) { "Panes:".into() } else { "Panes: none".into() });
-    for p in panes.iter().filter(|p| !p.login) {
-        let state = format!("{:?}", p.state()).to_lowercase();
-        let asking = p.asking().map_or_else(String::new, |a| format!(", asking: {a}"));
-        out.push(format!("- pane {}: {state}{asking}, {} \"{}\" in {}", p.id, p.agent.as_ref().map_or("shell", |(a, _)| a), p.title, p.cwd.lock().unwrap()));
-    }
+    out.extend(panes.iter().filter(|p| !p.login).map(|p| format!("- {}", pane_line(p))));
     out.push("</kaptn-now>".into());
     out.join("\n")
 }
@@ -639,49 +700,34 @@ fn now_block(st: &St) -> String {
 /// What the Captain may do only once the user allows it: what destroys, publishes, or runs commands
 /// of its own choosing (typing into a shell, opening one, a flow's checks). Typing into an agent's
 /// pane, or giving an agent a task, doesn't ask: that agent asks the user before acting itself.
-/// The kind of request it is (what "Allow for this conversation" allows), if it asks.
-fn asks(st: &St, req: &Req) -> Option<&'static str> {
+/// If it asks: the kind of request it is (what "Allow for this conversation" allows), and what it
+/// does, as the card says it.
+fn gate(st: &St, req: &Req) -> Option<(&'static str, String)> {
+    let pane = |id: &u32| st.pane(*id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", p.title));
     let shell = |id: &u32| st.pane(*id).is_none_or(|p| p.agent.is_none());
+    let tree = |of: &Target| match of {
+        Target::Pane(id) => format!("{}'s worktree", pane(id)),
+        Target::Path(path) => format!("the worktree left behind at {}", path.display()),
+    };
+    let or_none = |some: bool, s: String| if some { s } else { String::new() };
     Some(match req {
-        Req::Send { id, .. } if shell(id) => "type into a shell pane",
-        Req::Spawn(s) if s.agent.is_none() => "open a shell",
-        Req::Kill { .. } => "close a pane",
-        Req::WorktreeEnd { .. } => "end a worktree",
-        Req::Commit { .. } => "commit",
-        Req::Push { .. } => "push",
-        Req::PrCreate { .. } => "open a PR",
-        Req::FlowRun { .. } => "run a flow",
-        Req::FlowSave { .. } => "save a flow",
-        Req::RoleSave { .. } => "save a role",
-        Req::FlowDecide { .. } => "decide a flow step",
-        Req::FlowMerge { .. } => "finish a flow's merge",
-        Req::FlowStop { .. } => "stop a flow",
-        Req::Restart => "restart kaptn",
+        Req::Send { id, text, .. } if shell(id) => ("type into a shell pane", format!("Type into {}: {text}", pane(id))),
+        Req::Spawn(s) if s.agent.is_none() => ("open a shell", format!("Open a shell in {}{}", s.cwd.as_deref().unwrap_or("its folder"), s.cmd.as_ref().map_or_else(String::new, |c| format!(", running {}", c.join(" "))))),
+        Req::Kill { id } => ("close a pane", format!("Close {}", pane(id))),
+        Req::WorktreeEnd { of, merge: true } => ("end a worktree", format!("Merge {} into its repository, then delete it", tree(of))),
+        Req::WorktreeEnd { of, .. } => ("end a worktree", format!("Delete {} and its branch, with its work", tree(of))),
+        Req::Commit { of, message } => ("commit", format!("Commit what changed in {}, as you: {message}", tree(of))),
+        Req::Push { of } => ("push", format!("Push the branch of {} to origin", tree(of))),
+        Req::PrCreate { of, title, .. } => ("open a PR", format!("Open a pull request of the branch of {}{}", tree(of), or_none(!title.trim().is_empty(), format!(": {title}")))),
+        Req::FlowRun { flow, cwd, set, .. } => ("run a flow", format!("Run flow {flow} in {cwd}{}", or_none(!set.is_empty(), format!(", with {}", set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "))))),
+        Req::FlowSave { name, .. } => ("save a flow", format!("Save flow {name}")),
+        Req::RoleSave { name, .. } => ("save a role", format!("Save role {name}")),
+        Req::FlowDecide { run, node, approve, .. } => ("decide a flow step", format!("{} step {node} of flow run {run}", if *approve { "Approve" } else { "Reject" })),
+        Req::FlowMerge { run, merged } => ("finish a flow's merge", format!("{} flow run {run}'s merge", if *merged { "Finish" } else { "Leave out" })),
+        Req::FlowStop { run } => ("stop a flow", format!("Stop flow run {run}")),
+        Req::Restart => ("restart kaptn", "Restart kaptn".into()),
         _ => return None,
     })
-}
-
-/// What an asked-about request does, as the card says it.
-fn describe(st: &St, req: &Req) -> String {
-    let pane = |id: &u32| st.pane(*id).map_or_else(|| format!("pane {id}"), |p| format!("pane {id} ({})", p.title));
-    match req {
-        Req::Send { id, text, .. } => format!("Type into {}: {text}", pane(id)),
-        Req::Spawn(s) => format!("Open a shell in {}{}", s.cwd.as_deref().unwrap_or("its folder"), s.cmd.as_ref().map_or_else(String::new, |c| format!(", running {}", c.join(" ")))),
-        Req::Kill { id } => format!("Close {}", pane(id)),
-        Req::WorktreeEnd { path: Some(path), merge, .. } => format!("{} the worktree left behind at {}", if *merge { "Merge into its repository, then delete," } else { "Delete, with its branch and work," }, path.display()),
-        Req::WorktreeEnd { id, merge: true, .. } => format!("Merge {}'s worktree into its repository, then delete it", pane(&id.unwrap_or_default())),
-        Req::WorktreeEnd { id, merge: false, .. } => format!("Delete {}'s worktree and its branch, with its work", pane(&id.unwrap_or_default())),
-        Req::Commit { id, message } => format!("Commit what {} changed, as you: {message}", pane(id)),
-        Req::Push { id } => format!("Push {}'s branch to origin", pane(id)),
-        Req::PrCreate { id, title, .. } => format!("Open a pull request of {}'s branch{}", pane(id), if title.trim().is_empty() { String::new() } else { format!(": {title}") }),
-        Req::FlowRun { flow, cwd, set, .. } => format!("Run flow {flow} in {cwd}{}", if set.is_empty() { String::new() } else { format!(", with {}", set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")) }),
-        Req::FlowSave { name, .. } => format!("Save flow {name}"),
-        Req::RoleSave { name, .. } => format!("Save role {name}"),
-        Req::FlowDecide { run, node, approve, .. } => format!("{} step {node} of flow run {run}", if *approve { "Approve" } else { "Reject" }),
-        Req::FlowMerge { run, merged } => format!("{} flow run {run}'s merge", if *merged { "Finish" } else { "Leave out" }),
-        Req::FlowStop { run } => format!("Stop flow run {run}"),
-        _ => "Restart kaptn".into(),
-    }
 }
 
 /// An id no earlier card can have (cards outlive the daemon in the thread's log), short enough for
@@ -702,27 +748,43 @@ pub async fn request(st: &Arc<St>, thread: u64, req: Req, by: Caller) -> Msg {
         Req::Wait { id, .. } | Req::Result { id } => Some(id),
         _ => None,
     };
-    let reply = match asks(st, &req) {
-        Some(kind) if st.captain.allowed.lock().unwrap().allows(thread, kind) => {
-            log(st, thread, json!({"type": "kaptn_allowed", "kind": kind, "what": describe(st, &req)}));
+    let reply = match gate(st, &req) {
+        Some((kind, what)) if st.captain.allowed.lock().unwrap().allows(thread, kind) => {
+            log(st, thread, json!({"type": "kaptn_allowed", "kind": kind, "what": what}));
             run(st, req, by).await
         }
-        Some(kind) => approval(st, thread, kind, req, by).await,
+        Some((kind, what)) => approval(st, thread, kind, what, req, by).await,
         None => run(st, req, by).await,
     };
-    let started = match &reply {
-        Msg::Spawned(p) if starts => Some(Started::Pane(p.id)),
-        Msg::Run(r) if starts => Some(Started::Run(r.id.clone())),
-        _ => None,
-    };
-    if let Some(s) = started {
-        st.captain.started.lock().unwrap().insert(s, (thread, String::new()));
+    if starts {
+        started(st, thread, &reply);
     }
     // It saw that pane as it is itself: no news of it to come.
     if let Some(id) = looks {
         st.captain.inbox.lock().unwrap().forget(&Started::Pane(id));
     }
     reply
+}
+
+/// The pane or flow run thread `thread`'s Captain started (its `reply`) is remembered, so the thread
+/// hears when it's done or needs the user; told at once of how it is now, as it may have got there
+/// while it was being started.
+fn started(st: &Arc<St>, thread: u64, reply: &Msg) {
+    match reply {
+        Msg::Spawned(p) => {
+            st.captain.started.lock().unwrap().insert(Started::Pane(p.id), (thread, String::new()));
+            if let Some(p) = st.pane(p.id) {
+                pane_news(st, &p, p.state());
+            }
+        }
+        Msg::Run(r) => {
+            st.captain.started.lock().unwrap().insert(Started::Run(r.id.clone()), (thread, String::new()));
+            if let Ok(r) = crate::runner::show(st, &r.id, &r.cwd) {
+                run_news(st, &r);
+            }
+        }
+        _ => {}
+    }
 }
 
 async fn run(st: &Arc<St>, req: Req, by: Caller) -> Msg {
@@ -732,13 +794,13 @@ async fn run(st: &Arc<St>, req: Req, by: Caller) -> Msg {
     }
 }
 
-/// Holds request `req` (of kind `kind`) from thread `thread`'s Captain until the user allows it
-/// (it's then done) or doesn't. Its answer.
-async fn approval(st: &Arc<St>, thread: u64, kind: &'static str, req: Req, by: Caller) -> Msg {
+/// Holds request `req` (of kind `kind`, doing `what`) from thread `thread`'s Captain until the user
+/// allows it (it's then done) or doesn't. Its answer.
+async fn approval(st: &Arc<St>, thread: u64, kind: &'static str, what: String, req: Req, by: Caller) -> Msg {
     let id = fresh_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
     st.captain.approvals.lock().unwrap().insert(id, (thread, kind, tx));
-    log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": describe(st, &req)}));
+    log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": what}));
     if !rx.await.unwrap_or(false) {
         return Msg::error("the user said no");
     }
@@ -791,10 +853,22 @@ mod tests {
         let mut inbox = Inbox::default();
         inbox.put(3, Started::Pane(7), "pane 7 is done".into());
         assert_eq!(inbox.due(|_| None), vec![(3, "[kaptn] pane 7 is done".to_string(), false)]);
-        inbox.put(3, Started::Pane(8), "pane 8 needs you".into());
-        assert_eq!(inbox.due(|_| None).len(), 1);
+        // What `not_sent` keeps of it, and of the next.
+        inbox.unsent.entry(3).or_default().extend(["[kaptn] pane 7 is done".into(), "[kaptn] pane 8 needs you".into()]);
         assert_eq!(inbox.missed(3).as_deref(), Some("[kaptn] pane 7 is done\n[kaptn] pane 8 needs you"));
         assert!(inbox.missed(3).is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_run_a_message_is_taken_once_until_it_ends() {
+        let idle = || Running { child: Slot::default(), stdin: None, token: "t".into(), busy: false, last: Instant::now() };
+        let mut running = HashMap::from([(1, idle())]);
+        assert!(matches!(claim(&mut running, 1), Ok(To::Run(..))));
+        assert!(running[&1].busy);
+        assert!(claim(&mut running, 1).is_err(), "busy: news or a message waits, and no second run starts");
+        assert!(claim(&mut running, 2).is_err(), "not running");
+        running.get_mut(&1).unwrap().busy = false; // its run ended (`exited`)
+        assert!(claim(&mut running, 1).is_ok());
     }
 
     #[test]
@@ -805,6 +879,8 @@ mod tests {
         assert_eq!(expand("me@api.com, @apis, @pane 4x", &known), None, "an email, a longer name");
         assert!(expand("@pane 45", &known).unwrap().ends_with("@pane 45 = shell"), "not pane 4");
         assert_eq!(expand("no mentions", &known), None);
+        assert!(may_mention("look at @api") && may_mention("@pane 4") && may_mention("(@x)"));
+        assert!(!may_mention("no mentions") && !may_mention("me@api.com") && !may_mention("an @ alone"));
     }
 
     /// Lines as `codex exec --json` (0.162) printed them.

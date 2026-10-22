@@ -98,28 +98,46 @@ pub enum Req {
     Memory { cwd: String },
     /// Saves one of them (named by its path, as listed), unless it changed since it was read (`was`).
     MemorySave { path: PathBuf, was: String, text: String, cwd: String },
-    /// What a pane changed, to review (worktrees.rs `changes`); or, by `path`, a worktree left behind.
-    Diff { id: Option<u32>, path: Option<PathBuf> },
-    /// Closes a pane that has a worktree of its own, then merges its branch into the repository's
-    /// (or deletes it, `merge: false`): its folder and branch go either way, unless the merge fails.
-    /// By `path`: a worktree left behind (its pane is gone), merged or deleted the same way.
-    WorktreeEnd { id: Option<u32>, path: Option<PathBuf>, merge: bool },
+    /// What a pane changed, to review (worktrees.rs `changes`), or a worktree left behind.
+    Diff {
+        #[serde(flatten)]
+        of: Target,
+    },
+    /// Merges a worktree's branch into the repository's (or deletes it, `merge: false`), closing its
+    /// pane if it has one: its folder and branch go either way, unless the merge fails.
+    WorktreeEnd {
+        #[serde(flatten)]
+        of: Target,
+        merge: bool,
+    },
     /// The panes' worktrees left behind: their pane closed, or never came back (worktrees.rs `left`).
     Worktrees,
-    /// A pane with a worktree of its own (ship.rs): commits all it changed on its branch, as the user.
-    Commit { id: u32, message: String },
+    /// A pane's own worktree, or one left behind (ship.rs): commits all it changed on its branch, as
+    /// the user.
+    Commit {
+        #[serde(flatten)]
+        of: Target,
+        message: String,
+    },
     /// Pushes its branch to origin.
-    Push { id: u32 },
+    Push {
+        #[serde(flatten)]
+        of: Target,
+    },
     /// Opens a pull request of its branch; no title: gh fills it in. The reply: its address.
     PrCreate {
-        id: u32,
+        #[serde(flatten)]
+        of: Target,
         #[serde(default)]
         title: String,
         #[serde(default)]
         body: String,
     },
-    /// Its branch on GitHub: pushed, its pull request, its latest CI run.
-    Ship { id: u32 },
+    /// Its branch on GitHub: its pull request, its latest CI run.
+    Ship {
+        #[serde(flatten)]
+        of: Target,
+    },
     /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
     SwitchAccount { id: u32, account: String },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
@@ -196,7 +214,15 @@ pub enum Req {
     },
 }
 
-/// A new pane: `agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
+/// The worktree a request is about: a pane's own (`"pane": 4`), or one left behind (`"path": …`).
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    Pane(u32),
+    Path(PathBuf),
+}
+
+/// A new pane:`agent` (+ `account`) launches an agent, else `cmd`, else the default shell.
 #[derive(Deserialize, Default)]
 pub struct SpawnReq {
     pub cmd: Option<Vec<String>>,
@@ -483,6 +509,12 @@ mod tests {
         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
         let r: Req = serde_json::from_str(r#"{"t":"notify","pane":2,"state":"needs","session":"s1"}"#).unwrap();
         assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_), reason: None }));
+        // A worktree by its pane or, left behind, by its folder; a request with a `rid` too.
+        let r: Req = serde_json::from_str(r#"{"t":"worktreeend","pane":4,"merge":true,"rid":9}"#).unwrap();
+        assert!(matches!(r, Req::WorktreeEnd { of: Target::Pane(4), merge: true }));
+        let r: Req = serde_json::from_str(r#"{"t":"diff","path":"C:\\w\\api-claude-1"}"#).unwrap();
+        assert!(matches!(r, Req::Diff { of: Target::Path(p) } if p.as_os_str() == "C:\\w\\api-claude-1"));
+        assert!(serde_json::from_str::<Req>(r#"{"t":"push"}"#).is_err(), "it names one");
         assert!(serde_json::from_str::<Req>(r#"{"t":"notify","pane":2,"state":"sleeping"}"#).is_err(), "only real states");
         assert!(matches!(serde_json::from_str(r#"{"t":"send","id":1,"text":"x"}"#).unwrap(), Req::Send { enter: true, .. }));
     }

@@ -19,6 +19,8 @@ prompt = ["{prompt}"]
 skills_dir = "skills"
 # Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.
 asks = ["trust this folder"]
+# What it shows when a permission question is answered "No": the turn is over (no hook says so).
+interrupted = "Interrupted"
 # Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
 continues_itself = "autoContinueAtUsageLimit"
 
