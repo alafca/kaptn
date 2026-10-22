@@ -199,7 +199,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
-      className={"leaf-head" + (pane && state(id) ? " " + state(id) : "")}
+      className="leaf-head"
       onPointerDown={(e) => onDragStart(e, id)}
       onContextMenu={onHeadMenu}
       // On the header, not the title: the drag gesture captures the pointer on the header.

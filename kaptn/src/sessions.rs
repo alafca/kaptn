@@ -157,10 +157,14 @@ fn typed(text: &str) -> Option<String> {
     (!t.is_empty() && !t.starts_with('<')).then(|| t.lines().next().unwrap_or(t).chars().take(160).collect())
 }
 
-/// A Claude transcript: its session id, folder, and the first message the user typed.
+/// A Claude transcript: its session id, folder, and the first message the user typed. Scripted runs
+/// (`claude -p`: tools, subagents, tests) aren't conversations anyone opened.
 fn claude_head(path: &Path) -> Option<(String, String, String)> {
     let (mut cwd, mut title) = (None, None);
     for v in first_lines(path) {
+        if v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")) {
+            return None;
+        }
         cwd = cwd.or_else(|| v["cwd"].as_str().map(String::from));
         if title.is_none() && v["type"] == "user" && v["isMeta"] != true {
             let c = &v["message"]["content"];
@@ -175,9 +179,10 @@ fn claude_head(path: &Path) -> Option<(String, String, String)> {
 }
 
 /// A Codex rollout: its id and folder (its first line), and the first message the user typed.
+/// `codex exec` runs are scripted, like Claude's `-p`.
 fn codex_head(path: &Path) -> Option<(String, String, String)> {
     let mut lines = first_lines(path);
-    let meta = lines.next().filter(|m| m["type"] == "session_meta")?;
+    let meta = lines.next().filter(|m| m["type"] == "session_meta" && m["payload"]["source"] != "exec")?;
     let p = &meta["payload"];
     let user = |v: &serde_json::Value| (v["payload"]["role"] == "user").then(|| v["payload"]["content"].as_array()?.iter().find_map(|c| typed(c["text"].as_str()?))).flatten();
     Some((p["id"].as_str()?.into(), p["cwd"].as_str()?.into(), lines.find_map(|v| user(&v))?))
@@ -327,8 +332,10 @@ mod tests {
         .concat();
         std::fs::write(project.join("s1.jsonl"), claude).unwrap();
         std::fs::write(project.join("empty.jsonl"), line(serde_json::json!({"type": "mode"}))).unwrap();
+        let scripted = line(serde_json::json!({"type": "user", "entrypoint": "sdk-cli", "cwd": "C:\\tmp", "message": {"content": "Say hi"}}));
+        std::fs::write(project.join("p.jsonl"), scripted).unwrap();
         let found = browse(Store::ClaudeTranscripts, &dir);
-        assert_eq!(found.len(), 1, "a transcript with nothing typed isn't listed");
+        assert_eq!(found.len(), 1, "a transcript with nothing typed, or a scripted one, isn't listed");
         assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("s1", "C:\\work\\x", "Fix the login bug"));
 
         let day = dir.join("sessions/2026/10/19");
@@ -340,7 +347,10 @@ mod tests {
         ]
         .concat();
         std::fs::write(day.join("rollout-2026-10-19T10-00-00-c1.jsonl"), codex).unwrap();
+        let exec = line(serde_json::json!({"type": "session_meta", "payload": {"id": "c2", "cwd": "/tmp", "source": "exec"}})) + &line(serde_json::json!({"type": "response_item", "payload": {"role": "user", "content": [{"text": "Say hi"}]}}));
+        std::fs::write(day.join("rollout-2026-10-19T11-00-00-c2.jsonl"), exec).unwrap();
         let found = browse(Store::CodexRollouts, &dir);
+        assert_eq!(found.len(), 1, "a `codex exec` run isn't listed");
         assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("c1", "/work/y", "Write the README"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

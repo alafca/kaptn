@@ -234,9 +234,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   overflow: hidden;
 }
 .leaf.focused { border-color: var(--accent); }
-/* the header's buttons: at least 24px high, to hit */
-.leaf-branch, .leaf-switch, .leaf-head .x { min-height: 24px; }
-.leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font: var(--text-xs) var(--mono); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
+.leaf-branch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-branch:hover { color: var(--text); background: var(--hover); }
 .leaf-switch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--warning); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-switch:hover { color: var(--text); background: var(--hover); }
@@ -256,13 +254,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .rv-box { margin: var(--sp-2) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
 .rv-box-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
 .rv-more { margin: var(--sp-4); }
-/* A pane's header: the raised surface. Two edges that never share a side: the agent's state on the
-   left (the dots' colours), focus on the top (the accent, the focused pane only). */
-.leaf-head { --state-edge: transparent; display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font-size: var(--text-sm); background: var(--raised); border-bottom: 1px solid var(--border); flex: none; box-shadow: inset 2px 0 0 var(--state-edge); }
-.leaf-head.working { --state-edge: var(--state-working); }
-.leaf-head.needs { --state-edge: var(--state-needs); }
-.leaf-head.done { --state-edge: var(--state-done); }
-.leaf.focused .leaf-head { box-shadow: inset 2px 0 0 var(--state-edge), inset 0 2px 0 var(--accent); }
+.leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font: var(--text-xs) var(--mono); border-bottom: 1px solid var(--border); flex: none; }
+.leaf.focused .leaf-head { color: var(--text); background: var(--accent-subtle); }
 .leaf-title { flex: 1; color: var(--muted); }
 .leaf.focused .leaf-title { color: var(--text); }
 .leaf-body { flex: 1; min-height: 0; padding: var(--sp-2) 0 0 var(--sp-3); }
