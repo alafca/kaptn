@@ -54,7 +54,7 @@ function shutdown() {
   // parentless) and would start the daemon again: stop what runs from this test's own build folder
   // and its dev server, before the daemon.
   try {
-    const own = `$_.ExecutablePath -like '${TARGET.replace(/\//g, "\\")}\\*' -or $_.CommandLine -like '*vite*--port ${VITE} *'`;
+    const own = `$_.ExecutablePath -like '${TARGET.replace(/\//g, "\\")}\\*' -or $_.CommandLine -like '*vite*--port*${VITE}*'`;
     execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { ${own} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: "ignore" });
   } catch {}
   try {
@@ -89,6 +89,9 @@ async function connect(url) {
   };
   const cmd = (method, params = {}) => new Promise((r) => (waiting.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
   await cmd("Runtime.enable");
+  // The page acts focused while the window isn't (the user working in another one meanwhile): the
+  // clipboard refuses an unfocused page, and the window is driven from here anyway.
+  await cmd("Emulation.setFocusEmulationEnabled", { enabled: true });
   await cmd("Emulation.setDeviceMetricsOverride", { width: 1300, height: 820, deviceScaleFactor: 1, mobile: false });
   const js = async (expr) => (await cmd("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result.result?.value;
   const VK = { Tab: 9, F6: 117, F10: 121, End: 35, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, PageUp: 33, PageDown: 34, ",": 188 };
@@ -170,6 +173,17 @@ async function daemon(req) {
   ws.close();
   return reply;
 }
+/** Edits the layout as another window would (the window hears of it), again on the latest if one
+ *  came first. `f` changes the layout in place; what it returns is returned. */
+async function editLayout(f) {
+  for (let i = 0; i < 20; i++) {
+    const { layout, rev } = await daemon({ t: "layout" });
+    const out = f(layout);
+    if ((await daemon({ t: "setlayout", layout, rev })).t === "laid") return out;
+    await sleep(250);
+  }
+  assert.fail("the layout edit kept being refused");
+}
 
 // ---- the checks ----
 const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +e.dataset.pane)`;
@@ -206,21 +220,26 @@ step("Ctrl+V pastes into a terminal; Ctrl+C copies its selection", async (t) => 
 async function pasteAndCopy(t) {
   const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
   const marker = `pasted-${Date.now()}`;
-  await t.js(`navigator.clipboard.writeText(${JSON.stringify("echo " + marker)})`);
   const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
   // A shell that is still starting drops what's pasted: wait for its prompt.
   await t.until(`${screen}.then((s) => /[>$#%]/.test(s))`, "the shell prompt", 30000);
+  // Just before the paste: the clipboard is the desktop's, and the shell can take a while.
+  clipboard("echo " + marker);
   await t.js(`(async () => (${term}).focus())()`);
   // The terminal must leave Ctrl+V to the browser (or it sends ^V and the browser never pastes).
   const ctrlV = `new KeyboardEvent("keydown", { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true, bubbles: true, cancelable: true })`;
   assert.equal(await t.js(`(() => { const e = ${ctrlV}; document.activeElement.dispatchEvent(e); return e.defaultPrevented; })()`), false, "the terminal took Ctrl+V");
   await t.key("Ctrl+V", ["paste"]);
   await t.key("Enter");
-  await t.until(`${screen}.then((s) => s.split(${JSON.stringify(marker)}).length > 2)`, "the pasted command and its output");
+  await t.until(`${screen}.then((s) => s.split(${JSON.stringify(marker)}).length > 2)`, "the pasted command and its output").catch(async (e) => {
+    throw new Error(`${e.message}; the terminal ends: ${JSON.stringify((await t.js(screen)).trimEnd().slice(-300))}`);
+  });
   await t.js(`(async () => (${term}).select(0, 0, 10))()`);
   const selected = await t.js(`(async () => (${term}).getSelection())()`);
   await t.key("Ctrl+C");
-  assert.equal(clipboard(), selected);
+  // The window writes the clipboard without waiting: give it a moment on a busy machine.
+  for (let i = 0; i < 10 && clipboard() !== selected; i++) await sleep(300);
+  assert.equal(clipboard(), selected, "Ctrl+C copied the selection");
 }
 step("double-click a tab's name to rename it; an empty name goes back to the automatic one", async (t) => {
   const label = () => t.js(`document.querySelector(".tab-label").textContent`);
@@ -496,17 +515,13 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   // daemon doesn't echo an edit to the connection that made it), again if the window's came first.
   const folder = join(state, "flow-folder");
   mkdirSync(folder, { recursive: true });
-  const setPath = async (path) => {
-    for (let i = 0; i < 20; i++) {
-      const { layout, rev } = await daemon({ t: "layout" });
+  const setPath = (path) =>
+    editLayout((layout) => {
       const w = layout.workspaces.find((w) => w.id === layout.workspace);
       const was = w.path;
       w.path = path;
-      if ((await daemon({ t: "setlayout", layout, rev })).t === "laid") return was;
-      await sleep(250);
-    }
-    assert.fail("the workspace's folder not set");
-  };
+      return was;
+    });
   const home = await setPath(folder);
   await t.until(`document.querySelector(".sidebar .workspace.active")?.dataset.path === ${JSON.stringify(folder)}`, "the workspace in the scratch folder");
   // Marks the element of `sel` that says `text`, for a click.
@@ -637,9 +652,12 @@ step("the flow factory: a flow drawn and saved to the folder; the orchestrator p
   assert.ok(!existsSync(renamed), "its file gone");
   await t.until(`!!document.querySelector(${JSON.stringify(row)})`, "the folder's workspace");
   await t.click(row);
+  await t.until(`!document.querySelector(".factory") && !!document.querySelector(".tabs")`, "back to the tabs");
   await setPath(home);
 });
 step("usage opens from a terminal as a view: Escape leaves it be, its workspace's row goes back", async (t) => {
+  await t.key("Ctrl+Shift+1"); // the tabs, whatever the step before left shown
+  await t.until(`!!document.querySelector(".tab")`, "the tabs");
   await t.click(".tab:nth-child(1)");
   await t.until(`${panes}.length > 0`, "a tab with panes");
   await t.click(".stage [data-pane] .leaf-body");
@@ -665,11 +683,10 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   const c = `(await import("/src/client.ts")).client`;
   const dir = join(state, "folder-ws");
   mkdirSync(dir, { recursive: true });
-  // As "Choose folder…" does (its dialog can't be driven): a workspace on that folder, made active.
-  await t.js(`(async () => { const c = ${c}; await c.request({ t: "addaccount", agent: "fake", name: "e2e", existing: true });
-    const { layout, rev } = await c.request({ t: "layout" }); const tab = "t-folder";
-    layout.workspaces.push({ id: "w-folder", path: ${JSON.stringify(dir)}, tab, tabs: [{ id: tab, root: null }] });
-    await c.request({ t: "setlayout", layout, rev }); c.onOpen(); })()`); // its own edit isn't sent back to it: re-read
+  // As "Choose folder…" does (its dialog can't be driven): a workspace on that folder. Made as
+  // another window would, so the window hears of it, and again if its own edit (the reorder) came first.
+  await daemon({ t: "addaccount", agent: "fake", name: "e2e", existing: true });
+  await editLayout((layout) => layout.workspaces.push({ id: "w-folder", path: dir, tab: "t-folder", tabs: [{ id: "t-folder", root: null }] }));
   await t.until(`document.querySelectorAll(".workspace").length === 3`, "the folder's workspace");
   await t.js(`[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("folder-ws")).dataset.e2e = "folder"`);
   await t.click(".workspace[data-e2e=folder]");
@@ -952,7 +969,7 @@ try {
       console.log(`ok   ${name}`);
     } catch (e) {
       failed++;
-      const seen = await t.js(`JSON.stringify({ panes: ${panes}, status: document.querySelector(".status")?.textContent, popup: document.querySelector(".palette-title, .settings-title, .menu")?.textContent, focus: document.activeElement?.className })`);
+      const seen = await t.js(`JSON.stringify({ view: document.querySelector(".page-title")?.textContent, panes: ${panes}, status: document.querySelector(".status")?.textContent, popup: document.querySelector(".palette-title, .settings-title, .menu")?.textContent, focus: document.activeElement?.className })`);
       // E2E_SHOTS=<folder>: what the window looked like when a step failed.
       if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, `fail-${failed}.png`));
       console.log(`FAIL ${name}\n     ${e.message}\n     on screen: ${seen}`);

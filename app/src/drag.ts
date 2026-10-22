@@ -5,11 +5,15 @@ import { useRef, useState, type CSSProperties } from "react";
 /** A press that moves less than this is a click, not a drag. */
 const THRESHOLD = 5;
 
-/** Swallows the click that the browser fires right after a drag ends. */
+/** Swallows the click that the browser fires right after a drag ends. It doesn't always fire one (a
+ *  reorder moves the pressed element), so the next press ends the wait too: a busy page can run that
+ *  press before the timer, and its click is the user's. */
 function swallowNextClick() {
   const stop = (e: MouseEvent) => (e.stopPropagation(), e.preventDefault());
+  const done = () => (window.removeEventListener("click", stop, { capture: true }), window.removeEventListener("pointerdown", done, { capture: true }));
   window.addEventListener("click", stop, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 0);
+  window.addEventListener("pointerdown", done, { capture: true });
+  setTimeout(done, 0);
 }
 
 type Gesture = {
