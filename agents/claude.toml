@@ -21,6 +21,8 @@ skills_dir = "skills"
 asks = ["trust this folder"]
 # What it shows when a permission question is answered "No": the turn is over (no hook says so).
 interrupted = "Interrupted"
+# Its status line while a shell it started in the background runs on after its turn ("· 1 shell").
+background = ["· # shell"]
 # Claude's own "continue after a usage limit resets" setting (on by default); kaptn steps aside unless it's off.
 continues_itself = "autoContinueAtUsageLimit"
 

@@ -103,6 +103,8 @@ pub struct Pane {
     /// The user answered its question yes or no with Enter: working, unless the screen soon says
     /// the turn was interrupted (`Agent::interrupted`).
     answered: AtomicBool,
+    /// Its turn ended while it still worked in the background: done once that's off the screen.
+    done_behind: AtomicBool,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
@@ -277,6 +279,7 @@ impl Pane {
             seq: Default::default(),
             asking: Mutex::new(None),
             answered: AtomicBool::new(false),
+            done_behind: AtomicBool::new(false),
             sent: Mutex::new(None),
             opts,
             tree,
@@ -349,6 +352,11 @@ impl Pane {
     }
 
     pub fn set_state(&self, s: PaneState) {
+        // Done while the screen says it still works in the background (a shell it left running):
+        // working until that goes (`tick`). Any other state is news of its own.
+        let behind = s == PaneState::Done && self.behind();
+        self.done_behind.store(behind, Ordering::Relaxed);
+        let s = if behind { PaneState::Working } else { s };
         if s != PaneState::Needs {
             self.asking.lock().unwrap().take();
         }
@@ -380,9 +388,16 @@ impl Pane {
     /// Called every second: activity-watched panes that went quiet are done.
     // ponytail: 4 s of silence = done; a pattern per agent if a TUI pauses mid-turn.
     pub fn tick(&self) {
-        if self.activity && self.state() == PaneState::Working && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4) {
+        let quiet = self.activity && self.state() == PaneState::Working && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4);
+        if quiet || (self.done_behind.load(Ordering::Relaxed) && !self.behind()) {
             self.set_state(PaneState::Done);
         }
+    }
+
+    /// The bottom of the screen says its agent still works in the background (`Agent::background`).
+    fn behind(&self) -> bool {
+        let Some(marks) = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).map(|a| &a.background).filter(|m| !m.is_empty()) else { return false };
+        self.text(3).lines().any(|l| marks.iter().any(|m| shows(l, m)))
     }
 
     /// Schedules (or with None cancels) an automatic "continue".
@@ -663,6 +678,17 @@ fn plain(text: &str) -> String {
 }
 
 /// Focus in/out (`ESC [ I` / `ESC [ O`) and SGR mouse reports (`ESC [ <`): sent by the terminal, not typed.
+/// Whether `line` has `pattern` in it, `#` in the pattern standing for a number ("· # shell" is in
+/// "auto mode on · 2 shells").
+fn shows(line: &str, pattern: &str) -> bool {
+    let Some((head, tail)) = pattern.split_once('#') else { return line.contains(pattern) };
+    line.match_indices(head).any(|(i, _)| {
+        let rest = &line[i + head.len()..];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        digits > 0 && rest[digits..].starts_with(tail)
+    })
+}
+
 fn is_terminal_report(b: &[u8]) -> bool {
     b == b"\x1b[I" || b == b"\x1b[O" || b.starts_with(b"\x1b[<")
 }
@@ -766,6 +792,8 @@ mod tests {
         assert!(is_terminal_report(b"\x1b[<0;10;5M"), "mouse");
         assert!(!is_terminal_report(b"continue\r") && !is_terminal_report(b"\x1b[A"), "text and arrow keys are typing");
         assert!([&b"\x1b"[..], b"\x03"].iter().all(|b| answer(b) == Some(PaneState::Idle)), "Escape, Ctrl+C: interrupted");
+        assert!(shows("▸▸ auto mode on · 2 shells", "· # shell") && shows("· 1 shell", "· # shell"), "a number where # is");
+        assert!(!shows("· shell", "· # shell") && !shows("a shell", "· # shell") && shows("1 shell still running", "still running"));
         assert!([&b"\r"[..], b"2", b"2\r", b"\x1b[B\r"].iter().all(|b| answer(b) == Some(PaneState::Working)), "Enter, an option, keys that came together");
         assert!(answer(b"\x1b[B").is_none() && answer(b"x").is_none() && answer(b"\x1b[200~2\x1b[201~").is_none() && answer(b"").is_none(), "moving between options, typing, a paste");
     }

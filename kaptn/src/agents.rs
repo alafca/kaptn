@@ -93,6 +93,10 @@ pub struct Agent {
     /// no with Enter: it says so nowhere else (no hook).
     #[serde(default)]
     pub interrupted: Option<String>,
+    /// Screen text near the bottom meaning it still works in the background after its turn (a shell
+    /// it left running), `#` for a number: the pane stays working, not done, while it shows.
+    #[serde(default)]
+    pub background: Vec<String>,
     /// How the agent's notification (Codex's `notify`) starts its first input message when the turn
     /// that ended was the agent's own background work, not the one it was given.
     #[serde(default)]
@@ -123,7 +127,8 @@ pub struct Agent {
     pub headless: Option<Headless>,
 }
 
-/// An agent without its screen: messages in on stdin, its events out as JSON lines (captain.rs).
+/// An agent without its screen: a process a turn, the message in on stdin, its events out as JSON
+/// lines (captain.rs).
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Headless {
@@ -132,8 +137,7 @@ pub struct Headless {
     /// After the resume arguments (Codex's `-`: the message is its stdin).
     #[serde(default)]
     pub last: Vec<String>,
-    /// One message, as a line on its stdin: `{text}` is the message as a JSON string. None: it takes
-    /// one message a run (Codex, opencode), so each turn is a process of its own, the message its stdin.
+    /// The message as a line on its stdin: `{text}` is it as a JSON string. None: as it is.
     pub message: Option<String>,
     /// How its events read: kaptn keeps Claude's stream-json, and turns the others' into it.
     #[serde(default)]
