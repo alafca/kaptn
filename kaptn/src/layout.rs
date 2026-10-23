@@ -261,12 +261,12 @@ pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
     Msg::Laid { rev: cur.rev }
 }
 
-/// `name`: what the window calls it (`kaptn pane spawn --name`).
 /// Pane `id`'s name in the layout, if it was given one.
 pub fn name_of(st: &St, id: u32) -> Option<String> {
     st.layout.lock().unwrap().layout.names.get(&id.to_string()).cloned()
 }
 
+/// `name`: what the window calls it (`kaptn pane spawn --name`).
 pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&str>, cwd: Option<&str>) {
     change(st, true, |l| {
         let before = l.panes().len();

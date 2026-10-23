@@ -40,19 +40,21 @@ const TYPING: Duration = Duration::from_secs(5);
 /// it had of it is old.
 pub fn tell(st: &St, p: &Pane, state: Option<PaneState>) {
     let Some(parent) = p.parent else { return };
-    let who = match crate::layout::name_of(st, p.id) {
+    if matches!(state, Some(PaneState::Idle)) {
+        return;
+    }
+    let who = || match crate::layout::name_of(st, p.id) {
         Some(name) => format!("Your helper \"{name}\" (pane {}, {})", p.id, p.title),
         None => format!("Your helper pane {} ({})", p.id, p.title),
     };
     let text = match state {
-        Some(PaneState::Done) => Some(format!("{who} finished: read its answer with `kaptn pane result {}`.", p.id)),
+        Some(PaneState::Done) => Some(format!("{} finished: read its answer with `kaptn pane result {}`.", who(), p.id)),
         Some(PaneState::Needs) => {
             let what = p.asking().map_or_else(String::new, |a| format!(" ({a})"));
-            Some(format!("{who} needs the user{what}. Tell the user, then `kaptn pane wait {}` again.", p.id))
+            Some(format!("{} needs the user{what}. Tell the user, then `kaptn pane wait {}` again.", who(), p.id))
         }
-        Some(PaneState::Working) => None,
-        Some(PaneState::Idle) => return,
-        None => Some(format!("{who} ended.")),
+        Some(PaneState::Working | PaneState::Idle) => None,
+        None => Some(format!("{} ended.", who())),
     };
     put(st, parent, Child::Pane(p.id), p.seq(), text);
 }

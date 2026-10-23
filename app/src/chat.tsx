@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { client } from "./client";
 import { basename } from "./layout";
-import { agentName, type PaneInfo, type Panes } from "./names";
+import { agentName, type Panes } from "./names";
 import { captainPick, type Agent, type CaptainEvent, type Groups, type KaptnSettings, type Listed, type ModelInfo, type Project } from "./protocol";
 import { shortPath } from "./format";
 import { store, stored } from "./util";
@@ -174,11 +174,12 @@ export function StateChip({ state }: { state: ThreadState }) {
 
 /** What a chat's views do with it (the open one, `thread`; none: a new one) and how it is now (as
  *  listed, `t`): send to it (`sent`: once it went, with its thread), stop its turn. */
-export function chatActions(thread: number | null, t: Listed | undefined, report: (e: Error) => void, sent: (id: number) => void) {
+export function chatActions(thread: number | null, t: Listed | undefined, panes: Panes, report: (e: Error) => void, sent: (id: number) => void) {
   const busy = !!t?.working;
   return {
     busy,
-    state: (t?.asks.length ? "needs" : busy ? "working" : undefined) as ThreadState,
+    // working: on a turn, or agents it started are (the box stays free to write in meanwhile)
+    state: (t?.asks.length ? "needs" : busy || (thread !== null && helping(panes, thread)) ? "working" : undefined) as ThreadState,
     send: (text: string) => void client.request({ t: "captainsend", thread: thread ?? undefined, text }).then((m) => sent(m.thread.id), report),
     stop: () => void client.request({ t: "captainstop", thread: thread! }).catch(report),
   };
@@ -397,9 +398,8 @@ function Picks({ agents, settings, report, locked }: Pick<ComposerProps, "agents
 
 /** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
  *  (undefined: it isn't allowed now). */
-/** What a chat's parts can do. `helpers`: the agents it started, as they are now (`info`; gone once
- *  closed), and going to one's pane. */
-export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined; helpers?: { info: (id: number) => PaneInfo | undefined; open: (id: number) => void } };
+/** What a chat's parts can do; `goPane`: go to a pane (an agent it started). */
+export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined; goPane?: (id: number) => void };
 
 export const approve = (report: (e: Error) => void) => (id: number, allow: boolean, always?: boolean) => void client.request({ t: "approve", id, allow, always }).catch(report);
 

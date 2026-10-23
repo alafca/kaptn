@@ -91,6 +91,8 @@ pub struct Pane {
     pub started_ms: i64,
     /// The user closed it (`kill`), as opposed to its program ending on its own or being killed by the OS.
     killed: AtomicBool,
+    /// The user typed into it (`input`), not kaptn or an agent (`send_text`).
+    typed: AtomicBool,
     /// Who started it: an agent's pane (`kaptn pane spawn`) or a Captain thread (wake.rs); None: the user.
     pub parent: Option<crate::wake::Parent>,
     /// Its own secret, in its env (`KAPTN_PANE_TOKEN`): `kaptn pane` and hooks inside it sign with it,
@@ -276,6 +278,7 @@ impl Pane {
             session: Mutex::new(None),
             started_ms: crate::resume::now_ms(),
             killed: AtomicBool::new(false),
+            typed: AtomicBool::new(false),
             parent,
             token,
             seq: Default::default(),
@@ -318,10 +321,7 @@ impl Pane {
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
             parent: self.parent_pane(),
-            thread: match self.parent {
-                Some(crate::wake::Parent::Thread(t)) => Some(t),
-                _ => None,
-            },
+            thread: self.parent_thread(),
             asking: self.asking(),
             worktree: self.tree.as_ref().map(|t| t.branch.clone()),
             since: *self.since.lock().unwrap(),
@@ -454,13 +454,28 @@ impl Pane {
             cols,
             rows,
             parent: self.parent_pane(),
-            thread: match self.parent {
-                Some(crate::wake::Parent::Thread(t)) => Some(t),
-                _ => None,
-            },
+            thread: self.parent_thread(),
             opts: self.opts.clone(),
             tree: self.tree.clone(),
         }
+    }
+
+    /// The Captain chat that started it, if one did.
+    pub fn parent_thread(&self) -> Option<u64> {
+        match self.parent {
+            Some(crate::wake::Parent::Thread(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Whether the user typed into it (in a window): they took it over.
+    pub fn typed_into(&self) -> bool {
+        self.typed.load(Ordering::Relaxed)
+    }
+
+    /// Whether kaptn reads its agent as done only by its going quiet (no hooks report it).
+    pub fn watched_by_activity(&self) -> bool {
+        self.activity
     }
 
     /// The pane whose agent started it, if one did: it's a helper.
@@ -543,6 +558,7 @@ impl Pane {
             self.set_switch(None);
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
+            self.typed.store(true, Ordering::Relaxed);
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
             // Answering what it asked: Escape interrupts the turn (and Claude says nothing: no Stop
             // hook); Enter or an option's number goes on with it, the tool it allowed running before

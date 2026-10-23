@@ -801,12 +801,14 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
-  // An agent it starts: listed under its turn by name, as it is now; closed, it reads done (no link).
-  await say("fake: run pane spawn --agent fake --name e2e-helper");
+  // An agent it starts: listed under its turn by name, as it is now; once the Captain read its
+  // answer, its pane closes and it reads done (no link).
+  await say("fake: run pane spawn --agent fake --name e2e-helper --prompt hello");
   await t.until(`[...document.querySelectorAll(".captain .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
   const helper = Number(await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.find((p) => p.thread !== undefined)?.id))()`));
   assert.ok(helper > 0, "the window knows which chat started it");
-  await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "kill", id: ${helper} }))()`);
+  await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.some((p) => p.id === ${helper} && p.state === "done")))()`, "the agent done");
+  await say(`fake: run pane result ${helper}`);
   await t.until(`[...document.querySelectorAll(".captain .msg-agent")].some((e) => e.disabled && e.textContent.includes("e2e-helper") && e.textContent.includes("done"))`, "closed: done");
   // A reply in Markdown, as chatbots write it: headings, lists (nested, tasks), a table, a highlighted
   // code block with its language and Copy, a quote, a link, a rule.

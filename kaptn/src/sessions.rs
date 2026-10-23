@@ -186,7 +186,19 @@ fn claude_head(path: &Path) -> Option<(String, String, String)> {
 /// A Claude transcript nobody opened: a helper kaptn handed a task to, or a scripted run. A folder's
 /// pane never picks one up (`resume_last`): it would go on with the helper's work, not yours.
 fn not_yours(path: &Path) -> bool {
-    first_lines(path).any(|v| v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"))) || claude_head(path).is_some_and(|(_, _, title)| title.starts_with(crate::prompt::HANDED))
+    for v in first_lines(path) {
+        if v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")) {
+            return true;
+        }
+        if v["type"] == "user" && v["isMeta"] != true {
+            let c = &v["message"]["content"];
+            let text = c.as_str().or_else(|| c.as_array()?.iter().find(|x| x["type"] == "text")?["text"].as_str());
+            if let Some(t) = text.and_then(typed) {
+                return t.starts_with(crate::prompt::HANDED);
+            }
+        }
+    }
+    false
 }
 
 /// A Codex rollout: its id and folder (its first line), and the first message the user typed.
@@ -264,7 +276,9 @@ fn claude(config: &Path, cwd: &Path) -> Option<Session> {
     let project = Path::new("projects").join(claude_slug(cwd));
     let modified = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut files: Vec<PathBuf> = std::fs::read_dir(config.join(&project)).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
-    files.sort_by_key(|p| std::cmp::Reverse(modified(p)));
+    files.sort_by_cached_key(|p| std::cmp::Reverse(modified(p)));
+    // ponytail: reads the head of each newer transcript until one is yours; a folder with hundreds
+    // of helpers newer than your last conversation reads that many (an index if that's ever slow).
     let newest = files.into_iter().find(|p| !not_yours(p))?;
     let id = newest.file_stem()?.to_string_lossy().to_string();
     let mut files = vec![project.join(format!("{id}.jsonl"))];

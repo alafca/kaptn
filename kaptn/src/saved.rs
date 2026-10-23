@@ -89,7 +89,7 @@ fn write(st: &St) {
 
 /// How long a pane that ended on its own stays in `panes.json`. A reboot or a logoff kills the
 /// panes' programs before it gets to the daemon; then they're still in the file when it starts again.
-// ponytail: a fixed grace period; a shutdown signal (WM_QUERYENDSESSION) would say it outright.
+// ponytail: a fixed grace period, for where kaptn hears no session end (Windows does: lifecycle.rs).
 const EXIT_GRACE: Duration = Duration::from_secs(10);
 
 /// A pane ended: the user closed it (it leaves `panes.json` now), or it ended on its own (after

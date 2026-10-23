@@ -40,12 +40,12 @@ fn movable(st: &St, p: &Pane) -> Option<(&'static agents::Agent, String)> {
     Some((agent, p.account.clone().filter(|_| ok)?))
 }
 
-/// Whether no one knows `p` by its id, so it may come back as a new pane: the user started it, it's
-/// outside any flow run, and it has no helpers of its own.
+/// Whether no one knows `p` by its id, so it may come back as a new pane: the user started it (not
+/// an agent's pane or a Captain chat), it's outside any flow run, and it has no helpers of its own.
 fn unknown_by_id(st: &St, p: &Pane) -> bool {
     let in_run = st.runs.lock().unwrap().values().any(|a| a.panes.values().any(|&id| id == p.id));
     let helped = st.all_panes().iter().any(|h| h.parent_pane() == Some(p.id));
-    p.parent_pane().is_none() && !in_run && !helped
+    p.parent.is_none() && !in_run && !helped
 }
 
 /// Where `p`, its account out of usage, goes on: with `auto`, the next of `switch_accounts` in turn
@@ -139,9 +139,12 @@ pub fn go(st: &Arc<St>, p: &Pane, to: &str, go_on: bool) -> anyhow::Result<u32> 
 /// Starts `p` again in its place (so an update takes effect): its agent in the same account, folder
 /// and conversation; a shell, a new one in its folder. The new pane's id.
 pub fn reload(st: &Arc<St>, p: &Pane) -> anyhow::Result<u32> {
-    anyhow::ensure!(unknown_by_id(st, p), "pane {} can't restart: the pane or flow run that drives it, or its helpers, know it by its id", p.id);
+    anyhow::ensure!(unknown_by_id(st, p), "pane {} can't restart: the pane, chat or flow run that drives it, or its helpers, know it by its id", p.id);
     let resumes = p.agent.as_ref().and_then(|(a, _)| agents::agent(a)).is_some_and(|a| !a.resume.is_empty());
-    respawn(st, p, p.account.clone(), p.session().filter(|_| resumes), false)
+    let session = p.session();
+    // A conversation kaptn hasn't learned yet would start again blank.
+    anyhow::ensure!(!resumes || session.is_some(), "kaptn doesn't know pane {}'s conversation yet: it can't restart on it", p.id);
+    respawn(st, p, p.account.clone(), session.filter(|_| resumes), false)
 }
 
 /// A new pane in `p`'s place, as `p` (its agent, folder, size, options and worktree), in `account`

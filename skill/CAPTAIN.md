@@ -58,8 +58,8 @@ waits (minutes, maybe): if your shell gives commands a time limit, give these a 
 - Several independent tasks on one repository: give each one `--worktree`.
 - Name each agent you start (`--name`, a few words: "ClickUp tasks (Bright)"), and call it by that
   name when you talk to the user: they see names, not pane ids (the ids are for your commands).
-- Once you've read an agent's answer (`kaptn pane result`), kaptn closes its pane; its conversation
-  stays. For a follow-up, start a new one with what it needs to know.
+- Once you've read an agent's answer (`kaptn pane result`), kaptn closes its pane (unless it has a
+  worktree, or the user typed into it). For a follow-up, start a new one with what it needs to know.
 - Don't sit in long waits: start the agents, tell the user what you started (each by its name, and
   what it does), and end your turn. While this conversation is open, kaptn brings you back when one is
   done or needs the user (below). When the user asks how things are going, `kaptn pane list`,

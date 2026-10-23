@@ -149,17 +149,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
         }),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
-        Req::Result { id } => on_pane(id, &|p| {
-            by.parent.inspect(|&parent| crate::wake::seen(st, parent, id));
-            let answer = prompt::read_result(p);
-            // A Captain's helper is done once its chat has the answer: it closes (its conversation
-            // stays, under Conversations). One in a worktree of its own stays: its work isn't merged.
-            let mine = by.parent.is_some_and(|b| matches!(b, Parent::Thread(_)) && p.parent == Some(b));
-            if matches!(answer, Msg::Result { .. }) && mine && p.tree.is_none() && matches!(p.state(), PaneState::Done | PaneState::Idle) {
-                p.kill();
-            }
-            answer
-        }),
+        Req::Result { id } => on_pane(id, &|p| result(st, p, by)),
         Req::Seen { id } => on_pane(id, &|p| {
             if p.state() == PaneState::Done {
                 p.set_state(PaneState::Idle);
@@ -251,13 +241,28 @@ fn spawn_for(st: &Arc<St>, mut s: SpawnReq, by: Caller) -> Answer {
     })
 }
 
+/// Pane `p`'s answer, for `by`. A Captain's helper is done once its chat has it: its pane closes. One
+/// stays that has a worktree of its own (its work isn't merged), that the user typed into (they took
+/// it over), or whose agent kaptn reads as done only by its going quiet (it may just be pausing).
+fn result(st: &St, p: &Pane, by: Caller) -> Msg {
+    by.parent.inspect(|&parent| crate::wake::seen(st, parent, p.id));
+    let answer = prompt::read_result(p);
+    let mine = by.parent.is_some_and(|b| matches!(b, Parent::Thread(_)) && p.parent == Some(b));
+    let finished = matches!(p.state(), PaneState::Done | PaneState::Idle) && !p.watched_by_activity();
+    if matches!(answer, Msg::Result { .. }) && mine && finished && p.tree.is_none() && !p.typed_into() {
+        p.kill();
+    }
+    answer
+}
+
 /// A short name for a task: its first line, cut at a word to about 48 characters.
 fn task_name(task: &str) -> String {
     let line = task.trim().lines().next().unwrap_or("").trim();
     if line.chars().count() <= 48 {
         return line.into();
     }
-    let cut: String = line.chars().take(48).collect();
+    // one more: a word that ends right at the cut stays whole
+    let cut: String = line.chars().take(49).collect();
     format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).trim_end_matches([',', '.', ':', ';']))
 }
 
@@ -282,21 +287,22 @@ fn archive_msg(st: &St, by: Caller, of: &Target) -> Msg {
 
 /// Pane `id` goes on in `account` (offered after a usage limit stopped it), with what it was doing.
 fn switch_account(st: &Arc<St>, id: u32, account: String, by: Caller) -> Answer {
-    let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
-    if let Err(e) = may_drive(st, by, &p) {
-        return Answer::Now(Msg::error(e));
-    }
-    let st = st.clone();
-    blocking(move || crate::switch::go(&st, &p, &account, true).map_or_else(Msg::error, |_| Msg::Ok))
+    in_place(st, id, by, move |st, p| crate::switch::go(st, p, &account, true))
 }
 
+/// Pane `id` started again in its place, on the same conversation.
 fn reload(st: &Arc<St>, id: u32, by: Caller) -> Answer {
+    in_place(st, id, by, crate::switch::reload)
+}
+
+/// A new pane in pane `id`'s place (`then`: switch.rs), if the caller may drive it; off the runtime.
+fn in_place(st: &Arc<St>, id: u32, by: Caller, then: impl FnOnce(&Arc<St>, &Pane) -> anyhow::Result<u32> + Send + 'static) -> Answer {
     let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
     if let Err(e) = may_drive(st, by, &p) {
         return Answer::Now(Msg::error(e));
     }
     let st = st.clone();
-    blocking(move || crate::switch::reload(&st, &p).map_or_else(Msg::error, |_| Msg::Ok))
+    blocking(move || then(&st, &p).map_or_else(Msg::error, |_| Msg::Ok))
 }
 
 /// Opens a link a pane shows (from its folder), or, outside the panes (the Captain's answers), a web
@@ -909,6 +915,6 @@ mod tests {
     #[test]
     fn a_helper_is_named_for_its_task() {
         assert_eq!(super::task_name("  List my open ClickUp tasks\nmore detail"), "List my open ClickUp tasks");
-        assert_eq!(super::task_name("Using the ClickUp MCP, list my open tasks in the in2ai workspace, assigned to me"), "Using the ClickUp MCP, list my open tasks in…");
+        assert_eq!(super::task_name("Using the ClickUp MCP, list my open tasks in the in2ai workspace, assigned to me"), "Using the ClickUp MCP, list my open tasks in the…");
     }
 }

@@ -8,7 +8,6 @@ import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
 import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings } from "./protocol";
 import { count, shortPath } from "./format";
 
-
 // "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
 const SECTIONS = ["general", "theme", "accounts", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];

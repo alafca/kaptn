@@ -177,7 +177,7 @@ function Chat(p: ChatProps) {
   const items = useMemo(() => read(events), [events]);
   const ts = useMemo(() => turns(fold(items)), [items]);
   const [seed, setSeed] = useState<{ text: string }>();
-  const { busy, state, send, stop } = chatActions(p.thread, p.t, p.report, (id) => (p.setThread(id), p.loadThreads()));
+  const { busy, state, send, stop } = chatActions(p.thread, p.t, p.panes, p.report, (id) => (p.setThread(id), p.loadThreads()));
   const allowed = p.allowed[p.thread ?? -1];
   // The same while what they read stays: the turns shown don't draw again for every event.
   const [open, report, retry, goPane] = [useLatest(p.openUrl), useLatest(p.report), useLatest(send), useLatest(p.onPane)];
@@ -186,20 +186,20 @@ function Chat(p: ChatProps) {
       open,
       approve: approve(report),
       revoke: (kind) => (allowed?.includes(kind) ? () => void client.request({ t: "captainrevoke", thread: p.thread!, kind }).catch(report) : undefined),
-      helpers: { info: (id) => p.panes[id], open: goPane },
+      goPane,
     }),
-    [allowed, p.thread, p.panes],
+    [allowed, p.thread],
   );
   const asking = p.t?.asks[p.t.asks.length - 1];
   return (
     <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
-      <ChatHead t={p.t} state={state ?? (p.thread !== null && helping(p.panes, p.thread) ? "working" : undefined)} listOpen={p.listOpen} onShow={p.toggleList} />
+      <ChatHead t={p.t} state={state} listOpen={p.listOpen} onShow={p.toggleList} />
       {/* What the Captain asks, that it's working, or its last finished reply, read out as it changes
           (not every re-render of the log); a chat opened isn't announced. */}
       <p className="sr-only" aria-live="polite">
         {asking ? `The Captain asks: ${asking.what}?` : busy ? "The Captain is working" : lastReply(ts, busy)}
       </p>
-      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} />}
+      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} agents={{ panes: p.panes, thread: p.thread! }} />}
       <div className="cap-dock">
         <Composer {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} autoFocus />
       </div>
@@ -263,7 +263,11 @@ function Start({ known, accounts, agents, onSetUp, onExample }: { known: Known |
 
 /** The messages, kept at the newest while it's scrolled there (smoothly as they come); scrolled up,
  *  they stay put and a button goes back. */
-function Log({ ts, busy, acts, onRetry }: { ts: Turn[]; busy: boolean; acts: Acts; onRetry: (text: string) => void }) {
+/** The panes and the chat, for the agents a turn started (only those turns get them: the others don't
+ *  draw again as panes change). */
+type AgentsOf = { panes: Props["panes"]; thread: number };
+
+function Log({ ts, busy, acts, onRetry, agents }: { ts: Turn[]; busy: boolean; acts: Acts; onRetry: (text: string) => void; agents: AgentsOf }) {
   const box = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const top = useRef(-1);
@@ -287,7 +291,7 @@ function Log({ ts, busy, acts, onRetry }: { ts: Turn[]; busy: boolean; acts: Act
       <div className="cap-log" ref={box} onScroll={onScroll}>
         <div className="cap-col">
           {ts.map((turn, i) => (
-            <TurnView key={i} turn={turn} acts={acts} going={busy && i === ts.length - 1} latest={i === ts.length - (busy ? 2 : 1)} onRetry={onRetry} />
+            <TurnView key={i} turn={turn} acts={acts} going={busy && i === ts.length - 1} latest={i === ts.length - (busy ? 2 : 1)} onRetry={onRetry} agents={turn.captain.some((it) => it.kind === "helper") ? agents : undefined} />
           ))}
         </div>
       </div>
@@ -322,7 +326,7 @@ const When = ({ at }: { at?: number }) => (at ? <time className="msg-time" dateT
 
 /** A turn: your message (on the right), then the Captain's (on the left, by its mark): its steps in
  *  one line, its replies, cards and notes; when it's over, when, Copy and Retry under them. */
-const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void }) {
+const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry, agents }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void; agents?: AgentsOf }) {
   const steps = turn.captain.flatMap((it) => (it.kind === "steps" ? it.steps : []));
   const started = turn.captain.flatMap((it) => (it.kind === "helper" ? [it] : []));
   const ps = parts(turn.captain);
@@ -350,7 +354,7 @@ const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry }: 
             {ps.map((part, i) => (
               <Fragment key={i}>{part.box ? <Reply items={part.items} acts={acts} /> : <Line item={part.item} acts={acts} />}</Fragment>
             ))}
-            <Agents started={started} helpers={acts.helpers} />
+            <Agents started={started} agents={agents} open={acts.goPane} />
             {going && (
               <div className="typing" aria-hidden>
                 <span />
@@ -368,16 +372,17 @@ const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry }: 
 
 /** The agents the Captain started in a turn, as they are now: working, needing you, done (their
  *  pane closes once the Captain has read the answer). A click goes to one still open. */
-function Agents({ started, helpers }: { started: Extract<Item, { kind: "helper" }>[]; helpers: Acts["helpers"] }) {
-  if (!started.length || !helpers) return null;
+function Agents({ started, agents, open }: { started: Extract<Item, { kind: "helper" }>[]; agents?: AgentsOf; open?: (id: number) => void }) {
+  if (!started.length || !agents || !open) return null;
   return (
     <ul className="msg-agents" aria-label="Agents the Captain started">
       {started.map(({ pane, name }) => {
-        const info = helpers.info(pane);
+        // this chat's: pane ids start again after a restart, and another pane may have it now
+        const info = agents.panes[pane]?.thread === agents.thread ? agents.panes[pane] : undefined;
         const state = !info || info.state === "idle" ? "done" : info.state;
         return (
           <li key={pane}>
-            <button className={"msg-agent " + state} disabled={!info} title={info ? `${info.title}. Click to go to its pane.` : "Done. Its pane closed once the Captain had its answer."} onClick={() => helpers.open(pane)}>
+            <button className={"msg-agent " + state} disabled={!info} title={info ? `${info.title}. Click to go to its pane.` : "Done. Its pane closed once the Captain had its answer."} onClick={() => open(pane)}>
               <Dot state={state} />
               <span className="msg-agent-name">{name || `Pane ${pane}`}</span>
               <span className="msg-agent-state">{STATE_LABEL[state]}</span>
