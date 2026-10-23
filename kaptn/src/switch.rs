@@ -82,10 +82,11 @@ pub fn on_limit(st: &Arc<St>, p: &Pane, s: &Settings) -> bool {
         && let Some(to) = next(st, s, p, true)
     {
         match go(st, p, &to, true) {
-            Ok(_) => return true,
+            Ok(_) => return (crate::alerts::add(st, &format!("\"{}\" ran out of usage and went on in another account", p.title), None, Some(p.id)), true).1,
             Err(e) => eprintln!("pane {}: going on in account {to}: {e}", p.id),
         }
     }
+    crate::alerts::add(st, &format!("\"{}\" ran out of usage", p.title), None, Some(p.id));
     if s.switch_ask {
         p.set_switch(next(st, s, p, false));
     }

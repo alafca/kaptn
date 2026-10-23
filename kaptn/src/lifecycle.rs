@@ -258,6 +258,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         news: Default::default(),
         seen: Default::default(),
         captain: Default::default(),
+        offset: Default::default(),
     });
     let s = st.clone();
     std::thread::spawn(move || saved::saver(s, asks));

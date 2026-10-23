@@ -101,6 +101,22 @@ pub enum Req {
     },
     /// The Captain's plan, a step a line (`kaptn plan`): the user allows it before its agents start.
     Plan { steps: Vec<String> },
+    /// Home's alerts (alerts.rs); a new one (`kaptn alert`); one cleared, or (no id) all.
+    Alerts,
+    Alert { text: String, pane: Option<u32> },
+    AlertClear { id: Option<u64> },
+    /// The Captain's watches (watches.rs); a new one, every `every` minutes or daily `at` "HH:MM";
+    /// one paused, resumed or deleted.
+    Watches,
+    WatchAdd { text: String, every: Option<u32>, at: Option<String> },
+    WatchSet {
+        id: u64,
+        paused: Option<bool>,
+        #[serde(default)]
+        remove: bool,
+    },
+    /// The window's clock: minutes east of UTC (a watch's `at` is the user's time).
+    Offset { offset: i32 },
     /// Thread `thread`'s Captain asks again before requests of kind `kind`.
     CaptainRevoke { thread: u64, kind: crate::captain::Kind },
     /// Saves the groups (and hidden folders); the reply is the projects again.
@@ -515,6 +531,9 @@ pub enum Msg {
     CaptainLog { thread: u64, events: Vec<serde_json::Value>, allowed: std::collections::BTreeSet<crate::captain::Kind> },
     /// What thread `thread` may do without asking changed.
     CaptainAllowed { thread: u64, allowed: std::collections::BTreeSet<crate::captain::Kind> },
+    Alerts { alerts: Vec<crate::alerts::Alert> },
+    Watches { watches: Vec<crate::watches::Watch> },
+    Watch { watch: crate::watches::Watch },
     /// The paths of a `LinkPaths` that are there.
     Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).

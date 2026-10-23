@@ -856,11 +856,28 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`(() => { const l = document.querySelector(".cap-log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 48; })() && !document.querySelector(".cap-latest")`, "back at the newest");
   assert.ok(await t.js(still), "the window unscrolled after Jump to latest");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
+  // An alert (what a watch found) and a watch, set up once the user allows it: both on Home.
+  await say("fake: run alert e2e-alert-text", "fake: run watch add --every 10m e2e-watch");
+  const asked = `document.querySelector(".cap-ask:not(.answered)")`;
+  await t.until(`${asked}?.textContent.includes("Watch every 10 minutes: e2e-watch")`, "asked before a watch");
+  await t.js(`[...${asked}.querySelectorAll("button")].find((b) => b.textContent === "Allow").click()`);
+  await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "watches" }).then((m) => m.watches.some((w) => w.text === "e2e-watch")))()`, "the watch made");
   // Home's Captain box has the chat as it stands (its last reply's first line: the Markdown one, or
   // its word on the agent it started, which may have finished meanwhile); a recent folder opens its
   // workspace.
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
   await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && !["", "No reply yet.", "Working on it…"].includes(document.querySelector(".home-said")?.textContent ?? "")`, "Home's Captain box");
+  // The alert until cleared; the watch paused, then deleted.
+  const homeLine = (text) => `[...document.querySelectorAll(".home .box-line")].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+  const press = (text, label) => t.js(`[...${homeLine(text)}.querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  await t.until(`!!${homeLine("e2e-alert-text")}`, "the alert on Home");
+  await press("e2e-alert-text", "Clear");
+  await t.until(`!${homeLine("e2e-alert-text")}`, "cleared");
+  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("every 10m")`, "the watch on Home");
+  await press("e2e-watch", "Pause");
+  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("paused")`, "paused");
+  await press("e2e-watch", "Delete");
+  await t.until(`!${homeLine("e2e-watch")}`, "deleted");
   await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");

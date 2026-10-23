@@ -7,7 +7,7 @@ import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
-import type { Account, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
+import type { Account, Alert, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship, Watch } from "./protocol";
 import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
 import { arrowRows, Box, Dot, NeedsAccount, Page } from "./widgets";
@@ -44,6 +44,9 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   onEndWorktree: (path: string, branch: string, merge: boolean, then: () => void) => void;
   /** A worktree whose pull request is done, archived (asked first when that loses work). */
   onArchive: (f: Finished, then: () => void) => void;
+  /** Alerts until cleared, and the Captain's watches (useDaemon). */
+  alerts: Alert[];
+  watches: Watch[];
   /** The worktrees whose pull request is done (the daemon says each minute; `setFinished`: read again). */
   finished: Finished[];
   setFinished: (f: Finished[]) => void;
@@ -74,16 +77,52 @@ export function Home(p: Props) {
       <div className="home-body" onKeyDown={arrowRows("[data-row]")}>
         <Greeting working={running.length} needs={needs.length + (onCard ? 1 : 0)} prs={prs} now={now} />
         <Rows title="Needs you" tone="needs" rows={needs} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
+        <Alerts {...p} />
         <div className="home-grid">
           <Rows title="Running now" rows={running} limit={SIDE_ROWS} empty="Nothing running." />
           <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} limit={SIDE_ROWS} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
           <Continue onResume={p.onResume} report={p.report} />
         </div>
         <Folders {...p} {...s} />
+        <Watches {...p} />
       </div>
       <CaptainCard {...p} {...s} />
     </Page>
   );
+}
+
+/** What happened that the user should know (alerts.rs), newest first, until cleared: a click goes to
+ *  the chat or pane it's about, else (a flow run's) to the runs. None: no box. */
+function Alerts({ alerts, setThread, onCaptain, onPane, onRuns, report }: Props) {
+  if (!alerts.length) return null;
+  const clear = (id?: number) => void client.request({ t: "alertclear", id }).catch(report);
+  const go = (a: Alert) => (a.thread !== undefined ? (setThread(a.thread), onCaptain()) : a.pane !== undefined ? onPane(a.pane) : onRuns());
+  const rows: Row[] = [...alerts].reverse().map((a) => ({ key: `al${a.id}`, state: "done", text: a.text, meta: ago(a.at), title: a.text, go: () => go(a), actions: [{ label: "Clear", run: () => clear(a.id) }] }));
+  const all = (
+    <button className="link home-all" onClick={() => clear()}>
+      Clear all
+    </button>
+  );
+  return <Rows title="Alerts" rows={rows} limit={SIDE_ROWS} empty="" action={all} />;
+}
+
+/** The Captain's watches: what each does and when; a click opens its chat. Set up from the chat. */
+function Watches({ watches, setThread, onCaptain, report }: Props) {
+  const set = (id: number, change: { paused?: boolean; remove?: boolean }) => void client.request({ t: "watchset", id, ...change }).catch(report);
+  const when = (w: Watch) => (w.every ? `every ${w.every >= 60 && !(w.every % 60) ? `${w.every / 60}h` : `${w.every}m`}` : `daily ${String(Math.floor(w.at! / 60)).padStart(2, "0")}:${String(w.at! % 60).padStart(2, "0")}`);
+  const rows: Row[] = watches.map((w) => ({
+    key: `w${w.id}`,
+    state: w.paused ? undefined : "idle",
+    text: w.text,
+    meta: [when(w), w.paused ? "paused" : "", w.thread !== undefined ? `ran ${ago(w.last)}` : ""].filter(Boolean).join(" · "),
+    title: w.thread !== undefined ? "Open its chat" : "It hasn't run yet",
+    go: () => w.thread !== undefined && (setThread(w.thread), onCaptain()),
+    actions: [
+      { label: w.paused ? "Resume" : "Pause", run: () => set(w.id, { paused: !w.paused }) },
+      { label: "Delete", run: () => set(w.id, { remove: true }) },
+    ],
+  }));
+  return <Rows title="Watches" rows={rows} empty="No watches. Ask the Captain to keep an eye on something, like “every morning at 9, what needs doing in my projects”." />;
 }
 
 /** The boxes side by side show this many rows each (one height for all three: main.css), the rest
@@ -177,7 +216,7 @@ type Row = { key: string; state?: string; text: string; meta?: string; title?: s
 
 /** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
  *  many shown, the rest behind "Show all". */
-function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number }) {
+function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
   const [all, setAll] = useState(false);
   const more = limit !== undefined && rows.length > limit;
   const toggle = more && (
@@ -186,7 +225,7 @@ function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[];
     </button>
   );
   return (
-    <Box title={title} count={rows.length} tone={rows.length ? tone : undefined} action={toggle}>
+    <Box title={title} count={rows.length} tone={rows.length ? tone : undefined} action={(toggle || action) && <>{toggle}{action}</>}>
       {rows.length ? (
         <div className="box-rows">
           {(more && !all ? rows.slice(0, limit) : rows).map((r, i) => (

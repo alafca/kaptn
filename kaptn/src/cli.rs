@@ -609,6 +609,89 @@ pub fn plan(steps: &[String]) -> i32 {
     }
 }
 
+/// `kaptn alert "<text>" [--pane <id>]`: a line on Home's alerts, and a desktop notification.
+#[derive(Parser)]
+#[command(name = "kaptn alert", disable_version_flag = true)]
+struct AlertCli {
+    #[arg(required = true, num_args = 1..)]
+    text: Vec<String>,
+    /// The pane it's about.
+    #[arg(long)]
+    pane: Option<u32>,
+}
+
+pub fn alert(args: &[String]) -> i32 {
+    let a = match AlertCli::try_parse_from(std::iter::once("kaptn alert".to_string()).chain(args.iter().cloned())) {
+        Ok(a) => a,
+        Err(e) => return (e.print().ok(), i32::from(e.use_stderr())).1,
+    };
+    match ask(json!({"t": "alert", "text": a.text.join(" "), "pane": a.pane})) {
+        Ok(_) => 0,
+        Err(e) => (eprintln!("kaptn alert: {e}"), 1).1,
+    }
+}
+
+/// `kaptn watch …`: standing instructions the Captain runs on a schedule (watches.rs).
+#[derive(Parser)]
+#[command(name = "kaptn watch", disable_version_flag = true)]
+struct WatchCli {
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: WatchCmd,
+}
+
+#[derive(Subcommand)]
+enum WatchCmd {
+    /// A new watch: what to do, every so often (--every 30m, 10m at least) or each day (--at 09:00).
+    Add {
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+        #[arg(long, value_parser = seconds, conflicts_with = "at", required_unless_present = "at")]
+        every: Option<u64>,
+        #[arg(long)]
+        at: Option<String>,
+    },
+    /// Every watch: id, schedule, paused, what it does.
+    List,
+    Pause { id: u64 },
+    Resume { id: u64 },
+    Remove { id: u64 },
+}
+
+pub fn watch(args: &[String]) -> i32 {
+    let w = match WatchCli::try_parse_from(std::iter::once("kaptn watch".to_string()).chain(args.iter().cloned())) {
+        Ok(w) => w,
+        Err(e) => return (e.print().ok(), i32::from(e.use_stderr())).1,
+    };
+    let req = match w.cmd {
+        WatchCmd::Add { text, every, at } => json!({"t": "watchadd", "text": text.join(" "), "every": every.map(|s| s.div_ceil(60)), "at": at}),
+        WatchCmd::List => json!({"t": "watches"}),
+        WatchCmd::Pause { id } => json!({"t": "watchset", "id": id, "paused": true}),
+        WatchCmd::Resume { id } => json!({"t": "watchset", "id": id, "paused": false}),
+        WatchCmd::Remove { id } => json!({"t": "watchset", "id": id, "remove": true}),
+    };
+    match ask(req) {
+        Ok(r) if w.json => (println!("{r}"), 0).1,
+        Ok(r) => (println!("{}", watches_text(&r)), 0).1,
+        Err(e) => (eprintln!("kaptn watch: {e}"), 1).1,
+    }
+}
+
+fn watches_text(r: &Value) -> String {
+    let when = |w: &Value| match (w["every"].as_u64(), w["at"].as_u64()) {
+        (Some(m), _) => format!("every {m}m"),
+        (_, Some(at)) => format!("daily {:02}:{:02}", at / 60, at % 60),
+        _ => String::new(),
+    };
+    let row = |w: &Value| [w["id"].to_string(), when(w), if w["paused"] == true { "paused".into() } else { String::new() }, text_of(&w["text"])].join("\t");
+    match (r["t"].as_str(), r.get("watch")) {
+        (_, Some(w)) => row(w),
+        (Some("watches"), _) => r["watches"].as_array().into_iter().flatten().map(row).collect::<Vec<_>>().join("\n"),
+        _ => "ok".into(),
+    }
+}
+
 /// `kaptn restart`: ends the daemon so the next window or command starts this build's. Its panes stay
 /// saved and come back, agents in their conversations. A daemon from before this command (it doesn't
 /// know the request) is ended by its pid, as a crash would end it.

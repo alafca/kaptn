@@ -4,7 +4,7 @@ import { client } from "./client";
 import type { Layout } from "./layout";
 import { BLANK, paneInfo, type PaneInfo, type Panes } from "./names";
 import { archivedNote } from "./format";
-import type { Account, Agent, CaptainEvent, Event, Finished, KaptnSettings, Listed, Msg, PaneState, RunInfo } from "./protocol";
+import type { Account, Agent, Alert, CaptainEvent, Event, Finished, KaptnSettings, Listed, Msg, PaneState, RunInfo, Watch } from "./protocol";
 
 /** The toast. "error": stays until dismissed; "note": goes by itself; "wait" (reconnecting…): stays
  *  until something replaces it. `undo`: a button on it. */
@@ -43,6 +43,9 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   const [threads, setThreads] = useState<Listed[]>([]);
   /** Worktrees whose pull request is done, as the daemon's sweep says each minute (`setFinished`: read again). */
   const [finished, setFinished] = useState<Finished[]>([]);
+  /** Home's alerts and the Captain's watches, as the daemon says they change. */
+  const [alerts, setAlerts] = useState<Alert[] | null>(null);
+  const [watches, setWatches] = useState<Watch[]>([]);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -69,6 +72,8 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       captainallowed: (m) => setCaptainAllowed((a) => ({ ...a, [m.thread]: m.allowed })),
       captainthreads: (m) => setThreads(m.threads),
       finished: (m) => setFinished(m.worktrees),
+      alerts: (m) => setAlerts(m.alerts),
+      watches: (m) => setWatches(m.watches),
       // kaptn archived a worktree whose pull request was merged (or another window did): said quietly.
       archived: (m) => setStatus(archivedNote(m), "note"),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
@@ -86,6 +91,9 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       client.request({ t: "settings" }).then((sm) => setSettings(sm.settings), fail);
       client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
       client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), fail);
+      client.request({ t: "alerts" }).then((m) => setAlerts(m.alerts), fail);
+      client.request({ t: "watches" }).then((m) => setWatches(m.watches), fail);
+      void client.request({ t: "offset", offset: -new Date().getTimezoneOffset() }).catch(fail);
       try {
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
         // Panes that ended while this window was away: their terminals, and whoever waits on them, go.
@@ -102,5 +110,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.connect();
   }, [replace, onState, onCaptain, setStatus]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches };
 }

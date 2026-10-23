@@ -58,6 +58,11 @@ export type Target = { pane: number } | { path: string };
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number; pinned?: boolean };
 /** A thread as listed: on a turn or a run of its own (`working`), its requests waiting for the user
  *  (`asks`), its last event (`active`, unix ms). */
+/** On Home until cleared: a flow run at a checkpoint or done, an account out of usage, what a watch found. */
+export type Alert = { id: number; at: number; text: string; thread?: number; pane?: number };
+/** A standing instruction the Captain runs every `every` minutes, or daily `at` (minute of the day),
+ *  in its chat `thread` once it has run. `last`: unix ms. */
+export type Watch = { id: number; text: string; every?: number; at?: number; thread?: number; paused: boolean; last: number };
 export type Listed = Thread & { working: boolean; asks: { id: number; what: string }[]; active: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
 export type CaptainEvent = { type: string; [k: string]: unknown };
@@ -149,6 +154,12 @@ export type Req =
   | { t: "captainedit"; id: number; title?: string; pinned?: boolean }
   | { t: "captaindelete"; id: number }
   | { t: "approve"; id: number; allow: boolean; always?: boolean; note?: string }
+  | { t: "alerts" }
+  | { t: "alertclear"; id?: number }
+  | { t: "watches" }
+  | { t: "watchset"; id: number; paused?: boolean; remove?: boolean }
+  /** The window's clock: minutes east of UTC (a watch's time of day is the user's). */
+  | { t: "offset"; offset: number }
   | { t: "captainrevoke"; thread: number; kind: string }
   | { t: "memory"; cwd: string }
   | ({ t: "worktreeend"; merge: boolean } & Target)
@@ -233,6 +244,8 @@ export type Msg =
   /** `allowed`: the kinds of request it may make without asking now. */
   | { t: "captainlog"; thread: number; events: CaptainEvent[]; allowed: string[] }
   | { t: "captainallowed"; thread: number; allowed: string[] }
+  | { t: "alerts"; alerts: Alert[] }
+  | { t: "watches"; watches: Watch[] }
   | { t: "memory"; files: MemoryFile[] }
   | { t: "diff"; text: string; against: string }
   | { t: "found"; paths: string[] }
@@ -258,7 +271,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchset: "ok"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

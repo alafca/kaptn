@@ -18,6 +18,12 @@ pub enum Parent {
     Thread(u64),
 }
 
+impl Parent {
+    pub fn thread(self) -> Option<u64> {
+        if let Parent::Thread(t) = self { Some(t) } else { None }
+    }
+}
+
 /// A helper: a pane, or a flow run.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Child {

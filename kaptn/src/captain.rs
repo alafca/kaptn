@@ -246,6 +246,8 @@ pub enum Kind {
     Restart,
     #[serde(rename = "start agents on a plan")]
     Plan,
+    #[serde(rename = "set up a watch")]
+    Watch,
 }
 
 /// A thread stops going after this long without a turn.
@@ -420,9 +422,8 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let s = st.settings.lock().unwrap().clone();
     let now = crate::resume::now_ms();
     let id = id.unwrap_or(now as u64);
-    let title = title_of(text).unwrap_or_default();
+    let new = new_thread(&s, id, title_of(text).unwrap_or_default(), now);
     let some = |s: String| (!s.is_empty()).then_some(s);
-    let new = Thread { id, title, agent: s.captain_agent.clone(), account: some(s.captain(&s.captain_agent).account), session: None, model: None, updated: now, pinned: false };
     // It keeps its agent and account; its model is the one picked for that agent now. Another one:
     // its stream ends before its next turn (`write`), which resumes the conversation on it.
     let mut was = None;
@@ -439,6 +440,26 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     deliver(st, id, message)?;
     log(st, id, json!({"type": "kaptn_user", "text": text}));
     Ok(thread)
+}
+
+/// A thread made now: the Captain's agent and account as set (its model is set as it's sent to).
+fn new_thread(s: &crate::settings::Settings, id: u64, title: String, now: i64) -> Thread {
+    let account = Some(s.captain(&s.captain_agent).account).filter(|a| !a.is_empty());
+    Thread { id, title, agent: s.captain_agent.clone(), account, session: None, model: None, updated: now, pinned: false }
+}
+
+/// A watch's turn (watches.rs) on `text`, in its chat `thread` (made, titled `title`, the first time
+/// or if it was deleted); the chat shows it as kaptn's news. The thread.
+pub fn watch_turn(st: &Arc<St>, thread: Option<u64>, title: &str, text: String) -> anyhow::Result<u64> {
+    let now = crate::resume::now_ms();
+    let id = thread.filter(|id| threads().iter().any(|t| t.id == *id)).unwrap_or_else(fresh_id);
+    let s = st.settings.lock().unwrap().clone();
+    let model = Some(s.captain(&s.captain_agent).model).filter(|m| !m.is_empty());
+    change(&st.captain, id, Some(Thread { model, ..new_thread(&s, id, title.into(), now) }), |t| t.updated = now)?;
+    deliver(st, id, text.clone())?;
+    log(st, id, json!({"type": "kaptn_news", "text": text, "sent": true}));
+    tell_threads(st);
+    Ok(id)
 }
 
 /// What the `@` mentions in `text` stand for (`@in2ai` a group, `@api` a project by its folder's
@@ -838,6 +859,7 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Req::WorktreeEnd { .. } | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } => describe_ship(st, req),
         Req::Archive { .. } | Req::Restore { .. } | Req::ArchivedRemove { .. } => describe_archive(st, req),
         Req::Restart => Some((Kind::Restart, "Restart kaptn".into())),
+        Req::WatchAdd { text, every, at } => Some((Kind::Watch, format!("Watch {}: {}", every.map_or_else(|| format!("each day at {}", at.as_deref().unwrap_or("?")), |m| format!("every {m} minutes")), text.trim()))),
         Req::Plan { steps } => Some((Kind::Plan, steps.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"))),
         _ => describe_flow(req),
     }

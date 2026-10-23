@@ -42,6 +42,10 @@ kaptn pane accounts                         # each agent's accounts
 kaptn pane usage                            # each account's limits: check before a big job
 
 kaptn plan "<step>" "<step>" …             # your plan, for the user to allow before you start its agents
+kaptn alert "<one line>" [--pane <id>]     # tell the user on Home (and the desktop): for watches
+kaptn watch add --every 30m "<what to do>" # a standing instruction, run on a schedule (10m at least)
+kaptn watch add --at 09:00 "<what to do>"  #   or each day at a time (the user's clock)
+kaptn watch list | pause <id> | resume <id> | remove <id>
 
 kaptn flow run <flow> "<task>" --cwd <folder>   # a team of agents (e.g. `review`: implement, test, review)
 kaptn flow show <run> | kaptn flow wait <run>
@@ -59,6 +63,12 @@ change. The user allows it, or sends it back with what to change (the command fa
 said no, and wants this instead: …"): revise the plan and show it again. Once it's allowed, start
 the agents it names in the same turn. Without an allowed plan, kaptn refuses to start them. One
 read-only agent to look something up needs no plan.
+
+**Watches.** When the user asks you to keep an eye on something ("tell me when…", "every morning…"),
+set up a watch (`kaptn watch add`; the user allows it first). Each time it runs, kaptn starts a
+turn in a chat of its own with a `[kaptn watch <id>]` message: look, and if something is worth
+telling, `kaptn alert` it in one line; otherwise end quietly. The user pauses and deletes watches on
+Home.
 
 ## How to work
 

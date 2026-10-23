@@ -35,6 +35,8 @@ pub struct St {
     pub held: Mutex<HashMap<u32, saved::Saved>>,
     /// The flow runs going now, by id (runner.rs).
     pub runs: Mutex<HashMap<String, crate::runner::Active>>,
+    /// The user's clock, minutes east of UTC, as a window last said (watches.rs).
+    pub offset: std::sync::atomic::AtomicI32,
     /// Helpers' news for the panes and Captain threads that started them (wake.rs).
     pub news: Mutex<crate::wake::Board>,
     /// How far each parent has seen each of its helper panes: (parent, helper) → the helper's seq.
@@ -101,6 +103,13 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::CaptainDelete { id } => crate::captain::delete(st, id).map_or_else(Msg::error, |()| Msg::Ok),
         Req::Approve { id, allow, always, note } => crate::captain::decide(st, id, allow, always, note),
         Req::Plan { .. } => Msg::error("only the Captain shows plans"),
+        Req::Alerts => Msg::Alerts { alerts: crate::alerts::list() },
+        Req::Alert { text, pane } => (crate::alerts::add(st, &text, by.parent.and_then(crate::wake::Parent::thread), pane), Msg::Ok).1,
+        Req::AlertClear { id } => (crate::alerts::clear(st, id), Msg::Ok).1,
+        Req::Watches => Msg::Watches { watches: crate::watches::list() },
+        Req::WatchAdd { text, every, at } => crate::watches::add(st, &text, every, at.as_deref()).map_or_else(Msg::error, |watch| Msg::Watch { watch }),
+        Req::WatchSet { id, paused, remove } => crate::watches::set(st, id, paused, remove).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::Offset { offset } => (st.offset.store(offset, Ordering::Relaxed), Msg::Ok).1,
         Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, kind), Msg::Ok).1,
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
@@ -483,6 +492,7 @@ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<Wait
 pub fn tick(st: &Arc<St>) {
     crate::switch::tick(st);
     crate::captain::tick(st);
+    crate::watches::tick(st);
     let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
     crate::wake::deliver(st);

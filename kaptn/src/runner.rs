@@ -599,6 +599,9 @@ fn step(st: &Arc<St>, a: &mut Active) -> bool {
         Next::Record(Event::Ended { .. }) if a.trees.conflict.is_some() => false,
         Next::Record(e @ Event::Ended { .. }) => {
             note_unchecked(a);
+            if let Event::Ended { ok, why } = &e {
+                crate::alerts::add(st, &format!("Flow run {} ({}) {}", a.flow.name, a.id, if *ok { "is done".into() } else { format!("stopped: {why}") }), None, None);
+            }
             a.record(e);
             true
         }
@@ -800,7 +803,10 @@ fn begin(st: &Arc<St>, a: &mut Active, node: &str) -> Option<Event> {
     }
     let round = a.run.round[node];
     let started = match n.kind() {
-        Kind::Checkpoint => Ok(Event::Started { node: node.into(), round, pane: None }),
+        Kind::Checkpoint => {
+            crate::alerts::add(st, &format!("Flow run {} ({}) waits for you: {}", a.flow.name, a.id, n.ask.as_deref().unwrap_or(node)), None, None);
+            Ok(Event::Started { node: node.into(), round, pane: None })
+        }
         Kind::Exit => deliver(a, &n),
         // A check with no command (a var left empty: no tests given) has nothing to check.
         Kind::Check if fill(a, n.run.as_deref().unwrap_or_default()).trim().is_empty() => Ok(Event::Skipped { node: node.into(), round }),
