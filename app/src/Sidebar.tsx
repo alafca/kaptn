@@ -3,7 +3,7 @@ import { K, type Main } from "./commands";
 import { useReorder } from "./drag";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { wsName, type Panes } from "./names";
-import { Anchor, BarChart3, Brain, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { Anchor, BarChart3, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -34,10 +34,10 @@ type Props = {
 /** A workspace's first letters, for the collapsed sidebar: "ASM2-client" → "AS", "in2ai" → "IN". */
 const initials = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2).toUpperCase();
 
-/** The views under the workspaces: each row's icon, name and what it's for. */
+/** The views under the workspaces: each row's icon, name and what it's for. Memory is hidden for
+ *  now (not convincing yet, not a priority): only its shortcut opens it. */
 const VIEWS = [
   ["conversations", History, "Conversations", `Past conversations from every account. Open one to continue it (${K.conversations})`],
-  ["memory", Brain, "Memory", `The instructions and notes agents read before they start (${K.memory})`],
   ["flows", Workflow, "Flows", "Make flows (teams of agents), run them, and follow their runs"],
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;

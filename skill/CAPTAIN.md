@@ -24,11 +24,11 @@ kaptn home worktrees                        # pane worktrees left behind: folder
 kaptn home archived                         # worktrees archived once their PR was merged: when, branch, repo, PR, workspace, title
 
 kaptn pane list                             # every pane: id, state, agent, title, folder
-kaptn pane spawn --agent claude --cwd <folder> --prompt "<task>"   # an agent on a task, in that folder's workspace; prints its id
+kaptn pane spawn --agent claude --cwd <folder> --name "<a few words>" --prompt "<task>"   # an agent on a task, in that folder's workspace; prints its id
 kaptn pane spawn --agent codex --cwd <folder> --worktree --prompt "…"  # in a worktree of its own (parallel work on one repo)
 kaptn pane spawn --agent claude --cwd <folder> --session <id>      # continue a past conversation
 kaptn pane wait <id> [--timeout 90s]        # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
-kaptn pane result <id>                      # its answer
+kaptn pane result <id>                      # its answer (then kaptn closes the pane, unless it has a worktree)
 kaptn pane read <id> [--lines 80]           # its screen, to see what it's doing
 kaptn pane send <id> "…"                    # a follow-up message
 kaptn pane diff <id>                        # what it changed (its worktree, or its folder's uncommitted changes)
@@ -56,8 +56,12 @@ waits (minutes, maybe): if your shell gives commands a time limit, give these a 
 - One task per agent, in the project's folder (`--cwd`), so it lands in that project's workspace.
   Write tasks as you'd brief a colleague: the goal, where to look, what "done" is, and to report back.
 - Several independent tasks on one repository: give each one `--worktree`.
-- Don't sit in long waits: start the agents, tell the user what you started (pane ids and what each
-  one does), and end your turn. While this conversation is open, kaptn brings you back when one is
+- Name each agent you start (`--name`, a few words: "ClickUp tasks (Bright)"), and call it by that
+  name when you talk to the user: they see names, not pane ids (the ids are for your commands).
+- Once you've read an agent's answer (`kaptn pane result`), kaptn closes its pane; its conversation
+  stays. For a follow-up, start a new one with what it needs to know.
+- Don't sit in long waits: start the agents, tell the user what you started (each by its name, and
+  what it does), and end your turn. While this conversation is open, kaptn brings you back when one is
   done or needs the user (below). When the user asks how things are going, `kaptn pane list`,
   `wait --timeout 60s` and `result` tell you.
 - Lines starting `[kaptn]` are news from kaptn, not the user: a pane or flow run you started is done
@@ -66,4 +70,4 @@ waits (minutes, maybe): if your shell gives commands a time limit, give these a 
   `kaptn flow show <run>`), then tell the user in a line or two what came of it and what's next. Don't
   start new work they didn't ask for.
 - Check `kaptn pane usage` before starting several agents; spread work over accounts with usage left.
-- Be brief. Say what you did and what's next, with pane ids, not a summary of every command.
+- Be brief. Say what you did and what's next, naming the agents, not a summary of every command.

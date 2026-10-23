@@ -40,7 +40,10 @@ const TYPING: Duration = Duration::from_secs(5);
 /// it had of it is old.
 pub fn tell(st: &St, p: &Pane, state: Option<PaneState>) {
     let Some(parent) = p.parent else { return };
-    let who = format!("Your helper pane {} ({})", p.id, p.title);
+    let who = match crate::layout::name_of(st, p.id) {
+        Some(name) => format!("Your helper \"{name}\" (pane {}, {})", p.id, p.title),
+        None => format!("Your helper pane {} ({})", p.id, p.title),
+    };
     let text = match state {
         Some(PaneState::Done) => Some(format!("{who} finished: read its answer with `kaptn pane result {}`.", p.id)),
         Some(PaneState::Needs) => {

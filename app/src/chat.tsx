@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { client } from "./client";
 import { basename } from "./layout";
-import { agentName, type Panes } from "./names";
+import { agentName, type PaneInfo, type Panes } from "./names";
 import { captainPick, type Agent, type CaptainEvent, type Groups, type KaptnSettings, type Listed, type ModelInfo, type Project } from "./protocol";
 import { shortPath } from "./format";
 import { store, stored } from "./util";
@@ -26,7 +26,9 @@ export type Item =
   /** One that passed without asking, its kind allowed for the chat. */
   | { kind: "allowed"; what: string; of: string }
   /** kaptn's news of a pane or flow run the Captain started: it starts a turn, as a message does. */
-  | { kind: "news"; text: string };
+  | { kind: "news"; text: string }
+  /** an agent the Captain started (its pane, by name) */
+  | { kind: "helper"; pane: number; name: string };
 export type Tool = Extract<Item, { kind: "tool" }>;
 export type AskItem = Extract<Item, { kind: "ask" }>;
 
@@ -71,6 +73,7 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
   },
   kaptn_allowed: (items, e) => items.push({ kind: "allowed", what: String(e.what), of: String(e.kind) }),
   kaptn_news: (items, e) => items.push({ kind: "news", text: String(e.text) }),
+  kaptn_helper: (items, e) => items.push({ kind: "helper", pane: Number(e.pane), name: String(e.name ?? "") }),
   kaptn_exit: (items, e) => void (!e.ok && items.push({ kind: "note", error: true, text: `The Captain ended with an error.${e.error ? ` ${String(e.error)}` : ""}` })),
   kaptn_stopped: (items) => items.push({ kind: "note", text: "Stopped." }),
 };
@@ -149,8 +152,12 @@ export function useSeen() {
 }
 
 export type ThreadState = "working" | "needs" | "done" | undefined;
-/** A thread as its mark shows it: asking the user, working, or done since the user last looked. */
-export const stateOf = (t: Listed, seen: Seen): ThreadState => (t.asks.length ? "needs" : t.working ? "working" : t.active > (seen[t.id] ?? seen["*"] ?? 0) ? "done" : undefined);
+/** A thread as its mark shows it: asking the user, working (itself, or agents it started:
+ *  `helping`), or done since the user last looked. */
+export const stateOf = (t: Listed, seen: Seen, helping = false): ThreadState => (t.asks.length ? "needs" : t.working || helping ? "working" : t.active > (seen[t.id] ?? seen["*"] ?? 0) ? "done" : undefined);
+
+/** Whether agents chat `id` started are at work. */
+export const helping = (panes: Panes, id: number) => Object.values(panes).some((x) => x.thread === id && x.state === "working");
 
 /** A chat's state as its header says it: its mark and name. */
 export function StateChip({ state }: { state: ThreadState }) {
@@ -390,7 +397,9 @@ function Picks({ agents, settings, report, locked }: Pick<ComposerProps, "agents
 
 /** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
  *  (undefined: it isn't allowed now). */
-export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined };
+/** What a chat's parts can do. `helpers`: the agents it started, as they are now (`info`; gone once
+ *  closed), and going to one's pane. */
+export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined; helpers?: { info: (id: number) => PaneInfo | undefined; open: (id: number) => void } };
 
 export const approve = (report: (e: Error) => void) => (id: number, allow: boolean, always?: boolean) => void client.request({ t: "approve", id, allow, always }).catch(report);
 

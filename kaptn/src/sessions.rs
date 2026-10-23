@@ -183,6 +183,12 @@ fn claude_head(path: &Path) -> Option<(String, String, String)> {
     Some((path.file_stem()?.to_string_lossy().into(), cwd?, title?))
 }
 
+/// A Claude transcript nobody opened: a helper kaptn handed a task to, or a scripted run. A folder's
+/// pane never picks one up (`resume_last`): it would go on with the helper's work, not yours.
+fn not_yours(path: &Path) -> bool {
+    first_lines(path).any(|v| v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"))) || claude_head(path).is_some_and(|(_, _, title)| title.starts_with(crate::prompt::HANDED))
+}
+
 /// A Codex rollout: its id and folder (its first line), and the first message the user typed.
 /// `codex exec` runs are scripted, like Claude's `-p`.
 fn codex_head(path: &Path) -> Option<(String, String, String)> {
@@ -257,8 +263,9 @@ pub fn claude_slug(cwd: &Path) -> String {
 fn claude(config: &Path, cwd: &Path) -> Option<Session> {
     let project = Path::new("projects").join(claude_slug(cwd));
     let modified = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-    let files = std::fs::read_dir(config.join(&project)).ok()?.flatten().map(|e| e.path());
-    let newest = files.filter(|p| p.extension().is_some_and(|x| x == "jsonl")).max_by_key(modified)?;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(config.join(&project)).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
+    files.sort_by_key(|p| std::cmp::Reverse(modified(p)));
+    let newest = files.into_iter().find(|p| !not_yours(p))?;
     let id = newest.file_stem()?.to_string_lossy().to_string();
     let mut files = vec![project.join(format!("{id}.jsonl"))];
     if config.join(&project).join(&id).is_dir() {
@@ -277,7 +284,11 @@ fn codex(home: &Path, cwd: &Path) -> Option<Session> {
         BufReader::new(std::fs::File::open(f).ok()?).read_line(&mut first).ok()?;
         let meta: serde_json::Value = serde_json::from_str(&first).ok()?;
         let p = &meta["payload"];
-        if meta["type"] != "session_meta" || !same_dir(Path::new(p["cwd"].as_str()?), cwd) {
+        if meta["type"] != "session_meta" || p["source"] == "exec" || !same_dir(Path::new(p["cwd"].as_str()?), cwd) {
+            return None;
+        }
+        // a helper kaptn handed a task to: not the folder's own conversation
+        if codex_head(f).is_some_and(|(_, _, title)| title.starts_with(crate::prompt::HANDED)) {
             return None;
         }
         Some(Session { id: p["id"].as_str()?.into(), files: vec![f.strip_prefix(home).ok()?.into()] })
@@ -359,6 +370,20 @@ mod tests {
         let found = browse(Store::CodexRollouts, &dir);
         assert_eq!(found.len(), 1, "a `codex exec` run isn't listed");
         assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("c1", "/work/y", "Write the README"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_continues_its_own_conversation_not_a_helpers() {
+        let dir = tmp("own-not-helper");
+        let cwd = Path::new("/work/x");
+        let project = dir.join("projects").join(claude_slug(cwd));
+        std::fs::create_dir_all(&project).unwrap();
+        let line = |text: String| serde_json::json!({"type": "user", "cwd": "/work/x", "message": {"content": text}}).to_string() + "\n";
+        std::fs::write(project.join("mine.jsonl"), line("Fix the login bug".into())).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(project.join("helper.jsonl"), line(crate::prompt::hand_off(&dir, 7, "x", true).unwrap())).unwrap();
+        assert_eq!(last(Store::ClaudeTranscripts, &dir, &dir, cwd).as_deref(), Some("mine"), "the helper's is newer, yours goes on");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

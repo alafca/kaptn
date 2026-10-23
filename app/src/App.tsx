@@ -14,7 +14,7 @@ import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Pa
 import { Home, unsaved } from "./Home";
 import { archivedNote, needsYou as waiting } from "./format";
 import { Captain } from "./Captain";
-import { stateOf, useSeen, type ThreadState } from "./chat";
+import { helping, stateOf, useSeen, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { applyUi, themeById, THEMES } from "./themes";
@@ -222,6 +222,7 @@ export default function App() {
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
+  const [textSize, setTextSize] = useState(stored("text-size", "100"));
   const [narrow, toggleSidebar] = useStoredFlag("sidebar", "narrow");
   const [captainListHidden, toggleCaptainList] = useStoredFlag("captain-list", "hidden");
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
@@ -662,6 +663,12 @@ export default function App() {
     store("theme", t.id);
   }, [theme]);
 
+  // The window's own text, scaled (its type scale's sizes: main.css); the terminals keep theirs.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--text-scale", String(Number(textSize) / 100 || 1));
+    store("text-size", textSize);
+  }, [textSize]);
+
   const ws = layout && activeWs(layout);
   const tab = ws && activeTab(ws);
   // A main view has the keyboard, as a pop-up would.
@@ -686,6 +693,8 @@ export default function App() {
         <Settings
           theme={theme}
           setTheme={setTheme}
+          textSize={textSize}
+          setTextSize={setTextSize}
           agents={agentInfo.agents}
           accounts={agentInfo.accounts}
           commands={all.filter((c) => c.keys && (!c.hidden || c === cmd.palette))}
@@ -796,7 +805,7 @@ export default function App() {
       note={(text, undo) => setStatus(text, "note", undo)}
     />
   );
-  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} />;
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} onPane={revealPane} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>
@@ -884,7 +893,7 @@ export default function App() {
     </div>
   );
 
-  const { captainMark, needsYou } = sidebarMarks(threads.map((t) => stateOf(t, seen)), panes, runs);
+  const { captainMark, needsYou } = sidebarMarks(threads.map((t) => stateOf(t, seen, helping(panes, t.id))), panes, runs);
 
   return (
     <div className="app">

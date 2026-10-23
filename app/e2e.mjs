@@ -445,7 +445,7 @@ step("no serious accessibility issues: main window, palette, every settings tab,
   await t.key("Escape");
   await t.key("Ctrl+Shift+,");
   await t.until(`!!document.querySelector(".settings")`, "settings");
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 4; i++) {
     await t.click(`.settings-tabs button:nth-child(${i})`);
     await axe(t, `settings tab ${i}`);
   }
@@ -468,10 +468,18 @@ step("settings opens on General, switches tabs, keeps its size, closes with Esca
   await t.key("ArrowLeft");
   const size =() => t.js(`(({ width, height }) => width + "x" + height)(document.querySelector(".settings").getBoundingClientRect())`);
   const first = await size();
-  for (let i = 1; i < 5; i++) {
+  for (let i = 1; i < 4; i++) {
     await t.click(`.settings-tabs button:nth-child(${i + 1})`);
     assert.equal(await size(), first, "settings changed size between tabs");
   }
+  // The window's text size (Theme): its text smaller; the terminals' stays.
+  await t.click(`.settings-tabs button:nth-child(2)`);
+  const px = () => t.js(`parseFloat(getComputedStyle(document.querySelector(".sidebar .action")).fontSize)`);
+  const was = await px();
+  await t.js(`(() => { const s = document.querySelector('select[aria-label="Text size"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "85"); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await t.until(`parseFloat(getComputedStyle(document.querySelector(".sidebar .action")).fontSize) < ${was}`, "the window's text smaller");
+  await t.js(`(() => { const s = document.querySelector('select[aria-label="Text size"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "100"); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await t.until(`parseFloat(getComputedStyle(document.querySelector(".sidebar .action")).fontSize) === ${was}`, "and back");
   await t.key("Escape");
   await t.until(`!document.querySelector(".settings")`, "settings to close");
 });
@@ -793,6 +801,13 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
+  // An agent it starts: listed under its turn by name, as it is now; closed, it reads done (no link).
+  await say("fake: run pane spawn --agent fake --name e2e-helper");
+  await t.until(`[...document.querySelectorAll(".captain .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
+  const helper = Number(await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.find((p) => p.thread !== undefined)?.id))()`));
+  assert.ok(helper > 0, "the window knows which chat started it");
+  await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "kill", id: ${helper} }))()`);
+  await t.until(`[...document.querySelectorAll(".captain .msg-agent")].some((e) => e.disabled && e.textContent.includes("e2e-helper") && e.textContent.includes("done"))`, "closed: done");
   // A reply in Markdown, as chatbots write it: headings, lists (nested, tasks), a table, a highlighted
   // code block with its language and Copy, a quote, a link, a rule.
   await say("fake: markdown");
@@ -818,10 +833,11 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`(() => { const l = document.querySelector(".cap-log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 48; })() && !document.querySelector(".cap-latest")`, "back at the newest");
   assert.ok(await t.js(still), "the window unscrolled after Jump to latest");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
-  // Home's Captain box has the chat as it stands (its last reply's first line); a recent folder opens
-  // its workspace.
+  // Home's Captain box has the chat as it stands (its last reply's first line: the Markdown one, or
+  // its word on the agent it started, which may have finished meanwhile); a recent folder opens its
+  // workspace.
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent === "Where the crew stands"`, "Home's Captain box");
+  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && !["", "No reply yet.", "Working on it…"].includes(document.querySelector(".home-said")?.textContent ?? "")`, "Home's Captain box");
   await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
@@ -873,7 +889,9 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
-  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Memory").click()`);
+  // Hidden for now: not in the sidebar; its shortcut opens it.
+  assert.ok(!(await t.js(`[...document.querySelectorAll(".sidebar .action")].some((e) => e.textContent.trim() === "Memory")`)), "Memory isn't in the sidebar");
+  await t.key("Ctrl+Shift+M");
   const nav = `[...document.querySelectorAll(".memory .nav-head")].map((e) => e.textContent).join("|")`;
   await t.until(`${nav} === "This folder folder-ws|Fake e2e"`, "the folder's group, then the account's");
   await axe(t, "memory");
@@ -899,7 +917,7 @@ step("memory: the folder's and the account's files, one written; one an agent ch
   const row = `.sidebar .workspace[data-path=${JSON.stringify(dir)}]`;
   await t.click(row);
   await t.until(`!document.querySelector(".memory")`, "the workspace instead");
-  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Memory").click()`);
+  await t.key("Ctrl+Shift+M");
   await t.until(`document.querySelectorAll(".memory .nav-item")[1]?.querySelector(".nav-count")?.textContent === "unsaved"`, "the edit kept while away");
   await pick(1);
   await t.click(save);

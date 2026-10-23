@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { client } from "./client";
 import { THEMES } from "./themes";
-import { AgentSettings } from "./AgentSettings";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
@@ -10,15 +9,18 @@ import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSett
 import { count, shortPath } from "./format";
 
 
-const SECTIONS = ["general", "theme", "accounts", "agent-settings", "shortcuts"] as const;
+// "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
+const SECTIONS = ["general", "theme", "accounts", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
   accounts: "Accounts",
-  "agent-settings": "Agent options",
   shortcuts: "Keyboard shortcuts",
 };
+
+/** The window's text sizes, in percent. */
+const TEXT_SIZES = [85, 90, 95, 100, 110, 120];
 
 /** kaptn's own themes, then the Game Boy Color's palettes. */
 const THEME_GROUPS: [string, typeof THEMES][] = [
@@ -34,6 +36,9 @@ export function Settings(props: {
   section?: Section;
   theme: string;
   setTheme: (id: string) => void;
+  /** The window's own text size, in percent ("100"); the terminals have their own. */
+  textSize: string;
+  setTextSize: (v: string) => void;
   agents: Agent[];
   accounts: Account[];
   /** The commands that have a shortcut (the Shortcuts tab lists them). */
@@ -131,6 +136,9 @@ export function Settings(props: {
 
               {section === "theme" && (
                 <>
+                  <Row title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
+                    <Choice label="Text size" value={props.textSize} options={TEXT_SIZES.map((n) => [String(n), n === 100 ? "100% (default)" : `${n}%`])} set={props.setTextSize} />
+                  </Row>
                   <p className="settings-help">Colors for the window and the terminals.</p>
                   <div role="radiogroup" aria-label="Theme">
                     {THEME_GROUPS.map(([group, themes]) => (
@@ -159,7 +167,6 @@ export function Settings(props: {
                 <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
 
-              {section === "agent-settings" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
 
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (

@@ -6,9 +6,9 @@ export type PaneState = "idle" | "working" | "needs" | "done";
 export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
 /** `resume_at`: when kaptn will type "continue" (unix seconds). `switch_to`: stopped on a usage limit,
  *  the account it offers to go on in. `agent`: none for a shell. `parent`: the pane whose agent started
- *  it (none: the user did). `asking`: what it needs the user for. `since`: while it works, since when
+ *  it (none: the user did); `thread`: the Captain chat that did. `asking`: what it needs the user for. `since`: while it works, since when
  *  (unix ms). */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; asking?: string; worktree?: string; since?: number };
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; thread?: number; asking?: string; worktree?: string; since?: number };
 /** `limits_help`: what the usage view says before the agent reported any limits. `captain`: it can be
  *  the Captain. `accounts`: it can have accounts in folders of their own (else only its existing login). */
 export type Agent = { id: string; name: string; limits_help: string; captain?: boolean; accounts: boolean };

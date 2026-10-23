@@ -387,6 +387,9 @@ pub struct PaneInfo {
     pub agent: Option<String>,
     /// The pane whose agent started it (`kaptn pane spawn`); none: the user did.
     pub parent: Option<u32>,
+    /// The Captain chat that started it, if one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
     /// While it needs the user: what for, when the agent said ("permission to use Bash").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asking: Option<String>,
@@ -548,7 +551,7 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, asking: None, worktree: None, since: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, thread: None, asking: None, worktree: None, since: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
         assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();

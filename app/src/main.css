@@ -20,14 +20,16 @@
   /* the Captain chat's one column (its messages and its message box): 80ch, and its padding; at
      its replies' size that's about 70 characters a line */
   --column: calc(80ch + 2 * var(--sp-6));
-  /* type scale: the only font sizes (nothing under 12px) */
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-md: 15px;
-  --text-lg: 20px;
-  --text-xl: 24px;
-  --text-2xl: 30px;
-  --text-hero: 56px;
+  /* type scale: the only font sizes (nothing under 12px at 100%), all times the window's text size
+     (settings, Theme: --text-scale; the terminals have their own) */
+  --text-scale: 1;
+  --text-xs: calc(12px * var(--text-scale));
+  --text-sm: calc(13px * var(--text-scale));
+  --text-md: calc(15px * var(--text-scale));
+  --text-lg: calc(20px * var(--text-scale));
+  --text-xl: calc(24px * var(--text-scale));
+  --text-2xl: calc(30px * var(--text-scale));
+  --text-hero: calc(56px * var(--text-scale));
   /* spacing scale (4px rhythm): paddings, margins and gaps */
   --sp-1: 2px;
   --sp-2: 4px;
@@ -820,6 +822,17 @@ label.set-row { cursor: pointer; }
 .msg-acts .msg-time { margin-right: var(--sp-3); }
 .msg-act { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 24px; padding: var(--sp-1) var(--sp-3); color: var(--muted); font-size: var(--text-xs); transition: color var(--dur-fast), background-color var(--dur-fast); }
 .msg-act:hover { color: var(--text); background: var(--hover); }
+/* the agents the Captain started in a turn: a line each (its mark, its name, how it is now); a click
+   goes to its pane, while it's open */
+.msg-agents { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid var(--border); background: var(--panel); }
+.msg-agents li + li { border-top: 1px solid var(--border); }
+.msg-agent { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 32px; padding: 0 var(--sp-5); text-align: left; color: var(--text); font-size: var(--text-sm); transition: background-color var(--dur-fast); }
+.msg-agent:hover:not(:disabled) { background: var(--hover); }
+.msg-agent:disabled { cursor: default; color: var(--muted); }
+.msg-agent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-agent-state { flex: none; color: var(--muted); font: var(--text-xs)/1 var(--mono); }
+.msg-agent.working .msg-agent-state { color: var(--state-working); }
+.msg-agent.needs .msg-agent-state { color: var(--state-needs); }
 .msg-note { display: flex; flex-wrap: wrap; align-items: center; min-height: 24px; color: var(--muted); font-size: var(--text-xs); }
 .stop-allowing { margin-left: var(--sp-2); font-size: var(--text-xs); }
 .msg-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--danger); background: var(--danger-subtle); }

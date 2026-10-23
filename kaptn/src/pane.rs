@@ -318,6 +318,10 @@ impl Pane {
             login: self.login,
             agent: self.agent.as_ref().map(|(id, _)| id.clone()),
             parent: self.parent_pane(),
+            thread: match self.parent {
+                Some(crate::wake::Parent::Thread(t)) => Some(t),
+                _ => None,
+            },
             asking: self.asking(),
             worktree: self.tree.as_ref().map(|t| t.branch.clone()),
             since: *self.since.lock().unwrap(),

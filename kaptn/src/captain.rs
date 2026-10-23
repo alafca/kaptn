@@ -366,6 +366,11 @@ fn missed(id: u64) -> Option<String> {
     (!news.is_empty()).then(|| news[news.len().saturating_sub(10)..].join("\n"))
 }
 
+/// A helper the thread started (`kaptn pane spawn`): its chat lists it under the turn, with its state.
+pub fn helper_started(st: &St, thread: u64, pane: u32, name: &str) {
+    log(st, thread, json!({"type": "kaptn_helper", "pane": pane, "name": name}));
+}
+
 /// Keeps an event of thread `id`, stamped with when (unix ms, for the chat's times), and tells every
 /// window. Nothing, for a thread deleted.
 fn log(st: &St, id: u64, mut event: Value) {

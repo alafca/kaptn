@@ -3,6 +3,7 @@
 use crate::pane::{Pane, Spawn};
 use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, Target, WaitEnd};
 use crate::settings::Settings;
+use crate::wake::Parent;
 use crate::worktrees::Tree;
 use crate::{agents, config, prompt, resume, saved, sessions, usage};
 use std::collections::HashMap;
@@ -150,7 +151,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
         Req::Result { id } => on_pane(id, &|p| {
             by.parent.inspect(|&parent| crate::wake::seen(st, parent, id));
-            prompt::read_result(p)
+            let answer = prompt::read_result(p);
+            // A Captain's helper is done once its chat has the answer: it closes (its conversation
+            // stays, under Conversations). One in a worktree of its own stays: its work isn't merged.
+            let mine = by.parent.is_some_and(|b| matches!(b, Parent::Thread(_)) && p.parent == Some(b));
+            if matches!(answer, Msg::Result { .. }) && mine && p.tree.is_none() && matches!(p.state(), PaneState::Done | PaneState::Idle) {
+                p.kill();
+            }
+            answer
         }),
         Req::Seen { id } => on_pane(id, &|p| {
             if p.state() == PaneState::Done {
@@ -227,8 +235,30 @@ fn spawn_for(st: &Arc<St>, mut s: SpawnReq, by: Caller) -> Answer {
         s.near = s.near.or(Some(c));
     }
     s.parent = by.parent;
-    let st = st.clone();
-    blocking(move || spawn_pane(&st, s, by.conn))
+    let Some(Parent::Thread(thread)) = by.parent else {
+        let st = st.clone();
+        return blocking(move || spawn_pane(&st, s, by.conn));
+    };
+    // A Captain's helper is named for its task (the user sees names, not ids), and its chat lists it.
+    s.name = s.name.take().or_else(|| s.prompt.as_deref().map(task_name));
+    let (st, name) = (st.clone(), s.name.clone().unwrap_or_default());
+    blocking(move || {
+        let m = spawn_pane(&st, s, by.conn);
+        if let Msg::Spawned(info) = &m {
+            crate::captain::helper_started(&st, thread, info.id, &name);
+        }
+        m
+    })
+}
+
+/// A short name for a task: its first line, cut at a word to about 48 characters.
+fn task_name(task: &str) -> String {
+    let line = task.trim().lines().next().unwrap_or("").trim();
+    if line.chars().count() <= 48 {
+        return line.into();
+    }
+    let cut: String = line.chars().take(48).collect();
+    format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).trim_end_matches([',', '.', ':', ';']))
 }
 
 /// `wait_pane`; what it said, the caller won't be told again (wake.rs).
@@ -871,5 +901,14 @@ fn default_shell() -> Vec<String> {
         vec![sh.into(), "-NoLogo".into()]
     } else {
         vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_helper_is_named_for_its_task() {
+        assert_eq!(super::task_name("  List my open ClickUp tasks\nmore detail"), "List my open ClickUp tasks");
+        assert_eq!(super::task_name("Using the ClickUp MCP, list my open tasks in the in2ai workspace, assigned to me"), "Using the ClickUp MCP, list my open tasks in…");
     }
 }

@@ -96,7 +96,8 @@ export function commands(a: CommandActions) {
     home: { label: "Home", group: go, keys: K.home, run: () => a.go("home") },
     captain: { label: "Captain", group: go, keys: K.captain, run: () => a.go("captain") },
     conversations: { label: "Conversations", group: go, keys: K.conversations, run: () => a.go("conversations") },
-    memory: { label: "Memory", group: go, keys: K.memory, run: () => a.go("memory") },
+    // hidden for now (only its shortcut opens it), as in the sidebar
+    memory: { label: "Memory", group: go, keys: K.memory, run: () => a.go("memory"), hidden: true },
     usage: { label: "Usage", group: go, keys: K.usage, run: () => a.go("usage") },
     flows: { label: "Flows", group: go, run: () => a.go("flows") },
     runs: { label: "Flow runs", group: go, run: () => a.go("runs") },

@@ -8,7 +8,7 @@ import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
 import type { Account, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
-import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
+import { approve, Ask, chatActions, Composer, fold, helping, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
 import { arrowRows, Dot, NeedsAccount, Page } from "./widgets";
 import { useLatest } from "./util";
@@ -131,7 +131,7 @@ function CaptainCard(p: Props & Shared) {
               {t.title}
             </span>
           )}
-          <StateChip state={state} />
+          <StateChip state={state ?? (id !== null && helping(p.panes, id) ? "working" : undefined)} />
           <span className="grow" />
           <button className="link" onClick={p.onCaptain}>
             {t ? "Open chat" : "Open the Captain"}
