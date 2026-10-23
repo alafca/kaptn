@@ -89,7 +89,7 @@ export function Captain(p: Props) {
     <Page title="Captain" className="captain">
       <div className="cap-body">
         {p.listOpen && <ChatList threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onNew={newChat} onHide={p.toggleList} />}
-        <Chat key={p.thread ?? "new"} {...p} t={t} known={known} onNew={newChat} />
+        <Chat key={p.thread ?? "new"} {...p} t={t} known={known} />
       </div>
     </Page>
   );
@@ -99,7 +99,7 @@ export function Captain(p: Props) {
 
 type ListProps = { threads: Listed[]; current: number | null; open: (id: number) => void; seen: Seen; renaming: number | null; onRenamed: (id: number, v: string | null) => void; tools: ThreadTools; onNew: () => void; onHide: () => void };
 
-/** The chats: New chat, a search over them, the pinned ones, then the rest, the newest first. Arrows
+/** The chats: a search over them, New chat, the pinned ones, then the rest, the newest first. Arrows
  *  move through them, Enter opens one, F2 renames it, Delete deletes it (asked first); a right-click
  *  or the menu key has all of that. */
 function ChatList({ threads, current, open, seen, renaming, onRenamed, tools, onNew, onHide }: ListProps) {
@@ -121,17 +121,17 @@ function ChatList({ threads, current, open, seen, renaming, onRenamed, tools, on
   return (
     <nav className="cap-list" aria-label="Captain chats">
       <div className="cap-list-top">
-        <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
-          <Plus size={13} aria-hidden /> New chat
-        </button>
+        <label className="cap-search">
+          <Search size={13} aria-hidden />
+          <input type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
         <button className="icon-btn cap-fold" aria-label="Hide the chat list" aria-expanded title={`Hide the chat list (${K.captainList})`} onClick={onHide}>
           <PanelLeftClose size={16} aria-hidden />
         </button>
       </div>
-      <label className="cap-search">
-        <Search size={13} aria-hidden />
-        <input type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
-      </label>
+      <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
+        <Plus size={13} aria-hidden /> New chat
+      </button>
       <div className="cap-threads" onKeyDown={onKey}>
         {pinned.length > 0 && <h2 className="cap-group">Pinned</h2>}
         {pinned.map(row)}
@@ -168,7 +168,7 @@ function ThreadRow({ t, on, tab, state, open, renaming, onRenamed, tools }: { t:
 
 // ---- the open chat ----
 
-type ChatProps = Props & { t?: Listed; known: Known | null; onNew: () => void };
+type ChatProps = Props & { t?: Listed; known: Known | null };
 
 function Chat(p: ChatProps) {
   const events = useMemo(() => (p.thread === null ? [] : (p.log[p.thread] ?? [])), [p.log, p.thread]);
@@ -190,7 +190,7 @@ function Chat(p: ChatProps) {
   const asking = p.t?.asks[p.t.asks.length - 1];
   return (
     <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
-      <ChatHead t={p.t} state={state} listOpen={p.listOpen} onShow={p.toggleList} onNew={p.onNew} />
+      <ChatHead t={p.t} state={state} listOpen={p.listOpen} onShow={p.toggleList} />
       {/* What the Captain asks, that it's working, or its last finished reply, read out as it changes
           (not every re-render of the log); a chat opened isn't announced. */}
       <p className="sr-only" aria-live="polite">
@@ -204,19 +204,14 @@ function Chat(p: ChatProps) {
   );
 }
 
-/** The chat's title and state; with the list hidden, the way back to it and to a new chat. */
-function ChatHead({ t, state, listOpen, onShow, onNew }: { t?: Listed; state: ThreadState; listOpen: boolean; onShow: () => void; onNew: () => void }) {
+/** The chat's title and state; with the list hidden, the way back to it. */
+function ChatHead({ t, state, listOpen, onShow }: { t?: Listed; state: ThreadState; listOpen: boolean; onShow: () => void }) {
   return (
     <header className="cap-chat-head">
       {!listOpen && (
-        <>
-          <button className="icon-btn cap-fold" aria-label="Show the chat list" aria-expanded={false} title={`Show the chat list (${K.captainList})`} onClick={onShow}>
-            <PanelLeftOpen size={16} aria-hidden />
-          </button>
-          <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
-            <Plus size={13} aria-hidden /> New chat
-          </button>
-        </>
+        <button className="icon-btn cap-fold" aria-label="Show the chat list" aria-expanded={false} title={`Show the chat list (${K.captainList})`} onClick={onShow}>
+          <PanelLeftOpen size={16} aria-hidden />
+        </button>
       )}
       <h2 className="cap-chat-title" title={t?.title}>
         {t?.title ?? "New chat"}

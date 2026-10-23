@@ -858,6 +858,7 @@ export default function App() {
           onRename={onRename}
           onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}
           onFocus={focusPane}
+          onReload={(id) => void client.request({ t: "reload", id }).catch(report)}
           onClose={closePane}
           onMenu={paneMenu}
           drag={paneDrag.drag}

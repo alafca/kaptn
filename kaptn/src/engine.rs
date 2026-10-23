@@ -117,6 +117,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::ArchivedRemove { at } => return blocking(move || crate::archive::forget(at).map_or_else(Msg::error, |_| Msg::Ok)),
         Req::PrKeep { pr } => return blocking(move || crate::archive::keep(&pr).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::SwitchAccount { id, account } => return switch_account(st, id, account, by),
+        Req::Reload { id } => return reload(st, id, by),
         Req::Memory { cwd } => return blocking(move || Msg::Memory { files: memory_files(&st2, &cwd) }),
         Req::MemorySave { path, was, text, cwd } => return blocking(move || crate::memory::save(&memory_files(&st2, &cwd), &path, &was, &text).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Models { agent, account } => return blocking(move || models_msg(&st2, &agent, account.as_deref())),
@@ -257,6 +258,15 @@ fn switch_account(st: &Arc<St>, id: u32, account: String, by: Caller) -> Answer 
     }
     let st = st.clone();
     blocking(move || crate::switch::go(&st, &p, &account, true).map_or_else(Msg::error, |_| Msg::Ok))
+}
+
+fn reload(st: &Arc<St>, id: u32, by: Caller) -> Answer {
+    let Some(p) = st.pane(id) else { return Answer::Now(Msg::error(format!("no pane {id}"))) };
+    if let Err(e) = may_drive(st, by, &p) {
+        return Answer::Now(Msg::error(e));
+    }
+    let st = st.clone();
+    blocking(move || crate::switch::reload(&st, &p).map_or_else(Msg::error, |_| Msg::Ok))
 }
 
 /// Opens a link a pane shows (from its folder), or, outside the panes (the Captain's answers), a web

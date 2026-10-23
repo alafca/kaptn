@@ -168,6 +168,7 @@ export type Req =
   | { t: "archivedremove"; at: number }
   | { t: "prkeep"; pr: string }
   | { t: "switchaccount"; id: number; account: string }
+  | { t: "reload"; id: number }
   | ({ t: "diff" } & Target)
   | { t: "memorysave"; path: string; was: string; text: string; cwd: string }
   | { t: "models"; agent: string; account?: string }
@@ -257,7 +258,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

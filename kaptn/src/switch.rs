@@ -36,10 +36,16 @@ fn has_usage(st: &St, agent: &agents::Agent, a: &Account) -> bool {
 /// with no helpers of its own (they know it by id), whose agent resumes conversations kept in files.
 fn movable(st: &St, p: &Pane) -> Option<(&'static agents::Agent, String)> {
     let agent = agents::agent(&p.agent.as_ref()?.0)?;
+    let ok = unknown_by_id(st, p) && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
+    Some((agent, p.account.clone().filter(|_| ok)?))
+}
+
+/// Whether no one knows `p` by its id, so it may come back as a new pane: the user started it, it's
+/// outside any flow run, and it has no helpers of its own.
+fn unknown_by_id(st: &St, p: &Pane) -> bool {
     let in_run = st.runs.lock().unwrap().values().any(|a| a.panes.values().any(|&id| id == p.id));
     let helped = st.all_panes().iter().any(|h| h.parent_pane() == Some(p.id));
-    let ok = p.parent_pane().is_none() && !in_run && !helped && !agent.resume.is_empty() && agent.store != Store::OpencodeDb;
-    Some((agent, p.account.clone().filter(|_| ok)?))
+    p.parent_pane().is_none() && !in_run && !helped
 }
 
 /// Where `p`, its account out of usage, goes on: with `auto`, the next of `switch_accounts` in turn
@@ -125,16 +131,32 @@ pub fn go(st: &Arc<St>, p: &Pane, to: &str, go_on: bool) -> anyhow::Result<u32> 
     let session = p.session().ok_or_else(|| anyhow::anyhow!("kaptn doesn't know pane {}'s conversation yet", p.id))?;
     let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
     crate::sessions::copy_to(agent.store, &from, &dir, &cwd, &session)?;
+    let id = respawn(st, p, Some(acct.id), Some(session), go_on)?;
+    eprintln!("pane {}: its conversation goes on in pane {id}, account {to}", p.id);
+    Ok(id)
+}
+
+/// Starts `p` again in its place (so an update takes effect): its agent in the same account, folder
+/// and conversation; a shell, a new one in its folder. The new pane's id.
+pub fn reload(st: &Arc<St>, p: &Pane) -> anyhow::Result<u32> {
+    anyhow::ensure!(unknown_by_id(st, p), "pane {} can't restart: the pane or flow run that drives it, or its helpers, know it by its id", p.id);
+    let resumes = p.agent.as_ref().and_then(|(a, _)| agents::agent(a)).is_some_and(|a| !a.resume.is_empty());
+    respawn(st, p, p.account.clone(), p.session().filter(|_| resumes), false)
+}
+
+/// A new pane in `p`'s place, as `p` (its agent, folder, size, options and worktree), in `account`
+/// on conversation `session`; then `p` ends.
+fn respawn(st: &Arc<St>, p: &Pane, account: Option<String>, session: Option<String>, go_on: bool) -> anyhow::Result<u32> {
     let was = p.saved();
     let req = SpawnReq {
-        agent: Some(agent.id.clone()),
-        account: Some(acct.id),
+        agent: was.agent,
+        account,
         cwd: Some(was.cwd),
         cols: was.cols,
         rows: was.rows,
-        session: Some(session),
+        session,
         opts: was.opts,
-        tree: p.tree.clone().map(Box::new),
+        tree: was.tree.map(Box::new),
         instead: Some(p.id),
         go_on,
         ..Default::default()
@@ -142,7 +164,6 @@ pub fn go(st: &Arc<St>, p: &Pane, to: &str, go_on: bool) -> anyhow::Result<u32> 
     match crate::engine::spawn_pane(st, req, 0) {
         Msg::Spawned(info) => {
             p.kill();
-            eprintln!("pane {}: its conversation goes on in pane {}, account {to}", p.id, info.id);
             Ok(info.id)
         }
         Msg::Error { error } => anyhow::bail!(error),

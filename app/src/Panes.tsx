@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { ArrowRightLeft, Check, CircleDashed, GitBranch, Hourglass, X } from "lucide-react";
+import { ArrowRightLeft, Check, CircleDashed, GitBranch, Hourglass, RotateCw, X } from "lucide-react";
 import type { Ship } from "./protocol";
 import { Dot, Rename } from "./widgets";
 import { time } from "./format";
@@ -122,6 +122,8 @@ type SplitProps = {
   /** Double-click on a pane's title: edit it in place. */
   onStartRename: (id: number) => void;
   onFocus: (id: number) => void;
+  /** Starts the pane again in its place, on the same conversation (so an update takes effect). */
+  onReload: (id: number) => void;
   onClose: (id: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, id: number) => void;
   drag: PaneDrag;
@@ -199,8 +201,8 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
   return <div className={className} ref={body} />;
 }
 
-/** A leaf's header: its name (renamed in place), close; a pane's state and resume time too. */
-function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, ci, onOpen, renaming, onRename, onStartRename, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+/** A leaf's header: its name (renamed in place), close; a pane's state, resume time and reload too. */
+function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, ci, onOpen, renaming, onRename, onStartRename, onReload, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -222,6 +224,11 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
       {pane && switchTo(id) && (
         <button className="leaf-switch" tabIndex={-1} title="This account is out of usage. Click to continue the conversation in another account, in this pane." onMouseDown={(e) => e.stopPropagation()} onClick={() => onSwitch(id)}>
           <ArrowRightLeft size={11} aria-hidden /> Continue in {switchTo(id)}
+        </button>
+      )}
+      {pane && (
+        <button className="x" tabIndex={-1} aria-label="Reload" title="Reload: start it again, on the same conversation" onMouseDown={(e) => e.stopPropagation()} onClick={() => onReload(id)}>
+          <RotateCw size={13} aria-hidden />
         </button>
       )}
       <button className="x" tabIndex={-1} aria-label="Close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(id)}>

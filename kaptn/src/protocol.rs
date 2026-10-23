@@ -165,6 +165,8 @@ pub enum Req {
     PrKeep { pr: String },
     /// Goes on with pane `id`'s conversation in another account of its agent, in its place (switch.rs).
     SwitchAccount { id: u32, account: String },
+    /// Starts pane `id` again in its place, on the same conversation (switch.rs `reload`).
+    Reload { id: u32 },
     /// Ends the daemon so a newer build starts (a window, after an update): panes come back.
     Restart,
     /// kaptn's own settings.

@@ -862,13 +862,13 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
   await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
   await t.click(".confirm .btn.danger");
   await t.until(`${titles}.join() === "hello captain" && !!document.querySelector(".cap-start")`, "deleted, a new chat in its place");
-  // The list hides (Ctrl+Shift+J, remembered), the chat the full width with New chat in its head; its
-  // button brings it back.
+  // The list hides (Ctrl+Shift+J, remembered), New chat with it; the button in the chat's head
+  // brings it back.
   await t.key("Ctrl+Shift+J");
-  await t.until(`!document.querySelector(".cap-list") && !!document.querySelector(".cap-chat-head .cap-new")`, "the list hidden, New chat in the chat's head");
+  await t.until(`!document.querySelector(".cap-list") && !document.querySelector(".cap-new")`, "the list hidden, New chat with it");
   assert.equal(await t.js(`localStorage.getItem("captain-list")`), "hidden", "remembered");
   await t.click(".cap-chat-head .cap-fold");
-  await t.until(`!!document.querySelector(".cap-list .cap-new") && !document.querySelector(".cap-chat-head .cap-new")`, "the list back");
+  await t.until(`!!document.querySelector(".cap-list .cap-new")`, "the list back");
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
@@ -980,7 +980,11 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.until(`(document.querySelector(".status")?.textContent ?? "").includes("no remote called origin")`, "no remote: said plainly");
   await t.key("Escape");
   await t.until(`!document.querySelector(".review")`, "the review closed");
-  await t.click(".stage [data-pane] .leaf-head .x");
+  // Reload: a new pane in its place, on the same worktree.
+  const was = (await t.js(panes))[0];
+  await t.click(`.stage [data-pane] .leaf-head .x[aria-label="Reload"]`);
+  await t.until(`${panes}.length === 1 && ${panes}[0] !== ${was} && document.querySelector(".leaf-branch")?.textContent.includes("${branch}")`, "reloaded in place, its worktree kept");
+  await t.click(`.stage [data-pane] .leaf-head .x[aria-label="Close"]`);
   await t.until(`document.querySelector(".palette-title")?.textContent.includes("the worktree on ${branch}")`, "asked: keep, merge or delete");
   await t.key("2"); // merge
   await t.until(`!document.querySelector(".stage [data-pane]") && (document.querySelector(".status")?.textContent ?? "").startsWith("Merged ")`, "merged, the pane closed");
