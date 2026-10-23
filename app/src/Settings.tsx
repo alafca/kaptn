@@ -4,7 +4,7 @@ import { client } from "./client";
 import { THEMES } from "./themes";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { Commit, grouped, Keys, Sheet, type Item } from "./widgets";
+import { Box, Commit, grouped, Keys, Sheet, type Item } from "./widgets";
 import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings } from "./protocol";
 import { count, shortPath } from "./format";
 
@@ -135,14 +135,15 @@ export function Settings(props: {
 
               {section === "theme" && (
                 <>
-                  <Row title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
-                    <Choice label="Text size" value={props.textSize} options={TEXT_SIZES.map((n) => [String(n), n === 100 ? "100% (default)" : `${n}%`])} set={props.setTextSize} />
-                  </Row>
+                  <Group title="Text">
+                    <Row title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
+                      <Choice label="Text size" value={props.textSize} options={TEXT_SIZES.map((n) => [String(n), n === 100 ? "100% (default)" : `${n}%`])} set={props.setTextSize} />
+                    </Row>
+                  </Group>
                   <p className="settings-help">Colors for the window and the terminals.</p>
-                  <div role="radiogroup" aria-label="Theme">
+                  <div role="radiogroup" aria-label="Theme" className="set-cards">
                     {THEME_GROUPS.map(([group, themes]) => (
-                      <div key={group}>
-                        <h3 className="settings-group">{group}</h3>
+                      <Box key={group} title={group}>
                         <div className="themes">
                           {themes.map((t) => (
                             <label key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")}>
@@ -156,7 +157,7 @@ export function Settings(props: {
                             </label>
                           ))}
                         </div>
-                      </div>
+                      </Box>
                     ))}
                   </div>
                 </>
@@ -166,11 +167,9 @@ export function Settings(props: {
                 <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
 
-
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
-                  <section key={group} aria-label={group}>
-                    <h3 className="settings-group">{group}</h3>
+                  <Box key={group} title={group || "Other"}>
                     <ul className="settings-commands">
                       {rows.map(([c]) => (
                         <li key={c.label}>
@@ -181,7 +180,7 @@ export function Settings(props: {
                         </li>
                       ))}
                     </ul>
-                  </section>
+                  </Box>
                 ))}
             </>
           )}
@@ -317,13 +316,12 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
 
 type SetFn = (key: string, value: unknown) => Promise<void>;
 
-/** A group of settings: a card with a small heading. */
+/** A group of settings: a box of rows. */
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="set-card" aria-label={title}>
-      <h3 className="set-head">{title}</h3>
+    <Box title={title} className="set-card">
       {children}
-    </section>
+    </Box>
   );
 }
 

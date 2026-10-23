@@ -747,9 +747,13 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`document.querySelector(".captain .msg-user")?.textContent === "hello captain"`, "the Captain view, the message sent");
   await t.until(`document.querySelector(".captain .msg-captain .md strong")?.textContent === "hello captain"`, "its answer");
   await t.until(`document.activeElement === document.querySelector(".captain .composer textarea")`, "the keyboard in the message box");
-  const say = async (text) => {
+  // Lines after the first go on new lines of the same message (Shift+Enter).
+  const say = async (...lines) => {
     await t.js(`document.querySelector(".captain .composer textarea").focus()`);
-    await t.type(text);
+    for (const [i, line] of lines.entries()) {
+      if (i) await t.key("Shift+Enter");
+      await t.type(line);
+    }
     await t.key("Enter");
   };
   await say("fake: run pane list");
@@ -801,9 +805,20 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
+  // A plan before agents start: Edit sends it back with what to change; allowed, its agents start.
+  const plan = `document.querySelector(".cap-ask.plan:not(.answered)")`;
+  await say("fake: run plan look-around");
+  await t.until(`${plan}?.textContent.includes("- look-around")`, "the plan, to allow first");
+  await t.js(`[...${plan}.querySelectorAll("button")].find((b) => b.textContent === "Edit").click()`);
+  await t.until(`document.activeElement?.matches(".cap-ask-note")`, "what to change, typed in place");
+  await t.type("two agents instead");
+  await t.key("Enter");
+  await t.until(`[...document.querySelectorAll(".cap-ask.answered .muted")].some((e) => e.textContent === "Changed: two agents instead")`, "sent back with the change");
   // An agent it starts: listed under its turn by name, as it is now; once the Captain read its
   // answer, its pane closes and it reads done (no link).
-  await say("fake: run pane spawn --agent fake --name e2e-helper --prompt hello");
+  await say("fake: run plan start-the-helper", "fake: run pane spawn --agent fake --name e2e-helper --prompt hello");
+  await t.until(`${plan}?.textContent.includes("- start-the-helper")`, "the plan");
+  await t.js(`[...${plan}.querySelectorAll("button")].find((b) => b.textContent === "Allow").click()`);
   await t.until(`[...document.querySelectorAll(".captain .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
   const helper = Number(await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.find((p) => p.thread !== undefined)?.id))()`));
   assert.ok(helper > 0, "the window knows which chat started it");
@@ -1024,9 +1039,9 @@ step("a worktree whose pane closed without ending it: in Home's Needs you, revie
   await t.js(`(async () => ${c}.request({ t: "kill", id: ${spawned.id} }).then(() => 1))()`);
   await t.until(`(async () => !(await ${c}.request({ t: "list" })).panes.some((p) => p.id === ${spawned.id}))()`, "its pane gone");
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  const line = `[...document.querySelectorAll(".home .home-line")].find((e) => e.textContent.includes(${JSON.stringify(spawned.worktree)}))`;
+  const line = `[...document.querySelectorAll(".home .box-line")].find((e) => e.textContent.includes(${JSON.stringify(spawned.worktree)}))`;
   await t.until(`${line}?.textContent.includes("1 file not committed")`, "the worktree in Needs you, how far it's ahead");
-  await t.js(`${line}.querySelector(".home-row").click()`);
+  await t.js(`${line}.querySelector(".box-row").click()`);
   await t.until(`[...document.querySelectorAll(".review .vs-account .rv-path")].some((e) => e.textContent === "left.txt")`, "its changes");
   await t.key("Escape");
   await t.until(`!document.querySelector(".review")`, "the review closed");

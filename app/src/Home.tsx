@@ -10,7 +10,7 @@ import { agentName, wsName, type Panes } from "./names";
 import type { Account, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship } from "./protocol";
 import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
-import { arrowRows, Dot, NeedsAccount, Page } from "./widgets";
+import { arrowRows, Box, Dot, NeedsAccount, Page } from "./widgets";
 import { useLatest } from "./util";
 import { ago, lasted, needsYou, plural, prName, shortBranch, shortPath } from "./format";
 
@@ -129,7 +129,7 @@ function CaptainCard(p: Props & Shared) {
     <section className="home-dock home-captain" aria-label="Captain">
       <div className="home-dock-box">
         <header className="home-captain-head">
-          <h2 className="home-title">Captain</h2>
+          <h2 className="box-title">Captain</h2>
           {t && (
             <span className="home-captain-thread" title={t.title}>
               {t.title}
@@ -175,21 +175,6 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 /** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
 type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
 
-/** A box: a strip with its title, a count and an action, then what's in it. `tone` "needs": it waits
- *  on the user (an amber edge). */
-function Panel({ title, count, tone, action, children }: { title: string; count?: number; tone?: "needs"; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className={"home-sec" + (tone ? " " + tone : "")} aria-label={title}>
-      <header className="home-sec-head">
-        <h2 className="home-title">{title}</h2>
-        {count ? <span className="home-count">{count}</span> : null}
-        {action}
-      </header>
-      {children}
-    </section>
-  );
-}
-
 /** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
  *  many shown, the rest behind "Show all". */
 function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number }) {
@@ -201,20 +186,20 @@ function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[];
     </button>
   );
   return (
-    <Panel title={title} count={rows.length} tone={rows.length ? tone : undefined} action={toggle}>
+    <Box title={title} count={rows.length} tone={rows.length ? tone : undefined} action={toggle}>
       {rows.length ? (
-        <div className="home-rows">
+        <div className="box-rows">
           {(more && !all ? rows.slice(0, limit) : rows).map((r, i) => (
-            <div key={r.key} className="home-line">
-              <button className="home-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
+            <div key={r.key} className="box-line">
+              <button className="box-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
                 <span className="dot-slot">
                   <Dot state={r.state} />
                 </span>
-                <span className={"home-row-text" + (r.mono ? " mono" : "")} title={r.text}>
+                <span className={"box-row-text" + (r.mono ? " mono" : "")} title={r.text}>
                   {r.text}
                 </span>
                 {r.meta && (
-                  <span className="home-row-meta" title={r.meta}>
+                  <span className="box-row-meta" title={r.meta}>
                     {r.meta}
                   </span>
                 )}
@@ -228,9 +213,9 @@ function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[];
           ))}
         </div>
       ) : (
-        <p className="home-empty">{empty}</p>
+        <p className="box-empty">{empty}</p>
       )}
-    </Panel>
+    </Box>
   );
 }
 
@@ -358,7 +343,7 @@ function Continue({ onResume, report }: Pick<Props, "onResume" | "report">) {
   useEffect(load, []);
   if (!Array.isArray(list))
     return (
-      <Panel title="Continue">{list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="home-empty">Reading your conversations…</p>}</Panel>
+      <Box title="Continue">{list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="box-empty">Reading your conversations…</p>}</Box>
     );
   const rows: Row[] = list.map((c) => ({ key: c.id, text: c.title, meta: [basename(c.cwd), ago(c.updated)].filter(Boolean).join(" · "), title: `${c.cwd}. Click to continue it in a new tab.`, go: () => onResume(c) }));
   return <Rows title="Continue" rows={rows} limit={SIDE_ROWS} empty="No past conversations yet." />;
@@ -367,7 +352,7 @@ function Continue({ onResume, report }: Pick<Props, "onResume" | "report">) {
 /** A section that couldn't be read: what failed, and a way to try again. */
 function Failed({ what, retry }: { what: string; retry: () => void }) {
   return (
-    <p className="home-empty">
+    <p className="box-empty">
       {what}{" "}
       <button className="link" onClick={retry}>
         Try again
@@ -410,7 +395,7 @@ function Folders(p: Props & Shared) {
     ]);
   const projects = known?.projects;
   return (
-    <Panel
+    <Box
       title="Recent folders"
       action={
         <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -418,8 +403,8 @@ function Folders(p: Props & Shared) {
         </button>
       }
     >
-      {!projects && (p.knownFailed ? <Failed what="Couldn't read your folders." retry={p.loadKnown} /> : <p className="home-empty">Reading your folders…</p>)}
-      {projects && !projects.length && <p className="home-empty">No folders yet. Open a workspace on a folder, and the folder shows here.</p>}
+      {!projects && (p.knownFailed ? <Failed what="Couldn't read your folders." retry={p.loadKnown} /> : <p className="box-empty">Reading your folders…</p>)}
+      {projects && !projects.length && <p className="box-empty">No folders yet. Open a workspace on a folder, and the folder shows here.</p>}
       {!all && (
         <div className="home-folders">
           {[...(projects ?? [])]
@@ -434,7 +419,7 @@ function Folders(p: Props & Shared) {
         </div>
       )}
       {all && <AllFolders {...p} groups={groups} save={save} folderMenu={folderMenu} unhide={unhide} />}
-    </Panel>
+    </Box>
   );
 }
 
@@ -477,7 +462,7 @@ function AllFolders({ known, groups, save, folderMenu, unhide, menu, agents, onP
           </button>
         )}
       </div>
-      {group && !shown.length && <p className="home-empty">No projects in {group} yet. Add one from a card's right-click menu.</p>}
+      {group && !shown.length && <p className="box-empty">No projects in {group} yet. Add one from a card's right-click menu.</p>}
       <div className="recent">
         {shown.map((pr, i) => (
           <button key={pr.path} className="project" data-row tabIndex={i ? -1 : 0} data-path={pr.path} onClick={() => onProject(pr.path)} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, pr))} title={pr.path}>

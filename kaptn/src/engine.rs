@@ -99,7 +99,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::CaptainThread { id } => return blocking(move || crate::captain::log_of(&st2, id)),
         Req::CaptainEdit { id, title, pinned } => crate::captain::edit(st, id, title, pinned).map_or_else(Msg::error, |thread| Msg::Thread { thread }),
         Req::CaptainDelete { id } => crate::captain::delete(st, id).map_or_else(Msg::error, |()| Msg::Ok),
-        Req::Approve { id, allow, always } => crate::captain::decide(st, id, allow, always),
+        Req::Approve { id, allow, always, note } => crate::captain::decide(st, id, allow, always, note),
+        Req::Plan { .. } => Msg::error("only the Captain shows plans"),
         Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, kind), Msg::Ok).1,
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
@@ -586,6 +587,12 @@ pub fn pick_account(st: &St, agent: &str, wanted: Option<&str>) -> anyhow::Resul
 pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     if s.prompt.as_deref().is_some_and(|p| p.trim().is_empty()) {
         return Msg::error("the prompt is empty");
+    }
+    if s.read_only {
+        if s.worktree {
+            return Msg::error("a read-only agent needs no worktree");
+        }
+        s.opts.read_only = Some(start_of(&s).join(".kaptn").join("out").to_string_lossy().into());
     }
     let mut spec = match launch_spec(st, &s) {
         Ok(s) => s,

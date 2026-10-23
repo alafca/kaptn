@@ -95,7 +95,12 @@ pub enum Req {
         allow: bool,
         #[serde(default)]
         always: bool,
+        /// Not allowed, with what the user wants instead (a plan's Edit).
+        #[serde(default)]
+        note: Option<String>,
     },
+    /// The Captain's plan, a step a line (`kaptn plan`): the user allows it before its agents start.
+    Plan { steps: Vec<String> },
     /// Thread `thread`'s Captain asks again before requests of kind `kind`.
     CaptainRevoke { thread: u64, kind: crate::captain::Kind },
     /// Saves the groups (and hidden folders); the reply is the projects again.
@@ -280,6 +285,9 @@ pub struct SpawnReq {
     /// In a new worktree of the folder's repository, on a branch of its own (worktrees.rs).
     #[serde(default)]
     pub worktree: bool,
+    /// Can't change files (its agent's own sandbox), but for its answer (`.kaptn/out`).
+    #[serde(default)]
+    pub read_only: bool,
     /// Bringing back a pane that had one: it, as it was.
     #[serde(skip)]
     pub tree: Option<Box<crate::worktrees::Tree>>,

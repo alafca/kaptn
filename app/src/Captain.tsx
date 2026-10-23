@@ -8,7 +8,7 @@ import { K } from "./commands";
 import { Copy, Markdown } from "./md";
 import type { Account, CaptainEvent, Event, Listed } from "./protocol";
 import { approve, Ask, chatActions, Composer, firstLine, fold, helping, lastReply, read, saidIn, StateChip, stateOf, StopAllowing, turns, useKnown, type Acts, type ComposerProps, type Item, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
-import { arrowRows, Dot, NeedsAccount, Page, Rename, rowKeys, STATE_LABEL, type Confirmation, type MenuItem } from "./widgets";
+import { arrowRows, Box, Dot, NeedsAccount, Page, Rename, rowKeys, STATE_LABEL, type Confirmation, type MenuItem } from "./widgets";
 import { ago, dateTime, plural, time } from "./format";
 import { basename } from "./layout";
 import { useLatest } from "./util";
@@ -248,13 +248,13 @@ function Start({ known, accounts, agents, onSetUp, onExample }: { known: Known |
         <p className="cap-start-line">The Captain runs kaptn for you: it looks into your projects, gets agents working in panes, and asks before anything risky.</p>
         {agents.length > 0 && !accounts.length && <NeedsAccount who="It" className="cap-start-line" onSetUp={onSetUp} />}
         {examples.length > 0 && (
-          <div className="cap-examples" role="group" aria-label="Try asking">
+          <Box title="Try asking" className="cap-examples">
             {examples.map((x) => (
               <button key={x} className="cap-example" onClick={() => onExample(x)}>
                 {x}
               </button>
             ))}
-          </div>
+          </Box>
         )}
       </div>
     </div>

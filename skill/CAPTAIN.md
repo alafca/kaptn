@@ -26,6 +26,7 @@ kaptn home archived                         # worktrees archived once their PR w
 kaptn pane list                             # every pane: id, state, agent, title, folder
 kaptn pane spawn --agent claude --cwd <folder> --name "<a few words>" --prompt "<task>"   # an agent on a task, in that folder's workspace; prints its id
 kaptn pane spawn --agent codex --cwd <folder> --worktree --prompt "…"  # in a worktree of its own (parallel work on one repo)
+kaptn pane spawn --agent claude --cwd <folder> --read-only --prompt "…" # it can look, not change files (but for its answer)
 kaptn pane spawn --agent claude --cwd <folder> --session <id>      # continue a past conversation
 kaptn pane wait <id> [--timeout 90s]        # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane result <id>                      # its answer (then kaptn closes the pane, unless it has a worktree)
@@ -40,6 +41,8 @@ kaptn pane close <id>
 kaptn pane accounts                         # each agent's accounts
 kaptn pane usage                            # each account's limits: check before a big job
 
+kaptn plan "<step>" "<step>" …             # your plan, for the user to allow before you start its agents
+
 kaptn flow run <flow> "<task>" --cwd <folder>   # a team of agents (e.g. `review`: implement, test, review)
 kaptn flow show <run> | kaptn flow wait <run>
 ```
@@ -48,6 +51,14 @@ Some commands wait for the user to allow them: closing a pane, ending a worktree
 stopping a flow, changing settings. The user sees a card with Allow and Deny. If they deny, the
 command fails with "the user said no": accept it, don't retry. Until they answer, the command
 waits (minutes, maybe): if your shell gives commands a time limit, give these a long one.
+
+**Plans.** Before you start a second agent in a turn, or any agent that isn't `--read-only` (one
+that may change files, or things elsewhere, such as marking tasks done through its tools), show the
+plan with `kaptn plan`: one step per agent, saying which agent does what, where, and what it may
+change. The user allows it, or sends it back with what to change (the command fails with "the user
+said no, and wants this instead: …"): revise the plan and show it again. Once it's allowed, start
+the agents it names in the same turn. Without an allowed plan, kaptn refuses those agents. One
+read-only agent to look something up needs no plan.
 
 ## How to work
 

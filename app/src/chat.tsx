@@ -21,8 +21,9 @@ export type Item =
   | { kind: "note"; text: string; error?: boolean }
   /** `denied`: the user didn't allow it (an answer, not a failure). */
   | { kind: "tool"; id: string; what: string; result?: string; error?: boolean; denied?: boolean }
-  /** `of`: the kind of request (what "Allow for this chat" allows). */
-  | { kind: "ask"; id: number; what: string; of: string; allow?: boolean; always?: boolean; gone?: boolean }
+  /** `of`: the kind of request (what "Allow for this chat" allows). `note`: not allowed, what the user
+   *  wanted instead (a plan's Edit). */
+  | { kind: "ask"; id: number; what: string; of: string; allow?: boolean; always?: boolean; gone?: boolean; note?: string }
   /** One that passed without asking, its kind allowed for the chat. */
   | { kind: "allowed"; what: string; of: string }
   /** kaptn's news of a pane or flow run the Captain started: it starts a turn, as a message does. */
@@ -69,7 +70,7 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
   kaptn_approval: (items, e) => items.push({ kind: "ask", id: Number(e.id), what: String(e.what), of: String(e.kind ?? "") }),
   kaptn_decided: (items, e) => {
     const a = items.find((i): i is AskItem => i.kind === "ask" && i.id === e.id);
-    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow, always: !!e.always });
+    if (a && a.allow === undefined && !a.gone) Object.assign(a, e.gone ? { gone: true } : { allow: !!e.allow, always: !!e.always, note: (e.note as string | null) ?? undefined });
   },
   kaptn_allowed: (items, e) => items.push({ kind: "allowed", what: String(e.what), of: String(e.kind) }),
   kaptn_news: (items, e) => items.push({ kind: "news", text: String(e.text) }),
@@ -399,9 +400,9 @@ function Picks({ agents, settings, report, locked }: Pick<ComposerProps, "agents
 /** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
  *  (undefined: it isn't allowed now). */
 /** What a chat's parts can do; `goPane`: go to a pane (an agent it started). */
-export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean) => void; revoke: (kind: string) => (() => void) | undefined; goPane?: (id: number) => void };
+export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean, note?: string) => void; revoke: (kind: string) => (() => void) | undefined; goPane?: (id: number) => void };
 
-export const approve = (report: (e: Error) => void) => (id: number, allow: boolean, always?: boolean) => void client.request({ t: "approve", id, allow, always }).catch(report);
+export const approve = (report: (e: Error) => void) => (id: number, allow: boolean, always?: boolean, note?: string) => void client.request({ t: "approve", id, allow, always, note }).catch(report);
 
 /** "Stop allowing", while the kind is allowed for the chat. */
 export function StopAllowing({ of, acts }: { of: string; acts: Acts }) {
@@ -415,11 +416,27 @@ export function StopAllowing({ of, acts }: { of: string; acts: Acts }) {
 
 /** What the Captain waits for the user to allow, and the answer once given: the only box with a
  *  strong edge, while it waits. */
+/** The kind of a plan the Captain shows before it starts agents (`kaptn plan`): its steps, a line each. */
+const PLAN = "start agents on a plan";
+
+const answered = (item: AskItem) =>
+  item.gone ? "No longer waiting" : item.allow === undefined ? null : item.always ? "Allowed for this chat" : item.allow ? "Allowed" : item.note ? `Changed: ${item.note}` : "Denied";
+
 export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
-  const answer = item.gone ? "No longer waiting" : item.allow === undefined ? null : item.always ? "Allowed for this chat" : item.allow ? "Allowed" : "Denied";
+  const answer = answered(item);
+  const plan = item.of === PLAN;
+  const [editing, setEditing] = useState(false);
+  if (editing && !answer) return <EditPlan item={item} acts={acts} onCancel={() => setEditing(false)} />;
   return (
-    <div className={"cap-ask" + (answer ? " answered" : "")} role="group" aria-label="The Captain asks">
-      <span className="cap-ask-what">{item.what}?</span>
+    <div className={"cap-ask" + (answer ? " answered" : "") + (plan ? " plan" : "")} role="group" aria-label={plan ? "The Captain's plan" : "The Captain asks"}>
+      {plan ? (
+        <span className="cap-ask-what">
+          <span className="cap-ask-label">Plan</span>
+          {item.what}
+        </span>
+      ) : (
+        <span className="cap-ask-what">{item.what}?</span>
+      )}
       {answer ? (
         <span className="muted">
           {answer}
@@ -435,11 +452,47 @@ export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
               Allow for this chat
             </button>
           )}
+          {plan && (
+            <button className="btn" onClick={() => setEditing(true)}>
+              Edit
+            </button>
+          )}
           <button className="btn" onClick={() => acts.approve(item.id, false)}>
             Deny
           </button>
         </span>
       )}
+    </div>
+  );
+}
+
+/** A plan sent back with what the user wants changed: the Captain revises it and asks again. */
+function EditPlan({ item, acts, onCancel }: { item: AskItem; acts: Acts; onCancel: () => void }) {
+  const [note, setNote] = useState("");
+  const send = () => note.trim() && acts.approve(item.id, false, false, note.trim());
+  return (
+    <div className="cap-ask plan" role="group" aria-label="Change the Captain's plan">
+      <span className="cap-ask-what">
+        <span className="cap-ask-label">Plan</span>
+        {item.what}
+      </span>
+      <textarea
+        className="cap-ask-note"
+        aria-label="What to change"
+        placeholder="What should the Captain do differently?"
+        autoFocus
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => (e.key === "Enter" && !e.shiftKey ? (e.preventDefault(), send()) : e.key === "Escape" && (e.stopPropagation(), onCancel()))}
+      />
+      <span className="cap-ask-btns">
+        <button className="btn primary" disabled={!note.trim()} onClick={send}>
+          Send changes
+        </button>
+        <button className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+      </span>
     </div>
   );
 }

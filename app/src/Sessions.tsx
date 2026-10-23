@@ -125,9 +125,10 @@ export function Conversations(p: Props) {
           <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
             {!shown.length && <p className="palette-none">{empty}</p>}
             {byDay(shown, today).map((g) => (
-              <div key={g.name} role="group" aria-label={g.name}>
-                <div className="ses-day" aria-hidden>
-                  {g.name}
+              <div key={g.name} role="group" aria-label={g.name} className="box">
+                <div className="box-head" aria-hidden>
+                  <span className="box-title">{g.name}</span>
+                  <span className="box-count">{g.rows.length}</span>
                 </div>
                 {g.rows.map(([c, n]) => (
                   <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>

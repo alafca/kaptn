@@ -67,13 +67,18 @@ struct Running {
     proc: Proc,
     /// On a turn: from its message to its end (a stream's `result`, a turn's process ending).
     on_turn: bool,
-    /// Off a turn, its stream is on a run of its own (a background task it started finished): until
-    /// that run's result, a message waits, or that result would be taken for its answer.
+    /// Off a turn, its stream is on a run of its own (a background task it started finished). Shown
+    /// as working, but a message doesn't wait for it: such a run may never say its result. The
+    /// message's turn then ends on the next result, that run's or its own (a stream reads its stdin
+    /// in order, so the answer still comes; at worst the turn looks over a moment early).
     unprompted: bool,
     /// Its model changed during a turn: its stream ends before the next, which resumes on the new one.
     restart: bool,
     /// Messages that came during that turn: they go as the next.
     pending: Vec<String>,
+    /// This turn's: agents it started, and whether the user allowed its plan (`may_start`).
+    started: u32,
+    planned: bool,
     /// Signs its `kaptn` requests (as a pane's token does).
     token: String,
     /// The kinds of request it may make without asking ("Allow for this conversation"), read from
@@ -116,7 +121,7 @@ impl Proc {
 
 impl Running {
     fn new(allowed: BTreeSet<Kind>) -> Running {
-        Running { proc: Proc::None, on_turn: false, unprompted: false, restart: false, pending: vec![], token: crate::lifecycle::secret(), allowed, last: Instant::now() }
+        Running { proc: Proc::None, on_turn: false, unprompted: false, restart: false, pending: vec![], started: 0, planned: false, token: crate::lifecycle::secret(), allowed, last: Instant::now() }
     }
 
     /// On a turn, or on a run of its own.
@@ -124,14 +129,14 @@ impl Running {
         self.on_turn || self.unprompted
     }
 
-    /// Takes `message`: Some, a turn on it now; None, it's the next turn's (it's busy).
+    /// Takes `message`: Some, a turn on it now; None, it's the next turn's (one is going).
     fn take(&mut self, message: String) -> Option<String> {
         self.last = Instant::now();
-        if self.busy() {
+        if self.on_turn {
             self.pending.push(message);
             return None;
         }
-        self.on_turn = true;
+        (self.on_turn, self.started, self.planned) = (true, 0, false);
         Some(message)
     }
 
@@ -140,6 +145,14 @@ impl Running {
         (self.on_turn, self.unprompted, self.last) = (false, false, Instant::now());
         let next = std::mem::take(&mut self.pending);
         (!next.is_empty()).then(|| next.join("\n\n")).and_then(|m| self.take(m))
+    }
+
+    /// Whether this turn may start an agent now (counted if so): its plan was allowed (or plans are,
+    /// for the conversation), or it's the turn's first agent and read-only.
+    fn may_start(&mut self, read_only: bool) -> bool {
+        let may = self.planned || self.allowed.contains(&Kind::Plan) || (read_only && self.started == 0);
+        self.started += u32::from(may);
+        may
     }
 
     /// Process `slot` said a result: a stream's turn, or its run of its own, is over (a turn's own
@@ -182,8 +195,11 @@ struct Waiting {
     thread: u64,
     kind: Kind,
     what: String,
-    tx: tokio::sync::oneshot::Sender<bool>,
+    tx: tokio::sync::oneshot::Sender<Decision>,
 }
+
+/// The user's answer: allowed, or not (with what they want instead, if they said).
+type Decision = Result<(), Option<String>>;
 
 /// A kind of request the Captain asks the user about first (`gate`), as the card and the chat say
 /// it: what "Allow for this conversation" allows. Logs keep it as said, older ones too.
@@ -223,6 +239,8 @@ pub enum Kind {
     StopFlow,
     #[serde(rename = "restart kaptn")]
     Restart,
+    #[serde(rename = "start agents on a plan")]
+    Plan,
 }
 
 /// A thread stops going after this long without a turn.
@@ -815,6 +833,7 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Req::WorktreeEnd { .. } | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } => describe_ship(st, req),
         Req::Archive { .. } | Req::Restore { .. } | Req::ArchivedRemove { .. } => describe_archive(st, req),
         Req::Restart => Some((Kind::Restart, "Restart kaptn".into())),
+        Req::Plan { steps } => Some((Kind::Plan, steps.iter().map(|s| format!("- {}", s.trim())).collect::<Vec<_>>().join("\n"))),
         _ => describe_flow(req),
     }
 }
@@ -911,17 +930,39 @@ fn fresh_id() -> u64 {
 /// starts has the thread for its parent (`by`), so the thread hears when that's done or needs the
 /// user (wake.rs).
 pub async fn request(st: &Arc<St>, thread: u64, req: Req, by: Caller) -> Msg {
-    match gate(st, &req) {
+    if let Req::Spawn(s) = &req
+        && s.agent.is_some()
+        && !may_start(st, thread, s.read_only)
+    {
+        return Msg::error(NO_PLAN);
+    }
+    let plan = matches!(req, Req::Plan { .. });
+    let answer = match gate(st, &req) {
         Some((kind, what)) if st.captain.running.lock().unwrap().get(&thread).is_some_and(|r| r.allowed.contains(&kind)) => {
             log(st, thread, json!({"type": "kaptn_allowed", "kind": kind, "what": what}));
             run(st, req, by).await
         }
         Some((kind, what)) => approval(st, thread, kind, what, req, by).await,
         None => run(st, req, by).await,
+    };
+    if plan && matches!(answer, Msg::Ok) && let Some(r) = st.captain.running.lock().unwrap().get_mut(&thread) {
+        r.planned = true;
     }
+    answer
+}
+
+/// What starting an agent without a plan answers.
+const NO_PLAN: &str = "show the user your plan first: kaptn plan \"<step>\" \"<step>\" ... (needed before a second agent in a turn, or one that can change things; one --read-only agent needs none)";
+
+fn may_start(st: &St, thread: u64, read_only: bool) -> bool {
+    st.captain.running.lock().unwrap().get_mut(&thread).is_none_or(|r| r.may_start(read_only))
 }
 
 async fn run(st: &Arc<St>, req: Req, by: Caller) -> Msg {
+    // A plan allowed is all it does: the agents it names are started after.
+    if let Req::Plan { .. } = req {
+        return Msg::Ok;
+    }
     match crate::engine::dispatch(st, req, by) {
         Answer::Now(m) => m,
         Answer::Later(f) => f.await,
@@ -948,22 +989,25 @@ async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req,
     st.captain.approvals.lock().unwrap().insert(id, Waiting { thread, kind, what: what.clone(), tx });
     log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": what}));
     tell_threads(st);
-    if !rx.await.unwrap_or(false) {
-        return Msg::error(SAID_NO);
+    match rx.await {
+        Ok(Ok(())) => run(st, req, by).await,
+        Ok(Err(Some(note))) => Msg::error(format!("{SAID_NO}, and wants this instead: {note}")),
+        _ => Msg::error(SAID_NO),
     }
-    run(st, req, by).await
 }
 
-/// The user's answer to approval `id` (`always`: its kind passes for the rest of the thread).
-pub fn decide(st: &St, id: u64, allow: bool, always: bool) -> Msg {
+/// The user's answer to approval `id` (`always`: its kind passes for the rest of the thread; `note`:
+/// not allowed, what they want instead).
+pub fn decide(st: &St, id: u64, allow: bool, always: bool, note: Option<String>) -> Msg {
     let Some(Waiting { thread, kind, tx, .. }) = st.captain.approvals.lock().unwrap().remove(&id) else { return Msg::error("that isn't waiting any more") };
     let always = allow && always;
+    let note = note.map(|n| n.trim().to_string()).filter(|n| !allow && !n.is_empty());
     if always && let Some(r) = st.captain.running.lock().unwrap().get_mut(&thread) {
         r.allowed.insert(kind);
     }
     // The Captain's command may have given up waiting meanwhile: then nothing happens.
-    let heard = tx.send(allow).is_ok();
-    log(st, thread, json!({"type": "kaptn_decided", "id": id, "allow": allow, "always": always, "kind": kind, "gone": !heard}));
+    let heard = tx.send(if allow { Ok(()) } else { Err(note.clone()) }).is_ok();
+    log(st, thread, json!({"type": "kaptn_decided", "id": id, "allow": allow, "always": always, "kind": kind, "note": note, "gone": !heard}));
     tell_threads(st);
     if always {
         tell_allowed(st, thread);
@@ -1021,7 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_during_a_streams_run_of_its_own_waits_for_that_runs_result() {
+    fn a_message_during_a_streams_run_of_its_own_goes_now() {
         let (mut r, child) = (Running::new(BTreeSet::new()), Slot::default());
         r.take("one".into());
         r.proc = Proc::Stream { child: child.clone(), stdin: Arc::new(Mutex::new(Box::new(std::io::sink()))) };
@@ -1030,9 +1074,26 @@ mod tests {
         assert!(!r.stirred(&Slot::default()) && !r.busy(), "another process's");
         assert!(r.stirred(&child) && r.busy(), "a background task finished: a run of its own");
         assert!(!r.stirred(&child), "told once");
-        assert!(r.take("two".into()).is_none(), "the user's message waits: that run's result isn't its answer");
-        assert_eq!(r.answered(&child).as_deref(), Some("two"), "its run's over: the message's turn");
+        assert_eq!(r.take("two".into()).as_deref(), Some("two"), "the user's message doesn't wait: that run may never end");
+        assert!(r.take("three".into()).is_none(), "a turn is going: queued");
+        assert_eq!(r.answered(&child).as_deref(), Some("three"), "a result: the next turn");
         assert!(r.on_turn && !r.unprompted);
+    }
+
+    #[test]
+    fn a_turn_starts_one_read_only_agent_or_more_on_a_plan() {
+        let mut r = Running::new(BTreeSet::new());
+        r.take("one".into());
+        assert!(!r.may_start(false), "one that can change things: a plan first");
+        assert!(r.may_start(true), "the turn's first, read-only");
+        assert!(!r.may_start(true), "a second: a plan first");
+        r.planned = true;
+        assert!(r.may_start(false) && r.may_start(false), "on the plan the user allowed");
+        r.next();
+        r.take("two".into());
+        assert!(!r.planned && !r.may_start(false), "the next turn plans again");
+        r.allowed.insert(Kind::Plan);
+        assert!(r.may_start(false), "plans allowed for the conversation");
     }
 
     #[test]

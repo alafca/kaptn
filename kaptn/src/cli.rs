@@ -50,6 +50,9 @@ enum Cmd {
         /// In a new worktree of the folder's repository, on a branch of its own (kaptn/<agent>-<id>).
         #[arg(long)]
         worktree: bool,
+        /// It can't change files, but for its answer (its agent's own sandbox).
+        #[arg(long)]
+        read_only: bool,
         /// Continues this past conversation (`kaptn home sessions`) instead of starting one.
         #[arg(long)]
         session: Option<String>,
@@ -146,10 +149,10 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
     let field = |k: &'static str| move |r: &Value| r[k].as_str().unwrap_or_default().trim_end().to_string();
     match cmd {
         Cmd::List => out(&ask(json!({"t": "list"}))?, &list_text),
-        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree, session } => {
+        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree, read_only, session } => {
             let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()));
             let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
-            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree, "session": session});
+            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree, "read_only": read_only, "session": session});
             out(&ask(req)?, &|r| r["id"].to_string());
         }
         Cmd::Send { id, text, no_enter } => quiet(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, as_json),
@@ -590,6 +593,19 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
     let req = json!({"t": "notify", "pane": pane, "state": state, "session": session, "reason": reason});
     let _ = ask_within(req, Duration::from_secs(3));
     Ok(())
+}
+
+/// `kaptn plan "<step>" …`: the Captain's plan, shown to the user to allow before its agents start.
+/// Exit 0: allowed; 1: not (what they want instead, if they said, is printed).
+pub fn plan(steps: &[String]) -> i32 {
+    if steps.iter().all(|s| s.trim().is_empty()) {
+        eprintln!("usage: kaptn plan \"<step>\" [\"<step>\" ...]");
+        return 1;
+    }
+    match ask(json!({"t": "plan", "steps": steps})) {
+        Ok(_) => (println!("allowed"), 0).1,
+        Err(e) => (eprintln!("kaptn plan: {e}"), 1).1,
+    }
 }
 
 /// `kaptn restart`: ends the daemon so the next window or command starts this build's. Its panes stay

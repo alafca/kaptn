@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { client } from "./client";
 import type { AccountUsage, Agent, Tokens } from "./protocol";
-import { AccountNav, EmptyAccounts, Page } from "./widgets";
+import { AccountNav, Box, EmptyAccounts, Page } from "./widgets";
 import { tokens } from "./util";
 import { dateTime, longDay, weekday } from "./format";
 
@@ -30,10 +30,7 @@ const resetsIn = (unix: number) => {
 function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: string; limitsHelp: string }) {
   const u = a.usage!;
   return (
-    <div className="limits">
-      <div className="limits-title">
-        {agentName} usage · {a.name}
-      </div>
+    <Box title={`${agentName} usage · ${a.name}`} className="limits">
       {u.limits.length ? (
         u.limits.map((l) => (
           <div key={l.label} className="limit">
@@ -51,7 +48,7 @@ function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: stri
         <p className="settings-help">{limitsHelp}</p>
       )}
       {u.limits_at && <div className="limit-reset">As of {dateTime(u.limits_at * 1000)}</div>}
-    </div>
+    </Box>
   );
 }
 
@@ -123,12 +120,12 @@ function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; day
         <Tile label={u.sessions === 1 ? "Conversation" : "Conversations"} value={String(u.sessions)} />
       </div>
 
-      <div className="vs-group-name">Tokens per day</div>
-      <DailyBars series={series} cache={cache} setCache={setCache} />
+      <Box title="Tokens per day" className="usage-chart">
+        <DailyBars series={series} cache={cache} setCache={setCache} />
+      </Box>
 
       {models.length > 0 && (
-        <>
-          <div className="vs-group-name">Models (last {days} days)</div>
+        <Box title={`Models · last ${days} days`}>
           <table className="models">
             <tbody>
               {models.map(([m, n]) => (
@@ -139,7 +136,7 @@ function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; day
               ))}
             </tbody>
           </table>
-        </>
+        </Box>
       )}
     </div>
   );
@@ -147,10 +144,9 @@ function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; day
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
-    <div className="tile">
+    <Box title={label} className="tile">
       <div className="tile-value">{value}</div>
-      <div className="tile-label">{label}</div>
-    </div>
+    </Box>
   );
 }
 

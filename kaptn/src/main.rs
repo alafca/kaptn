@@ -97,6 +97,7 @@ fn main() -> anyhow::Result<()> {
         Some("pane") => std::process::exit(cli::run(&rest())),
         Some("flow") => std::process::exit(cli::flow(&rest())),
         Some("home") => std::process::exit(cli::home(&rest())),
+        Some("plan") => std::process::exit(cli::plan(&rest())),
         Some("--version" | "version") => {
             println!("kaptn {BUILD}");
             Ok(())

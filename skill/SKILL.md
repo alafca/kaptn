@@ -18,6 +18,7 @@ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a ta
          [--name reviewer] [--tab]                #   its name in the window; a tab of its own
          [--worktree]                             #   its own worktree beside the repo (branch kaptn/<agent>-<id>):
                                                   #   it edits apart from you; the user merges it when closing the pane
+         [--read-only]                            #   it can't change files, but for its answer (reviews, research)
          [--session <id>]                         #   continues a past conversation (kaptn home sessions)
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)

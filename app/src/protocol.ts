@@ -148,7 +148,7 @@ export type Req =
   | { t: "captainthread"; id: number }
   | { t: "captainedit"; id: number; title?: string; pinned?: boolean }
   | { t: "captaindelete"; id: number }
-  | { t: "approve"; id: number; allow: boolean; always?: boolean }
+  | { t: "approve"; id: number; allow: boolean; always?: boolean; note?: string }
   | { t: "captainrevoke"; thread: number; kind: string }
   | { t: "memory"; cwd: string }
   | ({ t: "worktreeend"; merge: boolean } & Target)

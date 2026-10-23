@@ -42,6 +42,21 @@ export function PageHead({ title, children }: { title: React.ReactNode; children
   );
 }
 
+/** A square box: a strip with its title (and count, and an action), then what's in it. The look of
+ *  every view's groups. `tone` "needs": it waits on the user (an amber edge). */
+export function Box({ title, count, tone, action, className, children }: { title: string; count?: number; tone?: "needs"; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return (
+    <section className={["box", tone, className].filter(Boolean).join(" ")} aria-label={title}>
+      <header className="box-head">
+        <h2 className="box-title">{title}</h2>
+        {count ? <span className="box-count">{count}</span> : null}
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
 /** A main view: it fills the window beside the sidebar (a place, not a pop-up: Escape leaves it be;
  *  the sidebar and the palette go elsewhere). `actions`: in its head, after the title. */
 export function Page({ title, className, actions, children }: { title: string; className?: string; actions?: React.ReactNode; children: React.ReactNode }) {
