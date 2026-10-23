@@ -650,13 +650,17 @@ label.set-row { cursor: pointer; }
 
 /* Home: triage first. A greeting with how things stand, then square boxes: Needs you across the top
    (an amber edge while something waits), Running, Branches and Continue side by side (stacked when
-   narrow), the recent folders. The Captain floats at the bottom, the page fading out under it. */
+   narrow; three rows each, the rest behind "Show all"), the recent folders, and the Captain's box at
+   the bottom. */
 .home .page-body { overflow-y: auto; }
 .home-body { flex: 1 0 auto; width: 100%; max-width: 1120px; margin: 0 auto; padding: var(--sp-7) var(--sp-7) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-6); }
 .home-hello { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-6); }
 .home-hello h2 { margin: 0; font: 600 var(--text-xl)/1.1 var(--ui); letter-spacing: -0.01em; }
 .home-hello p { margin: 0; color: var(--muted); font: var(--text-xs)/1.4 var(--mono); font-variant-numeric: tabular-nums; }
 .home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-6); align-items: start; }
+/* the boxes side by side: one height, their strip and three rows (Home's SIDE_ROWS); one shown in
+   full grows on its own */
+.home-grid > .home-sec { min-height: calc(37px + 3 * 41px + 2px); }
 /* a box: a strip with its label, count and action, then its rows, a line between them; the boxes
    slide in one after another (no fade: text is never caught faint, for the eye or a contrast check) */
 .home-sec { min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); animation: slide-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -684,9 +688,9 @@ label.set-row { cursor: pointer; }
 :is(.home-row, .cap-thread) .dot-slot { order: 0; width: 10px; justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .home-sec { animation: none; } }
 
-/* the Captain: a box floating at the bottom (the current chat's title and last reply, and the box to
-   message it), the page fading out under it */
-.home-dock { position: sticky; bottom: 0; z-index: 1; padding: var(--sp-6) var(--sp-7) var(--sp-7); background: linear-gradient(transparent, var(--bg) 40%); }
+/* the Captain: a box at the bottom of the page (the current chat's title and last reply, and the box to
+   message it); more above it (all the folders) pushes it down */
+.home-dock { padding: var(--sp-6) var(--sp-7) var(--sp-7); }
 .home-dock-box { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border-strong); box-shadow: var(--shadow-modal), inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); transition: border-color var(--dur-fast); }
 .home-dock-box:focus-within { border-color: var(--accent); }
 .home-captain-head { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: 36px; padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); }

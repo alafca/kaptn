@@ -592,7 +592,6 @@ export default function App() {
         { ...cmd.renameWorkspace, run: () => setRenaming({ kind: "ws", id: w.id }) },
         { ...cmd.changeFolder, run: () => changeFolder(w) },
         { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: w.path }).catch(report) },
-        ...moveItems(ref.current!.workspaces, w, "Move up", "Move down", (from, to) => update((l) => ({ ...l, workspaces: move(l.workspaces, from, to) }))),
         { ...cmd.closeWorkspace, danger: true, run: () => closeWorkspace(w.id) },
       ],
     });

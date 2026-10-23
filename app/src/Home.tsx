@@ -1,6 +1,6 @@
 // Home: triage first. A greeting with how things stand, then boxes: what needs you, what's running,
 // the branches in flight, conversations to continue, your recent folders; the Captain's current chat
-// floats at the bottom, with a message box that opens the Captain view. Arrows move through the rows;
+// at the bottom, with a message box that opens the Captain view. Arrows move through the rows;
 // Enter acts.
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FolderOpen } from "lucide-react";
@@ -75,8 +75,8 @@ export function Home(p: Props) {
         <Greeting working={running.length} needs={needs.length + (onCard ? 1 : 0)} prs={prs} now={now} />
         <Rows title="Needs you" tone="needs" rows={needs} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
         <div className="home-grid">
-          <Rows title="Running now" rows={running} empty="Nothing running." />
-          <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
+          <Rows title="Running now" rows={running} limit={SIDE_ROWS} empty="Nothing running." />
+          <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} limit={SIDE_ROWS} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
           <Continue onResume={p.onResume} report={p.report} />
         </div>
         <Folders {...p} {...s} />
@@ -85,6 +85,10 @@ export function Home(p: Props) {
     </Page>
   );
 }
+
+/** The boxes side by side show this many rows each (one height for all three: main.css), the rest
+ *  behind "Show all". */
+const SIDE_ROWS = 3;
 
 /** Good morning, and how things stand: "3 working · 1 needs you · 2 PRs open". */
 function Greeting({ working, needs, prs, now }: { working: number; needs: number; prs: number; now: number }) {
@@ -111,7 +115,7 @@ function useNow() {
 
 // ---- the Captain ----
 
-/** The current chat, floating at the bottom: its title and the Captain's last reply (or what it waits
+/** The current chat, at the bottom: its title and the Captain's last reply (or what it waits
  *  on you for), and the box to message it; sending opens the Captain view. */
 function CaptainCard(p: Props & Shared) {
   const id = p.thread;
@@ -186,13 +190,21 @@ function Panel({ title, count, tone, action, children }: { title: string; count?
   );
 }
 
-/** A box of rows, their count in its strip; `empty`: what it says with none. */
-function Rows({ title, rows, empty, tone }: { title: string; rows: Row[]; empty: string; tone?: "needs" }) {
+/** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
+ *  many shown, the rest behind "Show all". */
+function Rows({ title, rows, empty, tone, limit }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const more = limit !== undefined && rows.length > limit;
+  const toggle = more && (
+    <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? "Show fewer" : `Show all ${rows.length}`} <ChevronDown size={13} aria-hidden />
+    </button>
+  );
   return (
-    <Panel title={title} count={rows.length} tone={rows.length ? tone : undefined}>
+    <Panel title={title} count={rows.length} tone={rows.length ? tone : undefined} action={toggle}>
       {rows.length ? (
         <div className="home-rows">
-          {rows.map((r, i) => (
+          {(more && !all ? rows.slice(0, limit) : rows).map((r, i) => (
             <div key={r.key} className="home-line">
               <button className="home-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
                 <span className="dot-slot">
@@ -342,14 +354,14 @@ function branchRows({ panes, name, ships, onPane, openUrl }: Props & Shared): Ro
 /** The last few conversations of every account, to continue (as the Conversations view does). */
 function Continue({ onResume, report }: Pick<Props, "onResume" | "report">) {
   const [list, setList] = useState<Conversation[] | "failed" | null>(null);
-  const load = () => (setList(null), void client.request({ t: "sessions" }).then((m) => setList(m.sessions.slice(0, 3)), (e) => (setList("failed"), report(e))));
+  const load = () => (setList(null), void client.request({ t: "sessions" }).then((m) => setList(m.sessions.slice(0, 10)), (e) => (setList("failed"), report(e))));
   useEffect(load, []);
   if (!Array.isArray(list))
     return (
       <Panel title="Continue">{list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="home-empty">Reading your conversations…</p>}</Panel>
     );
   const rows: Row[] = list.map((c) => ({ key: c.id, text: c.title, meta: [basename(c.cwd), ago(c.updated)].filter(Boolean).join(" · "), title: `${c.cwd}. Click to continue it in a new tab.`, go: () => onResume(c) }));
-  return <Rows title="Continue" rows={rows} empty="No past conversations yet." />;
+  return <Rows title="Continue" rows={rows} limit={SIDE_ROWS} empty="No past conversations yet." />;
 }
 
 /** A section that couldn't be read: what failed, and a way to try again. */

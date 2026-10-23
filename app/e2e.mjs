@@ -1071,7 +1071,7 @@ step("an archived worktree: under Conversations, restored from its branch on ori
 });
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
-  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder…", "Open in File Explorer", "Move down", "Close workspace"]);
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder", "Open in File Explorer", "Close workspace"]);
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });

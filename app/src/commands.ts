@@ -122,7 +122,7 @@ export function commands(a: CommandActions) {
     closeTab: { label: "Close tab", group: tab, run: a.closeTab },
     newWorkspace: { label: "New workspace…", group: ws, keys: K.workspace, run: a.newWorkspace },
     renameWorkspace: { label: "Rename workspace", group: ws, run: a.renameWorkspace },
-    changeFolder: { label: "Change workspace folder…", group: ws, run: a.changeFolder },
+    changeFolder: { label: "Change workspace folder", group: ws, run: a.changeFolder },
     nextWs: { label: "Next workspace", group: ws, keys: K.nextWs, run: () => a.cycleWorkspace(1) },
     prevWs: { label: "Previous workspace", group: ws, keys: K.prevWs, run: () => a.cycleWorkspace(-1) },
     closeWorkspace: { label: "Close workspace", group: ws, run: a.closeWorkspace },
