@@ -154,7 +154,7 @@ function Said({ items, busy, ask, acts }: { items: Item[]; busy: boolean; ask?: 
   return (
     <div className="home-said">
       {ask ? (
-        <Ask item={ask} acts={acts} />
+        <Ask key={ask.id} item={ask} acts={acts} />
       ) : (
         <p className="home-said-text" title={reply}>
           {busy ? "Working on it…" : reply || "No reply yet."}

@@ -43,12 +43,13 @@ export function PageHead({ title, children }: { title: React.ReactNode; children
 }
 
 /** A square box: a strip with its title (and count, and an action), then what's in it. The look of
- *  every view's groups. `tone` "needs": it waits on the user (an amber edge). */
-export function Box({ title, count, tone, action, className, children }: { title: string; count?: number; tone?: "needs"; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
+ *  every view's groups. `tone` "needs": it waits on the user (an amber edge); `h`: its heading's
+ *  level (h3 under a pop-up's own h2). */
+export function Box({ title, count, tone, action, className, h: H = "h2", children }: { title: string; count?: number; tone?: "needs"; action?: React.ReactNode; className?: string; h?: "h2" | "h3"; children: React.ReactNode }) {
   return (
     <section className={["box", tone, className].filter(Boolean).join(" ")} aria-label={title}>
       <header className="box-head">
-        <h2 className="box-title">{title}</h2>
+        <H className="box-title">{title}</H>
         {count ? <span className="box-count">{count}</span> : null}
         {action}
       </header>

@@ -144,7 +144,7 @@ function AccountView({ a, days, agent, cache, setCache }: { a: AccountUsage; day
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
-    <Box title={label} className="tile">
+    <Box title={label}>
       <div className="tile-value">{value}</div>
     </Box>
   );

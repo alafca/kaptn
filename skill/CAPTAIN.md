@@ -57,7 +57,7 @@ that may change files, or things elsewhere, such as marking tasks done through i
 plan with `kaptn plan`: one step per agent, saying which agent does what, where, and what it may
 change. The user allows it, or sends it back with what to change (the command fails with "the user
 said no, and wants this instead: …"): revise the plan and show it again. Once it's allowed, start
-the agents it names in the same turn. Without an allowed plan, kaptn refuses those agents. One
+the agents it names in the same turn. Without an allowed plan, kaptn refuses to start them. One
 read-only agent to look something up needs no plan.
 
 ## How to work

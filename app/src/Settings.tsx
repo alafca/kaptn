@@ -143,7 +143,7 @@ export function Settings(props: {
                   <p className="settings-help">Colors for the window and the terminals.</p>
                   <div role="radiogroup" aria-label="Theme" className="set-cards">
                     {THEME_GROUPS.map(([group, themes]) => (
-                      <Box key={group} title={group}>
+                      <Box key={group} title={group} h="h3">
                         <div className="themes">
                           {themes.map((t) => (
                             <label key={t.id} className={"choice" + (t.id === props.theme ? " on" : "")}>
@@ -169,7 +169,7 @@ export function Settings(props: {
 
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
-                  <Box key={group} title={group || "Other"}>
+                  <Box key={group} title={group || "Other"} h="h3">
                     <ul className="settings-commands">
                       {rows.map(([c]) => (
                         <li key={c.label}>
@@ -319,7 +319,7 @@ type SetFn = (key: string, value: unknown) => Promise<void>;
 /** A group of settings: a box of rows. */
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Box title={title} className="set-card">
+    <Box title={title} className="set-card" h="h3">
       {children}
     </Box>
   );
@@ -328,15 +328,15 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 /** One setting: its name and a line of help, its control on the right. `label`: the whole row is
  *  the control's label, so a click anywhere on it works the control (a switch). */
 function Row({ title, help, label, children }: { title: string; help?: string; label?: boolean; children: React.ReactNode }) {
-  const Box = label ? "label" : "div";
+  const Line = label ? "label" : "div";
   return (
-    <Box className="set-row">
+    <Line className="set-row">
       <span>
         <b>{title}</b>
         {help && <span className="vs-help">{help}</span>}
       </span>
       {children}
-    </Box>
+    </Line>
   );
 }
 

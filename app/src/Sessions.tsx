@@ -124,6 +124,7 @@ export function Conversations(p: Props) {
           </div>
           <div ref={list} id={id} className="ses-list" role="listbox" aria-label="Conversations">
             {!shown.length && <p className="palette-none">{empty}</p>}
+            {/* a box by hand: a listbox holds groups and options, not Box's section and heading */}
             {byDay(shown, today).map((g) => (
               <div key={g.name} role="group" aria-label={g.name} className="box">
                 <div className="box-head" aria-hidden>

@@ -364,7 +364,7 @@ mod tests {
         std::fs::write(project.join("empty.jsonl"), line(serde_json::json!({"type": "mode"}))).unwrap();
         let scripted = line(serde_json::json!({"type": "user", "entrypoint": "sdk-cli", "cwd": "C:\\tmp", "message": {"content": "Say hi"}}));
         std::fs::write(project.join("p.jsonl"), scripted).unwrap();
-        let helper = line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": crate::prompt::hand_off(&dir, 7, "x", true).unwrap()}}));
+        let helper = line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": crate::prompt::hand_off(&dir, 7, "x", true, &dir.join(".kaptn/out")).unwrap()}}));
         std::fs::write(project.join("h.jsonl"), helper).unwrap();
         let found = browse(Store::ClaudeTranscripts, &dir);
         assert_eq!(found.len(), 1, "a transcript with nothing typed, a scripted one, or a helper's isn't listed");
@@ -396,7 +396,7 @@ mod tests {
         let line = |text: String| serde_json::json!({"type": "user", "cwd": "/work/x", "message": {"content": text}}).to_string() + "\n";
         std::fs::write(project.join("mine.jsonl"), line("Fix the login bug".into())).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(project.join("helper.jsonl"), line(crate::prompt::hand_off(&dir, 7, "x", true).unwrap())).unwrap();
+        std::fs::write(project.join("helper.jsonl"), line(crate::prompt::hand_off(&dir, 7, "x", true, &dir.join(".kaptn/out")).unwrap())).unwrap();
         assert_eq!(last(Store::ClaudeTranscripts, &dir, &dir, cwd).as_deref(), Some("mine"), "the helper's is newer, yours goes on");
         std::fs::remove_dir_all(&dir).unwrap();
     }

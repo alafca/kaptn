@@ -81,7 +81,7 @@ kbd {
 .mono { font-family: var(--mono); }
 
 /* One section label everywhere: small, uppercase, muted. */
-.section, .box-title, .cap-group, .palette-group, .vs-agent, .vs-group-name, .fi-title {
+.section, .box-title, .cap-group, .cap-ask-label, .palette-group, .vs-agent, .vs-group-name, .fi-title {
   margin: 0;
   font: 600 var(--text-xs)/1 var(--ui);
   letter-spacing: 0.08em;
@@ -89,13 +89,11 @@ kbd {
   color: var(--muted);
 }
 
-/* Buttons: secondary (outlined) by default; primary, ghost and danger beside it. */
+/* Buttons: secondary (outlined) by default; primary and danger beside it. */
 .btn { padding: var(--sp-3) var(--sp-5); border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text); transition: background var(--dur-fast); }
 .btn:hover:not(:disabled) { background: var(--hover); }
 .btn.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
-.btn.ghost { color: var(--muted); border-color: transparent; }
-.btn.ghost:hover:not(:disabled) { color: var(--text); }
 .btn.danger { color: var(--on-danger); background: var(--danger); border-color: var(--danger); font-weight: 600; }
 .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, var(--text)); }
 .btn:disabled { color: var(--text-disabled); background: transparent; border-color: var(--border); }
@@ -129,8 +127,31 @@ kbd {
 .nav-item.on, .ses-row.sel, .palette [role="option"].sel, .vs-account.on, .mention.sel, .settings .choice.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 
 /* A card: a group on its own panel. */
-.project, .run, .account-card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); }
-.account-card { border-radius: 0; }
+.project, .run, .account-card { border: 1px solid var(--border); background: var(--panel); }
+.project, .run { border-radius: var(--radius-lg); }
+
+/* A box (every view's groups: widgets.tsx Box): square, a strip with its label, count and action,
+   then its rows, a line between them. The strip and a row: their heights. */
+:root { --box-head: 36px; --box-row: 40px; }
+.box { min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); }
+.box.needs { border-color: var(--state-needs); }
+.box-head, .home-captain-head, .cap-group { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: var(--box-head); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); }
+.box-head, .cap-group { background: var(--raised); }
+:is(.box-head, .home-captain-head) .box-title, .cap-group, .cap-ask-label { font-family: var(--mono); font-weight: 500; letter-spacing: 0.12em; }
+.box.needs .box-title { color: var(--state-needs); }
+.box-count { padding: var(--sp-1) var(--sp-3); font: 600 var(--text-xs)/1 var(--mono); color: var(--bg); background: var(--muted); font-variant-numeric: tabular-nums; }
+.box.needs .box-count { background: var(--state-needs); }
+.box-empty { margin: 0; padding: var(--sp-5); color: var(--muted); }
+.box-rows { display: flex; flex-direction: column; }
+.box-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; min-height: var(--box-row); padding-right: var(--sp-4); border-bottom: 1px solid var(--border); transition: background-color var(--dur-fast); }
+.box-line:last-child { border-bottom: 0; }
+.box-line:hover { background: var(--hover); }
+.box-row { display: flex; align-items: center; gap: var(--sp-4); flex: 1; align-self: stretch; min-width: 0; padding: 0 var(--sp-5); text-align: left; }
+.box-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box-row-meta { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--muted); font: var(--text-xs)/1 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.box-line .btn { flex: none; padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); border-radius: 0; }
+/* a row's mark first, its slot kept when it has none, so the names line up */
+:is(.box-row, .cap-thread) .dot-slot { order: 0; width: 10px; justify-content: center; }
 
 .boot { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .app { display: flex; height: 100%; }
@@ -379,7 +400,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .chip { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--muted); font-size: var(--text-xs); }
 .chip:hover { color: var(--text); background: var(--hover); }
 .chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: var(--accent-subtle); }
-.ses-list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5); }
+.ses-list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5); scroll-padding-top: var(--box-head); }
 /* a day: a box, its strip kept in sight while its rows scroll */
 .ses-list > .box + .box { margin-top: var(--sp-6); }
 .ses-list .box-head { position: sticky; top: 0; z-index: 1; }
@@ -572,8 +593,6 @@ body.dragging .leaf-body { pointer-events: none; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-6); }
 .tile-value { padding: var(--sp-5); font: 600 var(--text-2xl)/1 var(--display); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 .usage-chart .bars { margin: var(--sp-5); }
-.meter { margin: var(--sp-2) 0 var(--sp-4); }
-.meter-head { display: flex; justify-content: space-between; font-size: var(--text-xs); margin-bottom: var(--sp-2); }
 .meter-track { height: 10px; background: var(--border); overflow: hidden; }
 .meter-fill { height: 100%; background: var(--accent); }
 .meter-fill.high { background: var(--danger); }
@@ -657,8 +676,6 @@ label.set-row { cursor: pointer; }
    narrow; three rows each, the rest behind "Show all"), the recent folders, and the Captain's box at
    the bottom. */
 .home .page-body { overflow-y: auto; }
-/* a box's strip and a row: their heights (the side boxes' one height is three rows) */
-:root { --box-head: 36px; --box-row: 40px; }
 .home-body { flex: 1 0 auto; width: 100%; max-width: 1120px; margin: 0 auto; padding: var(--sp-7) var(--sp-7) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-6); }
 .home-hello { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-6); }
 .home-hello h2 { margin: 0; font: 600 var(--text-xl)/1.1 var(--ui); letter-spacing: -0.01em; }
@@ -667,33 +684,15 @@ label.set-row { cursor: pointer; }
 /* the boxes side by side: one height, their strip and three rows (Home's SIDE_ROWS); one shown in
    full grows on its own */
 .home-grid > .box { min-height: calc(var(--box-head) + 1px + 3 * (var(--box-row) + 1px) + 2px); }
-/* a box: a strip with its label, count and action, then its rows, a line between them; the boxes
-   slide in one after another (no fade: text is never caught faint, for the eye or a contrast check) */
-.box { min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); animation: slide-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+/* Home's boxes slide in one after another (no fade: text is never caught faint, for the eye or a
+   contrast check) */
+.home .box { animation: slide-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes slide-in { from { transform: translateY(6px); } }
 .home-grid > .box:nth-child(1) { animation-delay: 60ms; }
 .home-grid > .box:nth-child(2) { animation-delay: 110ms; }
 .home-grid > .box:nth-child(3) { animation-delay: 160ms; }
 .home-grid + .box { animation-delay: 210ms; }
-.box.needs { border-color: var(--state-needs); }
-.box-head, .home-captain-head { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: var(--box-head); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); }
-.box-head { background: var(--raised); }
-:is(.box-head, .home-captain-head) .box-title { font-family: var(--mono); font-weight: 500; letter-spacing: 0.12em; }
-.box.needs .box-title { color: var(--state-needs); }
-.box-count { padding: var(--sp-1) var(--sp-3); font: 600 var(--text-xs)/1 var(--mono); color: var(--bg); background: var(--muted); font-variant-numeric: tabular-nums; }
-.box.needs .box-count { background: var(--state-needs); }
-.box-empty { margin: 0; padding: var(--sp-5); color: var(--muted); }
-.box-rows { display: flex; flex-direction: column; }
-.box-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; min-height: var(--box-row); padding-right: var(--sp-4); border-bottom: 1px solid var(--border); transition: background-color var(--dur-fast); }
-.box-line:last-child { border-bottom: 0; }
-.box-line:hover { background: var(--hover); }
-.box-row { display: flex; align-items: center; gap: var(--sp-4); flex: 1; align-self: stretch; min-width: 0; padding: 0 var(--sp-5); text-align: left; }
-.box-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.box-row-meta { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--muted); font: var(--text-xs)/1 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.box-line .btn { flex: none; padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); border-radius: 0; }
-/* a row's mark first, its slot kept when it has none, so the names line up */
-:is(.box-row, .cap-thread) .dot-slot { order: 0; width: 10px; justify-content: center; }
-@media (prefers-reduced-motion: reduce) { .box { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .home .box { animation: none; } }
 
 /* the Captain: a box at the bottom of the page (the current chat's title and last reply, and the box to
    message it); more above it (all the folders) pushes it down */
@@ -747,7 +746,7 @@ label.set-row { cursor: pointer; }
 .cap-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: var(--sp-3) 0; outline: none; }
 .cap-threads { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
 /* a group of chats (Pinned, Today…): a strip, as a box's */
-.cap-group { flex: none; display: flex; align-items: center; min-height: var(--box-head); padding: 0 var(--sp-5); background: var(--raised); border-bottom: 1px solid var(--border); font-family: var(--mono); font-weight: 500; letter-spacing: 0.12em; }
+.cap-group { flex: none; }
 .cap-thread { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: var(--box-row); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); cursor: pointer; }
 .cap-thread:hover { background: var(--hover); color: var(--text); }
 .cap-thread.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
@@ -876,7 +875,7 @@ label.set-row { cursor: pointer; }
 .cap-ask.answered { border: 1px solid var(--border); background: transparent; }
 /* a plan: its steps a line each, the box's whole width; Edit opens a field for what to change */
 .cap-ask.plan .cap-ask-what { flex-basis: 100%; white-space: pre-line; font-weight: 400; }
-.cap-ask-label { display: block; margin-bottom: var(--sp-2); font: 500 var(--text-xs)/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--state-needs); }
+.cap-ask-label { display: block; margin-bottom: var(--sp-2); color: var(--state-needs); }
 .cap-ask.answered .cap-ask-label { color: var(--muted); }
 .cap-ask-note { flex-basis: 100%; min-height: 64px; resize: vertical; font: inherit; }
 .cap-ask.answered .cap-ask-what { font-weight: 400; }

@@ -397,9 +397,9 @@ function Picks({ agents, settings, report, locked }: Pick<ComposerProps, "agents
 
 // ---- approvals ----
 
-/** What the chat's items do: open a link, answer an approval, and stop allowing a kind of request
- *  (undefined: it isn't allowed now). */
-/** What a chat's parts can do; `goPane`: go to a pane (an agent it started). */
+/** What a chat's parts can do: open a link, answer an approval (`note`: not allowed, what to do
+ *  instead), stop allowing a kind of request (undefined: it isn't allowed now), go to a pane (an
+ *  agent it started). */
 export type Acts = { open: (url: string) => void; approve: (id: number, allow: boolean, always?: boolean, note?: string) => void; revoke: (kind: string) => (() => void) | undefined; goPane?: (id: number) => void };
 
 export const approve = (report: (e: Error) => void) => (id: number, allow: boolean, always?: boolean, note?: string) => void client.request({ t: "approve", id, allow, always, note }).catch(report);
@@ -414,19 +414,19 @@ export function StopAllowing({ of, acts }: { of: string; acts: Acts }) {
   ) : null;
 }
 
-/** What the Captain waits for the user to allow, and the answer once given: the only box with a
- *  strong edge, while it waits. */
 /** The kind of a plan the Captain shows before it starts agents (`kaptn plan`): its steps, a line each. */
 const PLAN = "start agents on a plan";
 
 const answered = (item: AskItem) =>
   item.gone ? "No longer waiting" : item.allow === undefined ? null : item.always ? "Allowed for this chat" : item.allow ? "Allowed" : item.note ? `Changed: ${item.note}` : "Denied";
 
+/** What the Captain waits for the user to allow, and the answer once given: the only box with a
+ *  strong edge, while it waits. A plan's Edit opens a field in its place for what to change. */
 export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
   const answer = answered(item);
   const plan = item.of === PLAN;
-  const [editing, setEditing] = useState(false);
-  if (editing && !answer) return <EditPlan item={item} acts={acts} onCancel={() => setEditing(false)} />;
+  // "back": the field closed unsent, the keyboard back on Edit
+  const [edit, setEdit] = useState<"no" | "open" | "back">("no");
   return (
     <div className={"cap-ask" + (answer ? " answered" : "") + (plan ? " plan" : "")} role="group" aria-label={plan ? "The Captain's plan" : "The Captain asks"}>
       {plan ? (
@@ -442,6 +442,8 @@ export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
           {answer}
           {item.always && <StopAllowing of={item.of} acts={acts} />}
         </span>
+      ) : edit === "open" ? (
+        <PlanNote send={(note) => acts.approve(item.id, false, false, note)} onCancel={() => setEdit("back")} />
       ) : (
         <span className="cap-ask-btns">
           <button className="btn primary" onClick={() => acts.approve(item.id, true)}>
@@ -453,7 +455,7 @@ export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
             </button>
           )}
           {plan && (
-            <button className="btn" onClick={() => setEditing(true)}>
+            <button className="btn" autoFocus={edit === "back"} onClick={() => setEdit("open")}>
               Edit
             </button>
           )}
@@ -466,33 +468,37 @@ export function Ask({ item, acts }: { item: AskItem; acts: Acts }) {
   );
 }
 
-/** A plan sent back with what the user wants changed: the Captain revises it and asks again. */
-function EditPlan({ item, acts, onCancel }: { item: AskItem; acts: Acts; onCancel: () => void }) {
+/** What the user wants changed in a plan: sent back once (the Captain revises it and asks again),
+ *  then the keyboard goes back to the message box. */
+function PlanNote({ send, onCancel }: { send: (note: string) => void; onCancel: () => void }) {
   const [note, setNote] = useState("");
-  const send = () => note.trim() && acts.approve(item.id, false, false, note.trim());
+  const [sent, setSent] = useState(false);
+  const go = (from: HTMLElement) => {
+    if (!note.trim() || sent) return;
+    setSent(true);
+    send(note.trim());
+    from.closest(".page")?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+  };
   return (
-    <div className="cap-ask plan" role="group" aria-label="Change the Captain's plan">
-      <span className="cap-ask-what">
-        <span className="cap-ask-label">Plan</span>
-        {item.what}
-      </span>
+    <>
       <textarea
         className="cap-ask-note"
         aria-label="What to change"
         placeholder="What should the Captain do differently?"
         autoFocus
+        disabled={sent}
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        onKeyDown={(e) => (e.key === "Enter" && !e.shiftKey ? (e.preventDefault(), send()) : e.key === "Escape" && (e.stopPropagation(), onCancel()))}
+        onKeyDown={(e) => (e.key === "Enter" && !e.shiftKey ? (e.preventDefault(), go(e.currentTarget)) : e.key === "Escape" && (e.stopPropagation(), onCancel()))}
       />
       <span className="cap-ask-btns">
-        <button className="btn primary" disabled={!note.trim()} onClick={send}>
+        <button className="btn primary" disabled={!note.trim() || sent} onClick={(e) => go(e.currentTarget)}>
           Send changes
         </button>
         <button className="btn" onClick={onCancel}>
           Cancel
         </button>
       </span>
-    </div>
+    </>
   );
 }

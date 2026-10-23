@@ -805,6 +805,11 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   const ctx = `([...document.querySelectorAll(".chat .msg-captain .md strong")].pop()?.textContent ?? "")`;
   await t.until(`${ctx}.startsWith("[context]")`, "the Captain told what it stands for");
   assert.equal(await t.js(ctx), `[context] @folder-ws = ${join(state, "folder-ws")}`);
+  // What the Captain's chats kept has `text` (what a command of its printed, say).
+  const kept = (text) => `(async () => { const c = (await import("/src/client.ts")).client; for (const t of (await c.request({ t: "captainthreads" })).threads) if (JSON.stringify((await c.request({ t: "captainthread", id: t.id })).events).includes(${JSON.stringify(text)})) return true; return false; })()`;
+  // An agent that can change things, with no plan: refused.
+  await say("fake: run pane spawn --agent fake --name e2e-unplanned --prompt hello");
+  await t.until(kept("show the user your plan first"), "refused without a plan");
   // A plan before agents start: Edit sends it back with what to change; allowed, its agents start.
   const plan = `document.querySelector(".cap-ask.plan:not(.answered)")`;
   await say("fake: run plan look-around");
@@ -814,6 +819,7 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.type("two agents instead");
   await t.key("Enter");
   await t.until(`[...document.querySelectorAll(".cap-ask.answered .muted")].some((e) => e.textContent === "Changed: two agents instead")`, "sent back with the change");
+  await t.until(kept("wants this instead: two agents instead"), "the Captain told what to change");
   // An agent it starts: listed under its turn by name, as it is now; once the Captain read its
   // answer, its pane closes and it reads done (no link).
   await say("fake: run plan start-the-helper", "fake: run pane spawn --agent fake --name e2e-helper --prompt hello");

@@ -5,17 +5,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `.kaptn/out/<id>.md` in the pane's folder: where a helper agent writes its answer.
-pub fn result_file(p: &Pane) -> PathBuf {
-    PathBuf::from(&*p.cwd.lock().unwrap()).join(".kaptn").join("out").join(format!("{}.md", p.id))
+/// The folder a helper in `cwd` writes its answer in: `.kaptn/out`, or a read-only one's writable
+/// folder (outside `cwd` when its rules close all of it).
+pub fn answers_in(cwd: &Path, opts: &crate::protocol::AgentOpts) -> PathBuf {
+    opts.read_only.as_ref().map_or_else(|| cwd.join(".kaptn").join("out"), PathBuf::from)
 }
 
-/// The helper's answer, if it's a plain file inside the pane's folder: not a link to somewhere else
+/// `<id>.md` in the pane's answers folder: where a helper agent writes its answer.
+pub fn result_file(p: &Pane) -> PathBuf {
+    answers_in(Path::new(&*p.cwd.lock().unwrap()), &p.opts).join(format!("{}.md", p.id))
+}
+
+/// The helper's answer, if it's a plain file in its answers folder: not a link to somewhere else
 /// (whatever runs in the pane can make one, and the answer goes to the agent that asked).
 pub fn read_result(p: &Pane) -> Msg {
     let file = result_file(p);
     let inside = |f: &std::path::Path| {
-        let dir = std::fs::canonicalize(&*p.cwd.lock().unwrap()).ok()?;
+        let dir = std::fs::canonicalize(file.parent()?).ok()?;
         let real = std::fs::canonicalize(f).ok()?;
         (real.starts_with(dir) && std::fs::symlink_metadata(f).ok()?.is_file()).then_some(real)
     };
@@ -25,7 +31,7 @@ pub fn read_result(p: &Pane) -> Msg {
     match inside(&file).map(std::fs::read_to_string) {
         Some(Ok(text)) => Msg::Result { text, path: file },
         Some(Err(e)) => Msg::error(format!("reading {}: {e}", file.display())),
-        None => Msg::error(format!("{} isn't a file in the pane's folder", file.display())),
+        None => Msg::error(format!("{} isn't a file in the pane's answers folder", file.display())),
     }
 }
 
@@ -33,12 +39,14 @@ pub fn read_result(p: &Pane) -> Msg {
 /// answer, and a short pointer to it for the agent's command line (its TOML `prompt`). The task
 /// itself never goes on the command line: Windows' `.cmd` shims mangle quotes, newlines and `&`.
 /// An answer left by an earlier pane with this id (before a restart) is removed first.
-/// `own_answer`: the prompt says where its result goes itself (a flow's node).
-pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool) -> std::io::Result<String> {
+/// `own_answer`: the prompt says where its result goes itself (a flow's node); else it goes in
+/// `answers` (`answers_in`).
+pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool, answers: &Path) -> std::io::Result<String> {
     let dir = cwd.join(".kaptn");
-    let _ = std::fs::remove_file(dir.join("out").join(format!("{id}.md")));
+    let _ = std::fs::remove_file(answers.join(format!("{id}.md")));
     ignore_kaptn(cwd)?;
-    let task = if own_answer { format!("{prompt}\n") } else { format!("{prompt}\n\nWhen you're done, write your complete answer to .kaptn/out/{id}.md in this folder (create the folder if needed).\n") };
+    let to = if answers == dir.join("out") { format!(".kaptn/out/{id}.md in this folder") } else { answers.join(format!("{id}.md")).display().to_string() };
+    let task = if own_answer { format!("{prompt}\n") } else { format!("{prompt}\n\nWhen you're done, write your complete answer to {to} (create the folder if needed).\n") };
     crate::files::write_atomic(&dir.join("in").join(format!("{id}.md")), task.as_bytes())?;
     Ok(format!("{HANDED}{id}.md in this folder. Read it and do it."))
 }
@@ -98,12 +106,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kaptn-prompt-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".kaptn/out")).unwrap();
         std::fs::write(dir.join(".kaptn/out/7.md"), "an old answer").unwrap();
-        let arg = super::hand_off(&dir, 7, "Review \"this\" & that\nline two", false).unwrap();
+        let arg = super::hand_off(&dir, 7, "Review \"this\" & that\nline two", false, &dir.join(".kaptn").join("out")).unwrap();
         assert!(!arg.contains(['"', '&', '\n', '%', '^', '<', '>', '|', '(']), "safe through cmd.exe: {arg}");
         let task = std::fs::read_to_string(dir.join(".kaptn/in/7.md")).unwrap();
         assert!(task.starts_with("Review \"this\" & that\nline two") && task.contains(".kaptn/out/7.md"));
         assert!(!dir.join(".kaptn/out/7.md").exists(), "the old answer is gone");
         assert!(dir.join(".kaptn/.gitignore").exists());
+        // A read-only one whose rules close the folder: its answer goes where they leave writable.
+        let elsewhere = dir.join("elsewhere");
+        super::hand_off(&dir, 8, "look", false, &elsewhere).unwrap();
+        assert!(std::fs::read_to_string(dir.join(".kaptn/in/8.md")).unwrap().contains(&elsewhere.join("8.md").display().to_string()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

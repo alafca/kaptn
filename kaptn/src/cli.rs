@@ -598,7 +598,8 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
 /// `kaptn plan "<step>" …`: the Captain's plan, shown to the user to allow before its agents start.
 /// Exit 0: allowed; 1: not (what they want instead, if they said, is printed).
 pub fn plan(steps: &[String]) -> i32 {
-    if steps.iter().all(|s| s.trim().is_empty()) {
+    let steps: Vec<&str> = steps.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if steps.is_empty() {
         eprintln!("usage: kaptn plan \"<step>\" [\"<step>\" ...]");
         return 1;
     }

@@ -545,8 +545,7 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
         return Ok(LaunchSpec { cmd: a.login.clone(), env: agents::account_env(a, dir), title: Some(format!("sign in · {title}")), activity: false, agent: None, login: true, account: None, tail: vec![] });
     }
     let config = dir.clone().unwrap_or_else(|| agents::expand(&a.default_dir));
-    let folder = s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
-    let extra = agents::opts_launch(a, &s.opts, &folder)?;
+    let extra = agents::opts_launch(a, &s.opts, &start_of(s))?;
     let (cmd, mut env) = agents::launch(a, dir, &crate::state_dir(), extra.settings.as_ref());
     env.extend(extra.env);
     let tail = extra.args;
@@ -589,10 +588,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         return Msg::error("the prompt is empty");
     }
     if s.read_only {
-        if s.worktree {
-            return Msg::error("a read-only agent needs no worktree");
+        match read_only_answers(&s) {
+            Ok(dir) => s.opts.read_only = Some(dir.to_string_lossy().into()),
+            Err(e) => return Msg::error(e),
         }
-        s.opts.read_only = Some(start_of(&s).join(".kaptn").join("out").to_string_lossy().into());
     }
     let mut spec = match launch_spec(st, &s) {
         Ok(s) => s,
@@ -664,7 +663,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         if let Some(text) = &s.prompt {
             let a = agents::agent(agent).filter(|a| !a.prompt.is_empty());
             let Some(a) = a else { return Msg::error(format!("{agent} can't be given a first prompt")) };
-            match prompt::hand_off(&start_dir, id, text, s.answer.is_some()) {
+            match prompt::hand_off(&start_dir, id, text, s.answer.is_some(), &prompt::answers_in(&start_dir, &s.opts)) {
                 Ok(arg) => spec.cmd.extend(a.prompt.iter().map(|p| p.replace("{prompt}", &arg))),
                 Err(e) => return Msg::error(format!("writing the task into {}: {e}", start_dir.display())),
             }
@@ -704,6 +703,18 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
 }
 
 /// The folder a pane starts in: the one asked for, else home.
+/// Where a read-only agent writes its answer, made: `.kaptn/out` in its folder, or (its rules close
+/// the whole folder: Claude's) kaptn's own `out` folder.
+fn read_only_answers(s: &SpawnReq) -> anyhow::Result<PathBuf> {
+    let a = s.agent.as_deref().ok_or_else(|| anyhow::anyhow!("a shell can't be read-only"))?;
+    let a = agents::agent(a).ok_or_else(|| anyhow::anyhow!("unknown agent {a}"))?;
+    let ro = a.read_only.as_ref().ok_or_else(|| anyhow::anyhow!("{} can't be made read-only", a.name))?;
+    anyhow::ensure!(!s.worktree, "a read-only agent needs no worktree");
+    let dir = if ro.results_outside { crate::state_dir().join("out") } else { start_of(s).join(".kaptn").join("out") };
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
 fn start_of(s: &SpawnReq) -> PathBuf {
     s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into())
 }
