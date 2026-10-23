@@ -818,9 +818,10 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`(() => { const l = document.querySelector(".cap-log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 48; })() && !document.querySelector(".cap-latest")`, "back at the newest");
   assert.ok(await t.js(still), "the window unscrolled after Jump to latest");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
-  // Home's card has the chat as it stands; a recent folder opens its workspace.
+  // Home's Captain box has the chat as it stands (its last reply's first line); a recent folder opens
+  // its workspace.
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent.includes("fake: markdown")`, "Home's Captain card");
+  await t.until(`document.querySelector(".home-captain-thread")?.textContent === "hello captain" && document.querySelector(".home-said")?.textContent === "Where the crew stands"`, "Home's Captain box");
   await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");

@@ -1,6 +1,7 @@
-// Home: triage first. The Captain's current chat (a card, with a message box that opens the Captain
-// view), then what needs you, what's running, the branches in flight, conversations to continue, and
-// your recent folders. Arrows move through the rows; Enter acts.
+// Home: triage first. A greeting with how things stand, then boxes: what needs you, what's running,
+// the branches in flight, conversations to continue, your recent folders; the Captain's current chat
+// floats at the bottom, with a message box that opens the Captain view. Arrows move through the rows;
+// Enter acts.
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
@@ -65,23 +66,36 @@ export function Home(p: Props) {
   // What the current chat asks is on the card, not again under Needs you.
   const onCard = p.threads.some((t) => t.id === id) ? pendingAsk(items) : undefined;
   const s: Shared = { trees, reloadTrees, known, setKnown, knownFailed, loadKnown, now, items, onCard };
+  const needs = needsRows({ ...p, ...s });
+  const running = runningRows({ ...p, ...s });
+  const prs = Object.values(p.ships).filter((x) => x.pr && (x.pr_state ?? "open") === "open").length;
   return (
     <Page title="Home" className="home">
       <div className="home-body" onKeyDown={arrowRows("[data-row]")}>
-        <CaptainCard {...p} {...s} />
+        <Greeting working={running.length} needs={needs.length + (onCard ? 1 : 0)} prs={prs} now={now} />
+        <Rows title="Needs you" tone="needs" rows={needs} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
         <div className="home-grid">
-          <div className="home-col">
-            <Rows title="Needs you" rows={needsRows({ ...p, ...s })} empty={onCard ? "Nothing else needs you." : "Nothing needs you."} />
-            <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
-          </div>
-          <div className="home-col">
-            <Rows title="Running now" rows={runningRows({ ...p, ...s })} empty="Nothing running." />
-            <Continue onResume={p.onResume} report={p.report} />
-          </div>
+          <Rows title="Running now" rows={running} empty="Nothing running." />
+          <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
+          <Continue onResume={p.onResume} report={p.report} />
         </div>
         <Folders {...p} {...s} />
       </div>
+      <CaptainCard {...p} {...s} />
     </Page>
+  );
+}
+
+/** Good morning, and how things stand: "3 working · 1 needs you · 2 PRs open". */
+function Greeting({ working, needs, prs, now }: { working: number; needs: number; prs: number; now: number }) {
+  const h = new Date(now).getHours();
+  const hello = h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 18 ? "Good afternoon" : "Good evening";
+  const said = [working && `${working} working`, needs && `${needs} ${needs === 1 ? "needs" : "need"} you`, prs && `${plural(prs, "PR")} open`].filter(Boolean).join(" · ");
+  return (
+    <div className="home-hello">
+      <h2>{hello}</h2>
+      <p>{said || "All quiet"}</p>
+    </div>
   );
 }
 
@@ -97,8 +111,8 @@ function useNow() {
 
 // ---- the Captain ----
 
-/** The current chat: your last message and the Captain's last reply (or what it waits on you for),
- *  and the box to message it; sending opens the Captain view. */
+/** The current chat, floating at the bottom: its title and the Captain's last reply (or what it waits
+ *  on you for), and the box to message it; sending opens the Captain view. */
 function CaptainCard(p: Props & Shared) {
   const id = p.thread;
   const t = p.threads.find((x) => x.id === id);
@@ -108,48 +122,38 @@ function CaptainCard(p: Props & Shared) {
   }, [id]);
   const { busy, state, send, stop } = chatActions(id, t, p.report, (thread) => (p.setThread(thread), p.loadThreads(), p.onCaptain()));
   return (
-    <section className="home-captain" aria-label="Captain">
-      <header className="home-captain-head">
-        <h2 className="home-title">Captain</h2>
-        {t && (
-          <span className="home-captain-thread" title={t.title}>
-            {t.title}
-          </span>
-        )}
-        <StateChip state={state} />
-        <span className="grow" />
-        <button className="btn" data-row onClick={p.onCaptain}>
-          {t ? "Open chat" : "Open the Captain"}
-        </button>
-      </header>
-      {t ? <Said items={p.items} busy={busy} ask={p.onCard} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
-      <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={send} onStop={stop} />
+    <section className="home-dock home-captain" aria-label="Captain">
+      <div className="home-dock-box">
+        <header className="home-captain-head">
+          <h2 className="home-title">Captain</h2>
+          {t && (
+            <span className="home-captain-thread" title={t.title}>
+              {t.title}
+            </span>
+          )}
+          <StateChip state={state} />
+          <span className="grow" />
+          <button className="link" onClick={p.onCaptain}>
+            {t ? "Open chat" : "Open the Captain"}
+          </button>
+        </header>
+        {t ? <Said items={p.items} busy={busy} ask={p.onCard} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
+        <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={send} onStop={stop} />
+      </div>
     </section>
   );
 }
 
-/** The chat as it stands: your last message, and the Captain's last reply or what it asks. */
+/** The chat as it stands: the Captain's last reply, or what it asks. */
 function Said({ items, busy, ask, acts }: { items: Item[]; busy: boolean; ask?: AskItem; acts: Acts }) {
-  const you = items.filter((it) => it.kind === "user").pop();
   const reply = lastReply(turns(fold(items)), busy);
   return (
     <div className="home-said">
-      {you && (
-        <p className="home-said-line">
-          <span className="home-who">You</span>
-          <span className="home-said-text" title={you.text}>
-            {you.text}
-          </span>
-        </p>
-      )}
       {ask ? (
         <Ask item={ask} acts={acts} />
       ) : (
-        <p className="home-said-line">
-          <span className="home-who">Captain</span>
-          <span className="home-said-text" title={reply}>
-            {busy ? "Working on it…" : reply || "No reply yet."}
-          </span>
+        <p className="home-said-text" title={reply}>
+          {busy ? "Working on it…" : reply || "No reply yet."}
         </p>
       )}
     </div>
@@ -167,14 +171,25 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 /** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
 type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
 
-/** A section of rows, its count in its title; `empty`: what it says with none. */
-function Rows({ title, rows, empty }: { title: string; rows: Row[]; empty: string }) {
+/** A box: a strip with its title, a count and an action, then what's in it. `tone` "needs": it waits
+ *  on the user (an amber edge). */
+function Panel({ title, count, tone, action, children }: { title: string; count?: number; tone?: "needs"; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="home-sec" aria-label={title}>
-      <h2 className="home-title">
-        {title}
-        {rows.length > 0 && ` (${rows.length})`}
-      </h2>
+    <section className={"home-sec" + (tone ? " " + tone : "")} aria-label={title}>
+      <header className="home-sec-head">
+        <h2 className="home-title">{title}</h2>
+        {count ? <span className="home-count">{count}</span> : null}
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** A box of rows, their count in its strip; `empty`: what it says with none. */
+function Rows({ title, rows, empty, tone }: { title: string; rows: Row[]; empty: string; tone?: "needs" }) {
+  return (
+    <Panel title={title} count={rows.length} tone={rows.length ? tone : undefined}>
       {rows.length ? (
         <div className="home-rows">
           {rows.map((r, i) => (
@@ -203,7 +218,7 @@ function Rows({ title, rows, empty }: { title: string; rows: Row[]; empty: strin
       ) : (
         <p className="home-empty">{empty}</p>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -331,10 +346,7 @@ function Continue({ onResume, report }: Pick<Props, "onResume" | "report">) {
   useEffect(load, []);
   if (!Array.isArray(list))
     return (
-      <section className="home-sec" aria-label="Continue">
-        <h2 className="home-title">Continue</h2>
-        {list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="home-empty">Reading your conversations…</p>}
-      </section>
+      <Panel title="Continue">{list ? <Failed what="Couldn't read your conversations." retry={load} /> : <p className="home-empty">Reading your conversations…</p>}</Panel>
     );
   const rows: Row[] = list.map((c) => ({ key: c.id, text: c.title, meta: [basename(c.cwd), ago(c.updated)].filter(Boolean).join(" · "), title: `${c.cwd}. Click to continue it in a new tab.`, go: () => onResume(c) }));
   return <Rows title="Continue" rows={rows} empty="No past conversations yet." />;
@@ -386,13 +398,14 @@ function Folders(p: Props & Shared) {
     ]);
   const projects = known?.projects;
   return (
-    <section className="home-sec" aria-label="Recent folders">
-      <div className="recent-head">
-        <h2 className="home-title">Recent folders</h2>
+    <Panel
+      title="Recent folders"
+      action={
         <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
           All folders <ChevronDown size={13} aria-hidden />
         </button>
-      </div>
+      }
+    >
       {!projects && (p.knownFailed ? <Failed what="Couldn't read your folders." retry={p.loadKnown} /> : <p className="home-empty">Reading your folders…</p>)}
       {projects && !projects.length && <p className="home-empty">No folders yet. Open a workspace on a folder, and the folder shows here.</p>}
       {!all && (
@@ -409,7 +422,7 @@ function Folders(p: Props & Shared) {
         </div>
       )}
       {all && <AllFolders {...p} groups={groups} save={save} folderMenu={folderMenu} unhide={unhide} />}
-    </section>
+    </Panel>
   );
 }
 
