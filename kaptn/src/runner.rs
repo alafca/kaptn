@@ -583,7 +583,9 @@ fn advance(st: &Arc<St>, a: &mut Active) {
     measure(st, a);
     hold_the_clock(a);
     if a.run.ended.is_none() && now_ms() - a.since > a.flow.minutes as i64 * 60_000 {
-        stop(a, &format!("the run took longer than its {} minutes", a.flow.minutes));
+        let why = format!("the run took longer than its {} minutes", a.flow.minutes);
+        ended(st, a, false, &why);
+        stop(a, &why);
     }
     for _ in 0..100 {
         if !step(st, a) {
@@ -592,17 +594,20 @@ fn advance(st: &Arc<St>, a: &mut Active) {
     }
 }
 
+/// Home's alert that run `a` ended by itself (done, or not: `why`).
+fn ended(st: &St, a: &Active, ok: bool, why: &str) {
+    crate::alerts::add(st, &format!("Flow run {} ({}) {}", a.flow.name, a.id, if ok { "is done".into() } else { format!("stopped: {why}") }), None, None);
+}
+
 /// Does the one thing flow.rs says comes next; false: the run waits (for its nodes, or the user).
 fn step(st: &Arc<St>, a: &mut Active) -> bool {
     match flow::next(&a.flow, &a.run) {
         // A conflict to resolve is the run's still: it doesn't end before it's resolved.
         Next::Record(Event::Ended { .. }) if a.trees.conflict.is_some() => false,
-        Next::Record(e @ Event::Ended { .. }) => {
+        Next::Record(Event::Ended { ok, why }) => {
             note_unchecked(a);
-            if let Event::Ended { ok, why } = &e {
-                crate::alerts::add(st, &format!("Flow run {} ({}) {}", a.flow.name, a.id, if *ok { "is done".into() } else { format!("stopped: {why}") }), None, None);
-            }
-            a.record(e);
+            ended(st, a, ok, &why);
+            a.record(Event::Ended { ok, why });
             true
         }
         Next::Record(e) => {

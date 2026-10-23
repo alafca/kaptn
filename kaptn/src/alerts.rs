@@ -1,4 +1,4 @@
-//! Home's feed of what happened that the user should know: a flow run at a checkpoint or done, an
+//! Home's feed of what happened that the user should know: a flow run at a checkpoint or ended, an
 //! account out of usage, and what the Captain found on a watch (`kaptn alert`). Each window shows
 //! them under Needs you, with a desktop notification as one comes, until the user clears it.
 use crate::engine::St;
@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Alert {
+    /// Never one a cleared alert had: a window tells a new one by it.
     pub id: u64,
     /// Unix ms.
     pub at: i64,
@@ -21,10 +22,9 @@ pub struct Alert {
     pub pane: Option<u32>,
 }
 
-// ponytail: the newest 50 are kept, cleared or not; a history view would want its own log.
+// ponytail: only the newest 50 are kept; a history of them would want its own log.
 const KEEP: usize = 50;
 
-/// One change to `alerts.json` at a time.
 static CHANGING: Mutex<()> = Mutex::new(());
 
 fn file() -> PathBuf {
@@ -41,10 +41,8 @@ pub fn add(st: &St, text: &str, thread: Option<u64>, pane: Option<u32>) {
     if text.is_empty() {
         return;
     }
-    let at = crate::resume::now_ms();
     change(st, |all| {
-        let id = all.last().map_or(0, |a| a.id) + 1;
-        all.push(Alert { id, at, text: text.into(), thread, pane });
+        all.push(Alert { id: crate::files::fresh_id(all.last().map(|a| a.id)), at: crate::resume::now_ms(), text: text.into(), thread, pane });
         let over = all.len().saturating_sub(KEEP);
         all.drain(..over);
     });
@@ -56,9 +54,13 @@ pub fn clear(st: &St, id: Option<u64>) {
 }
 
 fn change(st: &St, f: impl FnOnce(&mut Vec<Alert>)) {
-    let _one = CHANGING.lock().unwrap();
-    let mut all = list();
-    f(&mut all);
-    crate::files::write_json(&file(), &all, "alerts");
-    st.emit(0, &Msg::Alerts { alerts: all });
+    match crate::files::change_list(&file(), &CHANGING, f) {
+        Ok((alerts, ())) => st.emit(0, &Msg::Alerts { alerts }),
+        Err(e) => eprintln!("alerts: {e}"),
+    }
+}
+
+/// What a pane is called in an alert: the name the user (or the Captain) gave it, else its title.
+pub fn pane_called(st: &St, p: &crate::pane::Pane) -> String {
+    crate::layout::name_of(st, p.id).unwrap_or_else(|| p.title.clone())
 }

@@ -1,7 +1,7 @@
 //! Watches: the user's standing instructions for the Captain ("tell me when the in2ai PRs get
 //! reviews", "every morning at 9, what needs doing"). Each runs on its schedule as a Captain turn in
-//! a chat of its own; the Captain calls `kaptn alert` when something is worth telling. Set up from
-//! the chat (`kaptn watch add`), paused or deleted on Home.
+//! a chat of its own (a new one each day); the Captain calls `kaptn alert` when something is worth
+//! telling. Set up from the chat (`kaptn watch add`), paused or deleted on Home.
 use crate::engine::St;
 use crate::protocol::Msg;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ pub struct Watch {
     /// each day at this minute of the user's day (09:00 = 540).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<u32>,
-    /// Its own chat, once it has run.
+    /// Its chat, once it has run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
     #[serde(default)]
@@ -32,7 +32,10 @@ pub struct Watch {
 /// ponytail: no watch runs more often than this, so watches can't burn the Captain's usage.
 pub const MIN_EVERY: u32 = 10;
 
-/// One change to `watches.json` at a time.
+/// The user's clock before a window has said it (`St::offset`): daily watches wait for it.
+// ponytail: not kept across restarts; a daemon with no window open runs only the --every ones.
+pub const UNKNOWN_OFFSET: i32 = i32::MIN;
+
 static CHANGING: Mutex<()> = Mutex::new(());
 
 fn file() -> PathBuf {
@@ -43,66 +46,80 @@ pub fn list() -> Vec<Watch> {
     crate::files::read_json(&file()).unwrap_or_default()
 }
 
-/// A new watch: every `every` minutes, or daily at `at` ("HH:MM", the user's time).
-pub fn add(st: &St, text: &str, every: Option<u32>, at: Option<&str>) -> anyhow::Result<Watch> {
+/// When a watch runs, in words: "every 30 minutes", "each day at 09:00".
+pub fn when(every: Option<u32>, at: Option<u32>) -> String {
+    match (every, at) {
+        (Some(m), _) => format!("every {m} minutes"),
+        (_, Some(at)) => format!("each day at {:02}:{:02}", at / 60, at % 60),
+        _ => String::new(),
+    }
+}
+
+/// A new watch: every `every` minutes, or daily at minute `at` of the user's day.
+pub fn add(st: &St, text: &str, every: Option<u32>, at: Option<u32>) -> anyhow::Result<Watch> {
     let text = text.trim();
     anyhow::ensure!(!text.is_empty(), "what should the watch do?");
-    let at = at.map(minute_of).transpose()?;
     anyhow::ensure!(every.is_some() != at.is_some(), "give a watch --every or --at, one of them");
     anyhow::ensure!(every.is_none_or(|m| m >= MIN_EVERY), "a watch runs at most every {MIN_EVERY} minutes");
-    let mut made = None;
+    anyhow::ensure!(at.is_none_or(|m| m < 24 * 60), "--at: a time of day, like 09:00");
     change(st, |all| {
-        let w = Watch { id: all.iter().map(|w| w.id).max().unwrap_or(0) + 1, text: text.into(), every, at, thread: None, paused: false, last: crate::resume::now_ms() };
-        made = Some(w.clone());
-        all.push(w);
-    });
-    Ok(made.unwrap())
+        let w = Watch { id: crate::files::fresh_id(all.iter().map(|w| w.id).max()), text: text.into(), every, at, thread: None, paused: false, last: crate::resume::now_ms() };
+        all.push(w.clone());
+        w
+    })
 }
 
-/// Pauses or resumes watch `id`, or deletes it (its chat stays).
+/// Pauses or resumes watch `id`, or deletes it (its chats stay).
 pub fn set(st: &St, id: u64, paused: Option<bool>, remove: bool) -> anyhow::Result<()> {
-    let mut found = false;
-    change(st, |all| {
-        found = all.iter().any(|w| w.id == id);
-        all.retain(|w| !(remove && w.id == id));
-        all.iter_mut().filter(|w| w.id == id).for_each(|w| w.paused = paused.unwrap_or(w.paused));
-    });
-    anyhow::ensure!(found, "no watch {id}");
-    Ok(())
+    let found = change(st, |all| {
+        let at = all.iter().position(|w| w.id == id)?;
+        if remove {
+            all.remove(at);
+        } else if let Some(p) = paused {
+            all[at].paused = p;
+        }
+        Some(())
+    })?;
+    found.ok_or_else(|| anyhow::anyhow!("no watch {id}"))
 }
 
-fn change(st: &St, f: impl FnOnce(&mut Vec<Watch>)) {
-    let _one = CHANGING.lock().unwrap();
-    let mut all = list();
-    f(&mut all);
-    crate::files::write_json(&file(), &all, "watches");
-    st.emit(0, &Msg::Watches { watches: all });
+fn change<R>(st: &St, f: impl FnOnce(&mut Vec<Watch>) -> R) -> anyhow::Result<R> {
+    let (watches, said) = crate::files::change_list(&file(), &CHANGING, f)?;
+    st.emit(0, &Msg::Watches { watches });
+    Ok(said)
 }
 
-/// "09:00" → 540.
-fn minute_of(hhmm: &str) -> anyhow::Result<u32> {
-    let bad = || anyhow::anyhow!("--at {hhmm}: like 09:00");
+/// "09:00" → 540 (`kaptn watch add --at`).
+pub fn minute_of(hhmm: &str) -> Result<u32, String> {
+    let bad = || format!("{hhmm}: a time of day, like 09:00");
     let (h, m) = hhmm.trim().split_once(':').ok_or_else(bad)?;
     let (h, m): (u32, u32) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
-    anyhow::ensure!(h < 24 && m < 60, bad());
-    Ok(h * 60 + m)
+    if h < 24 && m < 60 { Ok(h * 60 + m) } else { Err(bad()) }
 }
 
-/// Whether `w` is due at `now` (unix ms), the user's clock `offset` minutes east of UTC.
+const DAY: i64 = 86_400_000;
+
+/// The user's day (a count of days) at unix ms `t`, their clock `offset` minutes east of UTC.
+fn day_of(t: i64, offset: i32) -> i64 {
+    (t + offset as i64 * 60_000).div_euclid(DAY)
+}
+
+/// Whether `w` is due at `now` (unix ms), the user's clock `offset` minutes east of UTC (daily ones
+/// wait while it's unknown).
 fn due(w: &Watch, now: i64, offset: i32) -> bool {
-    const DAY: i64 = 86_400_000;
     if let Some(every) = w.every {
         return now - w.last >= every as i64 * 60_000;
     }
-    let Some(at) = w.at else { return false };
-    let shift = offset as i64 * 60_000;
+    let Some(at) = w.at.filter(|_| offset != UNKNOWN_OFFSET) else { return false };
     // Today's `at`, in UTC.
-    let today = (now + shift).div_euclid(DAY) * DAY + at as i64 * 60_000 - shift;
+    let today = day_of(now, offset) * DAY + at as i64 * 60_000 - offset as i64 * 60_000;
     now >= today && w.last < today
 }
 
 /// Every minute: the watches that are due run, each as a turn in its chat (not while that chat is
-/// on a turn, nor while the Captain's account is nearly out of usage: they run once it isn't).
+/// on a turn, nor while the Captain's account is nearly out of usage: they run once it isn't). A
+/// run counts as done once its chat is there, even if the turn then fails (it isn't retried each
+/// minute).
 pub fn tick(st: &Arc<St>) {
     static LAST: AtomicI64 = AtomicI64::new(0);
     let now = crate::resume::now_ms();
@@ -117,13 +134,18 @@ pub fn tick(st: &Arc<St>) {
     }
     let st = st.clone();
     std::thread::spawn(move || {
-        if captain_nearly_out(&st) {
+        if crate::captain::nearly_out(&st) {
             return;
         }
+        let known = if offset == UNKNOWN_OFFSET { 0 } else { offset }; // unknown: UTC's days for the chats
         for w in due {
-            match crate::captain::watch_turn(&st, w.thread, &format!("Watch: {}", w.text), told(&w)) {
-                Ok(thread) => change(&st, |all| all.iter_mut().filter(|x| x.id == w.id).for_each(|x| (x.thread, x.last) = (Some(thread), now))),
-                Err(e) => eprintln!("watch {}: {e}", w.id),
+            // Today's chat, or a new one (one chat a day keeps each conversation short).
+            let today = w.thread.filter(|_| day_of(w.last, known) == day_of(now, known));
+            let thread = crate::captain::watch_chat(&st, today, &format!("Watch: {}", w.text));
+            let ran = change(&st, |all| all.iter_mut().find(|x| x.id == w.id && !x.paused).map(|x| (x.thread, x.last) = (thread.as_ref().ok().copied().or(x.thread), now)));
+            let (Ok(thread), Ok(Some(()))) = (thread, ran) else { continue };
+            if let Err(e) = crate::captain::watch_turn(&st, thread, told(&w)) {
+                eprintln!("watch {}: {e}", w.id);
             }
         }
     });
@@ -131,24 +153,12 @@ pub fn tick(st: &Arc<St>) {
 
 /// What the Captain is told when watch `w` runs.
 fn told(w: &Watch) -> String {
-    let when = match (w.every, w.at) {
-        (Some(m), _) => format!("every {m} minutes"),
-        (_, Some(at)) => format!("each day at {:02}:{:02}", at / 60, at % 60),
-        _ => String::new(),
-    };
     format!(
-        "[kaptn watch {}] {}\n\nOne of the user's watches, run on its schedule ({when}); the user isn't here. Look into it. If something is worth telling them, say it in one line with `kaptn alert \"<what>\"`; otherwise end your turn quietly. Start agents only if the watch asks for it.",
-        w.id, w.text
+        "[kaptn watch {}] {}\n\nOne of the user's watches, run on its schedule ({}); the user isn't here. Look into it. If something is worth telling them, say it in one line with `kaptn alert \"<what>\"`; otherwise end your turn quietly. Start agents only if the watch asks for it.",
+        w.id,
+        w.text,
+        when(w.every, w.at)
     )
-}
-
-/// Whether the Captain's account has used 90% or more of a usage limit, as its agent last said.
-fn captain_nearly_out(st: &St) -> bool {
-    let s = st.settings.lock().unwrap().clone();
-    let Some(agent) = crate::agents::agent(&s.captain_agent) else { return false };
-    let account = s.captain(&agent.id).account;
-    let dir = st.accounts.list().into_iter().find(|a| a.id == account).map_or_else(|| crate::agents::expand(&agent.default_dir), |a| st.accounts.resolved_dir(agent, &a));
-    crate::usage::limits(agent.store, &dir, &crate::state_dir()).iter().any(|l| l.used_percent >= 90.0)
 }
 
 #[cfg(test)]
@@ -167,9 +177,11 @@ mod tests {
         let (day10, at9) = (10 * 24 * h, watch(None, Some(540), 9 * 24 * h + 7 * h));
         assert!(!due(&at9, day10 + 6 * h, 120), "not 09:00 there yet");
         assert!(due(&at9, day10 + 7 * h, 120), "09:00 there");
+        assert!(!due(&at9, day10 + 7 * h, UNKNOWN_OFFSET), "the user's clock unknown: it waits");
         assert!(!due(&watch(None, Some(540), day10 + 7 * h), day10 + 8 * h, 120), "ran today already");
         assert!(!due(&watch(None, Some(540), day10 + 8 * h), day10 + 9 * h, 120), "made after 09:00: tomorrow's");
-        assert_eq!((minute_of("09:00").unwrap(), minute_of(" 23:59").unwrap()), (540, 1439));
+        assert_eq!((minute_of("09:00"), minute_of(" 23:59")), (Ok(540), Ok(1439)));
         assert!(minute_of("9").is_err() && minute_of("24:00").is_err() && minute_of("ab:00").is_err());
+        assert_eq!((when(Some(30), None), when(None, Some(545))), ("every 30 minutes".into(), "each day at 09:05".into()));
     }
 }

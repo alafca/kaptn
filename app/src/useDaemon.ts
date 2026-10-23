@@ -86,6 +86,10 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     // The window needs the layout and the panes; the rest fills in as it comes (an older daemon may
     // not know a request: that mustn't keep the window, and its "Restart now", from showing).
     const fail = (e: Error) => setStatus(e.message);
+    // The user's clock, for the watches set to a time of day: on connecting, and each hour after
+    // (summer time starts and ends with the window open).
+    const sayClock = () => void client.request({ t: "offset", offset: -new Date().getTimezoneOffset() }).catch(() => {});
+    const clock = setInterval(sayClock, 3_600_000);
     client.onOpen = async () => {
       client.request({ t: "agents" }).then((am) => setAgentInfo({ agents: am.agents, accounts: am.accounts }), fail);
       client.request({ t: "settings" }).then((sm) => setSettings(sm.settings), fail);
@@ -93,7 +97,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), fail);
       client.request({ t: "alerts" }).then((m) => setAlerts(m.alerts), fail);
       client.request({ t: "watches" }).then((m) => setWatches(m.watches), fail);
-      void client.request({ t: "offset", offset: -new Date().getTimezoneOffset() }).catch(fail);
+      sayClock();
       try {
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
         // Panes that ended while this window was away: their terminals, and whoever waits on them, go.
@@ -108,6 +112,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       }
     };
     client.connect();
+    return () => clearInterval(clock);
   }, [replace, onState, onCaptain, setStatus]);
 
   return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches };

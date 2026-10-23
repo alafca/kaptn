@@ -105,10 +105,11 @@ pub enum Req {
     Alerts,
     Alert { text: String, pane: Option<u32> },
     AlertClear { id: Option<u64> },
-    /// The Captain's watches (watches.rs); a new one, every `every` minutes or daily `at` "HH:MM";
+    /// The Captain's watches (watches.rs); a new one, every `every` minutes or daily `at` (a minute
+    /// of the user's day);
     /// one paused, resumed or deleted.
     Watches,
-    WatchAdd { text: String, every: Option<u32>, at: Option<String> },
+    WatchAdd { text: String, every: Option<u32>, at: Option<u32> },
     WatchSet {
         id: u64,
         paused: Option<bool>,
@@ -533,7 +534,6 @@ pub enum Msg {
     CaptainAllowed { thread: u64, allowed: std::collections::BTreeSet<crate::captain::Kind> },
     Alerts { alerts: Vec<crate::alerts::Alert> },
     Watches { watches: Vec<crate::watches::Watch> },
-    Watch { watch: crate::watches::Watch },
     /// The paths of a `LinkPaths` that are there.
     Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).

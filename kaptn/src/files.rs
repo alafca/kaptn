@@ -49,6 +49,23 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// One of kaptn's own JSON lists changed by `f` and written back (a missing one starts empty; one
+/// that doesn't parse is set aside, `read_state`), one change at a time under `lock`. The list as
+/// written, and what `f` said. An Err, with nothing written, when it can't be read or written.
+pub fn change_list<T: serde::Serialize + serde::de::DeserializeOwned, R>(path: &Path, lock: &std::sync::Mutex<()>, f: impl FnOnce(&mut Vec<T>) -> R) -> anyhow::Result<(Vec<T>, R)> {
+    let _one = lock.lock().unwrap();
+    let mut all = read_state(path)?.unwrap_or_default();
+    let said = f(&mut all);
+    write_atomic(path, &serde_json::to_vec_pretty(&all)?)?;
+    Ok((all, said))
+}
+
+/// An id for a new item of a list whose newest has `last`: the time (unix ms), or after `last` if
+/// that's later; never one an item cleared before had.
+pub fn fresh_id(last: Option<u64>) -> u64 {
+    (crate::resume::now_ms() as u64).max(last.map_or(0, |l| l + 1))
+}
+
 /// `value` as `path`'s JSON, written whole (`write_atomic`); a failure is logged, as saving `what`.
 pub fn write_json<T: serde::Serialize>(path: &Path, value: &T, what: &str) {
     if let Err(e) = serde_json::to_vec_pretty(value).map_err(std::io::Error::from).and_then(|b| write_atomic(path, &b)) {
@@ -93,6 +110,23 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("x.json.bad")).unwrap(), b"[1,", "set aside, not lost");
         assert!(!f.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary files left");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_changed_and_ids_never_reused() {
+        let dir = std::env::temp_dir().join(format!("kaptn-list-{}", std::process::id()));
+        let (f, lock) = (dir.join("l.json"), std::sync::Mutex::new(()));
+        let (all, n) = super::change_list(&f, &lock, |l: &mut Vec<u64>| (l.push(super::fresh_id(l.last().copied())), l.len()).1).unwrap();
+        assert_eq!((all.len(), n), (1, 1));
+        let (_, ()) = super::change_list(&f, &lock, |l: &mut Vec<u64>| l.clear()).unwrap();
+        let (again, ()) = super::change_list(&f, &lock, |l: &mut Vec<u64>| l.push(super::fresh_id(l.last().copied()))).unwrap();
+        assert!(again[0] >= all[0], "after a clear: not an earlier one");
+        assert_eq!(super::fresh_id(Some(u64::MAX - 1)), u64::MAX, "after the newest, if that's ahead of the clock");
+        std::fs::write(&f, "not json").unwrap();
+        let (fresh, ()) = super::change_list(&f, &lock, |l: &mut Vec<u64>| l.push(7)).unwrap();
+        assert_eq!(fresh, [7]);
+        assert_eq!(std::fs::read_to_string(dir.join("l.json.bad")).unwrap(), "not json", "a bad file kept aside, not lost");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

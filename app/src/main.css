@@ -712,6 +712,7 @@ label.set-row { cursor: pointer; }
 
 /* recent folders: a row of names; all of them as cards */
 .home-all { display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: auto; font-size: var(--text-xs); }
+.home-all + .home-all { margin-left: 0; }
 .home-all svg { transition: transform var(--dur-fast); }
 .home-all[aria-expanded="true"] svg { transform: rotate(180deg); }
 .home-folders { display: flex; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-5); }

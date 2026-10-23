@@ -246,7 +246,7 @@ pub enum Kind {
     Restart,
     #[serde(rename = "start agents on a plan")]
     Plan,
-    #[serde(rename = "set up a watch")]
+    #[serde(rename = "set up or change a watch")]
     Watch,
 }
 
@@ -422,17 +422,7 @@ pub fn send(st: &Arc<St>, id: Option<u64>, text: &str) -> anyhow::Result<Thread>
     let s = st.settings.lock().unwrap().clone();
     let now = crate::resume::now_ms();
     let id = id.unwrap_or(now as u64);
-    let new = new_thread(&s, id, title_of(text).unwrap_or_default(), now);
-    let some = |s: String| (!s.is_empty()).then_some(s);
-    // It keeps its agent and account; its model is the one picked for that agent now. Another one:
-    // its stream ends before its next turn (`write`), which resumes the conversation on it.
-    let mut was = None;
-    let thread = change(&st.captain, id, Some(new), |t| (t.updated, was) = (now, Some(std::mem::replace(&mut t.model, some(s.captain(&t.agent).model)))))?;
-    if was.is_some_and(|m| m != thread.model)
-        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id)
-    {
-        r.restart = true;
-    }
+    let thread = touch(st, &s, new_thread(&s, id, title_of(text).unwrap_or_default(), now), now)?;
     // News it missed while it wasn't going comes first, so it knows; then what the message's mentions
     // stand for. The chat keeps the message as typed, once it went (if it isn't sent, the news is
     // still missed).
@@ -448,18 +438,47 @@ fn new_thread(s: &crate::settings::Settings, id: u64, title: String, now: i64) -
     Thread { id, title, agent: s.captain_agent.clone(), account, session: None, model: None, updated: now, pinned: false }
 }
 
-/// A watch's turn (watches.rs) on `text`, in its chat `thread` (made, titled `title`, the first time
-/// or if it was deleted); the chat shows it as kaptn's news. The thread.
-pub fn watch_turn(st: &Arc<St>, thread: Option<u64>, title: &str, text: String) -> anyhow::Result<u64> {
+/// Thread `new.id`, made as `new` if it isn't there, about to have a turn: it keeps its agent and
+/// account; its model is the one picked for that agent now. Another one: its stream ends before its
+/// next turn (`write`), which resumes the conversation on it.
+fn touch(st: &St, s: &crate::settings::Settings, new: Thread, now: i64) -> anyhow::Result<Thread> {
+    let (id, mut was) = (new.id, None);
+    let model = |agent: &str| Some(s.captain(agent).model).filter(|m| !m.is_empty());
+    let thread = change(&st.captain, id, Some(new), |t| (t.updated, was) = (now, Some(std::mem::replace(&mut t.model, model(&t.agent)))))?;
+    if was.is_some_and(|m| m != thread.model)
+        && let Some(r) = st.captain.running.lock().unwrap().get_mut(&id)
+    {
+        r.restart = true;
+    }
+    Ok(thread)
+}
+
+/// A watch's chat (watches.rs) for a run now: `thread`, or a new one titled `title` (none, or it
+/// was deleted). Its id.
+pub fn watch_chat(st: &Arc<St>, thread: Option<u64>, title: &str) -> anyhow::Result<u64> {
     let now = crate::resume::now_ms();
     let id = thread.filter(|id| threads().iter().any(|t| t.id == *id)).unwrap_or_else(fresh_id);
     let s = st.settings.lock().unwrap().clone();
-    let model = Some(s.captain(&s.captain_agent).model).filter(|m| !m.is_empty());
-    change(&st.captain, id, Some(Thread { model, ..new_thread(&s, id, title.into(), now) }), |t| t.updated = now)?;
-    deliver(st, id, text.clone())?;
-    log(st, id, json!({"type": "kaptn_news", "text": text, "sent": true}));
+    touch(st, &s, new_thread(&s, id, title.into(), now), now)?;
     tell_threads(st);
     Ok(id)
+}
+
+/// A watch's turn on `text` in its chat `id`, after news it missed; the chat shows it as kaptn's news.
+pub fn watch_turn(st: &Arc<St>, id: u64, text: String) -> anyhow::Result<()> {
+    deliver(st, id, [missed(id), Some(text.clone())].into_iter().flatten().collect::<Vec<_>>().join("\n\n"))?;
+    log(st, id, json!({"type": "kaptn_news", "text": text, "sent": true}));
+    Ok(())
+}
+
+/// Whether the Captain's account (as set for new chats) has used 90% or more of a usage limit that
+/// hasn't reset yet, as its agent last said (watches wait while it has).
+pub fn nearly_out(st: &St) -> bool {
+    let s = st.settings.lock().unwrap().clone();
+    let (Some(agent), now) = (crate::agents::agent(&s.captain_agent), crate::resume::now()) else { return false };
+    let Ok(acct) = crate::engine::pick_account(st, &agent.id, Some(s.captain(&agent.id).account).filter(|a| !a.is_empty()).as_deref()) else { return false };
+    let dir = acct.as_ref().and_then(|a| st.accounts.config_dir(a)).unwrap_or_else(|| crate::agents::expand(&agent.default_dir));
+    crate::usage::limits(agent.store, &dir, &crate::state_dir()).iter().any(|l| l.used_percent >= 90.0 && l.resets_at.is_none_or(|r| r > now))
 }
 
 /// What the `@` mentions in `text` stand for (`@in2ai` a group, `@api` a project by its folder's
@@ -859,7 +878,9 @@ fn gate(st: &St, req: &Req) -> Option<(Kind, String)> {
         Req::WorktreeEnd { .. } | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } => describe_ship(st, req),
         Req::Archive { .. } | Req::Restore { .. } | Req::ArchivedRemove { .. } => describe_archive(st, req),
         Req::Restart => Some((Kind::Restart, "Restart kaptn".into())),
-        Req::WatchAdd { text, every, at } => Some((Kind::Watch, format!("Watch {}: {}", every.map_or_else(|| format!("each day at {}", at.as_deref().unwrap_or("?")), |m| format!("every {m} minutes")), text.trim()))),
+        Req::WatchAdd { text, every, at } => Some((Kind::Watch, format!("Watch {}: {}", crate::watches::when(*every, *at), text.trim()))),
+        // Pausing one asks nothing: it only stops it.
+        Req::WatchSet { id, paused, remove } if *remove || *paused == Some(false) => Some((Kind::Watch, format!("{} watch {}", if *remove { "Delete" } else { "Resume" }, watch_called(*id)))),
         Req::Plan { steps } => Some((Kind::Plan, steps.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"))),
         _ => describe_flow(req),
     }
@@ -920,6 +941,11 @@ fn describe_flow(req: &Req) -> Option<(Kind, String)> {
 /// `s` when `some`, else nothing.
 fn said_if(some: bool, s: String) -> String {
     if some { s } else { String::new() }
+}
+
+/// Watch `id` as a card names it: its number and what it does.
+fn watch_called(id: u64) -> String {
+    crate::watches::list().into_iter().find(|w| w.id == id).map_or_else(|| id.to_string(), |w| format!("\"{}\"", w.text))
 }
 
 /// Pane `id` as a card names it: "pane 4 (Codex · review #69)".

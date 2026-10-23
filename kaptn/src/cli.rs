@@ -647,10 +647,10 @@ enum WatchCmd {
     Add {
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
-        #[arg(long, value_parser = seconds, conflicts_with = "at", required_unless_present = "at")]
-        every: Option<u64>,
-        #[arg(long)]
-        at: Option<String>,
+        #[arg(long, value_parser = every, conflicts_with = "at", required_unless_present = "at")]
+        every: Option<u32>,
+        #[arg(long, value_parser = crate::watches::minute_of)]
+        at: Option<u32>,
     },
     /// Every watch: id, schedule, paused, what it does.
     List,
@@ -665,7 +665,7 @@ pub fn watch(args: &[String]) -> i32 {
         Err(e) => return (e.print().ok(), i32::from(e.use_stderr())).1,
     };
     let req = match w.cmd {
-        WatchCmd::Add { text, every, at } => json!({"t": "watchadd", "text": text.join(" "), "every": every.map(|s| s.div_ceil(60)), "at": at}),
+        WatchCmd::Add { text, every, at } => json!({"t": "watchadd", "text": text.join(" "), "every": every, "at": at}),
         WatchCmd::List => json!({"t": "watches"}),
         WatchCmd::Pause { id } => json!({"t": "watchset", "id": id, "paused": true}),
         WatchCmd::Resume { id } => json!({"t": "watchset", "id": id, "paused": false}),
@@ -678,17 +678,17 @@ pub fn watch(args: &[String]) -> i32 {
     }
 }
 
+/// `--every 30m`: in minutes, `MIN_EVERY` at least.
+fn every(s: &str) -> Result<u32, String> {
+    let m = seconds(s)?.div_ceil(60) as u32;
+    if m >= crate::watches::MIN_EVERY { Ok(m) } else { Err(format!("{s}: every {} minutes at least, like 30m or 2h", crate::watches::MIN_EVERY)) }
+}
+
 fn watches_text(r: &Value) -> String {
-    let when = |w: &Value| match (w["every"].as_u64(), w["at"].as_u64()) {
-        (Some(m), _) => format!("every {m}m"),
-        (_, Some(at)) => format!("daily {:02}:{:02}", at / 60, at % 60),
-        _ => String::new(),
-    };
-    let row = |w: &Value| [w["id"].to_string(), when(w), if w["paused"] == true { "paused".into() } else { String::new() }, text_of(&w["text"])].join("\t");
-    match (r["t"].as_str(), r.get("watch")) {
-        (_, Some(w)) => row(w),
-        (Some("watches"), _) => r["watches"].as_array().into_iter().flatten().map(row).collect::<Vec<_>>().join("\n"),
-        _ => "ok".into(),
+    let row = |w: crate::watches::Watch| [w.id.to_string(), crate::watches::when(w.every, w.at), if w.paused { "paused".into() } else { String::new() }, w.text].join("\t");
+    match serde_json::from_value::<Vec<crate::watches::Watch>>(r["watches"].clone()) {
+        Ok(ws) => ws.into_iter().map(row).collect::<Vec<_>>().join("\n"),
+        Err(_) => "ok".into(),
     }
 }
 
@@ -785,5 +785,7 @@ mod tests {
         assert!(parse(&["wait", "3", "--timeout", "2d"]).is_err());
         assert_eq!((seconds("90s"), seconds("1h"), seconds("45")), (Ok(90), Ok(3600), Ok(45)));
         assert_eq!([code("done"), code("needs"), code("timeout"), code("exited")], [0, 2, 3, 4]);
+        assert_eq!((every("30m"), every("2h"), every("10m")), (Ok(30), Ok(120), Ok(10)));
+        assert!(every("5m").is_err() && every("30").is_err(), "10 minutes at least (a bare 30 is seconds)");
     }
 }

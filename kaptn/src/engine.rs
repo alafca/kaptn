@@ -104,10 +104,18 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Approve { id, allow, always, note } => crate::captain::decide(st, id, allow, always, note),
         Req::Plan { .. } => Msg::error("only the Captain shows plans"),
         Req::Alerts => Msg::Alerts { alerts: crate::alerts::list() },
-        Req::Alert { text, pane } => (crate::alerts::add(st, &text, by.parent.and_then(crate::wake::Parent::thread), pane), Msg::Ok).1,
+        Req::Alert { text, pane } => {
+            let thread = match by.parent {
+                Some(crate::wake::Parent::Thread(t)) => Some(t),
+                _ => None,
+            };
+            (crate::alerts::add(st, &text, thread, pane), Msg::Ok).1
+        }
         Req::AlertClear { id } => (crate::alerts::clear(st, id), Msg::Ok).1,
         Req::Watches => Msg::Watches { watches: crate::watches::list() },
-        Req::WatchAdd { text, every, at } => crate::watches::add(st, &text, every, at.as_deref()).map_or_else(Msg::error, |watch| Msg::Watch { watch }),
+        // The user's (a window, the Captain once they allowed it): not an agent's in a pane.
+        Req::WatchAdd { .. } | Req::WatchSet { .. } if by.pane.is_some() => Msg::error("only the Captain sets up watches"),
+        Req::WatchAdd { text, every, at } => crate::watches::add(st, &text, every, at).map_or_else(Msg::error, |w| Msg::Watches { watches: vec![w] }),
         Req::WatchSet { id, paused, remove } => crate::watches::set(st, id, paused, remove).map_or_else(Msg::error, |()| Msg::Ok),
         Req::Offset { offset } => (st.offset.store(offset, Ordering::Relaxed), Msg::Ok).1,
         Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, kind), Msg::Ok).1,
@@ -808,16 +816,19 @@ fn learn_session(st: &St, id: u32) {
 /// account (or offers to, switch.rs), or its "continue" is scheduled for when the limit resets.
 fn after_turn(st: Arc<St>, id: u32) {
     let s = st.settings.lock().unwrap().clone();
-    if !(s.auto_continue || s.switch_ask || s.switch_auto) {
-        return;
-    }
     let finished = std::time::Instant::now();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500)); // let the agent record its limits
         let Some(p) = st.pane(id) else { return };
         // The user may have typed a new prompt during the delay: then it's theirs, not ours.
         let untouched = p.state() == PaneState::Done && p.last_input() < finished;
-        if !untouched || resume::exhausted_until(&p, &crate::state_dir()).is_none() || crate::switch::on_limit(&st, &p, &s) {
+        if !untouched || resume::exhausted_until(&p, &crate::state_dir()).is_none() {
+            return;
+        }
+        let switched = crate::switch::on_limit(&st, &p, &s);
+        let said = if switched { "ran out of usage and went on in another account" } else { "ran out of usage" };
+        crate::alerts::add(&st, &format!("\"{}\" {said}", crate::alerts::pane_called(&st, &p)), None, Some(p.id));
+        if switched {
             return;
         }
         if let Some(at) = resume::limited_until(&p, &crate::state_dir()).filter(|_| s.auto_continue) {

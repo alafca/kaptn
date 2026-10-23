@@ -109,12 +109,13 @@ function Alerts({ alerts, setThread, onCaptain, onPane, onRuns, report }: Props)
 /** The Captain's watches: what each does and when; a click opens its chat. Set up from the chat. */
 function Watches({ watches, setThread, onCaptain, report }: Props) {
   const set = (id: number, change: { paused?: boolean; remove?: boolean }) => void client.request({ t: "watchset", id, ...change }).catch(report);
-  const when = (w: Watch) => (w.every ? `every ${w.every >= 60 && !(w.every % 60) ? `${w.every / 60}h` : `${w.every}m`}` : `daily ${String(Math.floor(w.at! / 60)).padStart(2, "0")}:${String(w.at! % 60).padStart(2, "0")}`);
+  // As the daemon says it (watches.rs `when`).
+  const when = (w: Watch) => (w.every ? `every ${w.every} minutes` : `each day at ${String(Math.floor(w.at! / 60)).padStart(2, "0")}:${String(w.at! % 60).padStart(2, "0")}`);
   const rows: Row[] = watches.map((w) => ({
     key: `w${w.id}`,
     state: w.paused ? undefined : "idle",
     text: w.text,
-    meta: [when(w), w.paused ? "paused" : "", w.thread !== undefined ? `ran ${ago(w.last)}` : ""].filter(Boolean).join(" · "),
+    meta: [when(w), w.paused ? "paused" : "", w.thread !== undefined ? `ran ${ago(w.last)}` : "not run yet"].filter(Boolean).join(" · "),
     title: w.thread !== undefined ? "Open its chat" : "It hasn't run yet",
     go: () => w.thread !== undefined && (setThread(w.thread), onCaptain()),
     actions: [
@@ -214,6 +215,12 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 /** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
 type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
 
+/** The row beside `from`'s (after it, else before): where the keyboard goes when its row may go. */
+const nextRow = (from: HTMLElement) => {
+  const line = from.closest(".box-line");
+  return (line?.nextElementSibling ?? line?.previousElementSibling)?.querySelector<HTMLElement>("[data-row]");
+};
+
 /** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
  *  many shown, the rest behind "Show all". */
 function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
@@ -244,7 +251,7 @@ function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows
                 )}
               </button>
               {r.actions?.map((a) => (
-                <button key={a.label} className="btn" onClick={a.run}>
+                <button key={a.label} className="btn" onClick={(e) => (nextRow(e.currentTarget)?.focus(), a.run())}>
                   {a.label}
                 </button>
               ))}

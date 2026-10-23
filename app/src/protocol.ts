@@ -56,13 +56,14 @@ export type Target = { pane: number } | { path: string };
 /** A conversation with the Captain (captain.rs). `id`: when it began (unix ms). `pinned`: at the top
  *  of the list. */
 export type Thread = { id: number; title: string; agent: string; account: string | null; session: string | null; updated: number; pinned?: boolean };
-/** A thread as listed: on a turn or a run of its own (`working`), its requests waiting for the user
- *  (`asks`), its last event (`active`, unix ms). */
-/** On Home until cleared: a flow run at a checkpoint or done, an account out of usage, what a watch found. */
+/** On Home until cleared: a flow run at a checkpoint or done, an account out of usage, what a watch
+ *  found. `id`: never one a cleared alert had. */
 export type Alert = { id: number; at: number; text: string; thread?: number; pane?: number };
 /** A standing instruction the Captain runs every `every` minutes, or daily `at` (minute of the day),
  *  in its chat `thread` once it has run. `last`: unix ms. */
 export type Watch = { id: number; text: string; every?: number; at?: number; thread?: number; paused: boolean; last: number };
+/** A thread as listed: on a turn or a run of its own (`working`), its requests waiting for the user
+ *  (`asks`), its last event (`active`, unix ms). */
 export type Listed = Thread & { working: boolean; asks: { id: number; what: string }[]; active: number };
 /** One of a Captain thread's events: the agent's own (Claude's stream-json), or kaptn's (`kaptn_*`). */
 export type CaptainEvent = { type: string; [k: string]: unknown };

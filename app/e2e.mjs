@@ -873,7 +873,7 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`!!${homeLine("e2e-alert-text")}`, "the alert on Home");
   await press("e2e-alert-text", "Clear");
   await t.until(`!${homeLine("e2e-alert-text")}`, "cleared");
-  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("every 10m")`, "the watch on Home");
+  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("every 10 minutes")`, "the watch on Home");
   await press("e2e-watch", "Pause");
   await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("paused")`, "paused");
   await press("e2e-watch", "Delete");
