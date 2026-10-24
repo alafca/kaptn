@@ -1,4 +1,0 @@
-{
-  "verdict": "approve",
-  "note": "ok   rust lint (2s)\nok   rust tests (2s)\nok   types (5s)\nok   ui lint (5s)\nok   layout check (0s)\nok   theme contrast (0s)\nok   style tokens (0s)\nok   build (1s)\nok   daemon smoke (53s)\nok   flows (fake agents) (35s)\n\nall checks passed"
-}

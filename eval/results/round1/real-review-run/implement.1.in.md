@@ -1,4 +1,0 @@
-kaptn/src/sessions.rs and kaptn/src/usage.rs each have their own `jsonl_files`, walking a folder for *.jsonl files. Make one shared helper in kaptn/src/files.rs that both use, keeping what each caller gets: usage.rs only wants files modified in the last DAYS days, with their path, modified time and size; sessions.rs wants every one. No change in behavior. Keep to the repo's conventions (docs/ARCHITECTURE.md). `node check.mjs` must pass (don't run it with --e2e).
-
-When you're done, write your result to .kaptn/runs/20261016-172002-4fbb/implement.1.json in this folder (create the folder if needed), as JSON and nothing else, in this shape:
-{"summary": "what you changed and why, in a few sentences", "files": ["each file you changed"]}

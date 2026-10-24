@@ -720,7 +720,6 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     Msg::Spawned(p.info())
 }
 
-/// The folder a pane starts in: the one asked for, else home.
 /// Where a read-only agent writes its answer, made: `.kaptn/out` in its folder, or (its rules close
 /// the whole folder: Claude's) kaptn's own `out` folder.
 fn read_only_answers(s: &SpawnReq) -> anyhow::Result<PathBuf> {
@@ -733,6 +732,7 @@ fn read_only_answers(s: &SpawnReq) -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
+/// The folder a pane starts in: the one asked for, else home.
 fn start_of(s: &SpawnReq) -> PathBuf {
     s.cwd.clone().map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_else(|| ".".into())
 }

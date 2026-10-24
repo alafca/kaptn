@@ -1,6 +1,0 @@
-Review the change just made in this folder (`git diff`; nothing is committed) against the task it was made for, and the repo's conventions. The task:
-
-kaptn/src/sessions.rs and kaptn/src/usage.rs each have their own `jsonl_files`, walking a folder for *.jsonl files. Make one shared helper in kaptn/src/files.rs that both use, keeping what each caller gets: usage.rs only wants files modified in the last DAYS days, with their path, modified time and size; sessions.rs wants every one. No change in behavior. Keep to the repo's conventions (docs/ARCHITECTURE.md). `node check.mjs` must pass (don't run it with --e2e).
-
-When you're done, write your result to .kaptn/runs/20261016-172002-4fbb/review-claude.1.json in this folder (create the folder if needed), as JSON and nothing else, in this shape:
-{"verdict": "approve" or "reject", "findings": [{"file": "path", "line": 12, "severity": "high", "medium" or "low", "problem": "what's wrong", "fix": "how to fix it"}]} First check the task's stated requirements one by one: each one the change misses or gets wrong is a finding. Then look for bugs. Reject when any finding is high or medium. Don't edit any file, and don't run the tests or builds (they write files; kaptn runs them as a check): this is a review.
