@@ -61,16 +61,14 @@ fn dir() -> PathBuf {
     crate::state_dir()
 }
 
+/// The devices, to read (one that can't be read: none, logged; nothing is written from this).
 fn load(dir: &std::path::Path) -> Vec<Stored> {
     crate::files::read_state(&dir.join("devices.json")).unwrap_or_else(|e| (eprintln!("{e}"), None).1).unwrap_or_default()
 }
 
+/// A change to the devices: never written over a file that couldn't be read (`change_list`).
 fn change<T>(dir: &std::path::Path, f: impl FnOnce(&mut Vec<Stored>) -> T) -> anyhow::Result<T> {
-    let _one = CHANGING.lock().unwrap();
-    let mut all = load(dir);
-    let out = f(&mut all);
-    crate::files::write_atomic(&dir.join("devices.json"), &serde_json::to_vec_pretty(&all)?)?;
-    Ok(out)
+    crate::files::change_list(&dir.join("devices.json"), &CHANGING, f).map(|(_, out)| out)
 }
 
 pub fn devices() -> Vec<Device> {
@@ -104,7 +102,7 @@ fn remove_in(dir: &std::path::Path, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Bumped when a device is removed: open device connections check theirs is still there.
+/// Bumped when a device is removed or the door closes: open device connections check theirs may go on.
 static REVOKED: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> = std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
 
 /// A one-time code for pairing a device that will be allowed `perms`, good for five minutes (one at
@@ -146,12 +144,16 @@ fn by_token(dir: &std::path::Path, token: &str) -> Option<Device> {
 }
 
 /// Whether a device allowed `p` may ask `req`. Watching is always allowed; anything not named here
-/// (settings, accounts, files, deleting, merging) stays on the computer.
+/// (settings, accounts, files, deleting, merging) stays on the computer. Allowing what the Captain
+/// asks is checked further against what it asks (`answer`).
+// ponytail: answering includes messaging the Captain, which starts agents on its own (no approval
+// needed for those): answer is close to drive. Gate the Captain's own spawns by the device that
+// asked, if a watch-and-answer-only phone is ever wanted.
 pub fn may(p: &Perms, req: &Req) -> bool {
     use Req::*;
     match req {
-        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe => true,
-        Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | AlertClear { .. } | Seen { .. } => p.answer,
+        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe | Offset { .. } | Models { .. } => true,
+        Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | CaptainRevoke { .. } | AlertClear { .. } | Seen { .. } => p.answer,
         // An agent, not a shell or a command of its own (that's typing), nor a sign-in.
         Spawn(s) if s.login || s.tracker.is_some() => false,
         Spawn(s) if s.agent.is_some() && s.cmd.is_none() => p.drive || p.typing,
@@ -168,7 +170,7 @@ type Params = axum::extract::Query<std::collections::HashMap<String, String>>;
 
 fn router(st: Arc<St>) -> axum::Router {
     use axum::routing::{get, post};
-    axum::Router::new().route("/ws", get(upgrade)).route("/pair", post(pair_request)).fallback(get(file)).with_state(st)
+    axum::Router::new().route("/ws", get(upgrade)).route("/me", get(me)).route("/pair", post(pair_request)).fallback(get(file)).with_state(st)
 }
 
 /// The phone page's files (`/` is its phone.html); a path it lacks gets the page too (a link into it).
@@ -187,7 +189,8 @@ fn content_type(name: &str) -> &'static str {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript",
         "css" => "text/css",
-        "json" | "webmanifest" => "application/manifest+json",
+        "webmanifest" => "application/manifest+json",
+        "json" => "application/json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "woff2" => "font/woff2",
@@ -203,13 +206,23 @@ struct PairAsk {
     name: String,
 }
 
-/// A device pairing with a code: its key and itself, or why not.
-async fn pair_request(axum::Json(ask): axum::Json<PairAsk>) -> axum::response::Response {
+/// A device pairing with a code: its key and itself, or why not. Said on Home too: a pairing the
+/// user didn't make (anything that read the daemon's token could start one) doesn't go unseen.
+async fn pair_request(axum::extract::State(st): axum::extract::State<Arc<St>>, axum::Json(ask): axum::Json<PairAsk>) -> axum::response::Response {
     use axum::response::IntoResponse;
     match pair(&dir(), &ask.code, &ask.name) {
-        Ok((token, device)) => axum::Json(serde_json::json!({"token": token, "device": device})).into_response(),
+        Ok((token, device)) => {
+            crate::alerts::add(&st, &format!("{} was paired for remote access ({})", device.name, said(&device.perms)), None, None);
+            axum::Json(serde_json::json!({"token": token, "device": device})).into_response()
+        }
         Err(e) => (axum::http::StatusCode::FORBIDDEN, axum::Json(serde_json::json!({"error": e.to_string()}))).into_response(),
     }
+}
+
+/// Whether the key in `device` is a paired device's (a removed phone learns it is, and pairs again).
+async fn me(axum::extract::Query(q): Params) -> axum::http::StatusCode {
+    let known = q.get("device").is_some_and(|t| load(&dir()).iter().any(|s| crate::server::same(t, &s.token)));
+    if known { axum::http::StatusCode::NO_CONTENT } else { axum::http::StatusCode::FORBIDDEN }
 }
 
 /// A device's connection: its key in `device`.
@@ -219,24 +232,52 @@ async fn upgrade(ws: axum::extract::ws::WebSocketUpgrade, axum::extract::Query(q
     ws.on_upgrade(move |s| crate::server::conn(s, st, Some(device)))
 }
 
+/// What a device may do, in words: "watch, answer, start agents, type".
+pub fn said(p: &Perms) -> String {
+    let mut can = vec!["watch"];
+    can.extend([(p.answer, "answer"), (p.drive, "start agents"), (p.typing, "type into terminals")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w));
+    can.join(", ")
+}
+
 /// What a device asks: answered as a window's request is, if its permissions (read again: they can
 /// change while it's connected) allow it.
 pub fn answer(st: &Arc<St>, device: &str, req: Req, by: Caller) -> Answer {
+    // Remote access turned off: an open connection gets nothing more (it's being closed).
+    if !st.settings.lock().unwrap().remote {
+        return Answer::Now(Msg::error("remote access is off on the computer"));
+    }
     let Some(d) = devices().into_iter().find(|d| d.id == device) else { return Answer::Now(Msg::error("this device was removed")) };
-    if !may(&d.perms, &req) {
+    if !may(&d.perms, &req) || !may_allow(st, &d.perms, &req) {
         return Answer::Now(Msg::error("this device isn't allowed that (Settings → Remote access on the computer)"));
     }
-    if let Req::DeviceMe = req {
-        return Answer::Now(Msg::Device { device: d });
+    match req {
+        Req::DeviceMe => Answer::Now(Msg::Device { device: d }),
+        // As from outside a window: kaptn places a pane it starts, and closes a pane's own tab with it
+        // (the phone has no layout of its own to place them in).
+        Req::Spawn(_) | Req::Kill { .. } => dispatch(st, req, Caller { conn: 0, ..by }),
+        _ => dispatch(st, req, by),
     }
-    dispatch(st, req, by)
 }
 
-/// Ends when device `id` is removed.
+/// Allowing what the Captain waits on needs the power it uses: a shell's, typing; anything else it
+/// asks for (closing, committing, running a flow…), starting and stopping agents. Denying never does.
+fn may_allow(st: &St, p: &Perms, req: &Req) -> bool {
+    let Req::Approve { id, allow: true, .. } = req else { return true };
+    match crate::captain::waiting_kind(st, *id) {
+        Some(crate::captain::Kind::OpenShell | crate::captain::Kind::TypeIntoShell) => p.typing,
+        Some(_) => p.drive,
+        None => true, // not waiting any more: the Captain says so
+    }
+}
+
+/// Ends when device `id` is removed, or the door it came through closes or moves (its connection
+/// would outlive the listener: axum runs each in a task of its own).
 pub async fn removed(id: String) {
     let mut bumps = REVOKED.subscribe();
+    let port = OPEN.lock().unwrap().as_ref().map(|(p, _)| *p);
     while bumps.changed().await.is_ok() {
-        if !devices().iter().any(|d| d.id == id) {
+        let still = OPEN.lock().unwrap().as_ref().map(|(p, _)| *p) == port && port.is_some();
+        if !still || !devices().iter().any(|d| d.id == id) {
             return;
         }
     }
@@ -259,6 +300,12 @@ pub fn apply(st: &Arc<St>) {
     if let Some((_, task)) = open.take() {
         task.abort();
     }
+    let closed = open.is_none();
+    drop(open);
+    if closed {
+        REVOKED.send_modify(|n| *n += 1); // its open connections end too
+    }
+    let mut open = OPEN.lock().unwrap();
     if on {
         let st = st.clone();
         // Only on this computer: Tailscale's `serve` brings the phone's requests here.
@@ -294,7 +341,9 @@ pub struct Tailscale {
 }
 
 fn tailscale() -> Option<std::process::Command> {
-    let path = which::which("tailscale").ok().or_else(|| [r"C:\Program Files\Tailscale\tailscale.exe"].iter().map(PathBuf::from).find(|p| p.is_file()))?;
+    // Not always on PATH: where its installers put it on Windows and macOS.
+    let known = [r"C:\Program Files\Tailscale\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+    let path = which::which("tailscale").ok().or_else(|| known.iter().map(PathBuf::from).find(|p| p.is_file()))?;
     let mut c = std::process::Command::new(path);
     c.stdin(std::process::Stdio::null());
     Some(c)
@@ -312,7 +361,8 @@ pub fn tailscale_status(port: u16) -> Tailscale {
 
 /// `tailscale serve status --json` proxies something to kaptn's door.
 fn serves(status: &serde_json::Value, port: u16) -> bool {
-    status.to_string().contains(&format!("127.0.0.1:{port}"))
+    // The address whole: port 4825 isn't 48250.
+    status.to_string().contains(&format!("127.0.0.1:{port}\""))
 }
 
 /// Tailscale's `serve` set to bring `https://<this computer's name>:<port>` (on the user's private
@@ -381,7 +431,7 @@ mod tests {
     #[test]
     fn tailscale_serving_kaptn() {
         let s = serde_json::json!({"TCP": {"48250": {"HTTPS": true}}, "Web": {"pc.tail1.ts.net:48250": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:48250"}}}}});
-        assert!(serves(&s, 48250) && !serves(&s, 48251));
+        assert!(serves(&s, 48250) && !serves(&s, 48251) && !serves(&s, 4825));
         let (link, svg) = pairing_link(Some("pc.tail1.ts.net"), 48250, "abc");
         assert_eq!(pairing_link(None, 48250, "abc").0, "http://127.0.0.1:48250/?pair=abc");
         assert_eq!(link, "https://pc.tail1.ts.net:48250/?pair=abc");

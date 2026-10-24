@@ -259,6 +259,9 @@ pub fn opts_launch(agent: &Agent, o: &crate::protocol::AgentOpts, folder: &Path)
     let mut args = vec![];
     for (value, with, key, what) in [(&o.model, &agent.model, "{model}", "a model"), (&o.effort, &agent.effort, "{effort}", "an effort")] {
         let Some(v) = value else { continue };
+        // On the agent's command line (through cmd.exe for a .cmd shim, which escapes nothing):
+        // plain names only, whoever set them (flow.rs checks a flow's too).
+        anyhow::ensure!(!v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "._:/-".contains(c)), "{what} for {}: letters, digits and . _ : / - only", agent.name);
         if with.is_empty() {
             anyhow::bail!("{} can't be given {what}", agent.name);
         }

@@ -37,7 +37,15 @@ pair().then(
   (token) => {
     if (token) {
       const ws = location.protocol === "https:" ? "wss:" : "ws:";
-      client.locate = async () => ({ url: `${ws}//${location.host}${location.pathname.replace(/[^/]*$/, "")}ws?device=${encodeURIComponent(token)}` });
+      const base = location.pathname.replace(/[^/]*$/, "");
+      client.locate = async () => {
+        // Removed on the computer: the key is forgotten, and the page says how to pair again.
+        if ((await fetch(`${base}me?device=${encodeURIComponent(token)}`)).status === 403) {
+          localStorage.removeItem(KEY);
+          location.reload();
+        }
+        return { url: `${ws}//${location.host}${base}ws?device=${encodeURIComponent(token)}` };
+      };
     }
     root.render(<Phone paired={!!token} />);
   },

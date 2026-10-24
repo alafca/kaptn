@@ -150,7 +150,9 @@ export function placeNew(l: Layout, id: number, where: "right" | "down" | "tab" 
     const tab: Tab = { id: uid(), root: { pane: id }, focus: id };
     return mapWs(l, (w) => ({ ...w, tabs: [...w.tabs, tab], tab: tab.id }));
   }
-  return mapTab(l, (t) => ({ ...t, root: where === "here" ? { pane: id } : split(t.root, t.focus, where === "right" ? "row" : "col", id), focus: id }));
+  // "here" fills an empty tab; one that has panes by now (the user moved on while it started) gets
+  // it beside them: placing a pane never drops others from the layout.
+  return mapTab(l, (t) => ({ ...t, root: where === "here" && !t.root ? { pane: id } : split(t.root, t.focus, where === "down" ? "col" : "row", id), focus: id }));
 }
 
 /** A tab gone from its workspace; the last one leaves an empty tab behind. */

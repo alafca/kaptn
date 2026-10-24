@@ -32,8 +32,9 @@ pub fn files(agent: &crate::agents::Agent, dir: &Path) -> Vec<File> {
         .collect()
 }
 
+/// Comments outside strings (`"Read(//c/**)"` isn't one: a common Claude permission pattern).
 fn has_comments(text: &str) -> bool {
-    text.lines().any(|l| l.trim_start().starts_with("//")) || text.contains("/*")
+    strip_comments(text) != text
 }
 
 /// The file's settings as JSON, and whether kaptn can edit it safely (JSON files with comments are read-only).
@@ -169,6 +170,13 @@ fn strip_comments(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comments_only_outside_strings() {
+        assert!(!has_comments(r#"{"permissions": {"allow": ["Read(//c/**)", "Bash(ls /*)"]}}"#));
+        assert!(has_comments("// mine
+{}") && has_comments("{ /* x */ }"));
+    }
 
     #[test]
     fn edits_keep_the_rest() {

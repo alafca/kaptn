@@ -262,9 +262,15 @@ pub fn threads() -> Vec<Thread> {
 }
 
 fn threads_in(dir: &Path) -> Vec<Thread> {
-    let mut t: Vec<Thread> = crate::files::read_json(&dir.join("threads.json")).unwrap_or_default();
+    let mut t = stored(dir).unwrap_or_else(|e| (eprintln!("{e}"), vec![]).1);
     t.sort_by_key(|t| std::cmp::Reverse(t.updated));
     t
+}
+
+/// The threads as kept; an Err when the file can't be read, so a change never writes over it
+/// (one that doesn't parse is set aside, `read_state`).
+fn stored(dir: &Path) -> anyhow::Result<Vec<Thread>> {
+    Ok(crate::files::read_state(&dir.join("threads.json"))?.unwrap_or_default())
 }
 
 /// The threads as the window lists them (read from disk first: the locks are the tick's and every
@@ -294,7 +300,7 @@ fn change(c: &Captain, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Thread)
 }
 
 fn change_in(dir: &Path, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Thread)) -> anyhow::Result<Thread> {
-    let mut all = threads_in(dir);
+    let mut all = stored(dir)?;
     let at = match (all.iter().position(|t| t.id == id), new) {
         (Some(at), _) => at,
         (None, Some(t)) => (all.push(t), all.len() - 1).1,
@@ -309,7 +315,7 @@ fn change_in(dir: &Path, id: u64, new: Option<Thread>, f: impl FnOnce(&mut Threa
 
 /// Thread `id` gone from `dir`: from the list, and its log.
 fn remove_in(dir: &Path, id: u64) -> anyhow::Result<()> {
-    let all: Vec<Thread> = threads_in(dir).into_iter().filter(|t| t.id != id).collect();
+    let all: Vec<Thread> = stored(dir)?.into_iter().filter(|t| t.id != id).collect();
     crate::files::write_atomic(&dir.join("threads.json"), &serde_json::to_vec_pretty(&all)?)?;
     match std::fs::remove_file(dir.join(format!("{id}.jsonl"))) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -1072,6 +1078,11 @@ async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req,
 
 /// The user's answer to approval `id` (`always`: its kind passes for the rest of the thread; `note`:
 /// not allowed, what they want instead).
+/// What approval `id` waits for, while it waits.
+pub fn waiting_kind(st: &St, id: u64) -> Option<Kind> {
+    st.captain.approvals.lock().unwrap().get(&id).map(|w| w.kind)
+}
+
 pub fn decide(st: &St, id: u64, allow: bool, always: bool, note: Option<String>) -> Msg {
     let Some(Waiting { thread, kind, tx, .. }) = st.captain.approvals.lock().unwrap().remove(&id) else { return Msg::error("that isn't waiting any more") };
     let always = allow && always;

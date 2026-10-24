@@ -43,7 +43,8 @@ export function Now({ d, layout, seen, me, onPane, onThread, onStartIssue, repor
       {done.length > 0 && <Rows title="Done" rows={done} empty="" />}
       {alerts.length > 0 && <Rows title="Alerts" rows={alerts} empty="" />}
       {idle.length > 0 && <Rows title="Panes" rows={idle} empty="" />}
-      <YourIssues covered={false} openUrl={(url) => window.open(url, "_blank")} onStart={me?.perms.drive || me?.perms.typing ? onStartIssue : undefined} />
+      {/* Asked once connected (the daemon's settings have come). */}
+      <YourIssues covered={!d.settings} openUrl={(url) => window.open(url, "_blank")} onStart={me?.perms.drive || me?.perms.typing ? onStartIssue : undefined} />
     </div>
   );
 }

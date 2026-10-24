@@ -239,7 +239,7 @@ export type Req =
   | { t: "flowfiles"; cwd: string }
   | { t: "flowget"; name: string; from?: string; cwd: string }
   | { t: "flowcheck"; flow: unknown; cwd: string }
-  | { t: "flowsave"; name: string; to_folder: boolean; flow: unknown; cwd: string }
+  | { t: "flowsave"; name: string; to_folder: boolean; replace?: boolean; flow: unknown; cwd: string }
   | { t: "flowrename"; name: string; from: string; to: string; cwd: string }
   | { t: "flowdelete"; name: string; from: string; cwd: string }
   | { t: "newview" }

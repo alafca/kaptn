@@ -61,4 +61,12 @@ assert.equal(cycleWorkspace(two, 1).workspace, "v");
 assert.equal(cycleWorkspace(two, -1).workspace, "v", "round");
 assert.equal(cycleTab(placeNew(one, 2, "tab"), 1).workspaces[0].tab, "t1", "round, from the new tab");
 assert.deepEqual(namePane(namePane(one, "1", "build"), "1").names, {}, "an empty name gives the automatic one back");
+{
+  // "here" fills an empty tab, and never drops the panes of one that has some (the user moved on
+  // while the pane started).
+  const empty = { workspace: "w", workspaces: [{ id: "w", path: "", tab: "t", tabs: [{ id: "t", root: null }] }] } as unknown as Layout;
+  const first = placeNew(empty, 1, "here");
+  assert.deepEqual(leaves(first.workspaces[0].tabs[0].root), [1]);
+  assert.deepEqual(leaves(placeNew(first, 2, "here").workspaces[0].tabs[0].root), [1, 2], "beside, not instead");
+}
 console.log("layout ok");

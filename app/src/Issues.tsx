@@ -121,6 +121,8 @@ const EVERY = 15;
 function PickUp({ folder, watches }: { folder: string; watches: Watch[] }) {
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
+  // ponytail: its watch is told by its words (the label, the folder); a watch kind of its own if
+  // watches ever get more kinds.
   const on = `--folder "${folder}"`; // the folder whole, not one whose name starts the same
   const set = watches.some((w) => w.text.includes(PICKS_UP) && w.text.includes(on));
   const text = `For the repository in ${folder}: list its ${PICKS_UP} (\`kaptn home issues --label ${LABEL} ${on}\`). Start an agent on each one that has none yet: \`kaptn pane spawn --issue <number> --cwd "${folder}" --agent <agent>\` (kaptn refuses an issue that has one; \`kaptn pane accounts\` lists the agents). Then say which you started, if any.`;
@@ -131,7 +133,7 @@ function PickUp({ folder, watches }: { folder: string; watches: Watch[] }) {
       {set ? (
         `Issues labelled ${LABEL}: picked up every ${EVERY} minutes`
       ) : (
-        <button className="link" disabled={adding} title={`A Captain watch: every ${EVERY} minutes, an agent on each open issue labelled ${LABEL} that has none yet`} onClick={add}>
+        <button className="link" disabled={adding} title={`A Captain watch: every ${EVERY} minutes, an agent on each open issue labelled ${LABEL} that has none yet. Only where outsiders can't label issues: on a public repository, an issue form can apply the label for anyone.`} onClick={add}>
           Pick up issues labelled {LABEL}
         </button>
       )}

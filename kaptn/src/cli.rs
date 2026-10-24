@@ -590,7 +590,7 @@ fn run_text(r: &Value) -> String {
     let head = match r["ended"].as_array() {
         Some(e) => format!("{} {}: {}", r["id"].as_str().unwrap_or_default(), if e[0] == true { "done" } else { "failed" }, e[1].as_str().unwrap_or_default()),
         None => match r["paused"].as_str() {
-            Some(why) => format!("{} paused: {why} (raise it: kaptn flow budget {} <tokens>, or stop it)", r["id"].as_str().unwrap_or_default(), r["id"].as_str().unwrap_or_default()),
+            Some(why) => format!("{} paused: {why} (the user raises its budget or stops it, in Flows or with kaptn flow budget {} <tokens>)", r["id"].as_str().unwrap_or_default(), r["id"].as_str().unwrap_or_default()),
             None => format!("{} going", r["id"].as_str().unwrap_or_default()),
         },
     };

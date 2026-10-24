@@ -329,6 +329,11 @@ impl Pane {
         }
     }
 
+    /// Its program has ended.
+    pub fn exited(&self) -> bool {
+        self.status.borrow().exited
+    }
+
     pub fn state(&self) -> PaneState {
         self.status.borrow().state
     }
@@ -355,8 +360,11 @@ impl Pane {
     }
 
     /// It needs the user, for `why` (if the agent said).
+    /// Needs the user, for `why` as the agent says it: one line, short, so a pane's own words can't
+    /// pass for kaptn's (`[kaptn]` news, the Captain's view of the panes).
     pub fn set_needs(&self, why: Option<String>) {
-        *self.asking.lock().unwrap() = why;
+        let line = |w: String| w.lines().next().unwrap_or_default().trim().trim_start_matches('[').chars().take(200).collect::<String>();
+        *self.asking.lock().unwrap() = why.map(line).filter(|w| !w.is_empty());
         self.set_state(PaneState::Needs);
     }
 
@@ -501,12 +509,12 @@ impl Pane {
         *self.sent.lock().unwrap() = Some((first, self.text(SHOWN_LINES)));
         let bracketed = self.term.lock().unwrap().mode().contains(TermMode::BRACKETED_PASTE);
         let pasted = if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text.to_string() };
-        self.input(pasted.as_bytes());
+        self.write(pasted.as_bytes(), false);
         if enter {
             let p = self.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
-                p.input(b"\r");
+                p.write(b"\r", false);
             });
         }
     }
@@ -551,15 +559,23 @@ impl Pane {
     }
 
     pub fn input(&self, bytes: &[u8]) {
+        self.write(bytes, true);
+    }
+
+    /// Bytes into the program: the user's (`input`), or kaptn's (`send_text`: a message, a helper's
+    /// news). Only the user's take the pane over: they mark it typed into, and replace a pending
+    /// automatic "continue" or switch.
+    fn write(&self, bytes: &[u8], user: bool) {
         // Focus and mouse reports the terminal sends on its own (clicking between panes) aren't input:
         // they neither start work nor undo a finished turn (`Status::finished`).
         if !is_terminal_report(bytes) {
-            // The user took over: whatever they type replaces a pending automatic "continue".
-            self.set_resume(None);
-            self.set_switch(None);
+            if user {
+                self.set_resume(None);
+                self.set_switch(None);
+                self.typed.store(true, Ordering::Relaxed);
+            }
             *self.last_input.lock().unwrap() = Instant::now();
             self.armed.store(true, Ordering::Relaxed);
-            self.typed.store(true, Ordering::Relaxed);
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
             // Answering what it asked: Escape interrupts the turn (and Claude says nothing: no Stop
             // hook); Enter or an option's number goes on with it, the tool it allowed running before

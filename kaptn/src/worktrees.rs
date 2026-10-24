@@ -377,19 +377,25 @@ fn kept_file() -> PathBuf {
 }
 
 pub fn kept() -> Vec<Tree> {
-    crate::files::read_json(&kept_file()).unwrap_or_default()
+    crate::files::read_state(&kept_file()).unwrap_or_else(|e| (eprintln!("{e}"), None).1).unwrap_or_default()
 }
 
-/// Adds `t` to the kept ones, or with `keep: false` takes it out; ones whose folder went go too.
+/// Adds `t` to the kept ones, or with `keep: false` takes it out. Never written over a file that
+/// couldn't be read (`change_list`); one whose folder is missing stays (a drive not there for a
+/// moment): `left` shows only those that are there.
+// ponytail: a worktree deleted by hand stays listed in the file (not shown); prune by `git worktree
+// list` if the file ever grows enough to matter.
 pub fn keep(t: &Tree, keep: bool) {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap();
-    let mut all = kept();
-    all.retain(|k| !crate::sessions::same_dir(&k.path, &t.path) && k.path.exists());
-    if keep {
-        all.push(t.clone());
+    let changed = crate::files::change_list(&kept_file(), &ONE, |all: &mut Vec<Tree>| {
+        all.retain(|k| !crate::sessions::same_dir(&k.path, &t.path));
+        if keep {
+            all.push(t.clone());
+        }
+    });
+    if let Err(e) = changed {
+        eprintln!("saving the worktrees: {e}");
     }
-    crate::files::write_json(&kept_file(), &all, "the worktrees");
 }
 
 /// A worktree left behind, and how far it is ahead of the branch it came from.

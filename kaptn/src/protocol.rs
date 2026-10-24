@@ -284,7 +284,15 @@ pub enum Req {
         cwd: String,
     },
     FlowCheck { flow: serde_json::Value, cwd: String },
-    FlowSave { name: String, to_folder: bool, flow: serde_json::Value, cwd: String },
+    /// `replace`: over a flow of that name there (the one being edited).
+    FlowSave {
+        name: String,
+        to_folder: bool,
+        #[serde(default)]
+        replace: bool,
+        flow: serde_json::Value,
+        cwd: String,
+    },
     /// A flow of the user's (`from`: "folder", "kaptn") renamed or deleted.
     FlowRename { name: String, from: String, to: String, cwd: String },
     FlowDelete { name: String, from: String, cwd: String },

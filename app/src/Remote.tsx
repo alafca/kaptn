@@ -13,9 +13,9 @@ type Pairing = { link: string; svg: string; minutes: number; private: boolean };
 
 /** What a device may do, as switches; watching is always allowed. */
 const PERMS: [keyof Perms, string, string][] = [
-  ["answer", "Answer", "Allow or deny what agents and the Captain ask, and message the Captain."],
-  ["drive", "Start and stop agents", "Including on an issue, in a worktree of its own."],
-  ["typing", "Type into terminals", "Like sitting at this computer: anything a terminal can do."],
+  ["answer", "Answer", "Deny what the Captain asks, and message the Captain (which starts agents of its own). Allowing what it asks needs the powers below."],
+  ["drive", "Start and stop agents", "Including on an issue, in a worktree of its own; and allow what the Captain asks, but shells."],
+  ["typing", "Type into terminals", "Like sitting at this computer: anything a terminal can do, a shell the Captain asks for included."],
 ];
 
 export function RemoteAccess({ settings }: { settings: KaptnSettings | null }) {

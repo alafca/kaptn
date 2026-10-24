@@ -35,7 +35,11 @@ function Select({ value, options, onChange, label }: { value: string; options: [
 }
 
 const opt = (v: string) => v || undefined;
-const num = (v: string) => (v.trim() ? Number(v) : undefined);
+/** A field's whole number above 0; anything else (letters, a fraction, a negative) is none. */
+const num = (v: string) => {
+  const n = Number(v.trim());
+  return v.trim() && Number.isInteger(n) && n > 0 ? n : undefined;
+};
 
 /** How long it may take, and how many tokens it may use (a step's, or the whole run's). */
 function MinutesField({ value, onChange, placeholder, label }: { value?: number; onChange: (v?: number) => void; placeholder: string; label: string }) {
@@ -258,17 +262,20 @@ const TITLE: Record<ReturnType<typeof kindOf>, string> = { agent: "Agent step", 
 /** The selected step's settings. `onRename`: it's called that now (it stays selected). */
 export function NodeInspector({ flow, n, onFlow, onRename, choices }: { flow: Flow; n: FlowNode; onFlow: (f: Flow) => void; onRename: (id: string) => void; choices: Choices }) {
   const edit: Edit = (p) => onFlow(patch(flow, n.id, p));
+  // A refused name (taken, or other characters) says so, and the field goes back to the step's name.
+  const [refused, setRefused] = useState<{ id: string; tries: number }>();
   const renameTo = (id: string) => {
     const f = rename(flow, n.id, id);
-    if (f === flow) return;
+    if (f === flow) return id !== n.id && setRefused((r) => ({ id, tries: (r?.tries ?? 0) + 1 }));
+    setRefused(undefined);
     onFlow(f);
     onRename(id);
   };
   return (
     <div className="fi">
       <div className="fi-title">{TITLE[kindOf(n)]}</div>
-      <Field label="Name" help="Letters, digits, - and _.">
-        <Commit value={n.id} onCommit={(id) => renameTo(id.trim())} aria-label="Name" />
+      <Field label="Name" help={refused ? `Can't be called "${refused.id}": it's taken, or has more than letters, digits, - and _.` : "Letters, digits, - and _."}>
+        <Commit key={refused?.tries} value={n.id} onCommit={(id) => renameTo(id.trim())} aria-label="Name" />
       </Field>
       <KindFields n={n} edit={edit} choices={choices} flow={flow} />
       <LoopFields n={n} edit={edit} flow={flow} />

@@ -237,6 +237,8 @@ function useMentions({ panes, agents, known }: MentionSource, text: string, setT
   const at = Math.min(sel, list.length - 1);
   const pick = (m: Mention) => {
     const before = `${text.slice(0, t!.at)}@${m.token} `;
+    // Closed for this @: what was picked still matches it, and Enter must send, not pick again.
+    setClosed(t!.at);
     setText(before + text.slice(caret));
     setCaret(before.length);
     requestAnimationFrame(() => box.current?.setSelectionRange(before.length, before.length));

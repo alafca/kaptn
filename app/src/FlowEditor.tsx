@@ -43,10 +43,13 @@ function useDraft(view: FlowView, onView: (v: FlowView) => void, firstAgent: str
     stopTimer();
     const start = (draft: Flow, more: Partial<FlowView> = {}) => (setLocal((mine.current = draft)), setOpened((n) => n + 1), keep(more));
     if (!view.file) return start(blank(firstAgent), { saved: undefined, from: undefined });
+    // Only the reply for the flow still asked for: open A, then B, and A's late answer is dropped.
+    let current = true;
     client.request({ t: "flowget", name: view.file, from: view.from, cwd: view.cwd }).then(
-      (r) => start(r.flow, { from: r.file.from, saved: JSON.stringify(r.flow) }),
-      () => start(blank(firstAgent)),
+      (r) => current && start(r.flow, { from: r.file.from, saved: JSON.stringify(r.flow) }),
+      () => current && start(blank(firstAgent)),
     );
+    return () => void (current = false);
   }, [view.file, empty]);
   const setFlow = (f: Flow) => {
     setLocal((mine.current = f));
@@ -116,8 +119,10 @@ function useHistory(flow: Flow | null, setFlow: (f: Flow) => void, view: FlowVie
  *  has its own. */
 function undoKey(e: React.KeyboardEvent): "undo" | "redo" | undefined {
   if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable]") || e.altKey || !(MAC ? e.metaKey : e.ctrlKey)) return;
-  if (e.code === "KeyZ") return e.shiftKey ? "redo" : "undo";
-  if (e.code === "KeyY" && !MAC) return "redo";
+  // By the key's letter, as undo is everywhere (a German keyboard has Z where others have Y).
+  const k = e.key.toLowerCase();
+  if (k === "z") return e.shiftKey ? "redo" : "undo";
+  if (k === "y" && !MAC) return "redo";
 }
 
 /** The roles of the folder (the user's own), for the role picker, and saving a new one. */
@@ -230,13 +235,21 @@ export function FlowFactory(props: Props) {
   if (!flow) return <div className="fe-loading">Loading the flow…</div>;
   const dirty = isDirty({ ...view, draft: flow });
 
-  const save = (toFolder: boolean) => {
+  /** Saved there; over another flow of that name only once the user says to replace it (the one
+   *  open, saved where it's from, replaces itself). */
+  const save = (toFolder: boolean, replace = view.file === flow.name && view.from === (toFolder ? "folder" : "kaptn")) => {
     if (!flow.name) return report(new Error("Name the flow first (top left)."));
-    client.request({ t: "flowsave", name: flow.name, to_folder: toFolder, flow, cwd: view.cwd }).then((r) => {
-      viewNow({ file: flow.name, from: toFolder ? "folder" : "kaptn", saved: JSON.stringify(flow) });
-      setShowProblems(r.problems.length > 0);
-      props.onSaved();
-    }, report);
+    client.request({ t: "flowsave", name: flow.name, to_folder: toFolder, replace, flow, cwd: view.cwd }).then(
+      (r) => {
+        viewNow({ file: flow.name, from: toFolder ? "folder" : "kaptn", saved: JSON.stringify(flow) });
+        setShowProblems(r.problems.length > 0);
+        props.onSaved();
+      },
+      (e: Error) =>
+        e.message.startsWith("there's a flow called")
+          ? props.confirm({ title: `Replace the flow ${flow.name}?`, body: `There's a flow called ${flow.name} there already. Saving replaces it with this one.`, action: "Replace", run: () => save(toFolder, true) })
+          : report(e),
+    );
   };
   // Another flow here: this one's unsaved changes go, so the user is asked first.
   const openFlow = (file?: string, from?: string) => {
@@ -299,7 +312,7 @@ export function FlowFactory(props: Props) {
           />
           <aside className="fe-inspector" aria-label={node ? `Step ${node.id}` : "The flow"}>
             {node ? (
-              <NodeInspector flow={flow} n={node} onFlow={setFlow} onRename={setSelected} choices={{ ...choices, roles, saveRole }} />
+              <NodeInspector key={node.id} flow={flow} n={node} onFlow={setFlow} onRename={setSelected} choices={{ ...choices, roles, saveRole }} />
             ) : (
               <FlowInspector flow={flow} onFlow={setFlow} folder={view.cwd} onFolder={changeFolder} />
             )}

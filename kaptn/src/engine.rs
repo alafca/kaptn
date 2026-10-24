@@ -162,7 +162,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, &crate::flowfile::folder(&cwd)) }),
         Req::FlowRename { name, from, to, cwd } => return blocking(move || crate::flowfile::change(&name, &from, Some(&to), &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::FlowDelete { name, from, cwd } => return blocking(move || crate::flowfile::change(&name, &from, None, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |()| Msg::Ok)),
-        Req::FlowSave { name, to_folder, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
+        Req::FlowSave { name, to_folder, replace, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, replace, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
         Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
             Err(e) => Msg::error(e),
@@ -179,7 +179,10 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             Msg::Ok
         }),
         // Flows read and write files: on the blocking pool, not the connection's task.
-        Req::FlowDecide { .. } | Req::FlowStop { .. } if by.pane.is_some() => Msg::error("that's for the user to decide"),
+        // A pane's agent may run flows, not raise their budgets or settle their merges (the user's);
+        // a helper may not run one at all (its agents would be the user's own, past the helper limits).
+        Req::FlowDecide { .. } | Req::FlowStop { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } if by.pane.is_some() => Msg::error("that's for the user to decide"),
+        Req::FlowRun { .. } if helper(st, by).is_some() => Msg::error("a helper can't start a flow: the agent that started it can"),
         req @ (Req::FlowRun { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req, by.parent)),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
         Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| {
@@ -229,7 +232,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             return blocking(move || crate::remote::tailscale_serve(on, port).map_or_else(Msg::error, |()| remote_msg(&st2)));
         }
         Req::PairStart { perms } => return blocking(move || pairing_msg(&st2, perms)),
-        Req::DeviceSet { id, name, perms } => crate::remote::set(&id, name, perms).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::DeviceSet { id, name, perms } => device_set(st, &id, name, perms),
         Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
         Req::DeviceMe => Msg::error("only a paired device asks what it is"),
         Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
@@ -397,8 +400,10 @@ fn ancestors(st: &St, id: u32) -> Vec<u32> {
 
 /// Whether the caller may type into or close pane `p`. The user's own agents may drive any pane (as
 /// the user would); a helper only the panes it started, and theirs: not the user's, not its siblings.
-// ponytail: a policy, not a sandbox: anything in a pane can read daemon.json's token. Scoped tokens
-// before kaptn is reachable remotely.
+// ponytail: a policy, not a sandbox: anything in a pane runs as the user and can read daemon.json's
+// token. With kaptn reachable remotely: the phone's door never takes that token, and every pairing or
+// wider permission is said on Home, so one made by a pane doesn't go unseen. Scoped tokens (only the
+// window's process gets it, from Tauri) when panes must be kept from the window's powers.
 fn may_drive(st: &St, by: Caller, p: &Pane) -> Result<(), String> {
     let Some(c) = helper(st, by) else { return Ok(()) };
     if p.id == c || ancestors(st, p.id).contains(&c) {
@@ -752,6 +757,11 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         p.set_session(sess);
     }
     st.panes.lock().unwrap().insert(id, p.clone());
+    // Its program may have ended already (in its first 100 ms), before it was listed: its exit
+    // found nothing to take off the list then, so it's taken off now.
+    if p.exited() {
+        saved::ended(st, id);
+    }
     saved::save(st);
     st.emit(from, &Msg::Pane(p.info()));
     // A window places the panes it starts itself (it knows where: a split, a tab).
@@ -1089,6 +1099,21 @@ fn close(st: &St, by: Caller, p: &Arc<Pane>) {
         crate::layout::close_tab_of(st, p.id);
     }
     p.kill();
+}
+
+/// A device renamed or allowed other things; more than before is said on Home (see pair_request).
+fn device_set(st: &St, id: &str, name: Option<String>, perms: Option<crate::remote::Perms>) -> Msg {
+    let before = crate::remote::devices().into_iter().find(|d| d.id == id);
+    if let Err(e) = crate::remote::set(id, name, perms) {
+        return Msg::error(e);
+    }
+    let more = |b: crate::remote::Perms, a: crate::remote::Perms| (a.answer && !b.answer) || (a.drive && !b.drive) || (a.typing && !b.typing);
+    if let (Some(d), Some(p)) = (before, perms)
+        && more(d.perms, p)
+    {
+        crate::alerts::add(st, &format!("{} may now: {}", d.name, crate::remote::said(&p)), None, None);
+    }
+    Msg::Ok
 }
 
 fn set_setting(st: &Arc<St>, key: &str, value: serde_json::Value) -> Msg {

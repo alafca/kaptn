@@ -21,13 +21,16 @@ export function PaneView({ id, pane, layout, panes, typing, report }: { id: numb
   const [text, setText] = useState("");
   const [line, setLine] = useState("");
   const screen = useRef<HTMLPreElement>(null);
+  // ponytail: polled (every 1.5 s, only while the page shows and the pane is open); the pane's own
+  // output stream (as the window attaches) if that ever lags.
   useEffect(() => {
+    if (!pane) return;
     let on = true;
-    const read = () => client.request({ t: "read", id, lines: 120 }).then((m) => on && setText(m.text), (e: Error) => on && setText(e.message));
+    const read = () => !document.hidden && client.request({ t: "read", id, lines: 120 }).then((m) => on && setText(m.text), () => {});
     void read();
     const t = setInterval(read, 1500);
     return () => ((on = false), clearInterval(t));
-  }, [id]);
+  }, [id, !pane]);
   // The newest lines in view, as a terminal shows them.
   useEffect(() => void screen.current?.scrollTo({ top: screen.current.scrollHeight }), [text]);
   const input = (data: string) => void client.request({ t: "input", id, data }).catch(report);

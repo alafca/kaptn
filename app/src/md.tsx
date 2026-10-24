@@ -17,8 +17,9 @@ const INLINE =
 /** Only web and mail links open; anything else (a file, a script) stays text. */
 const SAFE = /^(https?:\/\/|mailto:)/i;
 
-function link(k: number, text: ReactNode, url: string, open: Open) {
-  if (!SAFE.test(url)) return <Fragment key={k}>{text}</Fragment>;
+/** No `open` (inside a link's own text): plain text, since a link in a link would open twice. */
+function link(k: number, text: ReactNode, url: string, open?: Open) {
+  if (!open || !SAFE.test(url)) return <Fragment key={k}>{text}</Fragment>;
   return (
     <a key={k} href={url} title={url} onClick={(e) => (e.preventDefault(), open(url))}>
       {text}
@@ -27,17 +28,17 @@ function link(k: number, text: ReactNode, url: string, open: Open) {
 }
 
 /** One inline match as an element. */
-function span(g: Record<string, string | undefined>, k: number, open: Open): ReactNode {
+function span(g: Record<string, string | undefined>, k: number, open?: Open): ReactNode {
   if (g.code) return <code key={k}>{g.code.slice(1, -1)}</code>;
   if (g.esc) return g.esc;
   if (g.b1 ?? g.b2) return <strong key={k}>{inline(g.b1 ?? g.b2!, open)}</strong>;
   if (g.s) return <del key={k}>{inline(g.s, open)}</del>;
   if (g.i1 ?? g.i2) return <em key={k}>{inline(g.i1 ?? g.i2!, open)}</em>;
-  if (g.lt) return link(k, inline(g.lt, open), g.lh!, open);
+  if (g.lt) return link(k, inline(g.lt), g.lh!, open);
   return link(k, g.url, g.url!, open);
 }
 
-function inline(text: string, open: Open): ReactNode[] {
+function inline(text: string, open?: Open): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {

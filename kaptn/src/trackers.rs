@@ -313,10 +313,13 @@ impl Trackers {
         if let Some((_, _, all)) = MINE.lock().unwrap().as_ref().filter(|(at, f, _)| at.elapsed() < MINE_FRESH && f == folders) {
             return all.clone();
         }
-        let mut all: Vec<Mine> = std::thread::scope(|s| {
-            let asks: Vec<_> = accounts.iter().map(|a| s.spawn(move || self.assigned(a).unwrap_or_default())).collect();
-            asks.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        let asked: Vec<anyhow::Result<Vec<Mine>>> = std::thread::scope(|s| {
+            let asks: Vec<_> = accounts.iter().map(|a| s.spawn(move || self.assigned(a))).collect();
+            asks.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("asking failed")))).collect()
         });
+        // Kept only when every account answered: one not signed in yet is asked again next time.
+        let whole = asked.iter().all(Result::is_ok);
+        let mut all: Vec<Mine> = asked.into_iter().flat_map(Result::unwrap_or_default).collect();
         // Which workspace is on each one's repository (git, per folder: only when there's something).
         let on: Vec<(&String, Source)> = if all.is_empty() { vec![] } else { folders.iter().filter_map(|f| Some((f, self.source(Path::new(f)).ok()?))).collect() };
         for m in &mut all {
@@ -326,7 +329,9 @@ impl Trackers {
         // Two accounts on one host can both see an issue: listed once.
         let mut seen = std::collections::HashSet::new();
         all.retain(|m| seen.insert((m.host.clone(), m.repo.to_lowercase(), m.issue.number)));
-        *MINE.lock().unwrap() = Some((std::time::Instant::now(), folders.to_vec(), all.clone()));
+        if whole {
+            *MINE.lock().unwrap() = Some((std::time::Instant::now(), folders.to_vec(), all.clone()));
+        }
         all
     }
 

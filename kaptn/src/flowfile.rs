@@ -106,13 +106,21 @@ pub fn check(flow: &Value, cwd: &Path) -> Vec<String> {
 
 /// Saves `flow` as `name`, in the folder (`.kaptn/flows/`, shared with the repo) or kaptn's (the
 /// user's own, every folder); a draft with problems is saved too. Where, and its problems.
-pub fn save(name: &str, to_folder: bool, flow: &Value, cwd: &Path) -> anyhow::Result<(PathBuf, Vec<String>)> {
+/// `replace`: write over a flow of that name there (the one being edited); else one there is kept,
+/// and saving says so (`ALREADY`).
+pub fn save(name: &str, to_folder: bool, replace: bool, flow: &Value, cwd: &Path) -> anyhow::Result<(PathBuf, Vec<String>)> {
     anyhow::ensure!(valid(name), "a flow's name: letters, digits, - and _ only");
+    let from = if to_folder { "folder" } else { "kaptn" };
+    let taken = own(cwd, "flows").into_iter().any(|(n, _, x)| n.eq_ignore_ascii_case(name) && x == from);
+    anyhow::ensure!(replace || !taken, "{ALREADY} {name} there: save it under another name, or replace it");
     let mut flow = flow.clone();
     flow["name"] = name.into();
     let path = write_own(cwd, "flows", name, to_folder, &to_toml(&flow))?;
     Ok((path, check(&flow, cwd)))
 }
+
+/// What saving over a flow that's there says (the window asks whether to replace it).
+pub const ALREADY: &str = "there's a flow called";
 
 /// The user's flow `name` in `from` ("folder", "kaptn"; a built-in one is kaptn's) renamed `to`
 /// there, or deleted (`to`: None). Renaming changes its `name` and nothing else in the file. A name
@@ -186,6 +194,18 @@ fn value(v: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_keeps_a_flow_of_that_name_unless_told_to_replace_it() {
+        let cwd = std::env::temp_dir().join(format!("kaptn-flowsave-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let flow = serde_json::json!({"node": [{"id": "a", "agent": "claude", "task": "do it"}]});
+        save("mine", true, false, &flow, &cwd).unwrap();
+        let again = save("Mine", true, false, &flow, &cwd).unwrap_err().to_string();
+        assert!(again.starts_with(ALREADY), "{again}");
+        save("mine", true, true, &flow, &cwd).unwrap();
+        std::fs::remove_dir_all(&cwd).ok();
+    }
 
     #[test]
     fn a_flow_goes_to_toml_and_back_the_same() {

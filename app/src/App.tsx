@@ -541,7 +541,7 @@ export default function App() {
         {
           label: "Shell",
           hint: "In your home folder",
-          run: () => addWorkspace("", () => runAgent(SHELL, (id) => update((l) => mapTab(l, (t) => ({ ...t, root: { pane: id }, focus: id }))))),
+          run: () => addWorkspace("", () => runAgent(SHELL, (id) => update((l) => placeNew(l, id, "here")))),
         },
         {
           label: "Choose folder…",
@@ -583,6 +583,7 @@ export default function App() {
 
   // ---- right-click menus ----
 
+  const reloadPane = (id: number) => void client.request({ t: "reload", id }).catch(report);
   const paneMenu = (e: React.MouseEvent | React.KeyboardEvent, id: number) => {
     focusPane(id); // splits act on the focused pane
     const custom = !!ref.current?.names?.[id];
@@ -593,6 +594,7 @@ export default function App() {
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
         ...continueIn(id),
         { ...cmd.review, run: () => setModal({ review: id }) },
+        { label: "Reload", run: () => reloadPane(id) },
         ...shipItems(id),
         cmd.splitRight,
         cmd.splitDown,
@@ -917,7 +919,7 @@ export default function App() {
           onRename={onRename}
           onStartRename={(id) => setRenaming({ kind: "pane", id: String(id) })}
           onFocus={focusPane}
-          onReload={(id) => void client.request({ t: "reload", id }).catch(report)}
+          onReload={reloadPane}
           onClose={closePane}
           onMenu={paneMenu}
           drag={paneDrag.drag}

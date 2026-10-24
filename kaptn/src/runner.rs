@@ -295,11 +295,19 @@ impl Active {
         Ok(())
     }
 
-    /// The run ended: the worktrees go; work that wasn't merged stays on its branch, and is said so.
+    /// The run ended: the worktrees go, a node's work (one stopped mid-way: uncommitted) saved on its
+    /// branch first, and said so. Work that can't be saved keeps its worktree.
     fn clear_trees(&mut self) {
+        use crate::worktrees as wt;
         for (node, t) in std::mem::take(&mut self.trees.nodes) {
-            crate::worktrees::remove(&self.cwd, &t.path);
-            eprintln!("run {}: {node}'s work wasn't brought back; it's on branch {}", self.id, t.branch);
+            let saved = wt::snapshot(&t.path, Some(&t.base), &format!("kaptn: {node}'s work in run {} (stopped)", self.id)).and_then(|work| wt::set_branch(&self.cwd, &t.branch, &work));
+            match saved {
+                Ok(_) => {
+                    wt::remove(&self.cwd, &t.path);
+                    eprintln!("run {}: {node}'s work wasn't brought back; it's on branch {}", self.id, t.branch);
+                }
+                Err(e) => eprintln!("run {}: {node}'s work couldn't be saved on {} ({e}); it's still in {}", self.id, t.branch, t.path.display()),
+            }
         }
         if let Some(c) = self.trees.conflict.take() {
             crate::worktrees::remove(&self.cwd, &c.folder);
@@ -434,9 +442,10 @@ fn remember(list: &mut Vec<RunInfo>, ended: Vec<RunInfo>) {
 }
 
 fn save_ended(ended: Vec<RunInfo>) {
-    let mut list: Vec<RunInfo> = crate::files::read_json(&ended_list()).unwrap_or_default();
-    remember(&mut list, ended);
-    crate::files::write_json(&ended_list(), &list, "the ended runs");
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Err(e) = crate::files::change_list(&ended_list(), &ONE, |list| remember(list, ended)) {
+        eprintln!("saving the ended runs: {e}");
+    }
 }
 
 /// The runs going, then the ended ones.
@@ -1275,12 +1284,16 @@ pub fn summary(a: &Active) -> RunInfo {
     RunInfo { id: a.id.clone(), flow: a.flow.name.clone(), cwd: a.cwd.clone(), ended: a.run.ended.clone(), nodes, budget: a.run.budget, spent: a.spend.run(), paused: a.spend.paused.clone(), conflict: a.trees.conflict.clone() }
 }
 
-/// A run, going or ended (read from its folder).
+/// A run, going or ended: read from its folder, else (asked from elsewhere: the Captain's folder)
+/// as kaptn kept it when it ended.
 pub fn show(st: &Arc<St>, id: &str, cwd: &Path) -> anyhow::Result<RunInfo> {
     if let Some(a) = st.runs.lock().unwrap().get(id) {
         return Ok(summary(a));
     }
-    Ok(summary(&load(id, cwd)?))
+    load(id, cwd).map(|a| summary(&a)).or_else(|e| {
+        let kept: Vec<RunInfo> = crate::files::read_json(&ended_list()).unwrap_or_default();
+        kept.into_iter().find(|r| r.id == id).ok_or(e)
+    })
 }
 
 /// The runner's thread.
