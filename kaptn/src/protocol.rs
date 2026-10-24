@@ -39,8 +39,12 @@ pub enum Req {
         existing: bool,
     },
     RemoveAccount { id: String },
-    /// Issue trackers' accounts (with who each is signed in as) and the folders linked to one.
-    Trackers,
+    /// Issue trackers' accounts and the folders linked to one; `users`: with who each is signed in
+    /// as (each account's tool asks its server).
+    Trackers {
+        #[serde(default)]
+        users: bool,
+    },
     TrackerAdd {
         kind: crate::trackers::Kind,
         name: String,
@@ -548,8 +552,8 @@ pub enum Msg {
     Account { account: crate::agents::Account },
     Trackers { accounts: Vec<TrackerInfo>, links: std::collections::BTreeMap<String, String> },
     TrackerAccount { account: crate::trackers::Account },
-    Issues { source: Box<crate::trackers::Source>, issues: Vec<crate::trackers::Issue> },
-    Issue { source: Box<crate::trackers::Source>, issue: Box<crate::trackers::Detail> },
+    Issues { source: crate::trackers::Source, issues: Vec<crate::trackers::Issue> },
+    Issue { source: crate::trackers::Source, issue: crate::trackers::Detail },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },

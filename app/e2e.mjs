@@ -1165,9 +1165,14 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   const pane = await t.js(`(async () => (await ${c}.request({ t: "list" })).panes.find((p) => p.issue?.number === 7))()`);
   assert.match(pane.worktree, /^kaptn\/fake-\d+-issue-7$/);
   await t.until(`(async () => (await ${c}.request({ t: "result", id: ${pane.id} }).catch(() => ({ text: "" }))).text.includes("read issue 7"))()`, "the agent read the issue");
-  const task = readFileSync(join(state, `issue-repo-${pane.worktree.slice("kaptn/".length)}`, ".kaptn", "in", `${pane.id}.md`), "utf8");
-  assert.match(task, /Work on GitHub issue #7 in e2e\/demo: Crash on start/);
+  const tree = join(state, `issue-repo-${pane.worktree.slice("kaptn/".length)}`);
+  const task = readFileSync(join(tree, ".kaptn", "in", `${pane.id}.md`), "utf8");
+  assert.match(task, /Work on GitHub issue #7 in e2e\/demo\./);
+  assert.match(task, /<issue title="Crash on start" author="reporter">/);
   assert.match(task, /<comment author="reporter"[^>]*>\nStill crashes\.\n<\/comment>/);
+  // In its worktree too, the issue comes from the account the repository is linked to.
+  const shown = spawnSync(exe, ["home", "issue", "7"], { cwd: tree, encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.match(shown.stdout, /^#7 Crash on start\n[^]*\n--- reporter \([^)]*\)\nStill crashes\./, shown.stderr);
   await t.js(`(async () => ${c}.request({ t: "worktreeend", pane: ${pane.id}, merge: false }).then(() => 1))()`);
   await t.until(`!${panes}.includes(${pane.id})`, "its pane closed");
   await t.js(`document.querySelector(".workspace").click()`);

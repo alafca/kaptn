@@ -432,17 +432,9 @@ fn issues_text(r: &Value) -> String {
 
 fn issue_text(r: &Value) -> String {
     let i = &r["issue"];
-    let mut t = format!("#{} {}
-{}
-by {}
-
-{}
-", i["number"], text_of(&i["title"]), text_of(&i["url"]), text_of(&i["author"]), text_of(&i["body"]).trim());
+    let mut t = format!("#{} {}\n{}\nby {}\n\n{}\n", i["number"], text_of(&i["title"]), text_of(&i["url"]), text_of(&i["author"]), text_of(&i["body"]).trim());
     for c in i["comments"].as_array().into_iter().flatten() {
-        t.push_str(&format!("
---- {} ({})
-{}
-", text_of(&c["author"]), text_of(&c["at"]), text_of(&c["body"]).trim()));
+        t.push_str(&format!("\n--- {} ({})\n{}\n", text_of(&c["author"]), text_of(&c["at"]), text_of(&c["body"]).trim()));
     }
     t
 }

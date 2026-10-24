@@ -863,7 +863,7 @@ export default function App() {
   );
 
   /** The main views but Home and Flows. */
-  const renderIssues = () => <Issues workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} />;
+  const renderIssues = () => <Issues workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} covered={!!modal} />;
   const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onRestore={restore} openUrl={openUrl} report={report} />;
   const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
   const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;

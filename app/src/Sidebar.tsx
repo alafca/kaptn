@@ -102,7 +102,6 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         <Box
           title="Workspaces"
           count={layout.workspaces.length}
-          className="ws-box"
           action={
             <button className="new-ws" title={`New workspace (${K.workspace})`} aria-label="New workspace" onClick={onNew}>
               <Plus size={14} aria-hidden />

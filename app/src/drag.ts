@@ -108,8 +108,11 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
       live.current = null;
       if (!d) return setDrag(null);
       if (d.to !== d.from) onMove(d.from, d.to);
+      // Where its new slot starts, from where it was: measured, as items can differ in size (a
+      // workspace with its panes listed). Moving down, it ends where the item it passed ended.
+      const at = d.to > d.from ? lo(rects[d.to]) + len(rects[d.to]) - len(rects[d.from]) : lo(rects[d.to]);
       // Settle: one frame at the drop position (no transitions), then let it ease into its slot.
-      setDrag({ ...d, settling: true, delta: d.delta - (d.to - d.from) * d.size });
+      setDrag({ ...d, settling: true, delta: d.delta - (at - lo(rects[d.from])) });
       requestAnimationFrame(() => requestAnimationFrame(() => setDrag(null)));
     };
     const cancel = () => ((live.current = null), setDrag(null));

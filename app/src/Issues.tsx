@@ -7,7 +7,7 @@ import { ago } from "./format";
 import { Rows, type Row } from "./Home";
 import { basename, sameDir, type Workspace } from "./layout";
 import type { Issue, IssueSource, TrackerAccount } from "./protocol";
-import { Page } from "./widgets";
+import { arrowRows, Page } from "./widgets";
 
 type Props = {
   workspaces: Workspace[];
@@ -16,6 +16,8 @@ type Props = {
   onStart: (cwd: string, issue: Issue) => void;
   openUrl: (url: string) => void;
   onSettings: () => void;
+  /** A pop-up is over it (Settings, from its own link): it asks again once that's gone. */
+  covered: boolean;
 };
 
 type Listed = { source: IssueSource; issues: Issue[] } | { error: string };
@@ -31,11 +33,12 @@ export function Issues(p: Props) {
   // Bumped to ask again (another account chosen).
   const [asked, setAsked] = useState(0);
 
+  // Accounts and links only (cheap): who each is signed in as would ask every account's server.
   useEffect(() => {
-    client.request({ t: "trackers" }).then((m) => (setAccounts(m.accounts), setLinks(m.links)), () => {});
-  }, [asked]);
+    if (!p.covered) client.request({ t: "trackers" }).then((m) => (setAccounts(m.accounts), setLinks(m.links)), () => {});
+  }, [p.covered, asked]);
   useEffect(() => {
-    if (!folder) return;
+    if (!folder || p.covered) return;
     setListed(null);
     let current = true;
     // Typing waits a moment: one request per pause, not per key.
@@ -46,7 +49,7 @@ export function Issues(p: Props) {
       );
     }, 300);
     return () => ((current = false), clearTimeout(t));
-  }, [folder, mine, q, asked]);
+  }, [folder, mine, q, asked, p.covered]);
 
   const link = (account: string) => void client.request({ t: "trackerlink", path: folder, account: account || null }).then(() => setAsked((n) => n + 1), (e: Error) => setListed({ error: e.message }));
   const linked = Object.entries(links).find(([k]) => sameDir(k, folder))?.[1] ?? "";
@@ -79,7 +82,9 @@ export function Issues(p: Props) {
               Issue tracker accounts
             </button>
           </div>
-          <Listing listed={listed} title={mine ? "Assigned to me" : "Open issues"} openUrl={p.openUrl} onStart={(i) => p.onStart(folder, i)} />
+          <div onKeyDown={arrowRows("[data-row]")}>
+            <Listing listed={listed} title={mine ? "Assigned to me" : "Open issues"} openUrl={p.openUrl} onStart={(i) => p.onStart(folder, i)} />
+          </div>
         </>
       )}
     </Page>

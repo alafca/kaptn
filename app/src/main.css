@@ -151,7 +151,8 @@ kbd {
 .box-row-meta { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--muted); font: var(--text-xs)/1 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .box-line .btn { flex: none; padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); border-radius: 0; }
 /* a row's mark first, its slot kept when it has none, so the names line up */
-:is(.box-row, .cap-thread) .dot-slot { order: 0; width: 10px; justify-content: center; }
+.dot-slot { flex: none; display: inline-flex; }
+:is(.box-row, .cap-thread, .workspace, .ws-pane) .dot-slot { width: 10px; justify-content: center; }
 
 .boot { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .app { display: flex; height: 100%; }
@@ -186,9 +187,6 @@ kbd {
 .ws-panes { display: flex; flex-direction: column; padding-bottom: var(--sp-2); }
 .ws-pane { min-height: 30px; padding-left: calc(2 * var(--sp-5) + var(--sp-3)); font-size: var(--text-xs); }
 .ws-initial { display: none; }
-/* the state mark: first in a workspace's or a pane's row, at the end of Home's and the Captain's */
-.dot-slot { flex: none; display: inline-flex; order: 1; }
-:is(.workspace, .ws-pane) .dot-slot { order: 0; width: 10px; justify-content: center; }
 /* Collapsed: a rail of square tiles; workspaces by their initials, the state in a corner, the names in
    the tooltips. */
 .sidebar.narrow { width: 72px; }
@@ -559,7 +557,6 @@ body.dragging .leaf-body { pointer-events: none; }
 
 .grip { display: inline-flex; color: var(--muted); opacity: 0; cursor: grab; margin-right: -4px; transition: opacity var(--dur-fast); }
 .reorder:hover .grip { opacity: 1; }
-.workspace .grip { position: absolute; left: var(--sp-1); margin: 0; }
 /* a modal's close: a ghost button */
 .close-x { display: inline-flex; color: var(--muted); padding: var(--sp-2); border-radius: var(--radius); }
 .close-x:hover { color: var(--text); background: var(--hover); }

@@ -12,9 +12,11 @@ const NO_GH: &str = "GitHub's gh isn't installed: get it from https://cli.github
 const NO_LOGIN: &str = "gh isn't signed in to GitHub: run `gh auth login` in a terminal, then try again";
 const NO_REMOTE: &str = "this repository has no remote called origin: add one (`git remote add origin <url>`), then push again";
 
+/// gh in `dir`, as the issue-tracker account its folder uses (trackers.rs), as its panes' gh is.
 fn gh(dir: &Path) -> Command {
     let mut c = Command::new("gh");
     c.current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1").stdin(Stdio::null());
+    c.envs(crate::trackers::Trackers::new(&crate::state_dir()).pane_env(dir));
     c
 }
 
@@ -63,14 +65,17 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
     if !t.base.is_empty() {
         a.extend(["--base".into(), t.base.clone()]);
     }
-    if let (true, Some(i)) = (title.trim().is_empty(), &t.issue) {
-        let body = if body.trim().is_empty() { format!("Closes #{}", i.number) } else { format!("{}\n\nCloses #{}", body.trim(), i.number) };
-        a.extend(["--title".into(), i.title.clone(), "--body".into(), body]);
-    } else if title.trim().is_empty() {
+    // No title: the issue's it was started for, else gh's from the commits. An issue's is closed by it.
+    let title = Some(title.trim()).filter(|t| !t.is_empty()).or(t.issue.as_ref().map(|i| i.title.as_str()));
+    let Some(title) = title else {
         a.push("--fill".into());
-    } else {
-        a.extend(["--title".into(), title.trim().into(), "--body".into(), body.into()]);
-    }
+        return a;
+    };
+    let body = match t.issue.as_ref().map(|i| format!("Closes #{}", i.number)) {
+        Some(closes) if !body.contains(&closes) => [body.trim(), &closes].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n"),
+        _ => body.into(),
+    };
+    a.extend(["--title".into(), title.into(), "--body".into(), body]);
     a
 }
 
@@ -202,6 +207,11 @@ mod tests {
         let t = Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-1".into(), base: "main".into(), issue: None };
         assert_eq!(pr_args(&t, "  ", ""), ["pr", "create", "--head", "kaptn/claude-1", "--base", "main", "--fill"]);
         assert_eq!(pr_args(&Tree { base: String::new(), ..t.clone() }, "Fix it", "Why;\n`rm -rf`"), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Fix it", "--body", "Why;\n`rm -rf`"]);
+        // Started for an issue: its title when none is given, and the issue closed by it either way.
+        let t = Tree { issue: Some(crate::trackers::IssueRef { number: 7, title: "Crash".into(), url: "u".into() }), base: String::new(), ..t };
+        assert_eq!(pr_args(&t, "", ""), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Crash", "--body", "Closes #7"]);
+        assert_eq!(pr_args(&t, "Fix it", "Why "), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Fix it", "--body", "Why\n\nCloses #7"]);
+        assert_eq!(pr_args(&t, "Fix it", "Closes #7 too"), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Fix it", "--body", "Closes #7 too"]);
     }
 
     #[test]

@@ -151,7 +151,7 @@ export type Req =
   | { t: "agents" }
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
-  | { t: "trackers" }
+  | { t: "trackers"; users?: boolean }
   | { t: "trackeradd"; kind: TrackerAccount["kind"]; name: string; host?: string; existing?: boolean }
   | { t: "trackerremove"; id: string }
   | { t: "trackerlink"; path: string; account: string | null }

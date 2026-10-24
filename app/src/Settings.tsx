@@ -58,6 +58,8 @@ export function Settings(props: {
 }) {
   const [section, setSection] = useState<Section>(props.section ?? "general");
   const [login, setLogin] = useState<Login | null>(null);
+  // Kept here: a sign-in replaces the section, and it comes back on the tracker it was on.
+  const [tracker, setTracker] = useState<TrackerAccount["kind"]>("github");
   const loginRef = useRef(login);
   loginRef.current = login;
 
@@ -170,7 +172,7 @@ export function Settings(props: {
                 <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
 
-              {section === "trackers" && <Trackers onLogin={beginLogin} />}
+              {section === "trackers" && <Trackers sel={tracker} setSel={setTracker} onLogin={beginLogin} />}
 
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
@@ -208,7 +210,6 @@ function Accounts(props: {
 }) {
   const [sel, setSel] = useState(props.agents[0]?.id);
   const [adding, setAdding] = useState(false); // the "add account" field is open
-  const [confirm, setConfirm] = useState<string | null>(null); // account awaiting "remove?" confirmation
   const agent = props.agents.find((a) => a.id === sel);
   const mine = props.accounts.filter((x) => x.agent === sel);
   const accountsOf = (id: string) => props.accounts.filter((x) => x.agent === id).length;
@@ -221,7 +222,7 @@ function Accounts(props: {
     <div className="vs">
       <nav className="vs-nav">
         {props.agents.map((a) => (
-          <button key={a.id} className={"vs-account" + (a.id === sel ? " on" : "")} onClick={() => (setSel(a.id), setAdding(false), setConfirm(null))}>
+          <button key={a.id} className={"vs-account" + (a.id === sel ? " on" : "")} onClick={() => (setSel(a.id), setAdding(false))}>
             {a.name}
             <span className="vs-hint">{accountsIn(accountsOf(a.id))}</span>
           </button>
@@ -236,28 +237,16 @@ function Accounts(props: {
             </p>
           )}
           {mine.map((x) => (
-            <div key={x.id} className="account-card">
-              <div className="account-text">
-                <div className="vs-key">{x.name}</div>
-                <div className="account-dir" title={x.dir ?? ""}>
-                  {x.existing ? "Your existing login" : shortPath(x.dir ?? "")}
-                </div>
-              </div>
-              {!x.existing && (
-                <button className="btn" onClick={() => props.onLogin(x, agent.name)}>
-                  Log in again
-                </button>
-              )}
-              {confirm === x.id ? (
-                <button className="btn danger" title={x.existing ? "Your login is untouched" : "The account's login stays on disk"} onClick={() => (setConfirm(null), props.removeAccount(x.id))}>
-                  Remove?
-                </button>
-              ) : (
-                <button className="btn" onClick={() => setConfirm(x.id)}>
-                  Remove
-                </button>
-              )}
-            </div>
+            <AccountCard
+              key={x.id}
+              name={x.name}
+              about={x.existing ? "Your existing login" : shortPath(x.dir ?? "")}
+              title={x.dir ?? ""}
+              signIn={x.existing ? undefined : "Log in again"}
+              onSignIn={() => props.onLogin(x, agent.name)}
+              removeHint={x.existing ? "Your login is untouched" : "The account's login stays on disk"}
+              onRemove={() => props.removeAccount(x.id)}
+            />
           ))}
           <div className="account-actions">
             {!mine.some((x) => x.existing) && (
@@ -291,6 +280,35 @@ function Accounts(props: {
   );
 }
 
+/** An account's card: its name and what it is, its sign-in, and Remove (asked twice). */
+function AccountCard(p: { name: string; about: string; title?: string; signIn?: string; onSignIn: () => void; removeHint: string; onRemove: () => void }) {
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="account-card">
+      <div className="account-text">
+        <div className="vs-key">{p.name}</div>
+        <div className="account-dir" title={p.title}>
+          {p.about}
+        </div>
+      </div>
+      {p.signIn && (
+        <button className="btn" onClick={p.onSignIn}>
+          {p.signIn}
+        </button>
+      )}
+      {sure ? (
+        <button className="btn danger" title={p.removeHint} onClick={() => (setSure(false), p.onRemove())}>
+          Remove?
+        </button>
+      ) : (
+        <button className="btn" onClick={() => setSure(true)}>
+          Remove
+        </button>
+      )}
+    </div>
+  );
+}
+
 const TRACKERS = [
   ["github", "GitHub", "gh", "https://cli.github.com", "github.com"],
   ["gitlab", "GitLab", "glab", "https://gitlab.com/gitlab-org/cli", "gitlab.com"],
@@ -299,13 +317,11 @@ const TRACKERS = [
 /** Issue trackers' accounts, laid out like the agents' accounts: GitHub and GitLab on the left, the
  *  chosen one's accounts on the right. They sign in with the tracker's own tool (gh, glab), which
  *  keeps the login; several accounts can be on one host (a folder is linked to one in Issues). */
-function Trackers({ onLogin }: { onLogin: (a: TrackerAccount, name: string) => void }) {
-  const [sel, setSel] = useState<TrackerAccount["kind"]>("github");
+function Trackers({ sel, setSel, onLogin }: { sel: TrackerAccount["kind"]; setSel: (k: TrackerAccount["kind"]) => void; onLogin: (a: TrackerAccount, name: string) => void }) {
   const [all, setAll] = useState<TrackerAccount[] | null>(null);
   const [adding, setAdding] = useState(false);
-  const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const load = () => client.request({ t: "trackers" }).then((m) => setAll(m.accounts), (e: Error) => setError(e.message));
+  const load = () => client.request({ t: "trackers", users: true }).then((m) => setAll(m.accounts), (e: Error) => setError(e.message));
   useEffect(() => void load(), []);
   const [, name, tool, site, host] = TRACKERS.find(([k]) => k === sel)!;
   const mine = (all ?? []).filter((a) => a.kind === sel);
@@ -320,7 +336,7 @@ function Trackers({ onLogin }: { onLogin: (a: TrackerAccount, name: string) => v
     <div className="vs">
       <nav className="vs-nav">
         {TRACKERS.map(([k, n]) => (
-          <button key={k} className={"vs-account" + (k === sel ? " on" : "")} onClick={() => (setSel(k), setAdding(false), setConfirm(null), setError(""))}>
+          <button key={k} className={"vs-account" + (k === sel ? " on" : "")} onClick={() => (setSel(k), setAdding(false), setError(""))}>
             {n}
             <span className="vs-hint">{accountsIn((all ?? []).filter((a) => a.kind === k).length)}</span>
           </button>
@@ -334,27 +350,15 @@ function Trackers({ onLogin }: { onLogin: (a: TrackerAccount, name: string) => v
         {error && <p className="settings-help issues-error">{error}</p>}
         {all === null && <p className="settings-help">Checking who each account is…</p>}
         {mine.map((x) => (
-          <div key={x.id} className="account-card">
-            <div className="account-text">
-              <div className="vs-key">{x.name}</div>
-              <div className="account-dir">
-                {x.host} · {x.user ? `signed in as ${x.user}` : "not signed in"}
-                {x.existing ? ` · your ${tool} login` : ""}
-              </div>
-            </div>
-            <button className="btn" onClick={() => onLogin(x, name)}>
-              {x.user ? "Sign in again" : "Sign in"}
-            </button>
-            {confirm === x.id ? (
-              <button className="btn danger" title="Its sign-in stays on disk" onClick={() => (setConfirm(null), remove(x.id))}>
-                Remove?
-              </button>
-            ) : (
-              <button className="btn" onClick={() => setConfirm(x.id)}>
-                Remove
-              </button>
-            )}
-          </div>
+          <AccountCard
+            key={x.id}
+            name={x.name}
+            about={`${x.host} · ${x.user ? `signed in as ${x.user}` : "not signed in"}${x.existing ? ` · your ${tool} login` : ""}`}
+            signIn={x.user ? "Sign in again" : "Sign in"}
+            onSignIn={() => onLogin(x, name)}
+            removeHint="Its sign-in stays on disk"
+            onRemove={() => remove(x.id)}
+          />
         ))}
         {adding ? (
           <form className="tracker-add" onSubmit={(e) => (e.preventDefault(), setAdding(false), add(e.currentTarget))}>
