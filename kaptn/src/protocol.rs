@@ -562,7 +562,8 @@ pub enum Msg {
     TrackerAccount { account: crate::trackers::Account },
     Issues { source: crate::trackers::Source, issues: Vec<crate::trackers::Issue> },
     Issue { source: crate::trackers::Source, issue: crate::trackers::Detail },
-    MyIssues { issues: Vec<crate::trackers::Mine> },
+    /// `accounts`: how many tracker accounts there are (none: nothing to show).
+    MyIssues { issues: Vec<crate::trackers::Mine>, accounts: usize },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },

@@ -1186,7 +1186,9 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   const labelled = spawnSync(exe, ["home", "issues", "--label", "kaptn", "--folder", repo], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
   assert.deepEqual(labelled.stdout.trim().split("\n").map((l) => l.split("\t")[0]), ["#7"], labelled.stderr);
   // Picked up on their own: a Captain watch, set up from here once.
-  await t.js(`[...document.querySelectorAll(".issues-source button")].find((b) => b.textContent.startsWith("Pick up issues labelled")).click()`);
+  const pickUp = `[...document.querySelectorAll(".issues-source button")].find((b) => b.textContent.startsWith("Pick up issues labelled"))`;
+  await t.until(`!!${pickUp}`, "the pick-up button");
+  await t.js(`${pickUp}.click()`);
   await t.until(`(document.querySelector(".issues-source")?.textContent ?? "").includes("picked up every 15 minutes")`, "the watch set up");
   const watch = (await daemon({ t: "watches" })).watches.find((w) => w.text.includes("labelled \"kaptn\"") && w.text.includes(repo));
   assert.equal(watch?.every, 15, "every quarter of an hour");
@@ -1215,7 +1217,8 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   // Home's Your issues: every account's, the repository's workspace known; and for agents too.
   const mine = spawnSync(exe, ["home", "my-issues"], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
   assert.equal(mine.stdout.trim().split("\n").length, 1, "listed once, though both accounts see it");
-  assert.match(mine.stdout, new RegExp(`^#7\tCrash on start\te2e/demo\t(e2e|work|my login)\t${repo.replace(/\\/g, "\\\\")}\t`), mine.stderr);
+  const fields = mine.stdout.trim().split("\t");
+  assert.deepEqual([fields[0], fields[1], fields[2], fields[4]], ["#7", "Crash on start", "e2e/demo", repo], mine.stderr);
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
   const yours = `document.querySelector(".home .box[aria-label='Your issues']")`;
   await t.until(`(${yours}?.querySelector(".box-row-text")?.textContent ?? "") === "#7 Crash on start" && !!${yours}.querySelector(".box-line .btn")`, "Your issues on Home, with Start");

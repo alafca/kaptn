@@ -128,7 +128,7 @@ pub struct Forge {
     pub kind: Kind,
     pub host: String,
     pub repo: String,
-    pub env: Vec<(String, String)>,
+    pub env: Option<(String, String)>,
 }
 
 /// Where a folder's issues come from.
@@ -158,6 +158,7 @@ impl Trackers {
         let _one = self.changing.lock().unwrap();
         let mut file = self.load()?;
         f(&mut file)?;
+        *MINE.lock().unwrap() = None; // accounts or links changed: whose issues are which, again
         crate::files::write_atomic(&self.dir.join("trackers.json"), &serde_json::to_vec_pretty(&file)?)?;
         Ok(())
     }
@@ -236,39 +237,13 @@ impl Trackers {
     /// Where `folder`'s issues come from: its origin's repository, with the account linked to the
     /// folder or else the only one on that host.
     pub fn source(&self, folder: &Path) -> anyhow::Result<Source> {
-        let root = repo_root(folder).map_err(|_| anyhow::anyhow!("{} isn't in a git repository", folder.display()))?;
-        let url = run(git(&root).args(["remote", "get-url", "origin"])).map_err(|_| anyhow::anyhow!("{} has no remote called origin", root.display()))?;
-        // Not the URL itself in the message: it can carry a token (`https://user:token@host/…`).
-        let (host, repo) = parse_remote(&url).ok_or_else(|| anyhow::anyhow!("can't tell which server {}'s origin is on", root.display()))?;
+        let (root, host, repo) = origin(folder)?;
         let (accounts, links) = self.list();
         pick(&accounts, &links, &root, &host).map(|account| Source { account, repo })
     }
 
-    /// The tool, set up for the account: no prompts (they'd hang), no colors, its config folder, and
-    /// none of the token variables that would make every account act as that token's user.
-    fn tool(&self, a: &Account) -> anyhow::Result<Command> {
-        let path = which::which(a.kind.tool()).map_err(|_| anyhow::anyhow!("{}'s {} isn't installed: get it from {}, then try again", a.kind.name(), a.kind.tool(), a.kind.install()))?;
-        let mut c = Command::new(path);
-        c.env("GH_PROMPT_DISABLED", "1").env("NO_PROMPT", "1").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
-        // The account's server, for what names none (`gh search`, `gh api`).
-        c.env(if a.kind == Kind::Github { "GH_HOST" } else { "GITLAB_HOST" }, &a.host);
-        for var in TOKEN_VARS {
-            c.env_remove(var);
-        }
-        c.envs(self.env(a));
-        Ok(c)
-    }
-
     fn json(&self, a: &Account, args: &[&str]) -> anyhow::Result<Value> {
-        let o = self.tool(a)?.args(args).output()?;
-        if !o.status.success() {
-            let err = String::from_utf8_lossy(&o.stderr);
-            // ponytail: told from the tools' own wording; a structured error when they offer one.
-            let signed_out = err.contains("auth login") || err.contains("HTTP 401") || err.contains("401 Unauthorized");
-            anyhow::ensure!(!signed_out, "{} isn't signed in to {} for this account: sign in from Settings → Issue trackers", a.kind.tool(), a.host);
-            anyhow::bail!("{}: {}", a.kind.tool(), err.trim());
-        }
-        Ok(serde_json::from_slice(&o.stdout)?)
+        Ok(serde_json::from_slice(&output(command(a.kind, &a.host, self.env(a))?.args(args), a.kind, &a.host)?)?)
     }
 
     /// Who the account is signed in as; None: not signed in (or the tool isn't there).
@@ -332,11 +307,18 @@ impl Trackers {
     /// say, is left out), each with the folder of `folders` (workspaces') on its repository.
     pub fn mine(&self, folders: &[String]) -> Vec<Mine> {
         let accounts = self.list().0;
+        if accounts.is_empty() {
+            return vec![];
+        }
+        if let Some((_, _, all)) = MINE.lock().unwrap().as_ref().filter(|(at, f, _)| at.elapsed() < MINE_FRESH && f == folders) {
+            return all.clone();
+        }
         let mut all: Vec<Mine> = std::thread::scope(|s| {
             let asks: Vec<_> = accounts.iter().map(|a| s.spawn(move || self.assigned(a).unwrap_or_default())).collect();
             asks.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
         });
-        let on: Vec<(&String, Source)> = folders.iter().filter_map(|f| Some((f, self.source(Path::new(f)).ok()?))).collect();
+        // Which workspace is on each one's repository (git, per folder: only when there's something).
+        let on: Vec<(&String, Source)> = if all.is_empty() { vec![] } else { folders.iter().filter_map(|f| Some((f, self.source(Path::new(f)).ok()?))).collect() };
         for m in &mut all {
             m.folder = on.iter().find(|(_, s)| s.repo.eq_ignore_ascii_case(&m.repo) && s.account.host == m.host).map(|(f, _)| f.to_string());
         }
@@ -344,6 +326,7 @@ impl Trackers {
         // Two accounts on one host can both see an issue: listed once.
         let mut seen = std::collections::HashSet::new();
         all.retain(|m| seen.insert((m.host.clone(), m.repo.to_lowercase(), m.issue.number)));
+        *MINE.lock().unwrap() = Some((std::time::Instant::now(), folders.to_vec(), all.clone()));
         all
     }
 
@@ -358,21 +341,22 @@ impl Trackers {
             }
             Kind::Gitlab => {
                 let v = self.json(a, &["api", "--hostname", &a.host, "issues?scope=assigned_to_me&state=opened&order_by=updated_at&per_page=50"])?;
-                let repo = |i: &Value| text(&i["references"]["full"]).split_once('#').map_or_else(String::new, |(r, _)| r.to_string());
-                v.as_array().into_iter().flatten().map(|i| mine(gitlab_issue(i), repo(i))).collect()
+                v.as_array().into_iter().flatten().map(|i| mine(gitlab_issue(i), gitlab_repo(i))).collect()
             }
         })
     }
 
     /// Where `folder`'s repository is, to ship its branches.
     pub fn forge(&self, folder: &Path) -> Option<Forge> {
-        if let Ok(s) = self.source(folder) {
-            return Some(Forge { env: self.env(&s.account).into_iter().collect(), kind: s.account.kind, host: s.account.host, repo: s.repo });
+        let (root, host, repo) = origin(folder).ok()?;
+        let (accounts, links) = self.list();
+        if let Ok(a) = pick(&accounts, &links, &root, &host) {
+            return Some(Forge { env: self.env(&a), kind: a.kind, host: a.host, repo });
         }
-        let url = run(git(&repo_root(folder).ok()?).args(["remote", "get-url", "origin"])).ok()?;
-        let (host, repo) = parse_remote(&url)?;
+        // ponytail: no account for it: GitLab only when its host's name says so (a self-hosted one
+        // named otherwise needs an account linked).
         let kind = if host.contains("gitlab") { Kind::Gitlab } else { Kind::Github };
-        Some(Forge { kind, host, repo, env: vec![] })
+        Some(Forge { kind, host, repo, env: None })
     }
 
     /// The tool's sign-in for the account, run in a pane: its command and env.
@@ -400,6 +384,54 @@ impl Trackers {
         }
         self.source(folder).ok().and_then(|s| self.env(&s.account)).into_iter().collect()
     }
+}
+
+/// Issues assigned to you, kept a short while (Home, the Captain's @ list and `kaptn home my-issues`
+/// ask for them often; each ask is a server call per account): when, for which folders, what.
+type Asked = (std::time::Instant, Vec<String>, Vec<Mine>);
+static MINE: std::sync::Mutex<Option<Asked>> = std::sync::Mutex::new(None);
+const MINE_FRESH: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The folder's repository: its main folder, and its origin's host and path.
+fn origin(folder: &Path) -> anyhow::Result<(PathBuf, String, String)> {
+    let root = repo_root(folder).map_err(|_| anyhow::anyhow!("{} isn't in a git repository", folder.display()))?;
+    let url = run(git(&root).args(["remote", "get-url", "origin"])).map_err(|_| anyhow::anyhow!("{} has no remote called origin", root.display()))?;
+    // Not the URL itself in the message: it can carry a token (`https://user:token@host/…`).
+    let (host, repo) = parse_remote(&url).ok_or_else(|| anyhow::anyhow!("can't tell which server {}'s origin is on", root.display()))?;
+    Ok((root, host, repo))
+}
+
+/// gh or glab, set up for an account on `host` (`env`: its config folder, none for the usual login):
+/// no prompts (they'd hang), no colors, and none of the token variables that would make every
+/// account act as that token's user. kaptn's own uses of them all start here (ship.rs too).
+pub fn command(kind: Kind, host: &str, env: Option<(String, String)>) -> anyhow::Result<Command> {
+    let path = which::which(kind.tool()).map_err(|_| anyhow::anyhow!("{}'s {} isn't installed: get it from {}, run `{} auth login` in a terminal, then try again", kind.name(), kind.tool(), kind.install(), kind.tool()))?;
+    let mut c = Command::new(path);
+    c.env("GH_PROMPT_DISABLED", "1").env("NO_PROMPT", "1").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+    // The account's server, for what names none (`gh search`, `gh api`).
+    c.env(if kind == Kind::Github { "GH_HOST" } else { "GITLAB_HOST" }, host);
+    for var in TOKEN_VARS {
+        c.env_remove(var);
+    }
+    c.envs(env);
+    Ok(c)
+}
+
+/// What the tool printed, or what went wrong, said plainly when it's a missing sign-in.
+pub fn output(c: &mut Command, kind: Kind, host: &str) -> anyhow::Result<Vec<u8>> {
+    let o = c.output()?;
+    if o.status.success() {
+        return Ok(o.stdout);
+    }
+    let err = String::from_utf8_lossy(&o.stderr);
+    anyhow::ensure!(!signed_out(&err), "{} isn't signed in to {host} for this account: sign in from Settings → Issue trackers", kind.tool());
+    anyhow::bail!("{}: {}", kind.tool(), err.trim())
+}
+
+/// The tool says it isn't signed in.
+// ponytail: told from the tools' own wording; a structured error when they offer one.
+fn signed_out(err: &str) -> bool {
+    err.contains("auth login") || err.contains("HTTP 401") || err.contains("401 Unauthorized")
 }
 
 /// Variables that would override every account's sign-in.
@@ -477,6 +509,11 @@ fn github_issue(v: &Value) -> Issue {
     Issue { number: v["number"].as_u64().unwrap_or_default(), title: text(&v["title"]), url: text(&v["url"]), labels: names(&v["labels"], "name"), assignees: names(&v["assignees"], "login"), author: text(&v["author"]["login"]), updated: text(&v["updatedAt"]) }
 }
 
+/// A GitLab issue's project, from its reference (`group/sub/project#12`).
+fn gitlab_repo(v: &Value) -> String {
+    text(&v["references"]["full"]).rsplit_once('#').map_or_else(String::new, |(r, _)| r.to_string())
+}
+
 fn gitlab_issue(v: &Value) -> Issue {
     Issue { number: v["iid"].as_u64().unwrap_or_default(), title: text(&v["title"]), url: text(&v["web_url"]), labels: names(&v["labels"], "name"), assignees: names(&v["assignees"], "username"), author: text(&v["author"]["username"]), updated: text(&v["updated_at"]) }
 }
@@ -549,6 +586,9 @@ mod tests {
         let (a, b) = (github_issue(&gh), gitlab_issue(&gl));
         assert_eq!((a.number, a.labels.clone(), a.assignees.clone(), a.author.clone()), (7, vec!["bug".to_string()], vec!["ana".to_string()], "bo".to_string()));
         assert_eq!((b.number, b.labels, b.assignees, b.author), (a.number, a.labels, a.assignees, a.author));
+        assert!(signed_out("To get started with GitHub CLI, please run:  gh auth login") && signed_out("HTTP 401: Bad credentials"));
+        assert!(!signed_out("issue #401 not found"));
+        assert_eq!(gitlab_repo(&serde_json::json!({"references": {"full": "g/sub/p#7"}})), "g/sub/p", "as GitLab's issues list has it");
         assert_eq!(gitlab_issues_path("g/sub p", true, "a&b", "kaptn"), "projects/g%2Fsub%20p/issues?state=opened&order_by=updated_at&per_page=100&scope=assigned_to_me&search=a%26b&labels=kaptn");
     }
 

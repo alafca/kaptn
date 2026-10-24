@@ -217,7 +217,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Issues { cwd, mine, search, label } => return blocking(move || st2.trackers.issues(Path::new(&cwd), mine, search.trim(), label.trim()).map_or_else(Msg::error, |(source, issues)| Msg::Issues { source, issues })),
         Req::MyIssues => {
             let folders: Vec<String> = st.layout.lock().unwrap().layout.workspaces.iter().map(|w| w.path.clone()).filter(|p| !p.is_empty()).collect();
-            return blocking(move || Msg::MyIssues { issues: st2.trackers.mine(&folders) });
+            return blocking(move || Msg::MyIssues { issues: st2.trackers.mine(&folders), accounts: st2.trackers.list().0.len() });
         }
         Req::Issue { cwd, number } => return blocking(move || issue_msg(&st2, by, cwd, number)),
         Req::SessionDelete { .. } if by.pane.is_some() => Msg::error("only the user deletes conversations"),
@@ -634,8 +634,9 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
             Err(e) => return Msg::error(e),
         }
     }
-    let issue = match s.issue.map(|n| for_issue(st, &mut s, n)).transpose() {
-        Ok(i) => i,
+    // `_starting`: the issue is taken until this pane is listed (dropped at the end of this).
+    let (issue, _starting) = match s.issue.map(|n| for_issue(st, &mut s, n)).transpose() {
+        Ok(i) => i.unzip(),
         Err(e) => return Msg::error(e),
     };
     let mut spec = match launch_spec(st, &s) {
@@ -801,24 +802,49 @@ fn new_worktree(s: &mut SpawnReq, id: u32) -> anyhow::Result<Unmade> {
 
 /// An agent pane for issue `n` of the folder's repository: in a worktree of its own, the issue for
 /// its first prompt. The issue, for the worktree to keep.
-fn for_issue(st: &St, s: &mut SpawnReq, n: u64) -> anyhow::Result<crate::trackers::IssueRef> {
+fn for_issue(st: &St, s: &mut SpawnReq, n: u64) -> anyhow::Result<(crate::trackers::IssueRef, Starting)> {
     anyhow::ensure!(s.agent.is_some(), "an issue is worked on by an agent: say which");
     anyhow::ensure!(s.prompt.is_none() && s.session.is_none(), "an issue's pane starts with the issue, not a prompt or a past conversation");
     anyhow::ensure!(!s.read_only, "an issue's pane changes files: it can't be read-only");
-    let root = crate::trackers::repo_root(&start_of(s))?;
+    let folder = start_of(s);
+    let root = crate::trackers::repo_root(&folder).map_err(|_| anyhow::anyhow!("{} isn't in a git repository", folder.display()))?;
     if let Some(pane) = issue_pane(st, &root, n) {
         anyhow::bail!("issue #{n} has an agent already, in pane {pane}");
     }
-    let (source, d) = st.trackers.issue(&start_of(s), n)?;
+    let starting = Starting::take(root, n)?;
+    let (source, d) = st.trackers.issue(&folder, n)?;
     s.prompt = Some(crate::trackers::task(&source, &d));
     s.worktree = true;
     s.name.get_or_insert_with(|| format!("#{n} {}", d.issue.title));
-    Ok(crate::trackers::IssueRef { number: n, title: d.issue.title, url: d.issue.url })
+    Ok((crate::trackers::IssueRef { number: n, title: d.issue.title, url: d.issue.url }, starting))
+}
+
+/// An issue an agent is being started on (its repository's main folder, its number), until its
+/// pane is listed: a second start meanwhile (two clicks, a watch) is refused, not let through.
+struct Starting((PathBuf, u64));
+static STARTING: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+
+impl Starting {
+    fn take(root: PathBuf, n: u64) -> anyhow::Result<Self> {
+        let mut all = STARTING.lock().unwrap();
+        anyhow::ensure!(!all.iter().any(|(r, m)| *m == n && sessions::same_dir(r, &root)), "issue #{n} has an agent starting already");
+        all.push((root.clone(), n));
+        Ok(Starting((root, n)))
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.lock().unwrap().retain(|x| x != &self.0);
+    }
 }
 
 /// The pane working on issue `n` of the repository at `root`, running or kept to come back.
 fn issue_pane(st: &St, root: &Path, n: u64) -> Option<u32> {
-    let on = |t: &crate::worktrees::Tree| t.issue.as_ref().is_some_and(|i| i.number == n) && sessions::same_dir(&t.repo, root);
+    // A worktree's `repo` is the folder it was made from, itself maybe a worktree: compared by its
+    // main folder (git, only for a pane on an issue of that number).
+    let main = |t: &crate::worktrees::Tree| crate::trackers::repo_root(&t.repo).unwrap_or_else(|_| t.repo.clone());
+    let on = |t: &crate::worktrees::Tree| t.issue.as_ref().is_some_and(|i| i.number == n) && sessions::same_dir(&main(t), root);
     let running = st.all_panes().into_iter().find(|p| p.tree.as_ref().is_some_and(on)).map(|p| p.id);
     running.or_else(|| st.held.lock().unwrap().iter().find(|(_, h)| h.tree.as_ref().is_some_and(on)).map(|(&id, _)| id))
 }
@@ -945,9 +971,8 @@ fn delete_session(st: &St, account: &str, id: &str) -> anyhow::Result<()> {
     if let Some(pane) = open_in(st, id) {
         anyhow::bail!("that conversation is open in pane {pane}: close the pane first");
     }
-    let a = st.accounts.get(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
-    let agent = agents::agent(&a.agent).ok_or_else(|| anyhow::anyhow!("unknown agent {}", a.agent))?;
-    sessions::delete(agent.store, &st.accounts.resolved_dir(agent, &a), id)
+    let (agent, dir) = account_dir(st, account)?;
+    sessions::delete(agent.store, &dir, id)
 }
 
 fn sessions_msg(st: &St) -> Msg {
@@ -973,9 +998,15 @@ fn config_file(st: &St, account: &str, file: &str) -> anyhow::Result<config::Fil
 }
 
 fn account_files(st: &St, account: &str) -> anyhow::Result<Vec<config::File>> {
+    let (agent, dir) = account_dir(st, account)?;
+    Ok(config::files(agent, &dir))
+}
+
+/// An account's agent and the config folder it uses.
+fn account_dir(st: &St, account: &str) -> anyhow::Result<(&'static agents::Agent, PathBuf)> {
     let a = st.accounts.get(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
     let agent = agents::agent(&a.agent).ok_or_else(|| anyhow::anyhow!("unknown agent {}", a.agent))?;
-    Ok(config::files(agent, &st.accounts.resolved_dir(agent, &a)))
+    Ok((agent, st.accounts.resolved_dir(agent, &a)))
 }
 
 fn config_msg(st: &St, account: &str) -> Msg {

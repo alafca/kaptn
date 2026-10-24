@@ -1,7 +1,7 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
-import { shortPath } from "./format.ts";
-import { basename, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
+import { isHome, shortPath } from "./format.ts";
+import { basename, sameDir, within, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -14,9 +14,15 @@ const r = setRatio(t, "b", 0.99);
 assert.equal("dir" in r && "dir" in r.b && r.b.ratio, 0.9);
 
 assert.equal(basename("C:\\Users\\me\\kaptn"), "kaptn");
+assert.ok(sameDir("C:\\Users\\Me\\kaptn\\", "c:/users/me/kaptn"), "case, slashes, a trailing one");
+assert.ok(within("C:\\w\\kaptn\\app", "C:\\w\\kaptn") && within("C:\\w\\kaptn", "c:/w/kaptn/"));
+assert.ok(!within("C:\\w\\kaptn-2", "C:\\w\\kaptn"), "a sibling whose name starts the same");
+assert.ok(!within("C:\\w", "C:\\w\\kaptn"), "above it");
 assert.equal(basename("/home/me/src/"), "src");
 assert.equal(shortPath("C:\\Users\\me\\kaptn"), "~\\kaptn");
 assert.equal(shortPath("/home/me"), "~");
+assert.ok(isHome("C:\\Users\\me") && isHome("C:\\Users\\me\\") && isHome("/home/me"));
+assert.ok(!isHome("C:\\Users\\me\\kaptn") && !isHome("C:\\w"));
 assert.equal(shortPath("C:\\Users\\me\\AppData\\Local\\Temp\\kaptn-e2e-abc\\flow-folder"), "~\\…\\Local\\Temp\\kaptn-e2e-abc\\flow-folder");
 assert.equal(shortPath("/srv/a-very-long-folder-name/another-long-one/and-the-project", 30), "/…/and-the-project");
 assert.equal(shortPath("D:\\x\\" + "n".repeat(50)), "D:\\…\\" + "n".repeat(50));

@@ -17,8 +17,8 @@ type Props = {
   onRestore: (a: Archived) => void;
   openUrl: (url: string) => void;
   report: (e: Error) => void;
-  /** A right-click menu, where it was clicked. */
-  menu: (e: React.MouseEvent, items: MenuItem[]) => void;
+  /** A right-click menu, where it was clicked (from the keyboard: at the row). */
+  menu: (e: React.MouseEvent | React.KeyboardEvent, items: MenuItem[]) => void;
   confirm: (c: Confirmation) => void;
 };
 
@@ -93,19 +93,20 @@ export function Conversations(p: Props) {
   useEffect(() => void list.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" }), [sel]);
   const resume = (c: Conversation | undefined) => c && p.onResume(c);
   const remove = (c: Conversation) => void client.request({ t: "sessiondelete", account: c.account, id: c.id }).then(() => setAll((l) => l?.filter((x) => x !== c) ?? null), p.report);
-  const rowMenu = (e: React.MouseEvent, c: Conversation) =>
+  const rowMenu = (e: React.MouseEvent | React.KeyboardEvent, c: Conversation) =>
     p.menu(e, [
       { label: "Continue", run: () => resume(c) },
       {
         label: "Delete conversation…",
         danger: true,
-        run: () => p.confirm({ title: "Delete this conversation?", body: `"${c.title}" is deleted from ${who(c)}'s own history. It can't be undone.`, action: "Delete", run: () => remove(c) }),
+        run: () => p.confirm({ title: "Delete this conversation?", body: `"${c.title}" is deleted from ${agentName(p.agents, c.agent)}'s own history (${who(c)}). It can't be undone.`, action: "Delete", run: () => remove(c) }),
       },
     ]);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") setSel((s) => Math.min(shown.length - 1, s + 1));
     else if (e.key === "ArrowUp") setSel((s) => Math.max(0, s - 1));
     else if (e.key === "Enter") resume(shown[sel]);
+    else if (shown[sel] && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) rowMenu(e, shown[sel]);
     else return;
     e.preventDefault();
   };

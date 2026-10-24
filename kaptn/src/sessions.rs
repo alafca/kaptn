@@ -47,11 +47,7 @@ pub fn copy_to(source: Store, from: &Path, to: &Path, cwd: &Path, id: &str) -> a
             let project = Path::new("projects").join(claude_slug(cwd));
             [project.join(format!("{id}.jsonl")), project.join(id)].into_iter().filter(|f| from.join(f).exists()).collect()
         }
-        Store::CodexRollouts => {
-            let mut files = vec![];
-            jsonl_files(&from.join("sessions"), &mut files);
-            files.into_iter().filter(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))).filter_map(|f| Some(f.strip_prefix(from).ok()?.into())).collect()
-        }
+        Store::CodexRollouts => rollouts(from, id).into_iter().filter_map(|f| Some(f.strip_prefix(from).ok()?.into())).collect(),
         Store::OpencodeDb | Store::Unread => vec![],
     };
     anyhow::ensure!(!files.is_empty(), "conversation {id} isn't there to move");
@@ -67,14 +63,17 @@ pub fn copy_to(source: Store, from: &Path, to: &Path, cwd: &Path, id: &str) -> a
 pub fn delete(source: Store, dir: &Path, id: &str) -> anyhow::Result<()> {
     anyhow::ensure!(valid_id(id), "not a conversation: {id}");
     let files: Vec<PathBuf> = match source {
+        // Its transcript, and its subagents' folder beside it: only where the transcript is (a
+        // project's other folders, `memory` say, aren't a conversation's).
         Store::ClaudeTranscripts => {
-            let projects = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten();
-            projects.flat_map(|p| [p.path().join(format!("{id}.jsonl")), p.path().join(id)]).filter(|f| f.exists()).collect()
+            let projects = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten().map(|p| p.path());
+            let found = projects.filter(|p| p.join(format!("{id}.jsonl")).is_file());
+            found.flat_map(|p| [p.join(format!("{id}.jsonl")), p.join(id)]).filter(|f| f.exists()).collect()
         }
+        // A whole id (a UUID), never a piece of one that more rollouts end with.
         Store::CodexRollouts => {
-            let mut files = vec![];
-            jsonl_files(&dir.join("sessions"), &mut files);
-            files.into_iter().filter(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))).collect()
+            anyhow::ensure!(id.len() >= 32, "not a Codex conversation: {id}");
+            rollouts(dir, id)
         }
         Store::OpencodeDb => anyhow::bail!("opencode keeps its conversations in its own database, which kaptn only reads: delete it in opencode"),
         Store::Unread => anyhow::bail!("kaptn doesn't read this agent's conversations"),
@@ -90,11 +89,7 @@ pub fn delete(source: Store, dir: &Path, id: &str) -> anyhow::Result<()> {
 pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
     match source {
         Store::ClaudeTranscripts => dir.join("projects").join(claude_slug(cwd)).join(format!("{id}.jsonl")).is_file(),
-        Store::CodexRollouts => {
-            let mut files = vec![];
-            jsonl_files(&dir.join("sessions"), &mut files);
-            files.iter().any(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id)))
-        }
+        Store::CodexRollouts => !rollouts(dir, id).is_empty(),
         Store::OpencodeDb => opencode_has(&dir.join("opencode").join("opencode.db"), id),
         Store::Unread => false,
     }
@@ -334,6 +329,15 @@ fn codex(home: &Path, cwd: &Path) -> Option<Session> {
     })
 }
 
+/// Codex conversation `id`'s rollouts in account dir `dir`: `rollout-<when>-<id>.jsonl`.
+fn rollouts(dir: &Path, id: &str) -> Vec<PathBuf> {
+    let mut files = vec![];
+    jsonl_files(&dir.join("sessions"), &mut files);
+    let end = format!("-{id}");
+    files.retain(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(&end)));
+    files
+}
+
 fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
@@ -365,18 +369,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kaptn-sessions-del-{}", std::process::id()));
         let project = dir.join("projects").join("C--some-folder");
         std::fs::create_dir_all(project.join("abc").join("subagents")).unwrap();
+        let other = dir.join("projects").join("C--other").join("abc");
+        std::fs::create_dir_all(&other).unwrap(); // a folder of that name, but no conversation there
         for f in ["abc.jsonl", "abd.jsonl"] {
             std::fs::write(project.join(f), "{}\n").unwrap();
         }
         delete(Store::ClaudeTranscripts, &dir, "abc").unwrap();
         assert!(!project.join("abc.jsonl").exists() && !project.join("abc").exists(), "the transcript and its subagents' folder");
         assert!(project.join("abd.jsonl").exists(), "another one stays");
+        assert!(other.exists(), "not a folder where its transcript isn't");
         assert!(delete(Store::ClaudeTranscripts, &dir, "abc").is_err(), "gone already");
         assert!(delete(Store::ClaudeTranscripts, &dir, "../projects").is_err(), "not a path");
         let rollouts = dir.join("sessions").join("2026").join("10");
         std::fs::create_dir_all(&rollouts).unwrap();
-        std::fs::write(rollouts.join("rollout-2026-10-24T10-00-00-0199aaaa-bbbb.jsonl"), "{}\n").unwrap();
-        delete(Store::CodexRollouts, &dir, "0199aaaa-bbbb").unwrap();
+        let id = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000";
+        std::fs::write(rollouts.join(format!("rollout-2026-10-24T10-00-00-{id}.jsonl")), "{}\n").unwrap();
+        assert!(delete(Store::CodexRollouts, &dir, "eeeeffff0000").is_err(), "a piece of an id");
+        delete(Store::CodexRollouts, &dir, id).unwrap();
         assert!(std::fs::read_dir(&rollouts).unwrap().next().is_none());
         assert!(delete(Store::OpencodeDb, &dir, "ses_1").is_err(), "opencode's database is only read");
         std::fs::remove_dir_all(&dir).ok();

@@ -10,7 +10,7 @@ import { agentName, wsName, type Panes } from "./names";
 import type { Account, Alert, CaptainEvent, Conversation, Event, Finished, Groups, Issue, Leftover, Listed, Project, RunInfo, Ship, Watch } from "./protocol";
 import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
-import { arrowRows, Box, Dot, NeedsAccount, Page, Rows, type Row } from "./widgets";
+import { arrowRows, Box, Dot, NeedsAccount, Page, Rows, SIDE_ROWS, type Row } from "./widgets";
 import { YourIssues } from "./Issues";
 import { useLatest } from "./util";
 import { ago, lasted, needsYou, plural, prName, shortBranch, shortPath } from "./format";
@@ -132,9 +132,6 @@ function Watches({ watches, setThread, onCaptain, report }: Props) {
   return <Rows title="Watches" rows={rows} empty="No watches. Ask the Captain to keep an eye on something, like “every morning at 9, what needs doing in my projects”." />;
 }
 
-/** The boxes side by side show this many rows each (one height for all three: main.css), the rest
- *  behind "Show all". */
-const SIDE_ROWS = 3;
 
 /** Good morning, and how things stand: "3 working · 1 needs you · 2 PRs open". */
 function Greeting({ working, needs, prs, now }: { working: number; needs: number; prs: number; now: number }) {
@@ -218,7 +215,6 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 
 // ---- the rows ----
 
-/** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
 /** The panes' worktrees left behind, and those whose pull request is done (`setFinished`), read
  *  again as worktree panes come and go (one closing may leave one). A PR merged on GitHub: the
  *  daemon says so (`finished`). */

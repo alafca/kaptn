@@ -12,7 +12,7 @@ import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone }
 import { Settings, type Section, type Signable } from "./Settings";
 import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
-import { archivedNote, needsYou as waiting } from "./format";
+import { archivedNote, isHome, needsYou as waiting } from "./format";
 import { Captain } from "./Captain";
 import { helping, stateOf, useSeen, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
@@ -327,16 +327,14 @@ export default function App() {
   /** A past conversation continues in the workspace its folder is in (on it, or on a folder above
    *  it), in a new tab; with none, in a new workspace on its folder. */
   const resume = (c: Conversation) => {
-    const go = (where: "tab" | "here") =>
+    // In workspace `ws` (its own new one: there, whichever is shown by the time the agent started).
+    const go = (where: "tab" | "here", ws?: string) =>
       runAgent({ label: agentName(agentInfo.agents, c.agent), agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
         setMain(null);
-        update((l) => placeNew(l, id, where));
+        update((l) => placeNew(ws ? { ...l, workspace: ws } : l, id, where));
       });
     const at = wsFor(c.cwd);
-    if (at < 0) {
-      setMain(null);
-      return addWorkspace(c.cwd, () => go("here"));
-    }
+    if (at < 0) return addWorkspace(c.cwd, (ws) => go("here", ws));
     gotoWorkspace(at);
     go("tab");
   };
@@ -344,7 +342,7 @@ export default function App() {
   /** An agent on an issue, in a worktree of its own: a new tab in the workspace for its folder. */
   const startIssue = (cwd: string, issue: Issue) =>
     pickAgent(`#${issue.number} · Which agent?`, (id) => {
-      const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, cwd));
+      const at = wsAt(cwd);
       if (at >= 0) gotoWorkspace(at);
       setMain(null);
       update((l) => placeNew(l, id, "tab"));
@@ -530,10 +528,11 @@ export default function App() {
     ids.forEach(killPane);
     update((l) => withoutWorkspace(l, id));
   };
-  const addWorkspace = (path: string, then: () => void) => {
+  /** A new workspace on `path`, shown; `then` gets its id. */
+  const addWorkspace = (path: string, then: (id: string) => void) => {
     const w = newWorkspace(path);
     update((l) => ({ ...l, workspaces: [...l.workspaces, w], workspace: w.id }));
-    then();
+    then(w.id);
   };
   const startWorkspace = () =>
     setModal({
@@ -780,10 +779,10 @@ export default function App() {
   /** The workspace on a folder, if there's one. */
   const wsAt = (path: string) => ref.current!.workspaces.findIndex((w) => sameDir(w.path, path));
   /** The workspace a folder is in: the one on it, else the one on the nearest folder above it (not
-   *  the scratch one, on the home folder: everything is in that). */
+   *  one on a home folder: everything is in that). */
   const wsFor = (path: string) => {
     const ws = ref.current!.workspaces;
-    const above = ws.map((w, i) => [w.path, i] as const).filter(([p]) => p && within(path, p));
+    const above = ws.map((w, i) => [w.path, i] as const).filter(([p]) => p && within(path, p) && (sameDir(path, p) || !isHome(p)));
     return above.length ? above.reduce((a, b) => (b[0].length > a[0].length ? b : a))[1] : -1;
   };
   /** A project's workspace (Home's recent folders): the one for its folder, else a new one, an agent picked for it. */
@@ -879,7 +878,7 @@ export default function App() {
   );
 
   /** The main views but Home and Flows. */
-  const renderIssues = () => <Issues workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} covered={!!modal} />;
+  const renderIssues = () => <Issues watches={watches} workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} covered={!!modal} />;
   const renderConversations = () => (
     <Conversations
       agents={agentInfo.agents}

@@ -451,6 +451,11 @@ export function EmptyAccounts({ what, onSetUp }: { what: string; onSetUp: () => 
 
 // ---- a box of rows (Home's, Issues') ----
 
+/** How many rows a box beside others shows (Home's: one height for all, main.css), the rest behind
+ *  "Show all". */
+export const SIDE_ROWS = 3;
+
+/** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
 export type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
 
 /** The row beside `from`'s (after it, else before): where the keyboard goes when its row may go. */

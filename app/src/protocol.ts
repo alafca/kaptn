@@ -249,7 +249,7 @@ export type Msg =
   | { t: "trackers"; accounts: TrackerAccount[]; links: Record<string, string> }
   | { t: "trackeraccount"; account: TrackerAccount }
   | { t: "issues"; source: IssueSource; issues: Issue[] }
-  | { t: "myissues"; issues: MyIssue[] }
+  | { t: "myissues"; issues: MyIssue[]; accounts: number }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }

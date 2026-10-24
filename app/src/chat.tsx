@@ -233,7 +233,7 @@ function useMentions({ panes, agents, known }: MentionSource, text: string, setT
     ...Object.entries(panes).map(([id, x]) => ({ token: `pane ${id}`, label: `pane ${id} · ${x.agent ? agentName(agents, x.agent) : "shell"} · ${x.title}`, hint: "" })),
     ...issues.filter((i) => i.folder).map((i) => ({ token: `${basename(i.folder!)}#${i.number}`, label: `#${i.number} ${i.title}`, hint: i.repo })),
   ];
-  const list = t && t.at !== closed ? all.filter((m) => m.label.toLowerCase().includes(t.q)).slice(0, 8) : [];
+  const list = t && t.at !== closed ? all.filter((m) => [m.label, m.token].some((x) => x.toLowerCase().includes(t.q))).slice(0, 8) : [];
   const at = Math.min(sel, list.length - 1);
   const pick = (m: Mention) => {
     const before = `${text.slice(0, t!.at)}@${m.token} `;
@@ -263,7 +263,7 @@ function useMyIssues(wanted: boolean) {
   useEffect(() => {
     if (!wanted || issues) return;
     setIssues([]);
-    client.request({ t: "myissues" }).then((m) => setIssues(m.issues), () => {});
+    client.request({ t: "myissues" }).then((m) => setIssues(m.issues), () => setIssues(null)); // the next `@` tries again
   }, [wanted]);
   return issues ?? [];
 }

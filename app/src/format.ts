@@ -29,6 +29,8 @@ export const count = (n: number) => n.toLocaleString("en");
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 const HOME = /^[A-Za-z]:\\Users\\[^\\]+|^\/(Users|home)\/[^/]+/;
+/** The folder is a home folder (`C:\Users\me`, `/home/me`), not one inside it. */
+export const isHome = (path: string) => HOME.exec(path)?.[0].length === path.replace(/[\\/]+$/, "").length;
 /** A path as the UI shows it: the home folder as ~, and one longer than `max` cut in the middle
  *  ("~\…\src\kaptn"), keeping its start and as much of its end (what tells it apart) as fits. The
  *  full path goes in the title. */
