@@ -151,6 +151,7 @@ export type Req =
   | { t: "agents" }
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
+  | { t: "sessiondelete"; account: string; id: string }
   | { t: "trackers"; users?: boolean }
   | { t: "trackeradd"; kind: TrackerAccount["kind"]; name: string; host?: string; existing?: boolean }
   | { t: "trackerremove"; id: string }
@@ -293,7 +294,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

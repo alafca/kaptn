@@ -61,6 +61,31 @@ pub fn copy_to(source: Store, from: &Path, to: &Path, cwd: &Path, id: &str) -> a
     Ok(())
 }
 
+/// Deletes conversation `id` of the account whose config dir is `dir`: its files (a Claude
+/// transcript and its subagents' folder, in whichever project folder; a Codex rollout). opencode
+/// keeps its own in a database kaptn only reads.
+pub fn delete(source: Store, dir: &Path, id: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(valid_id(id), "not a conversation: {id}");
+    let files: Vec<PathBuf> = match source {
+        Store::ClaudeTranscripts => {
+            let projects = std::fs::read_dir(dir.join("projects")).into_iter().flatten().flatten();
+            projects.flat_map(|p| [p.path().join(format!("{id}.jsonl")), p.path().join(id)]).filter(|f| f.exists()).collect()
+        }
+        Store::CodexRollouts => {
+            let mut files = vec![];
+            jsonl_files(&dir.join("sessions"), &mut files);
+            files.into_iter().filter(|f| f.file_stem().is_some_and(|s| s.to_string_lossy().ends_with(id))).collect()
+        }
+        Store::OpencodeDb => anyhow::bail!("opencode keeps its conversations in its own database, which kaptn only reads: delete it in opencode"),
+        Store::Unread => anyhow::bail!("kaptn doesn't read this agent's conversations"),
+    };
+    anyhow::ensure!(!files.is_empty(), "conversation {id} isn't there any more");
+    for f in files {
+        if f.is_dir() { std::fs::remove_dir_all(&f) } else { std::fs::remove_file(&f) }?;
+    }
+    Ok(())
+}
+
 /// Whether conversation `id` is still there to resume (`dir`: the account's config dir).
 pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
     match source {
@@ -334,6 +359,28 @@ fn opencode(db: &Path, cwd: &Path) -> Option<Session> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletes_a_conversation_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("kaptn-sessions-del-{}", std::process::id()));
+        let project = dir.join("projects").join("C--some-folder");
+        std::fs::create_dir_all(project.join("abc").join("subagents")).unwrap();
+        for f in ["abc.jsonl", "abd.jsonl"] {
+            std::fs::write(project.join(f), "{}\n").unwrap();
+        }
+        delete(Store::ClaudeTranscripts, &dir, "abc").unwrap();
+        assert!(!project.join("abc.jsonl").exists() && !project.join("abc").exists(), "the transcript and its subagents' folder");
+        assert!(project.join("abd.jsonl").exists(), "another one stays");
+        assert!(delete(Store::ClaudeTranscripts, &dir, "abc").is_err(), "gone already");
+        assert!(delete(Store::ClaudeTranscripts, &dir, "../projects").is_err(), "not a path");
+        let rollouts = dir.join("sessions").join("2026").join("10");
+        std::fs::create_dir_all(&rollouts).unwrap();
+        std::fs::write(rollouts.join("rollout-2026-10-24T10-00-00-0199aaaa-bbbb.jsonl"), "{}\n").unwrap();
+        delete(Store::CodexRollouts, &dir, "0199aaaa-bbbb").unwrap();
+        assert!(std::fs::read_dir(&rollouts).unwrap().next().is_none());
+        assert!(delete(Store::OpencodeDb, &dir, "ses_1").is_err(), "opencode's database is only read");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kaptn-sessions-{name}-{}", std::process::id()));

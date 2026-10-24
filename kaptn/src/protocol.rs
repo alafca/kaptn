@@ -77,6 +77,8 @@ pub enum Req {
     },
     /// Every account's recent conversations, to resume one (sessions.rs `browse`).
     Sessions,
+    /// Deletes an account's conversation (its files: sessions.rs `delete`).
+    SessionDelete { account: String, id: String },
     /// The models an agent offers (for an account: its own list), with their effort levels.
     Models {
         agent: String,

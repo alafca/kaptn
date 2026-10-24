@@ -7,10 +7,20 @@ import { client } from "./client";
 import { basename } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, Archived, Conversation } from "./protocol";
-import { Page } from "./widgets";
+import { Page, type Confirmation, type MenuItem } from "./widgets";
 import { date, day, month, prName, shortPath, time } from "./format";
 
-type Props = { agents: Agent[]; accounts: Account[]; onResume: (c: Conversation) => void; onRestore: (a: Archived) => void; openUrl: (url: string) => void; report: (e: Error) => void };
+type Props = {
+  agents: Agent[];
+  accounts: Account[];
+  onResume: (c: Conversation) => void;
+  onRestore: (a: Archived) => void;
+  openUrl: (url: string) => void;
+  report: (e: Error) => void;
+  /** A right-click menu, where it was clicked. */
+  menu: (e: React.MouseEvent, items: MenuItem[]) => void;
+  confirm: (c: Confirmation) => void;
+};
 
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
@@ -82,6 +92,16 @@ export function Conversations(p: Props) {
   const id = useId();
   useEffect(() => void list.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" }), [sel]);
   const resume = (c: Conversation | undefined) => c && p.onResume(c);
+  const remove = (c: Conversation) => void client.request({ t: "sessiondelete", account: c.account, id: c.id }).then(() => setAll((l) => l?.filter((x) => x !== c) ?? null), p.report);
+  const rowMenu = (e: React.MouseEvent, c: Conversation) =>
+    p.menu(e, [
+      { label: "Continue", run: () => resume(c) },
+      {
+        label: "Delete conversation…",
+        danger: true,
+        run: () => p.confirm({ title: "Delete this conversation?", body: `"${c.title}" is deleted from ${who(c)}'s own history. It can't be undone.`, action: "Delete", run: () => remove(c) }),
+      },
+    ]);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") setSel((s) => Math.min(shown.length - 1, s + 1));
     else if (e.key === "ArrowUp") setSel((s) => Math.max(0, s - 1));
@@ -93,7 +113,7 @@ export function Conversations(p: Props) {
   const today = startOfDay(Date.now());
   const empty = !all ? "Reading…" : !all.length ? "No conversations yet. Start an agent in a pane, and the conversation shows here." : "No conversation matches. Try other words, or another folder.";
   return (
-    <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder.</span>}>
+    <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder. Right-click one to delete it.</span>}>
       <div className="vs">
         <FolderNav all={all} folder={folder} setFolder={setFolder} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} archived={archived} />
         {archivedOpen && <ArchivedList list={archived} today={today} onRestore={p.onRestore} onRemove={unarchive} openUrl={p.openUrl} />}
@@ -132,7 +152,7 @@ export function Conversations(p: Props) {
                   <span className="box-count">{g.rows.length}</span>
                 </div>
                 {g.rows.map(([c, n]) => (
-                  <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)}>
+                  <div key={c.account + c.id} id={`${id}-${n}`} role="option" aria-selected={n === sel} className={"ses-row" + (n === sel ? " sel" : "")} onMouseEnter={() => setSel(n)} onMouseDown={(e) => e.preventDefault()} onClick={() => resume(c)} onContextMenu={(e) => rowMenu(e, c)}>
                     <span className="ses-title" title={c.title}>
                       {c.title}
                     </span>

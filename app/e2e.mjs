@@ -742,6 +742,34 @@ step("sessions: a past conversation listed, found by its folder, continued in it
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws") && ${tabs} === 2`, "continued in its folder's workspace, in a new tab");
   await t.until(`${panes}.length === 1`, "its pane");
 });
+step("a conversation in a folder without a workspace continues in a new workspace on it; one is deleted from its right-click menu", async (t) => {
+  const dir = join(state, "no-ws");
+  mkdirSync(dir);
+  const project = join(state, "fake-home", "projects", "e2e-elsewhere");
+  mkdirSync(project, { recursive: true });
+  const line = (v) => JSON.stringify(v) + "\n";
+  writeFileSync(join(project, "e2e-elsewhere.jsonl"), line({ type: "user", cwd: dir, message: { content: "E2E elsewhere" } }));
+  writeFileSync(join(project, "e2e-doomed.jsonl"), line({ type: "user", cwd: dir, message: { content: "E2E doomed" } }));
+  const open = () => t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Conversations").click()`);
+  const row = (title) => `[...document.querySelectorAll(".sessions .ses-row")].find((e) => e.querySelector(".ses-title")?.textContent === ${JSON.stringify(title)})`;
+  await open();
+  await t.until(`!!${row("E2E elsewhere")}`, "the conversation");
+  await t.js(`${row("E2E elsewhere")}.click()`);
+  await t.until(`document.querySelector(".workspace.active")?.dataset.path === ${JSON.stringify(dir)} && document.querySelectorAll(".tabs .tab").length === 1 && ${panes}.length === 1`, "a new workspace on its folder, the conversation in its tab");
+  // Deleted: asked first, then gone from the list and from the agent's own files.
+  await open();
+  await t.until(`!!${row("E2E doomed")}`, "the other conversation");
+  await t.js(`(() => { const r = ${row("E2E doomed")}.getBoundingClientRect(); ${row("E2E doomed")}.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.x + 20, clientY: r.y + 10 })); })()`);
+  await t.until(`[...document.querySelectorAll(".menu button")].some((b) => b.textContent.includes("Delete conversation"))`, "its menu");
+  await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.includes("Delete conversation")).click()`);
+  await t.until(`!!document.querySelector(".confirm")`, "asked first");
+  await t.js(`document.querySelector(".confirm .btn.danger").click()`);
+  await t.until(`!${row("E2E doomed")} && !!${row("E2E elsewhere")}`, "off the list");
+  assert.ok(!existsSync(join(project, "e2e-doomed.jsonl")), "its file deleted");
+  assert.ok(existsSync(join(project, "e2e-elsewhere.jsonl")), "the other one kept");
+  await t.js(`document.querySelector(".workspace").click()`);
+  await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
 step("Home's message box opens the Captain view with the message sent; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => ${c}.request({ t: "setsetting", key: "captain_agent", value: "fake" }))()`);

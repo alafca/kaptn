@@ -216,6 +216,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::TrackerLink { path, account } => return blocking(move || st2.trackers.link(Path::new(&path), account.as_deref()).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Issues { cwd, mine, search } => return blocking(move || st2.trackers.issues(Path::new(&cwd), mine, search.trim()).map_or_else(Msg::error, |(source, issues)| Msg::Issues { source, issues })),
         Req::Issue { cwd, number } => return blocking(move || issue_msg(&st2, by, cwd, number)),
+        Req::SessionDelete { .. } if by.pane.is_some() => Msg::error("only the user deletes conversations"),
+        Req::SessionDelete { account, id } => return blocking(move || delete_session(&st2, &account, &id).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Config { account } => config_msg(st, &account),
         Req::SetConfig { account, file, key, value } => match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
             Ok(()) => config_msg(st, &account),
@@ -921,6 +923,16 @@ pub fn conversations(st: &St) -> Vec<crate::protocol::Conversation> {
         .collect();
     all.sort_unstable_by_key(|a| std::cmp::Reverse(a.found.updated));
     all
+}
+
+/// Deletes `account`'s conversation `id`, unless a pane has it open (it would write it again).
+fn delete_session(st: &St, account: &str, id: &str) -> anyhow::Result<()> {
+    if let Some(pane) = open_in(st, id) {
+        anyhow::bail!("that conversation is open in pane {pane}: close the pane first");
+    }
+    let a = st.accounts.get(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?;
+    let agent = agents::agent(&a.agent).ok_or_else(|| anyhow::anyhow!("unknown agent {}", a.agent))?;
+    sessions::delete(agent.store, &st.accounts.resolved_dir(agent, &a), id)
 }
 
 fn sessions_msg(st: &St) -> Msg {

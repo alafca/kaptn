@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, sameDir, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, within, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
@@ -324,14 +324,21 @@ export default function App() {
 
   // ---- past conversations ----
 
-  /** A past conversation continues in a new tab, in the workspace for its folder if there is one. */
+  /** A past conversation continues in the workspace its folder is in (on it, or on a folder above
+   *  it), in a new tab; with none, in a new workspace on its folder. */
   const resume = (c: Conversation) => {
-    const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, c.cwd));
-    if (at >= 0) gotoWorkspace(at);
-    runAgent({ label: agentName(agentInfo.agents, c.agent), agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
+    const go = (where: "tab" | "here") =>
+      runAgent({ label: agentName(agentInfo.agents, c.agent), agent: c.agent, account: c.account, cwd: c.cwd, session: c.id }, (id) => {
+        setMain(null);
+        update((l) => placeNew(l, id, where));
+      });
+    const at = wsFor(c.cwd);
+    if (at < 0) {
       setMain(null);
-      update((l) => placeNew(l, id, "tab"));
-    });
+      return addWorkspace(c.cwd, () => go("here"));
+    }
+    gotoWorkspace(at);
+    go("tab");
   };
 
   /** An agent on an issue, in a worktree of its own: a new tab in the workspace for its folder. */
@@ -772,6 +779,13 @@ export default function App() {
 
   /** The workspace on a folder, if there's one. */
   const wsAt = (path: string) => ref.current!.workspaces.findIndex((w) => sameDir(w.path, path));
+  /** The workspace a folder is in: the one on it, else the one on the nearest folder above it (not
+   *  the scratch one, on the home folder: everything is in that). */
+  const wsFor = (path: string) => {
+    const ws = ref.current!.workspaces;
+    const above = ws.map((w, i) => [w.path, i] as const).filter(([p]) => p && within(path, p));
+    return above.length ? above.reduce((a, b) => (b[0].length > a[0].length ? b : a))[1] : -1;
+  };
   /** A project's workspace (Home's recent folders): the one for its folder, else a new one, an agent picked for it. */
   const openProject = (path: string) => {
     const at = wsAt(path);
@@ -864,7 +878,18 @@ export default function App() {
 
   /** The main views but Home and Flows. */
   const renderIssues = () => <Issues workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} covered={!!modal} />;
-  const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onRestore={restore} openUrl={openUrl} report={report} />;
+  const renderConversations = () => (
+    <Conversations
+      agents={agentInfo.agents}
+      accounts={agentInfo.accounts}
+      onResume={resume}
+      onRestore={restore}
+      openUrl={openUrl}
+      report={report}
+      menu={(e, items) => (e.preventDefault(), setMenu({ ...at(e), items }))}
+      confirm={(c) => setModal({ confirm: c })}
+    />
+  );
   const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
   const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
 
