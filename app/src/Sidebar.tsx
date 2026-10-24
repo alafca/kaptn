@@ -1,10 +1,13 @@
-// The workspace list on the left, and the app-wide buttons under it.
+// The sidebar, in boxes like Home's: Home and the Captain, the workspaces (each can open to list its
+// panes), and the app-wide views at the foot. Collapsed, a rail of square tiles.
+import { useState } from "react";
 import { K, type Main } from "./commands";
 import { useReorder } from "./drag";
+import { lasted } from "./format";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
-import { wsName, type Panes } from "./names";
-import { Anchor, BarChart3, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
-import { Dot, Rename, rowKeys } from "./widgets";
+import { paneName, wsName, type Panes } from "./names";
+import { Anchor, BarChart3, ChevronRight, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { Box, Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
   layout: Layout;
@@ -18,6 +21,8 @@ type Props = {
   onGoto: (i: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
+  /** A pane in a workspace's list: show it. */
+  onPane: (id: number) => void;
   /** What fills the right side instead of a workspace, if anything. */
   main: Main;
   /** The Captain's chats: one waiting for the user, working, or done since seen (its row's dot). */
@@ -34,6 +39,17 @@ type Props = {
 /** A workspace's first letters, for the collapsed sidebar: "ASM2-client" → "AS", "in2ai" → "IN". */
 const initials = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2).toUpperCase();
 
+/** How a workspace stands, beside its name: "needs you", "2 working", "done", or nothing. */
+function summary(states: (string | undefined)[]) {
+  const top = worst(states);
+  const working = states.filter((s) => s === "working").length;
+  if (top === "needs") return "needs you";
+  return working ? `${working} working` : top === "done" ? "done" : "";
+}
+
+/** A pane's line under its workspace: its agent, and how long it's been working. */
+const paneMeta = (x: Panes[number] | undefined) => [x?.agent ?? "shell", x?.state === "working" && x.since && lasted(x.since)].filter(Boolean).join(" · ");
+
 /** The views under the workspaces: each row's icon, name and what it's for. Memory is hidden for
  *  now (not convincing yet, not a priority): only its shortcut opens it. */
 const VIEWS = [
@@ -42,8 +58,10 @@ const VIEWS = [
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, main, captain, needs, onMain, onSettings, narrow, onToggle }: Props) {
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, onPane, main, captain, needs, onMain, onSettings, narrow, onToggle }: Props) {
   const drag = useReorder("y", onReorder);
+  /** The workspaces whose panes are listed. */
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const active = main ? undefined : activeWs(layout).id;
   /** A row that shows a main view, marked while it's the one shown. */
   const row = (m: Exclude<Main, null>, title: string, children: React.ReactNode) => (
@@ -59,75 +77,110 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
           {narrow ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
         </button>
       </div>
-      {row(
-        "home",
-        `What needs you, what's running, and your recent folders (${K.home})`,
-        <>
-          <House size={14} aria-hidden /> <span className="side-label">Home</span>
-          <span className="grow" />
-          <Dot state={needs ? "needs" : undefined} />
-        </>,
-      )}
-      {row(
-        "captain",
-        `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
-        <>
-          <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
-          <span className="grow" />
-          <Dot state={captain} />
-        </>,
-      )}
-      <hr className="side-rule" />
-      <h2 className="section">Workspaces</h2>
-      {layout.workspaces.map((w, i) => (
-        <div
-          key={w.id}
-          data-reorder
-          data-path={w.path}
-          style={drag.style(i)}
-          onPointerDown={(e) => drag.start(e, i)}
-          className={"workspace reorder" + (w.id === active ? " active" : "")}
-          title={`${wsName(w)} · ${w.path || "~"}\n` + (i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
-          onClick={() => onGoto(i)}
-          onContextMenu={(e) => onMenu(e, w)}
-          // On the row, not the name: the drag gesture captures the pointer on the row.
-          onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && onStartRename(w.id)}
-          {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
-          aria-current={w.id === active}
-        >
-          <span className="ws-initial" aria-hidden>
-            {initials(wsName(w))}
-          </span>
-          <span className="dot-slot">
-            <Dot state={worst(w.tabs.flatMap((t) => leaves(t.root).map((p) => panes[p]?.state)))} />
-          </span>
-          <div className="workspace-text">
-            {renaming === w.id ? (
-              <Rename value={wsName(w)} onDone={onRename} />
-            ) : (
-              <div className="workspace-name">
-                {wsName(w)}
-              </div>
-            )}
-          </div>
+      <div className="side-body">
+        <div className="box">
+          {row(
+            "home",
+            `What needs you, what's running, and your recent folders (${K.home})`,
+            <>
+              <House size={14} aria-hidden /> <span className="side-label">Home</span>
+              <span className="grow" />
+              <Dot state={needs ? "needs" : undefined} />
+            </>,
+          )}
+          {row(
+            "captain",
+            `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
+            <>
+              <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
+              <span className="grow" />
+              <Dot state={captain} />
+            </>,
+          )}
         </div>
-      ))}
-      <button className="action new-ws" title={`New workspace (${K.workspace})`} onClick={onNew}>
-        <Plus size={14} aria-hidden /> <span className="side-label">New workspace</span>
-      </button>
-      <div className="grow" />
-      {VIEWS.map(([m, Icon, name, title]) =>
-        row(
-          m,
-          title,
-          <>
-            <Icon size={14} aria-hidden /> <span className="side-label">{name}</span>
-          </>,
-        ),
-      )}
-      <button className="action" title={`Settings (${K.settings})`} onClick={onSettings}>
-        <SettingsIcon size={14} aria-hidden /> <span className="side-label">Settings</span>
-      </button>
+        <Box
+          title="Workspaces"
+          count={layout.workspaces.length}
+          className="ws-box"
+          action={
+            <button className="new-ws" title={`New workspace (${K.workspace})`} aria-label="New workspace" onClick={onNew}>
+              <Plus size={14} aria-hidden />
+            </button>
+          }
+        >
+          {layout.workspaces.map((w, i) => {
+            const ids = w.tabs.flatMap((t) => leaves(t.root));
+            const states = ids.map((p) => panes[p]?.state);
+            const shown = !!open[w.id] && ids.length > 0;
+            return (
+              <div key={w.id} className="ws-item" data-reorder style={drag.style(i)}>
+                <div className="ws-line">
+                  <div
+                    data-path={w.path}
+                    onPointerDown={(e) => drag.start(e, i)}
+                    className={"workspace reorder" + (w.id === active ? " active" : "")}
+                    title={`${wsName(w)} · ${w.path || "~"}\n` + (i < 9 ? `Ctrl+Shift+${i + 1} · ` : "") + "Double-click to rename · Drag to reorder · Right-click for options"}
+                    onClick={() => onGoto(i)}
+                    onContextMenu={(e) => onMenu(e, w)}
+                    // On the row, not the name: the drag gesture captures the pointer on the row.
+                    onDoubleClick={(e) => !(e.target as HTMLElement).closest(".rename") && onStartRename(w.id)}
+                    {...rowKeys(() => onGoto(i), (e) => onMenu(e, w))}
+                    aria-current={w.id === active}
+                  >
+                    <span className="ws-initial" aria-hidden>
+                      {initials(wsName(w))}
+                    </span>
+                    <span className="dot-slot">
+                      <Dot state={worst(states)} />
+                    </span>
+                    <div className="workspace-text">{renaming === w.id ? <Rename value={wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}</div>
+                    <span className="box-row-meta">{summary(states)}</span>
+                  </div>
+                  {ids.length > 0 && (
+                    <button
+                      className="ws-chev"
+                      aria-expanded={shown}
+                      aria-label={`${shown ? "Hide" : "Show"} the panes of ${wsName(w)}`}
+                      title={shown ? "Hide its panes" : "Show its panes"}
+                      onClick={() => setOpen((o) => ({ ...o, [w.id]: !o[w.id] }))}
+                    >
+                      <ChevronRight size={14} aria-hidden />
+                    </button>
+                  )}
+                </div>
+                {shown && (
+                  <div className="ws-panes">
+                    {ids.map((id) => (
+                      <button key={id} className="ws-pane" title="Show this pane" onClick={() => onPane(id)}>
+                        <span className="dot-slot">
+                          <Dot state={panes[id]?.state} />
+                        </span>
+                        <span className="box-row-text">{paneName(layout, panes, id)}</span>
+                        <span className="box-row-meta">{paneMeta(panes[id])}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </Box>
+        <div className="grow" />
+        <div className="box">
+          {VIEWS.map(([m, Icon, name, title]) =>
+            row(
+              m,
+              title,
+              <>
+                <Icon size={14} aria-hidden /> <span className="side-label">{name}</span>
+              </>,
+            ),
+          )}
+          <button className="action" title={`Settings (${K.settings})`} onClick={onSettings}>
+            <SettingsIcon size={14} aria-hidden /> <span className="side-label">Settings</span>
+          </button>
+        </div>
+      </div>
     </aside>
   );
 }

@@ -81,7 +81,8 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
   const live = useRef<Drag | null>(null);
 
   const start = (e: React.PointerEvent, index: number) => {
-    const parent = (e.currentTarget as HTMLElement).parentElement!;
+    // The item: the pressed element, or the one it sits in (a workspace's row in its item).
+    const parent = (e.currentTarget as HTMLElement).closest("[data-reorder]")!.parentElement!;
     const rects = [...parent.querySelectorAll<HTMLElement>(":scope > [data-reorder]")].map((el) => el.getBoundingClientRect());
     const lo = (r: DOMRect) => (axis === "x" ? r.left : r.top);
     const len = (r: DOMRect) => (axis === "x" ? r.width : r.height);

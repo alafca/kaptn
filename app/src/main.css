@@ -81,7 +81,7 @@ kbd {
 .mono { font-family: var(--mono); }
 
 /* One section label everywhere: small, uppercase, muted. */
-.section, .box-title, .cap-group, .cap-ask-label, .palette-group, .vs-agent, .vs-group-name, .fi-title {
+.box-title, .cap-group, .cap-ask-label, .palette-group, .vs-agent, .vs-group-name, .fi-title {
   margin: 0;
   font: 600 var(--text-xs)/1 var(--ui);
   letter-spacing: 0.08em;
@@ -156,54 +156,55 @@ kbd {
 .boot { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .app { display: flex; height: 100%; }
 
-/* sidebar */
-.sidebar {
-  width: 230px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--sp-6) var(--sp-5);
-  border-right: 1px solid var(--border);
-  background: var(--panel);
-  line-height: 1.3;
-}
-/* the wordmark: the display face at the head of the sidebar, well apart from the section labels */
-.brand { display: flex; align-items: center; justify-content: space-between; font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.04em; color: var(--text); padding: var(--sp-2) var(--sp-2) var(--sp-7) var(--sp-4); }
-.brand .icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; color: var(--muted); border-radius: var(--radius); }
-.brand .icon-btn:hover { color: var(--text); background: var(--hover); }
-.ws-initial { display: none; }
-/* Collapsed: a rail of icons, workspace initials and their dots (the names are in the tooltips). */
-.sidebar.narrow { width: 56px; padding: var(--sp-6) var(--sp-2); }
-.sidebar.narrow :is(.side-label, .section, .workspace-text) { display: none; }
-.sidebar.narrow .brand { justify-content: center; padding: var(--sp-2) 0 var(--sp-7); }
-.sidebar.narrow :is(.workspace, .action) { justify-content: center; padding: var(--sp-3) 0; }
-.sidebar.narrow .ws-initial { display: block; font: 600 var(--text-xs)/1 var(--ui); }
-.sidebar.narrow :is(.workspace, .action) .dot-slot, .sidebar.narrow .action > .dot { position: absolute; top: var(--sp-1); right: var(--sp-1); }
-.sidebar.narrow .action > .grow { display: none; }
-.section { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
-/* Plain square rows, names dim until active or hovered. Only the active one (none while Home or the
-   flow factory fills the main side) is outlined, tinted, with a bar. */
-.workspace, .action {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.workspace { margin-bottom: var(--sp-2); }
-.workspace:hover, .action:hover { background: var(--hover); color: var(--text); }
-.workspace.active, .action.on { background: var(--accent-subtle); color: var(--text); border-color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
-/* between Home and the workspaces */
-.side-rule { border: 0; border-top: 1px solid var(--border); margin: var(--sp-5) 0 var(--sp-4); }
+/* sidebar: the wordmark on a strip as high as the tabs, then boxes like Home's (Sidebar.tsx) */
+.sidebar { width: 248px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg); line-height: 1.3; }
+.brand { flex: none; display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 var(--sp-3) 0 var(--sp-5); border-bottom: 1px solid var(--border); font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.06em; color: var(--text); }
+.sidebar :is(.brand .icon-btn, .new-ws, .ws-chev) { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; color: var(--muted); border-radius: var(--radius); }
+.sidebar :is(.brand .icon-btn, .new-ws, .ws-chev):hover { color: var(--text); background: var(--hover); }
+.new-ws { margin: 0 calc(-1 * var(--sp-3)) 0 auto; }
+.side-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5); }
+.side-body > .box { flex: none; }
+/* Rows as high as a box's, a line between them, names dim until active or hovered. Only the active
+   one (none while Home or the flow factory fills the main side) is tinted, with a bar. */
+.workspace, .action, .ws-pane { position: relative; display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-width: 0; padding: 0 var(--sp-4) 0 var(--sp-5); color: var(--muted); text-align: left; cursor: pointer; }
+.workspace, .action { min-height: var(--box-row); }
+.action, .ws-item { border-bottom: 1px solid var(--border); }
+.box > :is(.action, .ws-item):last-child { border-bottom: 0; }
+/* a workspace's line: its row, then the button that lists its panes */
+.ws-line { display: flex; align-items: center; padding-right: var(--sp-4); }
+.ws-line .workspace { flex: 1; padding-right: var(--sp-2); }
+:is(.ws-line, .action, .ws-pane):hover { background: var(--hover); color: var(--text); }
+.ws-line:has(> .active), .action.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .workspace-text { flex: 1; min-width: 0; }
 .workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.ws-line:hover, .ws-line:has(> .active)) .workspace { color: var(--text); }
 .workspace.active .workspace-name { font-weight: 600; }
-/* the state dot at the row's end, like an unread badge */
+.workspace .box-row-meta { flex: none; }
+.ws-chev svg { transition: transform var(--dur-fast); }
+.ws-chev[aria-expanded="true"] svg { transform: rotate(90deg); }
+/* a workspace's panes, opened under it: smaller rows, indented to its name */
+.ws-panes { display: flex; flex-direction: column; padding-bottom: var(--sp-2); }
+.ws-pane { min-height: 30px; padding-left: calc(2 * var(--sp-5) + var(--sp-3)); font-size: var(--text-xs); }
+.ws-initial { display: none; }
+/* the state mark: first in a workspace's or a pane's row, at the end of Home's and the Captain's */
 .dot-slot { flex: none; display: inline-flex; order: 1; }
+:is(.workspace, .ws-pane) .dot-slot { order: 0; width: 10px; justify-content: center; }
+/* Collapsed: a rail of square tiles; workspaces by their initials, the state in a corner, the names in
+   the tooltips. */
+.sidebar.narrow { width: 72px; }
+.sidebar.narrow .brand { justify-content: center; padding: 0; }
+.sidebar.narrow .side-body { align-items: center; padding: var(--sp-5) 0; }
+.sidebar.narrow .box { align-items: center; gap: var(--sp-3); background: none; border: 0; box-shadow: none; }
+.sidebar.narrow :is(.side-label, .workspace-text, .box-title, .box-count, .box-row-meta, .ws-chev, .ws-panes, .action > .grow) { display: none; }
+.sidebar.narrow .box-head { order: 1; min-height: 0; padding: 0; border: 0; background: none; }
+.sidebar.narrow :is(.workspace, .action, .new-ws) { width: 44px; min-height: 44px; justify-content: center; padding: 0; border: 1px solid transparent; }
+.sidebar.narrow .ws-item { border: 0; }
+.sidebar.narrow .ws-line { padding: 0; background: none; box-shadow: none; }
+.sidebar.narrow .workspace { border-color: var(--border); background: var(--panel); }
+.sidebar.narrow .new-ws { margin: 0; border: 1px dashed var(--border-strong); border-radius: 0; }
+.sidebar.narrow :is(.workspace.active, .action.on) { border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.sidebar.narrow .ws-initial { display: block; font: 600 var(--text-xs)/1 var(--mono); }
+.sidebar.narrow :is(.workspace, .action) .dot-slot, .sidebar.narrow .action > .dot { position: absolute; top: var(--sp-1); right: var(--sp-1); width: auto; }
 
 /* main */
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
@@ -556,7 +557,6 @@ body.dragging .leaf-body { pointer-events: none; }
   font-size: var(--text-xs);
 }
 
-.new-ws { margin-top: var(--sp-1); }
 .grip { display: inline-flex; color: var(--muted); opacity: 0; cursor: grab; margin-right: -4px; transition: opacity var(--dur-fast); }
 .reorder:hover .grip { opacity: 1; }
 .workspace .grip { position: absolute; left: var(--sp-1); margin: 0; }

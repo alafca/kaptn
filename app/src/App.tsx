@@ -918,6 +918,7 @@ export default function App() {
         onGoto={gotoWorkspace}
         onMenu={wsMenu}
         onNew={onStage(startWorkspace)}
+        onPane={revealPane}
         main={main}
         captain={captainMark}
         needs={needsYou}
