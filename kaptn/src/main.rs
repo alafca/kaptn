@@ -22,6 +22,7 @@ mod roles;
 mod saved;
 mod server;
 mod sessions;
+mod remote;
 mod settings;
 mod ship;
 mod statusline;

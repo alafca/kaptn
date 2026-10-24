@@ -4,18 +4,20 @@ import { client } from "./client";
 import { THEMES } from "./themes";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
-import { Box, Commit, grouped, Keys, Sheet, type Item } from "./widgets";
+import { Box, Choice, Commit, Group, grouped, Keys, SetRow, Sheet, Toggle, type Item } from "./widgets";
 import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings, type TrackerAccount } from "./protocol";
 import { count, shortPath } from "./format";
+import { RemoteAccess } from "./Remote";
 
 // "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
-const SECTIONS = ["general", "theme", "accounts", "trackers", "shortcuts"] as const;
+const SECTIONS = ["general", "theme", "accounts", "trackers", "remote", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
   accounts: "Accounts",
   trackers: "Issue trackers",
+  remote: "Remote access",
   shortcuts: "Keyboard shortcuts",
 };
 
@@ -141,9 +143,9 @@ export function Settings(props: {
               {section === "theme" && (
                 <>
                   <Group title="Text">
-                    <Row title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
+                    <SetRow title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
                       <Choice label="Text size" value={props.textSize} options={TEXT_SIZES.map((n) => [String(n), n === 100 ? "100% (default)" : `${n}%`])} set={props.setTextSize} />
-                    </Row>
+                    </SetRow>
                   </Group>
                   <p className="settings-help">Colors for the window and the terminals.</p>
                   <div role="radiogroup" aria-label="Theme" className="set-cards">
@@ -173,6 +175,8 @@ export function Settings(props: {
               )}
 
               {section === "trackers" && <Trackers sel={tracker} setSel={setTracker} onLogin={beginLogin} />}
+
+              {section === "remote" && <RemoteAccess settings={props.settings} />}
 
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
@@ -416,54 +420,12 @@ function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => vo
 
 type SetFn = (key: string, value: unknown) => Promise<void>;
 
-/** A group of settings: a box of rows. */
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Box title={title} className="set-card" h="h3">
-      {children}
-    </Box>
-  );
-}
-
-/** One setting: its name and a line of help, its control on the right. `label`: the whole row is
- *  the control's label, so a click anywhere on it works the control (a switch). */
-function Row({ title, help, label, children }: { title: string; help?: string; label?: boolean; children: React.ReactNode }) {
-  const Line = label ? "label" : "div";
-  return (
-    <Line className="set-row">
-      <span>
-        <b>{title}</b>
-        {help && <span className="vs-help">{help}</span>}
-      </span>
-      {children}
-    </Line>
-  );
-}
-
-/** An on/off switch. */
-function Toggle({ on, label, set }: { on: boolean; label: string; set: (on: boolean) => void }) {
-  return <button role="switch" aria-checked={on} aria-label={label} className="toggle" onClick={() => set(!on)} />;
-}
-
-/** A dropdown of `[value, label]` options. */
-function Choice({ label, value, options, set }: { label: string; value: string; options: [string, string][]; set: (v: string) => void }) {
-  return (
-    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
-      {options.map(([v, l]) => (
-        <option key={v} value={v}>
-          {l}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 /** An on/off setting of kaptn's. */
 function OnOff({ settings, set, k, title, help }: { settings: KaptnSettings; set: SetFn; k: keyof KaptnSettings; title: string; help: string }) {
   return (
-    <Row title={title} help={help} label>
+    <SetRow title={title} help={help} label>
       <Toggle on={!!settings[k]} label={title} set={(v) => void set(k, v)} />
-    </Row>
+    </SetRow>
   );
 }
 
@@ -486,7 +448,7 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
         <CaptainSettings {...p} agents={agents} accounts={accounts} />
       </Group>
       <Group title="Notifications">
-        <Row title="When an agent needs you or finishes" help="Only while you're not looking at the agent. The Captain asking for something counts too.">
+        <SetRow title="When an agent needs you or finishes" help="Only while you're not looking at the agent. The Captain asking for something counts too.">
           <Choice
             label="When an agent needs you or finishes"
             value={settings.notifications ? (settings.sound ? "both" : "note") : "none"}
@@ -497,7 +459,7 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
             ]}
             set={(v) => void set("notifications", v !== "none").then(() => set("sound", v === "both"))}
           />
-        </Row>
+        </SetRow>
       </Group>
       <Group title="Usage limits">
         <Limits {...p} agents={agents} accounts={accounts} />
@@ -531,7 +493,7 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
   };
   return (
     <>
-      <Row title="When an account runs out" help="An agent stopped because the account hit its usage limit.">
+      <SetRow title="When an account runs out" help="An agent stopped because the account hit its usage limit.">
         <Choice
           label="When an account runs out"
           value={mode}
@@ -543,11 +505,11 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
           ]}
           set={(m) => void pick(m)}
         />
-      </Row>
+      </SetRow>
       {mode === "switch" && (
         <>
           <SwitchAccounts settings={settings} agents={agents} accounts={accounts} set={set} />
-          <Row title="Order" help="Best first uses the highest account with usage left, and goes back to it once it resets. In turn uses the next account until that one runs out too.">
+          <SetRow title="Order" help="Best first uses the highest account with usage left, and goes back to it once it resets. In turn uses the next account until that one runs out too.">
             <Choice
               label="Order"
               value={settings.switch_prefer_first ? "best" : "turn"}
@@ -557,7 +519,7 @@ function Limits({ settings, set, agents, accounts }: { settings: KaptnSettings; 
               ]}
               set={(v) => void set("switch_prefer_first", v === "best")}
             />
-          </Row>
+          </SetRow>
         </>
       )}
     </>
@@ -614,15 +576,15 @@ function CaptainSettings({ settings, set, agents, accounts }: { settings: KaptnS
   const setPick = (change: Partial<CaptainPick>) => void set("captain", { ...settings.captain, [agent]: { ...pick, ...change } });
   return (
     <>
-      <Row title="Agent" help="Which of your agents the Captain is.">
+      <SetRow title="Agent" help="Which of your agents the Captain is.">
         <Choice label="Captain's agent" value={agent} options={agents.filter((a) => a.captain).map((a) => [a.id, a.name])} set={(v) => void set("captain_agent", v)} />
-      </Row>
-      <Row title="Account" help="The Captain's messages count against this account's usage.">
+      </SetRow>
+      <SetRow title="Account" help="The Captain's messages count against this account's usage.">
         <Choice label="Captain's account" value={pick.account} options={[["", `${name}'s only or usual account`], ...accounts.filter((a) => a.agent === agent).map((a): [string, string] => [a.id, a.name])]} set={(account) => setPick({ account })} />
-      </Row>
-      <Row title="Model" help="Sonnet is enough for running kaptn, and cheaper.">
+      </SetRow>
+      <SetRow title="Model" help="Sonnet is enough for running kaptn, and cheaper.">
         <Choice label="Captain's model" value={pick.model} options={[["", "The agent's default"], ...[...new Set([...models, ...(pick.model ? [pick.model] : [])])].map((m): [string, string] => [m, m])]} set={(model) => setPick({ model })} />
-      </Row>
+      </SetRow>
     </>
   );
 }
@@ -635,20 +597,20 @@ function Terminals({ settings, set }: { settings: KaptnSettings; set: SetFn }) {
   const with_ = (list: number[], v: number) => [...new Set([...list, v])].sort((a, b) => a - b);
   return (
     <>
-      <Row title="Font" help="Any font installed on this computer. Leave it empty for the built-in one.">
+      <SetRow title="Font" help="Any font installed on this computer. Leave it empty for the built-in one.">
         <Commit aria-label="Font" list="term-fonts" value={settings.font_family} placeholder="JetBrains Mono" onCommit={(v) => void set("font_family", v)} />
         <datalist id="term-fonts">
           {["Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", "Fira Code", "Menlo", "SF Mono"].map((f) => (
             <option key={f} value={f} />
           ))}
         </datalist>
-      </Row>
-      <Row title="Size">
+      </SetRow>
+      <SetRow title="Size">
         <Choice label="Font size" value={String(settings.font_size)} options={with_(SIZES, settings.font_size).map((n) => [String(n), `${n} px`])} set={(v) => void set("font_size", Number(v))} />
-      </Row>
-      <Row title="Scrollback" help="Lines each terminal keeps above its screen.">
+      </SetRow>
+      <SetRow title="Scrollback" help="Lines each terminal keeps above its screen.">
         <Choice label="Scrollback" value={String(settings.scrollback)} options={with_(SCROLLBACK, settings.scrollback).map((n) => [String(n), `${count(n)} lines`])} set={(v) => void set("scrollback", Number(v))} />
-      </Row>
+      </SetRow>
     </>
   );
 }
@@ -665,8 +627,8 @@ function StartWithSystem() {
     setOn(await isEnabled());
   };
   return (
-    <Row title="Open kaptn when you log in" label>
+    <SetRow title="Open kaptn when you log in" label>
       <Toggle on={on} label="Open kaptn when you log in" set={(v) => void toggle(v)} />
-    </Row>
+    </SetRow>
   );
 }

@@ -67,6 +67,15 @@ pub enum Req {
         #[serde(default)]
         label: String,
     },
+    /// Remote access (remote.rs): the door, Tailscale, the paired devices. A window's, never a pane's
+    /// or a device's.
+    RemoteStatus,
+    /// Tailscale's `serve` set (or undone) to bring this computer's private address to the door.
+    RemoteServe { on: bool },
+    /// A one-time code to pair a device that will be allowed `perms`: as a link and a QR code.
+    PairStart { perms: crate::remote::Perms },
+    DeviceSet { id: String, name: Option<String>, perms: Option<crate::remote::Perms> },
+    DeviceRemove { id: String },
     /// The open issues assigned to each tracker account, in every repository, with the workspace
     /// folder on each one's repository (trackers.rs `mine`).
     MyIssues,
@@ -564,6 +573,11 @@ pub enum Msg {
     Issue { source: crate::trackers::Source, issue: crate::trackers::Detail },
     /// `accounts`: how many tracker accounts there are (none: nothing to show).
     MyIssues { issues: Vec<crate::trackers::Mine>, accounts: usize },
+    /// `open`: the door listens; `port`: where.
+    Remote { open: bool, port: u16, tailscale: crate::remote::Tailscale, devices: Vec<crate::remote::Device> },
+    /// A pairing on offer: the link a device opens (as a QR code too), good for `minutes`;
+    /// `private`: on the Tailscale address (else this computer's only).
+    Pairing { link: String, svg: String, minutes: u64, private: bool },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "cargo build --workspace --bin kaptn && vite",
+    "build:phone": "vite build --config vite.phone.config.ts",
     "build": "cargo build -p kaptn --release && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

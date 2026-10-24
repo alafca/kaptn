@@ -3,7 +3,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "src-tauri", "e2e.mjs", "src/*.check.ts"] },
+  { ignores: ["dist", "dist-phone", "src-tauri", "e2e.mjs", "src/*.check.ts"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

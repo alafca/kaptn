@@ -61,7 +61,7 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Params, headers: HeaderMap, Sta
     if !authed(&st, &q) || !origin_ok {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.on_upgrade(move |s| conn(s, st))
+    ws.on_upgrade(move |s| conn(s, st, None))
 }
 
 /// `kaptn pane …` (cli.rs) and `kaptn notify`: one request per HTTP call, one reply.
@@ -82,8 +82,10 @@ async fn cli_request(Query(q): Params, State(st): State<Arc<St>>, body: String) 
 
 type Out = mpsc::Sender<Message>;
 
-/// One window. Control is JSON text; terminal bytes are binary frames: u32 LE pane id + bytes.
-async fn conn(socket: WebSocket, st: Arc<St>) {
+/// One window, or a paired device (remote.rs: what it asks is checked against what it may do, and
+/// it's cut off once it's removed). Control is JSON text; terminal bytes are binary frames: u32 LE
+/// pane id + bytes.
+pub async fn conn(socket: WebSocket, st: Arc<St>, device: Option<crate::remote::Device>) {
     let me = st.next_conn.fetch_add(1, Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
     // Bounded: a window that falls behind makes `forward` wait, its pane broadcast lags, and the pane
@@ -99,7 +101,19 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
     tasks.push(tokio::spawn(events(st.clone(), me, out.clone())));
 
     let mut attached: HashMap<u32, tokio::task::JoinHandle<()>> = HashMap::new();
-    while let Some(Ok(msg)) = stream.next().await {
+    let removed = async {
+        match &device {
+            Some(d) => crate::remote::removed(d.id.clone()).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(removed);
+    loop {
+        let msg = tokio::select! {
+            m = stream.next() => m,
+            () = &mut removed => break,
+        };
+        let Some(Ok(msg)) = msg else { break };
         let Message::Text(text) = msg else { continue };
         let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         let rid = v.get("rid").cloned();
@@ -108,7 +122,10 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
             // Terminal bytes travel on this connection: the one request the engine can't answer.
             Ok(Req::Attach { id, cols, rows }) => Answer::Now(match st.pane(id) {
                 Some(p) => {
-                    p.resize(cols, rows);
+                    // A device watches a pane at the computer's size: a phone's would squeeze it there.
+                    if device.is_none() {
+                        p.resize(cols, rows);
+                    }
                     if let Some(old) = attached.insert(id, forward(p, out.clone())) {
                         old.abort();
                     }
@@ -116,7 +133,10 @@ async fn conn(socket: WebSocket, st: Arc<St>) {
                 }
                 None => Msg::error(format!("no pane {id}")),
             }),
-            Ok(req) => dispatch(&st, req, Caller { conn: me, pane: None, parent: None }),
+            Ok(req) => match &device {
+                Some(d) => crate::remote::answer(&st, &d.id, req, Caller { conn: me, pane: None, parent: None }),
+                None => dispatch(&st, req, Caller { conn: me, pane: None, parent: None }),
+            },
         };
         match answer {
             Answer::Now(m) => reply(&out, m, rid).await,

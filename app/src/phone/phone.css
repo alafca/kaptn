@@ -1,0 +1,5 @@
+/* The phone page (phone/): one column, for a thumb. */
+body { background: var(--bg); }
+.phone { display: flex; flex-direction: column; gap: var(--sp-5); max-width: 640px; margin: 0 auto; padding: var(--sp-6) var(--sp-6) calc(var(--sp-7) + env(safe-area-inset-bottom)); color: var(--text); }
+.phone-brand { margin: 0; font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.06em; }
+.phone-status { color: var(--muted); }

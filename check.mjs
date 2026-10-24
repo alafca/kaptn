@@ -12,6 +12,8 @@ const env = { ...process.env, CARGO_TARGET_DIR: join(root, "target", "test") };
 const smokeState = mkdtempSync(join(tmpdir(), "kaptn-smoke-"));
 const flowsState = mkdtempSync(join(tmpdir(), "kaptn-flows-state-"));
 const steps = [
+  // First: the daemon builds it in (kaptn/build.rs), for every step after that builds kaptn.
+  ["phone page", "pnpm build:phone", join(root, "app")],
   ["rust lint", "cargo clippy -q --workspace --all-targets -- -D warnings", root],
   ["rust tests", "cargo test -q -p kaptn", root],
   ["types", "npx tsc --noEmit -p .", join(root, "app")],

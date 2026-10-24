@@ -15,6 +15,8 @@ const triple = out("rustc -vV").match(/^host: (.+)$/m)[1];
 const exe = process.platform === "win32" ? ".exe" : "";
 console.log(`kaptn ${build} for ${triple}`);
 
+// The phone page first: the daemon builds it in (kaptn/build.rs).
+sh("pnpm build:phone", join(root, "app"));
 sh("cargo build --release -p kaptn", root, { KAPTN_BUILD: build });
 // Tauri wants a sidecar named for its target; it installs it as plain `kaptn` beside the app.
 const bin = join(root, "app", "src-tauri", "binaries");

@@ -40,6 +40,10 @@ pub struct Settings {
     pub font_family: String,
     pub font_size: u16,
     pub scrollback: u32,
+    /// Paired devices (a phone) can reach kaptn: its second door is open, on this computer's
+    /// `remote_port`, where Tailscale's `serve` brings them (remote.rs).
+    pub remote: bool,
+    pub remote_port: u16,
 }
 
 impl Default for Settings {
@@ -62,6 +66,8 @@ impl Default for Settings {
             font_family: String::new(),
             font_size: 13,
             scrollback: 10_000,
+            remote: false,
+            remote_port: 48250,
         }
     }
 }

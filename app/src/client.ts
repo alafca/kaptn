@@ -109,22 +109,29 @@ class Client {
   /** Whether the daemon runs an older build than this window's (kaptn was updated since it started). */
   onStale: (stale: boolean) => void = () => {};
 
+  /** Where to connect: the window's daemon (Tauri starts it if need be), whether it's an older
+   *  build. The phone page connects through kaptn's door for devices instead (phone/main.tsx). */
+  locate: () => Promise<{ url: string; stale?: boolean }> = async () => {
+    const info: { port: number; token: string; stale?: boolean } = await invoke("daemon_info");
+    return { url: `ws://127.0.0.1:${info.port}/ws?token=${info.token}`, stale: info.stale };
+  };
+
   /** Connects, once: a second connection would attach every pane again and write its output twice
    *  (doubled letters). Called while connected (an effect run again, a hot reload), it resyncs. */
   async connect() {
     if (this.ws) return void (this.ws.readyState === WebSocket.OPEN && this.onOpen());
     if (this.connecting) return;
     this.connecting = true;
-    let info: { port: number; token: string; stale?: boolean };
+    let info: { url: string; stale?: boolean };
     try {
-      info = await invoke("daemon_info");
+      info = await this.locate();
     } catch (e) {
       this.onStatus(`Can't start kaptn: ${e}`, "wait");
       return void setTimeout(() => this.connect(), 2000);
     } finally {
       this.connecting = false;
     }
-    const ws = new WebSocket(`ws://127.0.0.1:${info.port}/ws?token=${info.token}`);
+    const ws = new WebSocket(info.url);
     this.ws = ws;
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {

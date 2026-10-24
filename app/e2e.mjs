@@ -4,7 +4,7 @@
 //
 // usage (from app/): node e2e.mjs            -- WebView2 (Windows) exposes the DevTools port
 //        E2E_KEEP=1 node e2e.mjs             -- leave the instance running afterwards
-import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync, execSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,7 @@ const PATH = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ??
 const TARGET = new URL("../target/test", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
 // The window starts the daemon from its own build folder: build it now, so the test runs this code
 // (`tauri dev` builds only the window, and the override below skips `pnpm dev`, which builds kaptn).
+execSync("pnpm build:phone", { cwd: new URL(".", import.meta.url), stdio: "ignore" }); // built into the daemon
 execFileSync("cargo", ["build", "-q", "--bin", "kaptn"], { cwd: new URL("..", import.meta.url), stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: TARGET } });
 // Config overrides go in a file: a JSON argument doesn't survive the Windows shell's quoting.
 const overrides = join(state, "tauri.e2e.json");
@@ -1227,6 +1228,57 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   await t.until(`!${panes}.includes(${pane.id})`, "its pane closed");
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
+step("remote access: the door opened from Settings; a device paired with a one-time code may watch but only what it was allowed, and is cut off once removed", async (t) => {
+  const port = 48259; // not the default: a kaptn of the user's may use that one
+  await daemon({ t: "setsetting", key: "remote_port", value: port });
+  await t.key("Ctrl+Shift+,");
+  await t.until(`!!document.querySelector(".settings")`, "settings");
+  await t.js(`[...document.querySelectorAll(".settings-tabs [role=tab]")].find((b) => b.textContent === "Remote access").click()`);
+  await t.until(`!!document.querySelector(".settings [role=switch][aria-label='Let paired phones connect']")`, "the switch");
+  await t.click(".settings [role=switch][aria-label='Let paired phones connect']");
+  // Asked from here, not the page (it can't read another origin's answers).
+  const door = () => fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok && r.text(), () => false);
+  const untilDoor = async (open, what) => {
+    for (let i = 0; i < 50 && !!(await door()) !== open; i++) await sleep(200);
+    assert.equal(!!(await door()), open, what);
+  };
+  await untilDoor(true, "the door open");
+  assert.match(await door(), /<title>kaptn<\/title>/, "serving the phone page");
+  await t.until(`[...document.querySelectorAll(".settings .set-row b")].some((b) => /^Tailscale isn't (installed|connected)$|^Your phone opens$|^This computer on Tailscale$/.test(b.textContent))`, "how Tailscale is");
+  await t.until(`[...document.querySelectorAll(".settings .btn")].some((b) => b.textContent === "Show the code")`, "add a phone");
+  await axe(t, "remote access");
+  // Paired as watch-only (the switches turned off), from the link the code shows.
+  for (const title of ["Answer", "Start and stop agents", "Type into terminals"]) await t.click(`.settings [role=switch][aria-label='${title}']`);
+  await t.js(`[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === "Show the code").click()`);
+  await t.until(`!!document.querySelector(".pairing-qr") && (document.querySelector(".pairing-link")?.textContent ?? "").includes("/?pair=")`, "the code, as a QR code and a link");
+  const code = new URL(await t.js(`document.querySelector(".pairing-link").textContent`)).searchParams.get("pair");
+  const pair = (c) => fetch(`http://127.0.0.1:${port}/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c, name: "E2E phone" }) });
+  assert.equal((await pair("nope")).status, 403, "a wrong code");
+  const paired = await (await pair(code)).json();
+  assert.ok(paired.token && paired.device.name === "E2E phone", JSON.stringify(paired));
+  assert.equal((await pair(code)).status, 403, "the code works once");
+  // Its connection: a window's token isn't taken at this door, its own key is.
+  const { token } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
+  const refused = await new Promise((r) => { const w = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`); w.onopen = () => r(false); w.onerror = () => r(true); });
+  assert.ok(refused, "the daemon's token opens nothing here");
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?device=${paired.token}`);
+  await new Promise((r, e) => ((ws.onopen = r), (ws.onerror = e)));
+  let rid = 0;
+  const ask = (req) => new Promise((r) => { const id = ++rid; const on = (e) => { const m = JSON.parse(e.data); if (m.rid === id) (ws.removeEventListener("message", on), r(m)); }; ws.addEventListener("message", on); ws.send(JSON.stringify({ ...req, rid: id })); });
+  assert.equal((await ask({ t: "list" })).t, "panes", "watching");
+  assert.match((await ask({ t: "input", id: 1, data: "x" })).error ?? "", /isn't allowed/, "typing, not allowed it");
+  assert.match((await ask({ t: "setsetting", key: "remote", value: false })).error ?? "", /isn't allowed/, "settings stay on the computer");
+  await t.js(`[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === "Done").click()`);
+  await t.until(`[...document.querySelectorAll(".settings .device b")].some((b) => b.textContent === "E2E phone")`, "listed among the paired phones");
+  const closed = new Promise((r) => (ws.onclose = () => r(true)));
+  await t.js(`[...document.querySelectorAll(".settings .device .btn")].find((b) => b.textContent === "Remove").click()`);
+  await t.js(`[...document.querySelectorAll(".settings .device .btn")].find((b) => b.textContent === "Remove?").click()`);
+  assert.ok(await Promise.race([closed, sleep(5000).then(() => false)]), "cut off once removed");
+  await t.click(".settings [role=switch][aria-label='Let paired phones connect']");
+  await untilDoor(false, "the door closed");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings closed");
 });
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");

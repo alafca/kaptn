@@ -507,3 +507,47 @@ export function Rows({ title, rows, empty, tone, limit, action }: { title: strin
     </Box>
   );
 }
+
+// ---- settings' rows (Settings, Remote access) ----
+
+/** A group of settings: a box of rows. */
+export function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Box title={title} className="set-card" h="h3">
+      {children}
+    </Box>
+  );
+}
+
+/** One setting: its name and a line of help, its control on the right. `label`: the whole row is
+ *  the control's label, so a click anywhere on it works the control (a switch). */
+export function SetRow({ title, help, label, children }: { title: string; help?: string; label?: boolean; children?: React.ReactNode }) {
+  const Line = label ? "label" : "div";
+  return (
+    <Line className="set-row">
+      <span>
+        <b>{title}</b>
+        {help && <span className="vs-help">{help}</span>}
+      </span>
+      {children}
+    </Line>
+  );
+}
+
+/** An on/off switch. */
+export function Toggle({ on, label, set }: { on: boolean; label: string; set: (on: boolean) => void }) {
+  return <button role="switch" aria-checked={on} aria-label={label} className="toggle" onClick={() => set(!on)} />;
+}
+
+/** A dropdown of `[value, label]` options. */
+export function Choice({ label, value, options, set }: { label: string; value: string; options: [string, string][]; set: (v: string) => void }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
+      {options.map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}

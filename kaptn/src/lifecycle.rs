@@ -278,6 +278,7 @@ pub async fn daemon() -> anyhow::Result<()> {
     eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
     let s = st.clone();
     std::thread::spawn(move || crate::archive::watch(s));
+    crate::remote::apply(&st);
     let ticking = st.clone();
     tokio::spawn(async move {
         loop {

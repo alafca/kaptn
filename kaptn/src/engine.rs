@@ -222,6 +222,15 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Issue { cwd, number } => return blocking(move || issue_msg(&st2, by, cwd, number)),
         Req::SessionDelete { .. } if by.pane.is_some() => Msg::error("only the user deletes conversations"),
         Req::SessionDelete { account, id } => return blocking(move || delete_session(&st2, &account, &id).map_or_else(Msg::error, |()| Msg::Ok)),
+        Req::RemoteStatus | Req::RemoteServe { .. } | Req::PairStart { .. } | Req::DeviceSet { .. } | Req::DeviceRemove { .. } if by.pane.is_some() => Msg::error("remote access is the user's to set, in Settings"),
+        Req::RemoteStatus => return blocking(move || remote_msg(&st2)),
+        Req::RemoteServe { on } => {
+            let port = st.settings.lock().unwrap().remote_port;
+            return blocking(move || crate::remote::tailscale_serve(on, port).map_or_else(Msg::error, |()| remote_msg(&st2)));
+        }
+        Req::PairStart { perms } => return blocking(move || pairing_msg(&st2, perms)),
+        Req::DeviceSet { id, name, perms } => crate::remote::set(&id, name, perms).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
         Req::Config { account } => config_msg(st, &account),
         Req::SetConfig { account, file, key, value } => match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
             Ok(()) => config_msg(st, &account),
@@ -242,7 +251,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Restart if by.pane.is_some() => Msg::error("a pane can't restart kaptn"),
         Req::Restart => (crate::lifecycle::restart(), Msg::Ok).1,
         Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
-        Req::SetSetting { key, value } => crate::settings::set(st, &key, value),
+        Req::SetSetting { key, value } => {
+            let m = crate::settings::set(st, &key, value);
+            crate::remote::apply(st); // the door opens or closes as `remote` says
+            m
+        }
         Req::Layout => {
             let cur = st.layout.lock().unwrap();
             Msg::Layout { layout: cur.layout.clone(), rev: cur.rev }
@@ -1054,6 +1067,21 @@ fn issue_msg(st: &St, by: Caller, cwd: Option<String>, number: Option<u64>) -> M
     let at = |p: Arc<Pane>| p.tree.as_ref().map_or_else(|| p.cwd.lock().unwrap().clone(), |t| t.path.to_string_lossy().into_owned());
     let Some(cwd) = cwd.or_else(|| pane.map(at)) else { return Msg::error("which folder's issue?") };
     st.trackers.issue(Path::new(&cwd), n).map_or_else(Msg::error, |(source, issue)| Msg::Issue { source, issue })
+}
+
+/// Remote access as it is: the door, Tailscale (asked: on the blocking pool), the devices.
+fn remote_msg(st: &St) -> Msg {
+    let port = st.settings.lock().unwrap().remote_port;
+    Msg::Remote { open: crate::remote::is_open(), port, tailscale: crate::remote::tailscale_status(port), devices: crate::remote::devices() }
+}
+
+/// A pairing on offer, as the link a device opens on this computer's private address.
+fn pairing_msg(st: &St, perms: crate::remote::Perms) -> Msg {
+    let port = st.settings.lock().unwrap().remote_port;
+    // No Tailscale: a link for this computer only (to try it in a browser here).
+    let name = crate::remote::tailscale_status(port).name;
+    let (link, svg) = crate::remote::pairing_link(name.as_deref(), port, &crate::remote::offer(perms));
+    Msg::Pairing { link, svg, minutes: 5, private: name.is_some() }
 }
 
 fn accounts_msg(st: &St) -> Msg {

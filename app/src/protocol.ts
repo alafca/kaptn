@@ -24,6 +24,13 @@ export type Issue = { number: number; title: string; url: string; labels: string
 /** An open issue assigned to you, wherever it is (trackers.rs `Mine`): `folder`: a workspace's on its
  *  repository, where Start puts an agent (none: no workspace there). */
 export type MyIssue = Issue & { repo: string; host: string; account: string; folder: string | null };
+/** What a paired device may do besides watching (remote.rs). */
+export type Perms = { answer: boolean; drive: boolean; typing: boolean };
+/** A paired device. `added`, `seen`: unix ms. */
+export type Device = { id: string; name: string; perms: Perms; added: number; seen: number };
+/** Tailscale on this computer: `name` is its private address (`pc.tailnet.ts.net`); `serving`: it
+ *  brings that address to kaptn's door. */
+export type Tailscale = { installed: boolean; running: boolean; name: string | null; serving: boolean };
 /** The issue a pane's worktree was started for. */
 export type IssueRef = { number: number; title: string; url: string };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
@@ -105,6 +112,9 @@ export type KaptnSettings = {
   font_family: string;
   font_size: number;
   scrollback: number;
+  /** Paired devices can connect (remote.rs), on this computer's `remote_port`. */
+  remote: boolean;
+  remote_port: number;
 };
 export type ConfigFile = { id: string; path: string; values: Record<string, unknown>; editable: boolean; error?: string };
 export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
@@ -161,6 +171,11 @@ export type Req =
   | { t: "trackerlink"; path: string; account: string | null }
   | { t: "issues"; cwd: string; mine?: boolean; search?: string; label?: string }
   | { t: "myissues" }
+  | { t: "remotestatus" }
+  | { t: "remoteserve"; on: boolean }
+  | { t: "pairstart"; perms: Perms }
+  | { t: "deviceset"; id: string; name?: string; perms?: Perms }
+  | { t: "deviceremove"; id: string }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
   | { t: "usage"; offset?: number }
@@ -250,6 +265,8 @@ export type Msg =
   | { t: "trackeraccount"; account: TrackerAccount }
   | { t: "issues"; source: IssueSource; issues: Issue[] }
   | { t: "myissues"; issues: MyIssue[]; accounts: number }
+  | { t: "remote"; open: boolean; port: number; tailscale: Tailscale; devices: Device[] }
+  | { t: "pairing"; link: string; svg: string; minutes: number; private: boolean }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -300,7 +317,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;
