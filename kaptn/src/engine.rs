@@ -156,7 +156,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Resize { id, cols, rows } => on_pane(id, &|p| (p.resize(cols, rows), Msg::Ok).1),
         // A view (an orchestrator) is the user's: a helper can't close one.
         Req::Kill { id } if st.pane(id).is_none() && helper(st, by).is_none() && crate::layout::remove_view(st, id) => Msg::Ok,
-        Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (p.kill(), Msg::Ok).1)),
+        Req::Kill { id } => on_pane(id, &|p| may_drive(st, by, p).map_or_else(Msg::error, |()| (close(st, by, p), Msg::Ok).1)),
         Req::FlowFiles { cwd } => return blocking(move || Msg::FlowFiles { flows: crate::flowfile::list(&crate::flowfile::folder(&cwd)) }),
         Req::FlowGet { name, from, cwd } => return blocking(move || crate::flowfile::get(&name, from.as_deref(), &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(file, flow)| Msg::FlowSource { file, flow })),
         Req::FlowCheck { flow, cwd } => return blocking(move || Msg::Checked { problems: crate::flowfile::check(&flow, &crate::flowfile::folder(&cwd)) }),
@@ -231,6 +231,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::PairStart { perms } => return blocking(move || pairing_msg(&st2, perms)),
         Req::DeviceSet { id, name, perms } => crate::remote::set(&id, name, perms).map_or_else(Msg::error, |()| Msg::Ok),
         Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
+        Req::Reorder { agents, accounts } => reorder(st, from, agents, &accounts),
         Req::Config { account } => config_msg(st, &account),
         Req::SetConfig { account, file, key, value } => match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
             Ok(()) => config_msg(st, &account),
@@ -251,11 +253,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Restart if by.pane.is_some() => Msg::error("a pane can't restart kaptn"),
         Req::Restart => (crate::lifecycle::restart(), Msg::Ok).1,
         Req::Settings => Msg::Settings { settings: st.settings.lock().unwrap().clone() },
-        Req::SetSetting { key, value } => {
-            let m = crate::settings::set(st, &key, value);
-            crate::remote::apply(st); // the door opens or closes as `remote` says
-            m
-        }
+        Req::SetSetting { key, value } => set_setting(st, &key, value),
         Req::Layout => {
             let cur = st.layout.lock().unwrap();
             Msg::Layout { layout: cur.layout.clone(), rev: cur.rev }
@@ -1084,8 +1082,38 @@ fn pairing_msg(st: &St, perms: crate::remote::Perms) -> Msg {
     Msg::Pairing { link, svg, minutes: 5, private: name.is_some() }
 }
 
+/// Closes a pane; asked from outside a window (`kaptn pane close`, the Captain), its own tab too.
+fn close(st: &St, by: Caller, p: &Arc<Pane>) {
+    if by.conn == 0 {
+        crate::layout::close_tab_of(st, p.id);
+    }
+    p.kill();
+}
+
+fn set_setting(st: &Arc<St>, key: &str, value: serde_json::Value) -> Msg {
+    let m = crate::settings::set(st, key, value);
+    crate::remote::apply(st); // the door opens or closes as `remote` says
+    m
+}
+
+/// The user's order of the agents (a setting) and of the accounts (accounts.json), to every window.
+fn reorder(st: &St, from: u64, agents: Vec<String>, accounts: &[String]) -> Msg {
+    let set = crate::settings::set(st, "agent_order", serde_json::json!(agents));
+    if matches!(set, Msg::Error { .. }) {
+        return set;
+    }
+    match st.accounts.reorder(accounts) {
+        Ok(()) => (st.emit(from, &accounts_msg(st)), accounts_msg(st)).1,
+        Err(e) => Msg::error(e),
+    }
+}
+
 fn accounts_msg(st: &St) -> Msg {
-    let agents = agents::agents().iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), accounts: a.account_env.is_some(), limits_help: a.limits_help.clone() }).collect();
+    let order = st.settings.lock().unwrap().agent_order.clone();
+    let mut agents: Vec<&agents::Agent> = agents::agents().iter().collect();
+    // In the user's order; one not in it after, as built in (a stable sort keeps that).
+    agents.sort_by_key(|a| order.iter().position(|id| id == &a.id).unwrap_or(usize::MAX));
+    let agents = agents.into_iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), accounts: a.account_env.is_some(), limits_help: a.limits_help.clone() }).collect();
     let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
     Msg::Agents { agents, accounts }
 }

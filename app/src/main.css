@@ -177,15 +177,16 @@ kbd {
 :is(.ws-line, .action, .ws-pane):hover { background: var(--hover); color: var(--text); }
 .ws-line:has(> .active), .action.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .workspace-text { flex: 1; min-width: 0; }
-.workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A workspace's name reads as a heading over its panes: full text color, a little heavier. */
+.workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 :is(.ws-line:hover, .ws-line:has(> .active)) .workspace { color: var(--text); }
 .workspace.active .workspace-name { font-weight: 600; }
 .workspace .box-row-meta { flex: none; }
 .ws-chev svg { transition: transform var(--dur-fast); }
 .ws-chev[aria-expanded="true"] svg { transform: rotate(90deg); }
 /* a workspace's panes, opened under it: smaller rows, indented to its name */
-.ws-panes { display: flex; flex-direction: column; padding-bottom: var(--sp-2); }
-.ws-pane { min-height: 30px; padding-left: calc(2 * var(--sp-5) + var(--sp-3)); font-size: var(--text-xs); }
+.ws-panes { display: flex; flex-direction: column; margin: 0 0 var(--sp-3) calc(var(--sp-5) + var(--sp-1)); border-left: 1px solid var(--border-strong); background: var(--surface-sunken); }
+.ws-pane { min-height: 30px; padding-left: var(--sp-5); font-size: var(--text-xs); }
 .ws-initial { display: none; }
 /* Collapsed: a rail of square tiles; workspaces by their initials, the state in a corner, the names in
    the tooltips. */
@@ -1098,3 +1099,4 @@ label.set-row { cursor: pointer; }
 .device:last-child { border-bottom: 0; }
 .device-head { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); }
 .device-head .account-dir { flex: 1; }
+.vs-nav [data-reorder] > .vs-agent { cursor: grab; }

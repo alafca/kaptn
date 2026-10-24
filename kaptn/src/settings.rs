@@ -44,6 +44,8 @@ pub struct Settings {
     /// `remote_port`, where Tailscale's `serve` brings them (remote.rs).
     pub remote: bool,
     pub remote_port: u16,
+    /// The agents in the user's order (Usage, the pickers); one not named comes after, as built in.
+    pub agent_order: Vec<String>,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             scrollback: 10_000,
             remote: false,
             remote_port: 48250,
+            agent_order: vec![],
         }
     }
 }

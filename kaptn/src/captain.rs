@@ -563,6 +563,12 @@ fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
 /// user for is refused, and what was waiting to go to it is dropped.
 pub fn stop(st: &St, id: u64) {
     st.captain.approvals.lock().unwrap().retain(|_, w| w.thread != id);
+    // Its helpers still at work stop with it (closed); those done stay, with what they found.
+    let busy = |p: &crate::pane::Pane| matches!(p.state(), crate::protocol::PaneState::Working | crate::protocol::PaneState::Needs);
+    for p in st.all_panes().iter().filter(|p| p.parent_thread() == Some(id) && busy(p)) {
+        crate::layout::close_tab_of(st, p.id);
+        p.kill();
+    }
     let Some(mut r) = st.captain.running.lock().unwrap().remove(&id) else { return };
     r.proc.end();
     log(st, id, json!({"type": "kaptn_stopped"}));

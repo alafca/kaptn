@@ -1280,6 +1280,16 @@ step("remote access: the door opened from Settings; a device paired with a one-t
   await t.key("Escape");
   await t.until(`!document.querySelector(".settings")`, "settings closed");
 });
+step("a pane closed from outside the window (`kaptn pane close`, the Captain) takes the tab it was alone in along", async (t) => {
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const cli = (...a) => spawnSync(exe, ["pane", ...a], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  const tabs = `document.querySelectorAll(".tabs .tab").length`;
+  const before = await t.js(tabs);
+  const id = cli("spawn", "--tab").stdout.trim();
+  await t.until(`${tabs} === ${before + 1}`, "its tab");
+  assert.equal(cli("close", id).status, 0);
+  await t.until(`${tabs} === ${before}`, "its tab gone with it, no empty one left");
+});
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
   assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder", "Open in File Explorer", "Close workspace"]);

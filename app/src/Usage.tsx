@@ -53,7 +53,8 @@ function Limits({ a, agentName, limitsHelp }: { a: AccountUsage; agentName: stri
 }
 
 /** `onSetUp`: open agent accounts in settings (shown when there are none yet). */
-export function Usage({ agents, onSetUp }: { agents: Agent[]; onSetUp: () => void }) {
+/** `accounts`: in the user's order (the daemon keeps it); `onReorder`: a new one, dragged here. */
+export function Usage({ agents, accounts, onSetUp, onReorder }: { agents: Agent[]; accounts: { id: string }[]; onSetUp: () => void; onReorder: (agents: string[], accounts: string[]) => void }) {
   const [data, setData] = useState<{ days: number; accounts: AccountUsage[] } | null>(null);
   const [sel, setSel] = useState<string>();
   const [error, setError] = useState<string>();
@@ -70,6 +71,8 @@ export function Usage({ agents, onSetUp }: { agents: Agent[]; onSetUp: () => voi
   }, []);
 
   const acct = data?.accounts.find((a) => a.id === sel);
+  // As the user ordered them (the daemon's usage reply is from before a drag).
+  const ordered = data ? accounts.flatMap((x) => data.accounts.filter((a) => a.id === x.id)) : [];
   return (
     <Page title="Usage" className="usage" actions={<span className="page-note">From the agents' own local records. Limits as each agent last reported them.</span>}>
       {data && !data.accounts.length ? (
@@ -81,9 +84,10 @@ export function Usage({ agents, onSetUp }: { agents: Agent[]; onSetUp: () => voi
             {data && (
               <AccountNav
                 agents={agents}
-                accounts={data.accounts}
+                accounts={ordered}
                 sel={sel}
                 onSel={setSel}
+                onReorder={onReorder}
                 hint={(x) => tokens(Object.values(x.usage?.days ?? {}).reduce((s, t) => s + counted(cache)(t), 0))}
               />
             )}

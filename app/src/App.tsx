@@ -892,7 +892,9 @@ export default function App() {
     />
   );
   const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
-  const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
+  const reorderAccounts = (agents: string[], accounts: string[]) =>
+    void client.request({ t: "reorder", agents, accounts }).then((m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }), report);
+  const renderUsage = () => <Usage agents={agentInfo.agents} accounts={agentInfo.accounts} onSetUp={() => setModal({ settings: true, section: "accounts" })} onReorder={reorderAccounts} />;
 
   const renderStage = (tab: Tab) => (
     <div className="stage" onContextMenu={(e) => !tab.root && setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}>

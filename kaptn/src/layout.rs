@@ -147,6 +147,20 @@ impl Layout {
         self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).for_each(|t| t.retain(keep));
     }
 
+    /// The tab pane `id` is alone in, closed (a workspace keeps one tab: there it's emptied after).
+    fn drop_tabs_of(&mut self, id: u32) {
+        for w in &mut self.workspaces {
+            let alone = |t: &Tab| t.leaves() == [id];
+            if w.tabs.len() > 1 {
+                let Some(i) = w.tabs.iter().position(alone) else { continue };
+                let gone = w.tabs.remove(i);
+                if w.tab == gone.id {
+                    w.tab = w.tabs[i.min(w.tabs.len() - 1)].id.clone();
+                }
+            }
+        }
+    }
+
     /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
     /// else (or with `tab`) in a new tab of `near`'s workspace, or the one for its folder `cwd`, or
     /// the active one. Focus stays where it is.
@@ -365,6 +379,16 @@ pub fn drop_pane(st: &St, id: u32, keep: bool) {
     });
 }
 
+/// Pane `id` is being closed from outside a window (`kaptn pane close`, the Captain): the tab it's
+/// alone in goes with it. (A window closing its own keeps the tab, empty, as the user left it.)
+pub fn close_tab_of(st: &St, id: u32) {
+    change(st, true, |l| {
+        let before = l.workspaces.iter().map(|w| w.tabs.len()).sum::<usize>();
+        l.drop_tabs_of(id);
+        l.workspaces.iter().map(|w| w.tabs.len()).sum::<usize>() != before
+    });
+}
+
 pub fn persist(st: &St) {
     store(&st.layout.lock().unwrap());
 }
@@ -407,6 +431,32 @@ mod tests {
         v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
         let kept = Layout::fit(Some(v), &[2]);
         assert_eq!((kept.panes(), kept.views.keys().cloned().collect::<Vec<_>>()), (vec![2, 9], vec!["9".to_string()]));
+    }
+
+    #[test]
+    fn a_pane_closed_for_good_takes_its_own_tab_along() {
+        let mut l = Layout::fit(None, &[]);
+        l.place_new(1, None, false, None);
+        l.place_new(2, None, true, None);
+        l.place_new(3, None, true, None);
+        l.place_new(4, Some(3), false, None);
+        let w = &mut l.workspaces[0];
+        let at = |w: &Workspace, p: u32| w.tabs.iter().position(|t| t.leaves().contains(&p)).unwrap();
+        let (shown, after) = (w.tabs[at(w, 2)].id.clone(), w.tabs[at(w, 3)].id.clone());
+        w.tab = shown.clone(); // pane 2's, shown
+        let before: Vec<Vec<u32>> = w.tabs.iter().map(Tab::leaves).filter(|t| t != &[2]).collect();
+        l.drop_tabs_of(2);
+        l.retain(&|p| p != 2);
+        let w = &l.workspaces[0];
+        assert_eq!(w.tabs.iter().map(Tab::leaves).collect::<Vec<_>>(), before, "its tab gone, the others as they were");
+        assert!(w.tab != shown && w.tab == after, "the next tab shown");
+        let n = l.workspaces[0].tabs.len();
+        l.drop_tabs_of(3);
+        assert_eq!(l.workspaces[0].tabs.len(), n, "not a tab it shares");
+        let mut one = Layout::fit(None, &[]);
+        one.workspaces[0].tabs[0].root = Some(leaf(5)); // its only tab
+        one.drop_tabs_of(5);
+        assert_eq!(one.workspaces[0].tabs.len(), 1, "a workspace keeps one tab");
     }
 
     #[test]

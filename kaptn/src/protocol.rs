@@ -39,6 +39,8 @@ pub enum Req {
         existing: bool,
     },
     RemoveAccount { id: String },
+    /// The user's order: of the agents (by id), and of the accounts (by id), as dragged in Usage.
+    Reorder { agents: Vec<String>, accounts: Vec<String> },
     /// Issue trackers' accounts and the folders linked to one; `users`: with who each is signed in
     /// as (each account's tool asks its server).
     Trackers {

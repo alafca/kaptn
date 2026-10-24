@@ -164,6 +164,7 @@ export type Req =
   | { t: "agents" }
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
+  | { t: "reorder"; agents: string[]; accounts: string[] }
   | { t: "sessiondelete"; account: string; id: string }
   | { t: "trackers"; users?: boolean }
   | { t: "trackeradd"; kind: TrackerAccount["kind"]; name: string; host?: string; existing?: boolean }
@@ -312,7 +313,7 @@ export type Msg =
 type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
-  removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
+  removeaccount: "agents"; reorder: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
   captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchadd: "watches"; watchset: "ok"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";

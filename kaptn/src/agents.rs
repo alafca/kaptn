@@ -399,6 +399,14 @@ impl Accounts {
         Ok(acct)
     }
 
+    /// Puts the accounts in the user's order: `ids` first, as given; any not named after, as they were.
+    pub fn reorder(&self, ids: &[String]) -> anyhow::Result<()> {
+        let _one = self.changing.lock().unwrap();
+        let mut all = self.load()?;
+        all.sort_by_key(|a| ids.iter().position(|id| id == &a.id).unwrap_or(usize::MAX));
+        self.save(&all)
+    }
+
     /// Forgets the account. Its config dir (and login) stays on disk, so re-adding it is harmless.
     pub fn remove(&self, id: &str) -> anyhow::Result<()> {
         let _one = self.changing.lock().unwrap();
@@ -619,9 +627,14 @@ mod tests {
         assert!(accts.resolved_dir(claude, &mine).ends_with(".claude"));
         assert!(!accts.account_dir(&mine.id).exists());
         assert!(accts.add("claude", "me again", true).is_err(), "only one existing login per agent");
+        // The user's order: those named first, as given; the rest after, as they were.
+        let c = accts.add("codex", "c", true).unwrap();
+        accts.reorder(&[c.id.clone(), mine.id.clone()]).unwrap();
+        assert_eq!(accts.list().iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), [c.id.as_str(), mine.id.as_str(), a.id.as_str()]);
         assert_eq!(accts.get(&a.id).map(|x| x.name), Some("Work Stuff".into()));
         accts.remove(&a.id).unwrap();
         accts.remove(&mine.id).unwrap();
+        accts.remove(&c.id).unwrap();
         assert!(accts.list().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }

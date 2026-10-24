@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { GROUPS, K } from "./commands";
 import { useLatest } from "./util";
+import { useReorder } from "./drag";
+import { move } from "./layout";
 
 /** `group`: its section in a list that has them (the palette's: commands.ts GROUPS). */
 export type Item = { label: string; hint?: string; keys?: string; group?: string; run: () => void };
@@ -283,26 +285,57 @@ export function AccountNav<A extends NavAccount>(props: {
   sel?: string;
   onSel: (id: string) => void;
   hint?: (a: A) => string;
+  /** The user's order changed (an agent dragged, its accounts along; or an account, within its
+   *  agent): every agent's id and every account's, in it. None: no dragging. */
+  onReorder?: (agents: string[], accounts: string[]) => void;
 }) {
+  const shown = props.agents.filter((a) => props.accounts.some((x) => x.agent === a.id));
+  const accountsOf = (agent: string) => props.accounts.filter((x) => x.agent === agent);
+  /** Every account, agent by agent in `agents`' order, an agent's own as `own` has them. */
+  const reorder = (agents: string[], own?: [string, string[]]) =>
+    props.onReorder?.(agents, agents.flatMap((g) => (own?.[0] === g ? own[1] : accountsOf(g).map((x) => x.id))));
+  const groups = useReorder("y", (from, to) => reorder(move(shown.map((a) => a.id), from, to)));
   return (
     <>
-      {props.agents
-        .filter((a) => props.accounts.some((x) => x.agent === a.id))
-        .map((a) => (
-          <div key={a.id}>
-            <div className="vs-agent">{a.name}</div>
-            {props.accounts
-              .filter((x) => x.agent === a.id)
-              .map((x) => (
-                <button key={x.id} className={"vs-account" + (x.id === props.sel ? " on" : "")} aria-current={x.id === props.sel} data-autofocus={x.id === props.sel || undefined} onClick={() => props.onSel(x.id)}>
-                  {x.name}
-                  {props.hint && <span className="vs-hint">{props.hint(x)}</span>}
-                </button>
-              ))}
+      {shown.map((a, i) => (
+        <div key={a.id} data-reorder={props.onReorder ? true : undefined} style={groups.style(i)}>
+          <div className="vs-agent" title={props.onReorder ? "Drag to reorder (its accounts go along)" : undefined} onPointerDown={props.onReorder && ((e) => groups.start(e, i))}>
+            {a.name}
           </div>
-        ))}
+          <Accounts accounts={accountsOf(a.id)} sel={props.sel} onSel={props.onSel} hint={props.hint} onMove={props.onReorder && ((ids) => reorder(shown.map((g) => g.id), [a.id, ids]))} />
+        </div>
+      ))}
     </>
   );
+}
+
+/** An agent's accounts in AccountNav; `onMove`: their new order, dragged or moved with Alt+↑/↓. */
+function Accounts<A extends NavAccount>({ accounts, sel, onSel, hint, onMove }: { accounts: A[]; sel?: string; onSel: (id: string) => void; hint?: (a: A) => string; onMove?: (ids: string[]) => void }) {
+  const ids = accounts.map((x) => x.id);
+  const rows = useReorder("y", (from, to) => onMove?.(move(ids, from, to)));
+  const keys = (e: React.KeyboardEvent, i: number) => {
+    const to = { ArrowUp: i - 1, ArrowDown: i + 1 }[e.altKey ? e.key : ""];
+    if (to === undefined || !onMove || to < 0 || to >= ids.length) return;
+    e.preventDefault();
+    onMove(move(ids, i, to));
+  };
+  return accounts.map((x, i) => (
+    <button
+      key={x.id}
+      data-reorder={onMove ? true : undefined}
+      style={rows.style(i)}
+      className={"vs-account" + (x.id === sel ? " on" : "")}
+      aria-current={x.id === sel}
+      data-autofocus={x.id === sel || undefined}
+      title={onMove ? "Drag, or Alt+↑/↓, to reorder" : undefined}
+      onPointerDown={onMove && ((e) => rows.start(e, i))}
+      onKeyDown={(e) => keys(e, i)}
+      onClick={() => onSel(x.id)}
+    >
+      {x.name}
+      {hint && <span className="vs-hint">{hint(x)}</span>}
+    </button>
+  ));
 }
 
 /** A menu item: an action (`run`), or more items (`items`), opened beside it. `keys`: its shortcut,
