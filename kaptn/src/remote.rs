@@ -150,7 +150,7 @@ fn by_token(dir: &std::path::Path, token: &str) -> Option<Device> {
 pub fn may(p: &Perms, req: &Req) -> bool {
     use Req::*;
     match req {
-        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees => true,
+        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe => true,
         Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | AlertClear { .. } | Seen { .. } => p.answer,
         // An agent, not a shell or a command of its own (that's typing), nor a sign-in.
         Spawn(s) if s.login || s.tracker.is_some() => false,
@@ -225,6 +225,9 @@ pub fn answer(st: &Arc<St>, device: &str, req: Req, by: Caller) -> Answer {
     let Some(d) = devices().into_iter().find(|d| d.id == device) else { return Answer::Now(Msg::error("this device was removed")) };
     if !may(&d.perms, &req) {
         return Answer::Now(Msg::error("this device isn't allowed that (Settings → Remote access on the computer)"));
+    }
+    if let Req::DeviceMe = req {
+        return Answer::Now(Msg::Device { device: d });
     }
     dispatch(st, req, by)
 }

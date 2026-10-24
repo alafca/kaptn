@@ -1,18 +1,22 @@
-// What the phone shows. Not paired: how to pair. Paired: connected to kaptn (the screens to come:
-// what needs you, what runs, the Captain, your issues, a pane's screen).
-import { useEffect, useState } from "react";
+// The phone page's screens: Now (what needs you, what runs, alerts, your issues), the Captain (the
+// window's own chat view), and a pane's screen (read; typed into, if this phone may). Live from the
+// daemon as the window is (useDaemon); what this phone may do comes from the daemon (DeviceMe), and
+// what it may not isn't offered.
+import { useCallback, useEffect, useState } from "react";
+import { Anchor, ChevronLeft, House } from "lucide-react";
 import { client } from "../client";
-import type { PaneInfo } from "../protocol";
+import { Captain } from "../Captain";
+import { useSeen } from "../chat";
+import type { Layout } from "../layout";
+import type { Device, Issue } from "../protocol";
+import { useDaemon } from "../useDaemon";
+import { Confirm, ContextMenu, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
+import { Now } from "./Now";
+import { PaneView } from "./PaneView";
+
+type View = { k: "now" } | { k: "captain" } | { k: "pane"; id: number };
 
 export function Phone({ paired, error }: { paired: boolean; error?: string }) {
-  const [status, setStatus] = useState<string | null>("Connecting…");
-  const [panes, setPanes] = useState<PaneInfo[] | null>(null);
-  useEffect(() => {
-    if (!paired) return;
-    client.onStatus = (s) => setStatus(s);
-    client.onOpen = () => void client.request({ t: "list" }).then((m) => (setStatus(null), setPanes(m.panes)), (e: Error) => setStatus(e.message));
-    void client.connect();
-  }, [paired]);
   if (!paired)
     return (
       <main className="phone">
@@ -21,11 +25,97 @@ export function Phone({ paired, error }: { paired: boolean; error?: string }) {
         <p>This phone isn't paired. On your computer, open kaptn → Settings → Remote access → Add a phone, and scan the code.</p>
       </main>
     );
+  return <Paired />;
+}
+
+function Paired() {
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const replace = useCallback((l: Layout) => setLayout(l), []);
+  const quiet = useCallback(() => {}, []);
+  const d = useDaemon(replace, quiet, quiet);
+  const [me, setMe] = useState<Device | null>(null);
+  const [view, setView] = useState<View>({ k: "now" });
+  const [thread, setThread] = useState<number | null>(null);
+  // The chats or one chat, each filling the screen (the window shows both side by side).
+  const [chats, setChats] = useState(true);
+  const openChat = (id: number | null) => (setThread(id), setChats(false));
+  const [seen, markSeen] = useSeen();
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [pick, setPick] = useState<{ title: string; items: Item[] } | null>(null);
+  const report = (e: Error) => d.setStatus(e.message);
+  // What this phone may do, once connected (again after a reconnect: it may have changed).
+  useEffect(() => void (d.settings && client.request({ t: "deviceme" }).then((m) => setMe(m.device), report)), [d.settings]);
+
+  /** An agent on an issue, in its folder (asked which agent: those with an account). */
+  const startIssue = (cwd: string, issue: Issue) => {
+    const items = d.agentInfo.accounts.map((a) => ({
+      label: `${d.agentInfo.agents.find((x) => x.id === a.agent)?.name ?? a.agent} · ${a.name}`,
+      run: () => void client.request({ t: "spawn", agent: a.agent, account: a.id, cwd, issue: issue.number, cols: 100, rows: 30 }).then((m) => setView({ k: "pane", id: m.id }), report),
+    }));
+    setPick({ title: `#${issue.number} · Which agent?`, items });
+  };
+  const at = (e: React.MouseEvent | React.KeyboardEvent) => ("clientX" in e ? { x: e.clientX, y: e.clientY } : { x: 16, y: 120 });
+  const body =
+    view.k === "pane" ? (
+      <PaneView id={view.id} pane={d.panes[view.id]} layout={layout} panes={d.panes} typing={!!me?.perms.typing} report={report} />
+    ) : view.k === "captain" ? (
+      <div className={"phone-captain" + (chats ? " list" : "")}>
+        <Captain
+          panes={d.panes}
+          agents={d.agentInfo.agents}
+          accounts={d.agentInfo.accounts}
+          settings={d.settings}
+          report={report}
+          onSetUp={() => d.setStatus("Set up an agent account on the computer first.")}
+          log={d.captainLog}
+          allowed={d.captainAllowed}
+          setLog={d.setCaptainLog}
+          threads={d.threads}
+          loadThreads={() => void client.request({ t: "captainthreads" }).then((m) => d.setThreads(m.threads), report)}
+          thread={thread}
+          setThread={openChat}
+          seen={seen}
+          markSeen={markSeen}
+          openUrl={(url) => window.open(url, "_blank")}
+          menu={(e, items) => (e.preventDefault(), setMenu({ ...at(e), items }))}
+          confirm={setConfirm}
+          listOpen={chats}
+          toggleList={() => setChats(!chats)}
+          onPane={(id) => setView({ k: "pane", id })}
+        />
+      </div>
+    ) : (
+      <Now d={d} layout={layout} seen={seen} me={me} onPane={(id) => setView({ k: "pane", id })} onThread={(id) => (openChat(id), setView({ k: "captain" }))} onStartIssue={startIssue} report={report} />
+    );
   return (
-    <main className="phone">
-      <h1 className="phone-brand">KAPTN</h1>
-      {status && <p className="phone-status">{status}</p>}
-      {panes && <p>Connected. {panes.filter((p) => !p.login).length} panes open.</p>}
-    </main>
+    <div className="phone-app">
+      <header className="phone-head">
+        {view.k !== "now" && (
+          <button className="phone-back" aria-label="Back" onClick={() => setView({ k: "now" })}>
+            <ChevronLeft size={20} aria-hidden />
+          </button>
+        )}
+        <span className="phone-brand">KAPTN</span>
+        <span className="phone-who">{me?.name ?? ""}</span>
+      </header>
+      {d.status && (
+        <div className={"phone-toast " + d.status.kind} role="status">
+          {d.status.text}
+        </div>
+      )}
+      <main className="phone-body">{body}</main>
+      <nav className="phone-nav" aria-label="Views">
+        <button aria-current={view.k === "now"} onClick={() => setView({ k: "now" })}>
+          <House size={20} aria-hidden /> Now
+        </button>
+        <button aria-current={view.k === "captain"} onClick={() => setView({ k: "captain" })}>
+          <Anchor size={20} aria-hidden /> Captain
+        </button>
+      </nav>
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {confirm && <Confirm title={confirm.title} body={confirm.body} confirm={confirm.action} onConfirm={confirm.run} onClose={() => setConfirm(null)} />}
+      {pick && <Palette title={pick.title} items={pick.items} onClose={() => setPick(null)} />}
+    </div>
   );
 }

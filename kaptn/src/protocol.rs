@@ -78,6 +78,8 @@ pub enum Req {
     PairStart { perms: crate::remote::Perms },
     DeviceSet { id: String, name: Option<String>, perms: Option<crate::remote::Perms> },
     DeviceRemove { id: String },
+    /// A device asking what it is and may do (remote.rs answers it).
+    DeviceMe,
     /// The open issues assigned to each tracker account, in every repository, with the workspace
     /// folder on each one's repository (trackers.rs `mine`).
     MyIssues,
@@ -575,6 +577,8 @@ pub enum Msg {
     Issue { source: crate::trackers::Source, issue: crate::trackers::Detail },
     /// `accounts`: how many tracker accounts there are (none: nothing to show).
     MyIssues { issues: Vec<crate::trackers::Mine>, accounts: usize },
+    /// The asking device itself: its name and what it may do.
+    Device { device: crate::remote::Device },
     /// `open`: the door listens; `port`: where.
     Remote { open: bool, port: u16, tailscale: crate::remote::Tailscale, devices: Vec<crate::remote::Device> },
     /// A pairing on offer: the link a device opens (as a QR code too), good for `minutes`;

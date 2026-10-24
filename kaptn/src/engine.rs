@@ -231,6 +231,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::PairStart { perms } => return blocking(move || pairing_msg(&st2, perms)),
         Req::DeviceSet { id, name, perms } => crate::remote::set(&id, name, perms).map_or_else(Msg::error, |()| Msg::Ok),
         Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::DeviceMe => Msg::error("only a paired device asks what it is"),
         Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
         Req::Reorder { agents, accounts } => reorder(st, from, agents, &accounts),
         Req::Config { account } => config_msg(st, &account),

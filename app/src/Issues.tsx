@@ -143,7 +143,7 @@ function PickUp({ folder, watches }: { folder: string; watches: Watch[] }) {
 /** Home's box of the open issues assigned to you, every account's, newest change first: a click
  *  opens one; Start (where a workspace is on its repository) puts an agent on it. None while no
  *  tracker account is set up. */
-export function YourIssues({ covered, onStart, openUrl }: { covered: boolean; onStart: (cwd: string, issue: Issue) => void; openUrl: (url: string) => void }) {
+export function YourIssues({ covered, onStart, openUrl }: { covered: boolean; onStart?: (cwd: string, issue: Issue) => void; openUrl: (url: string) => void }) {
   const [issues, setIssues] = useState<MyIssue[] | null>(null);
   const [accounts, setAccounts] = useState(0);
   // Again when a pop-up closes (Settings may have added an account): the daemon keeps them a
@@ -153,8 +153,8 @@ export function YourIssues({ covered, onStart, openUrl }: { covered: boolean; on
   }, [covered]);
   if (!accounts) return null;
   const rows = (issues ?? []).map((i): Row => {
-    const row = issueRow(i, openUrl, () => onStart(i.folder!, i));
-    return { ...row, key: `${i.host}/${i.repo}#${i.number}`, meta: [i.repo, i.account, ago(Date.parse(i.updated))].join(" · "), actions: i.folder ? row.actions : [] };
+    const row = issueRow(i, openUrl, () => onStart?.(i.folder!, i));
+    return { ...row, key: `${i.host}/${i.repo}#${i.number}`, meta: [i.repo, i.account, ago(Date.parse(i.updated))].join(" · "), actions: i.folder && onStart ? row.actions : [] };
   });
   return <Rows title="Your issues" rows={rows} limit={SIDE_ROWS} empty={issues ? "Nothing assigned to you." : "Loading…"} />;
 }
