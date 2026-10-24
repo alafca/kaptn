@@ -63,7 +63,13 @@ pub enum Req {
         mine: bool,
         #[serde(default)]
         search: String,
+        /// Only those with this label.
+        #[serde(default)]
+        label: String,
     },
+    /// The open issues assigned to each tracker account, in every repository, with the workspace
+    /// folder on each one's repository (trackers.rs `mine`).
+    MyIssues,
     /// One issue of `cwd`'s repository with its comments; no number: the one the asking pane's
     /// worktree was started for.
     Issue { cwd: Option<String>, number: Option<u64> },
@@ -556,6 +562,7 @@ pub enum Msg {
     TrackerAccount { account: crate::trackers::Account },
     Issues { source: crate::trackers::Source, issues: Vec<crate::trackers::Issue> },
     Issue { source: crate::trackers::Source, issue: crate::trackers::Detail },
+    MyIssues { issues: Vec<crate::trackers::Mine> },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },

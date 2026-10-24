@@ -18,13 +18,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::Github => "GitHub",
             Kind::Gitlab => "GitLab",
         }
     }
-    fn tool(self) -> &'static str {
+    pub fn tool(self) -> &'static str {
         match self {
             Kind::Github => "gh",
             Kind::Gitlab => "glab",
@@ -43,7 +43,7 @@ impl Kind {
             Kind::Gitlab => "gitlab.com",
         }
     }
-    fn install(self) -> &'static str {
+    pub fn install(self) -> &'static str {
         match self {
             Kind::Github => "https://cli.github.com",
             Kind::Gitlab => "https://gitlab.com/gitlab-org/cli",
@@ -107,6 +107,28 @@ pub struct IssueRef {
     pub number: u64,
     pub title: String,
     pub url: String,
+}
+
+/// An open issue assigned to you, wherever it is: its repository and host, the account's name, and
+/// the folder of a workspace on that repository (where Start puts an agent), if there's one.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Mine {
+    #[serde(flatten)]
+    pub issue: Issue,
+    pub repo: String,
+    pub host: String,
+    pub account: String,
+    pub folder: Option<String>,
+}
+
+/// Where a folder's repository is, for shipping its branches (ship.rs): its tracker (with no
+/// account for it: GitLab when origin's host says so, else GitHub), host and repository, and the
+/// env that makes the tool act as the folder's account.
+pub struct Forge {
+    pub kind: Kind,
+    pub host: String,
+    pub repo: String,
+    pub env: Vec<(String, String)>,
 }
 
 /// Where a folder's issues come from.
@@ -228,6 +250,8 @@ impl Trackers {
         let path = which::which(a.kind.tool()).map_err(|_| anyhow::anyhow!("{}'s {} isn't installed: get it from {}, then try again", a.kind.name(), a.kind.tool(), a.kind.install()))?;
         let mut c = Command::new(path);
         c.env("GH_PROMPT_DISABLED", "1").env("NO_PROMPT", "1").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+        // The account's server, for what names none (`gh search`, `gh api`).
+        c.env(if a.kind == Kind::Github { "GH_HOST" } else { "GITLAB_HOST" }, &a.host);
         for var in TOKEN_VARS {
             c.env_remove(var);
         }
@@ -256,7 +280,7 @@ impl Trackers {
     /// Open issues of `folder`'s repository, newest change first; `mine`: those assigned to the account.
     // ponytail: the first 100 (issues, and an issue's comments below), no paging; page when a
     // repository needs more.
-    pub fn issues(&self, folder: &Path, mine: bool, search: &str) -> anyhow::Result<(Source, Vec<Issue>)> {
+    pub fn issues(&self, folder: &Path, mine: bool, search: &str, label: &str) -> anyhow::Result<(Source, Vec<Issue>)> {
         let s = self.source(folder)?;
         let list = match s.account.kind {
             Kind::Github => {
@@ -268,10 +292,13 @@ impl Trackers {
                 if !search.is_empty() {
                     args.extend(["--search", search]);
                 }
+                if !label.is_empty() {
+                    args.extend(["--label", label]);
+                }
                 self.json(&s.account, &args)?.as_array().into_iter().flatten().map(github_issue).collect()
             }
             Kind::Gitlab => {
-                let path = gitlab_issues_path(&s.repo, mine, search);
+                let path = gitlab_issues_path(&s.repo, mine, search, label);
                 self.json(&s.account, &["api", "--hostname", &s.account.host, &path])?.as_array().into_iter().flatten().map(gitlab_issue).collect()
             }
         };
@@ -299,6 +326,53 @@ impl Trackers {
             }
         };
         Ok((s, d))
+    }
+
+    /// Open issues assigned to each account, newest change first (one that can't say, not signed in
+    /// say, is left out), each with the folder of `folders` (workspaces') on its repository.
+    pub fn mine(&self, folders: &[String]) -> Vec<Mine> {
+        let accounts = self.list().0;
+        let mut all: Vec<Mine> = std::thread::scope(|s| {
+            let asks: Vec<_> = accounts.iter().map(|a| s.spawn(move || self.assigned(a).unwrap_or_default())).collect();
+            asks.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let on: Vec<(&String, Source)> = folders.iter().filter_map(|f| Some((f, self.source(Path::new(f)).ok()?))).collect();
+        for m in &mut all {
+            m.folder = on.iter().find(|(_, s)| s.repo.eq_ignore_ascii_case(&m.repo) && s.account.host == m.host).map(|(f, _)| f.to_string());
+        }
+        all.sort_by(|a, b| b.issue.updated.cmp(&a.issue.updated));
+        // Two accounts on one host can both see an issue: listed once.
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|m| seen.insert((m.host.clone(), m.repo.to_lowercase(), m.issue.number)));
+        all
+    }
+
+    /// The open issues assigned to account `a`, in every repository.
+    // ponytail: the 50 latest per account; page when someone has more.
+    fn assigned(&self, a: &Account) -> anyhow::Result<Vec<Mine>> {
+        let mine = |issue: Issue, repo: String| Mine { issue, repo, host: a.host.clone(), account: a.name.clone(), folder: None };
+        Ok(match a.kind {
+            Kind::Github => {
+                let v = self.json(a, &["search", "issues", "--assignee", "@me", "--state", "open", "--limit", "50", "--json", "number,title,url,repository,labels,assignees,author,updatedAt"])?;
+                v.as_array().into_iter().flatten().map(|i| mine(github_issue(i), text(&i["repository"]["nameWithOwner"]))).collect()
+            }
+            Kind::Gitlab => {
+                let v = self.json(a, &["api", "--hostname", &a.host, "issues?scope=assigned_to_me&state=opened&order_by=updated_at&per_page=50"])?;
+                let repo = |i: &Value| text(&i["references"]["full"]).split_once('#').map_or_else(String::new, |(r, _)| r.to_string());
+                v.as_array().into_iter().flatten().map(|i| mine(gitlab_issue(i), repo(i))).collect()
+            }
+        })
+    }
+
+    /// Where `folder`'s repository is, to ship its branches.
+    pub fn forge(&self, folder: &Path) -> Option<Forge> {
+        if let Ok(s) = self.source(folder) {
+            return Some(Forge { env: self.env(&s.account).into_iter().collect(), kind: s.account.kind, host: s.account.host, repo: s.repo });
+        }
+        let url = run(git(&repo_root(folder).ok()?).args(["remote", "get-url", "origin"])).ok()?;
+        let (host, repo) = parse_remote(&url)?;
+        let kind = if host.contains("gitlab") { Kind::Gitlab } else { Kind::Github };
+        Some(Forge { kind, host, repo, env: vec![] })
     }
 
     /// The tool's sign-in for the account, run in a pane: its command and env.
@@ -333,7 +407,7 @@ const TOKEN_VARS: [&str; 5] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"
 
 /// The repository `folder` is in, by its main folder, also from one of its worktrees (an issue's
 /// pane works in one): what links are kept by.
-fn repo_root(folder: &Path) -> anyhow::Result<PathBuf> {
+pub fn repo_root(folder: &Path) -> anyhow::Result<PathBuf> {
     let common = run(git(folder).args(["rev-parse", "--path-format=absolute", "--git-common-dir"]))?;
     Path::new(&common).parent().map(Path::to_path_buf).ok_or_else(|| anyhow::anyhow!("{} has no repository folder", folder.display()))
 }
@@ -372,7 +446,7 @@ fn github_repo(s: &Source) -> String {
     if s.account.host == "github.com" { s.repo.clone() } else { format!("{}/{}", s.account.host, s.repo) }
 }
 
-fn gitlab_issues_path(repo: &str, mine: bool, search: &str) -> String {
+fn gitlab_issues_path(repo: &str, mine: bool, search: &str, label: &str) -> String {
     let mut p = format!("projects/{}/issues?state=opened&order_by=updated_at&per_page=100", encode(repo));
     if mine {
         p.push_str("&scope=assigned_to_me");
@@ -380,11 +454,14 @@ fn gitlab_issues_path(repo: &str, mine: bool, search: &str) -> String {
     if !search.is_empty() {
         p.push_str(&format!("&search={}", encode(search)));
     }
+    if !label.is_empty() {
+        p.push_str(&format!("&labels={}", encode(label)));
+    }
     p
 }
 
 /// Percent-encodes all but unreserved characters (GitLab wants `group%2Fproject`).
-fn encode(s: &str) -> String {
+pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
@@ -472,7 +549,7 @@ mod tests {
         let (a, b) = (github_issue(&gh), gitlab_issue(&gl));
         assert_eq!((a.number, a.labels.clone(), a.assignees.clone(), a.author.clone()), (7, vec!["bug".to_string()], vec!["ana".to_string()], "bo".to_string()));
         assert_eq!((b.number, b.labels, b.assignees, b.author), (a.number, a.labels, a.assignees, a.author));
-        assert_eq!(gitlab_issues_path("g/sub p", true, "a&b"), "projects/g%2Fsub%20p/issues?state=opened&order_by=updated_at&per_page=100&scope=assigned_to_me&search=a%26b");
+        assert_eq!(gitlab_issues_path("g/sub p", true, "a&b", "kaptn"), "projects/g%2Fsub%20p/issues?state=opened&order_by=updated_at&per_page=100&scope=assigned_to_me&search=a%26b&labels=kaptn");
     }
 
     #[test]

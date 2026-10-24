@@ -214,7 +214,11 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::TrackerAdd { kind, name, host, existing } => st.trackers.add(kind, &name, &host, existing).map_or_else(Msg::error, |account| Msg::TrackerAccount { account }),
         Req::TrackerRemove { id } => st.trackers.remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
         Req::TrackerLink { path, account } => return blocking(move || st2.trackers.link(Path::new(&path), account.as_deref()).map_or_else(Msg::error, |()| Msg::Ok)),
-        Req::Issues { cwd, mine, search } => return blocking(move || st2.trackers.issues(Path::new(&cwd), mine, search.trim()).map_or_else(Msg::error, |(source, issues)| Msg::Issues { source, issues })),
+        Req::Issues { cwd, mine, search, label } => return blocking(move || st2.trackers.issues(Path::new(&cwd), mine, search.trim(), label.trim()).map_or_else(Msg::error, |(source, issues)| Msg::Issues { source, issues })),
+        Req::MyIssues => {
+            let folders: Vec<String> = st.layout.lock().unwrap().layout.workspaces.iter().map(|w| w.path.clone()).filter(|p| !p.is_empty()).collect();
+            return blocking(move || Msg::MyIssues { issues: st2.trackers.mine(&folders) });
+        }
         Req::Issue { cwd, number } => return blocking(move || issue_msg(&st2, by, cwd, number)),
         Req::SessionDelete { .. } if by.pane.is_some() => Msg::error("only the user deletes conversations"),
         Req::SessionDelete { account, id } => return blocking(move || delete_session(&st2, &account, &id).map_or_else(Msg::error, |()| Msg::Ok)),
@@ -801,11 +805,22 @@ fn for_issue(st: &St, s: &mut SpawnReq, n: u64) -> anyhow::Result<crate::tracker
     anyhow::ensure!(s.agent.is_some(), "an issue is worked on by an agent: say which");
     anyhow::ensure!(s.prompt.is_none() && s.session.is_none(), "an issue's pane starts with the issue, not a prompt or a past conversation");
     anyhow::ensure!(!s.read_only, "an issue's pane changes files: it can't be read-only");
+    let root = crate::trackers::repo_root(&start_of(s))?;
+    if let Some(pane) = issue_pane(st, &root, n) {
+        anyhow::bail!("issue #{n} has an agent already, in pane {pane}");
+    }
     let (source, d) = st.trackers.issue(&start_of(s), n)?;
     s.prompt = Some(crate::trackers::task(&source, &d));
     s.worktree = true;
     s.name.get_or_insert_with(|| format!("#{n} {}", d.issue.title));
     Ok(crate::trackers::IssueRef { number: n, title: d.issue.title, url: d.issue.url })
+}
+
+/// The pane working on issue `n` of the repository at `root`, running or kept to come back.
+fn issue_pane(st: &St, root: &Path, n: u64) -> Option<u32> {
+    let on = |t: &crate::worktrees::Tree| t.issue.as_ref().is_some_and(|i| i.number == n) && sessions::same_dir(&t.repo, root);
+    let running = st.all_panes().into_iter().find(|p| p.tree.as_ref().is_some_and(on)).map(|p| p.id);
+    running.or_else(|| st.held.lock().unwrap().iter().find(|(_, h)| h.tree.as_ref().is_some_and(on)).map(|(&id, _)| id))
 }
 
 /// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false

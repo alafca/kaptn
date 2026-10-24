@@ -496,12 +496,26 @@ fn mentions(st: &St, text: &str) -> Option<String> {
     for p in &projects {
         let name = Path::new(&p.path).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let groups = if p.groups.is_empty() { String::new() } else { format!(" (group {})", p.groups.join(", ")) };
+        for m in issue_mentions(text, &name, &p.path) {
+            if !known.contains(&m) {
+                known.push(m);
+            }
+        }
         known.push((name, format!("{}{groups}", p.path)));
     }
     for p in st.all_panes().iter().filter(|p| !p.login) {
         known.push((format!("pane {}", p.id), pane_line(p)));
     }
     expand(text, &known)
+}
+
+/// `@<project>#12` in `text`: issue 12 of that project's repository, and how to read it or put an
+/// agent on it.
+fn issue_mentions(text: &str, name: &str, path: &str) -> Vec<(String, String)> {
+    let (lower, at) = (text.to_ascii_lowercase(), format!("@{}#", name.to_ascii_lowercase()));
+    let numbers = lower.match_indices(&at).map(|(i, m)| text[i + m.len()..].chars().take_while(char::is_ascii_digit).collect::<String>());
+    let what = |n: &str| format!("issue #{n} of the repository in {path} (`kaptn home issue {n} --folder \"{path}\"` shows it; `kaptn pane spawn --issue {n} --cwd \"{path}\" --agent <agent>` puts an agent on it)");
+    numbers.filter(|n| !n.is_empty()).map(|n| (format!("{name}#{n}"), what(&n))).collect()
 }
 
 /// A pane as the Captain reads of it: `pane 4: needs, asking: …, claude "fix" in C:\w`.
@@ -1193,6 +1207,15 @@ mod tests {
         ];
         assert_eq!(allowed(&log), BTreeSet::from([Kind::ClosePane]));
         assert_eq!(json!(Kind::FinishMerge), "finish a flow's merge", "kept as the chat says it");
+    }
+
+    #[test]
+    fn issue_mentions_say_how_to_read_them() {
+        let found = issue_mentions("fix @Kaptn#12 and @kaptn#7, not @kaptn# or @kaptnx#3", "kaptn", "C:\\w\\kaptn");
+        assert_eq!(found.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["kaptn#12", "kaptn#7"]);
+        assert!(found[0].1.starts_with("issue #12 of the repository in C:\\w\\kaptn (`kaptn home issue 12 --folder"));
+        let line = expand("fix @Kaptn#12 please", &found).unwrap();
+        assert!(line.starts_with("[context] @kaptn#12 = issue #12"), "{line}");
     }
 
     #[test]

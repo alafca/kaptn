@@ -837,6 +837,8 @@ export default function App() {
       watches={watches}
       opens={(path) => layout.workspaces[wsAt(path)]}
       note={(text, undo) => setStatus(text, "note", undo)}
+      onStartIssue={startIssue}
+      covered={!!modal}
     />
   );
   const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} onPane={revealPane} />;

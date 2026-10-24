@@ -56,6 +56,10 @@ enum Cmd {
         /// Continues this past conversation (`kaptn home sessions`) instead of starting one.
         #[arg(long)]
         session: Option<String>,
+        /// Works on this issue of the folder's repository (`kaptn home issues`), in a worktree of
+        /// its own, the issue for its task. One agent per issue.
+        #[arg(long)]
+        issue: Option<u64>,
     },
     /// Types text into the pane, then Enter.
     Send {
@@ -149,10 +153,10 @@ fn command(cmd: Cmd, as_json: bool) -> anyhow::Result<i32> {
     let field = |k: &'static str| move |r: &Value| r[k].as_str().unwrap_or_default().trim_end().to_string();
     match cmd {
         Cmd::List => out(&ask(json!({"t": "list"}))?, &list_text),
-        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree, read_only, session } => {
+        Cmd::Spawn { agent, account, cwd, prompt, fresh, name, tab, worktree, read_only, session, issue } => {
             let cwd = cwd.or_else(|| std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()));
             let near = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
-            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree, "read_only": read_only, "session": session});
+            let req = json!({"t": "spawn", "agent": agent, "account": account, "cwd": cwd, "prompt": prompt, "near": near, "fresh": fresh, "name": name, "tab": tab, "worktree": worktree, "read_only": read_only, "session": session, "issue": issue});
             out(&ask(req)?, &|r| r["id"].to_string());
         }
         Cmd::Send { id, text, no_enter } => quiet(ask(json!({"t": "send", "id": id, "text": text.join(" "), "enter": !no_enter}))?, as_json),
@@ -385,9 +389,23 @@ enum HomeCmd {
         mine: bool,
         #[arg(long, default_value = "")]
         search: String,
+        /// Only those with this label.
+        #[arg(long, default_value = "")]
+        label: String,
+        /// The repository's folder (default: here).
+        #[arg(long)]
+        folder: Option<String>,
     },
     /// An issue with its comments. No number: the one this pane was started for.
-    Issue { number: Option<u64> },
+    Issue {
+        number: Option<u64>,
+        /// The repository's folder (default: here).
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// The open issues assigned to you in every repository, each tracker account's: number,
+    /// title, repository, account, the folder of its workspace (if one), address.
+    MyIssues,
 }
 
 /// Runs one `kaptn home` command; the exit code.
@@ -419,15 +437,20 @@ fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
         HomeCmd::Archived => out(json!({"t": "archives"}), &archived_text),
         HomeCmd::Open { folder, name } => out(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}), &|r| text_of(&r["id"])),
         HomeCmd::Sessions { folder } => out(json!({"t": "sessions"}), &|r| sessions_text(r, folder.as_deref())),
-        HomeCmd::Issues { mine, search } => out(json!({"t": "issues", "cwd": absolute("."), "mine": mine, "search": search}), &issues_text),
+        HomeCmd::Issues { mine, search, label, folder } => out(json!({"t": "issues", "cwd": absolute(folder.as_deref().unwrap_or(".")), "mine": mine, "search": search, "label": label}), &issues_text),
+        HomeCmd::MyIssues => out(json!({"t": "myissues"}), &my_issues_text),
         // Inside a pane started for an issue, no number and no folder: the daemon knows which.
-        HomeCmd::Issue { number } => out(json!({"t": "issue", "cwd": number.map(|_| absolute(".")), "number": number}), &issue_text),
+        HomeCmd::Issue { number, folder } => out(json!({"t": "issue", "cwd": (number.is_some() || folder.is_some()).then(|| absolute(folder.as_deref().unwrap_or("."))), "number": number}), &issue_text),
     }
 }
 
 fn issues_text(r: &Value) -> String {
     let all = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
     lines(&r["issues"], |i| vec![format!("#{}", i["number"]), text_of(&i["title"]), all(&i["labels"]), all(&i["assignees"]), text_of(&i["url"])])
+}
+
+fn my_issues_text(r: &Value) -> String {
+    lines(&r["issues"], |i| vec![format!("#{}", i["number"]), text_of(&i["title"]), text_of(&i["repo"]), text_of(&i["account"]), text_of(&i["folder"]), text_of(&i["url"])])
 }
 
 fn issue_text(r: &Value) -> String {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { GROUPS, K } from "./commands";
 import { useLatest } from "./util";
 
@@ -446,5 +446,59 @@ export function EmptyAccounts({ what, onSetUp }: { what: string; onSetUp: () => 
         Set up an agent account
       </button>
     </div>
+  );
+}
+
+// ---- a box of rows (Home's, Issues') ----
+
+export type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
+
+/** The row beside `from`'s (after it, else before): where the keyboard goes when its row may go. */
+const nextRow = (from: HTMLElement) => {
+  const line = from.closest(".box-line");
+  return (line?.nextElementSibling ?? line?.previousElementSibling)?.querySelector<HTMLElement>("[data-row]");
+};
+
+/** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
+ *  many shown, the rest behind "Show all". */
+export function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
+  const [all, setAll] = useState(false);
+  const more = limit !== undefined && rows.length > limit;
+  const toggle = more && (
+    <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? "Show fewer" : `Show all ${rows.length}`} <ChevronDown size={13} aria-hidden />
+    </button>
+  );
+  return (
+    <Box title={title} count={rows.length} tone={rows.length ? tone : undefined} action={(toggle || action) && <>{toggle}{action}</>}>
+      {rows.length ? (
+        <div className="box-rows">
+          {(more && !all ? rows.slice(0, limit) : rows).map((r, i) => (
+            <div key={r.key} className="box-line">
+              <button className="box-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
+                <span className="dot-slot">
+                  <Dot state={r.state} />
+                </span>
+                <span className={"box-row-text" + (r.mono ? " mono" : "")} title={r.text}>
+                  {r.text}
+                </span>
+                {r.meta && (
+                  <span className="box-row-meta" title={r.meta}>
+                    {r.meta}
+                  </span>
+                )}
+              </button>
+              {r.actions?.map((a) => (
+                <button key={a.label} className="btn" onClick={(e) => (nextRow(e.currentTarget)?.focus(), a.run())}>
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="box-empty">{empty}</p>
+      )}
+    </Box>
   );
 }

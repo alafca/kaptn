@@ -6,7 +6,7 @@ import { ArrowUp, Square } from "lucide-react";
 import { client } from "./client";
 import { basename } from "./layout";
 import { agentName, type Panes } from "./names";
-import { captainPick, type Agent, type CaptainEvent, type Groups, type KaptnSettings, type Listed, type ModelInfo, type Project } from "./protocol";
+import { captainPick, type Agent, type CaptainEvent, type Groups, type KaptnSettings, type Listed, type ModelInfo, type MyIssue, type Project } from "./protocol";
 import { shortPath } from "./format";
 import { store, stored } from "./util";
 import { Dot, STATE_LABEL } from "./widgets";
@@ -205,8 +205,9 @@ export function useKnown(report: (e: Error) => void) {
 
 // ---- the message box ----
 
-/** What `@` mentions: a group, a project (by its folder's name) or a pane. `token` is what's typed
- *  in, which the daemon reads back as what it stands for (captain.rs `mentions`). */
+/** What `@` mentions: a group, a project (by its folder's name), a pane, or an issue assigned to you
+ *  (`kaptn#12`: its workspace folder's name and number). `token` is what's typed in, which the daemon
+ *  reads back as what it stands for (captain.rs `mentions`). */
 type Mention = { token: string; label: string; hint: string };
 
 /** The `@` mention being typed before the caret: where its `@` is, and what follows it so far. */
@@ -225,10 +226,12 @@ function useMentions({ panes, agents, known }: MentionSource, text: string, setT
   /** Where the `@` was whose list Escape closed. */
   const [closed, setClosed] = useState(-1);
   const t = typing(text, caret);
+  const issues = useMyIssues(!!t);
   const all: Mention[] = [
     ...(known?.groups.groups ?? []).map((g) => ({ token: g.name, label: g.name, hint: "group" })),
     ...(known?.projects ?? []).map((pr) => ({ token: basename(pr.path), label: basename(pr.path), hint: shortPath(pr.path) })),
     ...Object.entries(panes).map(([id, x]) => ({ token: `pane ${id}`, label: `pane ${id} · ${x.agent ? agentName(agents, x.agent) : "shell"} · ${x.title}`, hint: "" })),
+    ...issues.filter((i) => i.folder).map((i) => ({ token: `${basename(i.folder!)}#${i.number}`, label: `#${i.number} ${i.title}`, hint: i.repo })),
   ];
   const list = t && t.at !== closed ? all.filter((m) => m.label.toLowerCase().includes(t.q)).slice(0, 8) : [];
   const at = Math.min(sel, list.length - 1);
@@ -251,6 +254,18 @@ function useMentions({ panes, agents, known }: MentionSource, text: string, setT
   };
   const moved = (e: React.SyntheticEvent<HTMLTextAreaElement>) => (setCaret(e.currentTarget.selectionStart), setSel(0));
   return { list, at, pick, onKey, moved };
+}
+
+/** The issues assigned to you, read once, the first time `wanted` (the `@` list opened): they ask
+ *  every tracker account's server. */
+function useMyIssues(wanted: boolean) {
+  const [issues, setIssues] = useState<MyIssue[] | null>(null);
+  useEffect(() => {
+    if (!wanted || issues) return;
+    setIssues([]);
+    client.request({ t: "myissues" }).then((m) => setIssues(m.issues), () => {});
+  }, [wanted]);
+  return issues ?? [];
 }
 
 export type ComposerProps = MentionSource & {

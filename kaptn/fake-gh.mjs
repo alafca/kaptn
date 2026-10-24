@@ -7,7 +7,7 @@ const issue = {
   number: 7,
   title: "Crash on start",
   url: "https://github.com/e2e/demo/issues/7",
-  labels: [{ name: "bug" }],
+  labels: [{ name: "bug" }, { name: "kaptn" }],
   assignees: [{ login: user }],
   author: { login: "reporter" },
   updatedAt: new Date().toISOString(),
@@ -20,7 +20,10 @@ if (args[0] === "auth" && args[1] === "login") {
 } else if (args[0] === "api" && args.at(-1) === "user") {
   out({ login: user });
 } else if (args[0] === "issue" && args[1] === "list") {
-  out(args.includes("@me") ? [issue] : [issue, other]);
+  const label = args.includes("--label") ? args[args.indexOf("--label") + 1] : null;
+  out((args.includes("@me") ? [issue] : [issue, other]).filter((i) => !label || i.labels.some((l) => l.name === label)));
+} else if (args[0] === "search" && args[1] === "issues") {
+  out([{ ...issue, repository: { name: "demo", nameWithOwner: "e2e/demo" } }]);
 } else if (args[0] === "issue" && args[1] === "view") {
   // The body's `fake:` line is a directive for the fake agent: what it answers, to show it read the issue.
   out({ ...(args[2] === "7" ? issue : other), body: "It crashes.\nfake: answer read issue 7", comments: [{ author: { login: "reporter" }, body: "Still crashes.", createdAt: issue.updatedAt }] });

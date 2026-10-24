@@ -7,10 +7,11 @@ import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
 import { basename, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
-import type { Account, Alert, CaptainEvent, Conversation, Event, Finished, Groups, Leftover, Listed, Project, RunInfo, Ship, Watch } from "./protocol";
+import type { Account, Alert, CaptainEvent, Conversation, Event, Finished, Groups, Issue, Leftover, Listed, Project, RunInfo, Ship, Watch } from "./protocol";
 import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
 import type { MenuItem } from "./widgets";
-import { arrowRows, Box, Dot, NeedsAccount, Page } from "./widgets";
+import { arrowRows, Box, Dot, NeedsAccount, Page, Rows, type Row } from "./widgets";
+import { YourIssues } from "./Issues";
 import { useLatest } from "./util";
 import { ago, lasted, needsYou, plural, prName, shortBranch, shortPath } from "./format";
 
@@ -54,6 +55,10 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   menu: (e: React.MouseEvent, items: MenuItem[]) => void;
   /** A note in the window's toast, with an Undo. */
   note: (text: string, undo: () => void) => void;
+  /** An agent on an issue, in its folder's workspace (Your issues' Start). */
+  onStartIssue: (cwd: string, issue: Issue) => void;
+  /** A pop-up is over Home: what it reads from servers waits. */
+  covered: boolean;
 };
 
 /** What Home reads once for its sections: the worktrees left behind, the projects and groups; and
@@ -83,6 +88,7 @@ export function Home(p: Props) {
           <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} limit={SIDE_ROWS} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
           <Continue onResume={p.onResume} report={p.report} />
         </div>
+        <YourIssues covered={p.covered} onStart={p.onStartIssue} openUrl={p.openUrl} />
         <Folders {...p} {...s} />
         <Watches {...p} />
       </div>
@@ -213,58 +219,6 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 // ---- the rows ----
 
 /** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
-export type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
-
-/** The row beside `from`'s (after it, else before): where the keyboard goes when its row may go. */
-const nextRow = (from: HTMLElement) => {
-  const line = from.closest(".box-line");
-  return (line?.nextElementSibling ?? line?.previousElementSibling)?.querySelector<HTMLElement>("[data-row]");
-};
-
-/** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
- *  many shown, the rest behind "Show all". */
-export function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
-  const [all, setAll] = useState(false);
-  const more = limit !== undefined && rows.length > limit;
-  const toggle = more && (
-    <button className="link home-all" aria-expanded={all} onClick={() => setAll(!all)}>
-      {all ? "Show fewer" : `Show all ${rows.length}`} <ChevronDown size={13} aria-hidden />
-    </button>
-  );
-  return (
-    <Box title={title} count={rows.length} tone={rows.length ? tone : undefined} action={(toggle || action) && <>{toggle}{action}</>}>
-      {rows.length ? (
-        <div className="box-rows">
-          {(more && !all ? rows.slice(0, limit) : rows).map((r, i) => (
-            <div key={r.key} className="box-line">
-              <button className="box-row" data-row tabIndex={i ? -1 : 0} onClick={r.go} title={r.title}>
-                <span className="dot-slot">
-                  <Dot state={r.state} />
-                </span>
-                <span className={"box-row-text" + (r.mono ? " mono" : "")} title={r.text}>
-                  {r.text}
-                </span>
-                {r.meta && (
-                  <span className="box-row-meta" title={r.meta}>
-                    {r.meta}
-                  </span>
-                )}
-              </button>
-              {r.actions?.map((a) => (
-                <button key={a.label} className="btn" onClick={(e) => (nextRow(e.currentTarget)?.focus(), a.run())}>
-                  {a.label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="box-empty">{empty}</p>
-      )}
-    </Box>
-  );
-}
-
 /** The panes' worktrees left behind, and those whose pull request is done (`setFinished`), read
  *  again as worktree panes come and go (one closing may leave one). A PR merged on GitHub: the
  *  daemon says so (`finished`). */

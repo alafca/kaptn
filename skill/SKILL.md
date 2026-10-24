@@ -20,6 +20,7 @@ kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a ta
                                                   #   it edits apart from you; the user merges it when closing the pane
          [--read-only]                            #   it can't change files, but for its answer (reviews, research)
          [--session <id>]                         #   continues a past conversation (kaptn home sessions)
+         [--issue <number>]                       #   works on that issue of the folder's repo, in a worktree of its own
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane wait <id> <id>… [--any]                # several: a line per pane; --any: just the first to end
@@ -37,8 +38,9 @@ kaptn home projects [--group <name>]              # the user's projects: folder,
 kaptn home workspaces | open <folder>             # workspaces; the one for a folder (made if there's none)
 kaptn home sessions [--folder <dir>]              # past conversations, to continue one with --session
 kaptn home archived                               # worktrees archived once their PR was merged (the user restores them)
-kaptn home issues [--mine] [--search "…"]         # this repo's open issues (GitHub, GitLab), as the user's account sees them
-kaptn home issue [<number>]                       # an issue with its comments; no number: the one your pane was started for
+kaptn home issues [--mine] [--label x] [--search "…"] [--folder <dir>]   # a repo's open issues (GitHub, GitLab)
+kaptn home issue [<number>] [--folder <dir>]      # an issue with its comments; no number: the one your pane was started for
+kaptn home my-issues                              # issues assigned to the user, every account's, with their workspace folder
 ```
 
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a

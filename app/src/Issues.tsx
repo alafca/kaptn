@@ -4,10 +4,9 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import { ago } from "./format";
-import { Rows, type Row } from "./Home";
 import { basename, sameDir, type Workspace } from "./layout";
-import type { Issue, IssueSource, TrackerAccount } from "./protocol";
-import { arrowRows, Page } from "./widgets";
+import type { Issue, IssueSource, MyIssue, TrackerAccount, Watch } from "./protocol";
+import { arrowRows, Page, Rows, type Row } from "./widgets";
 
 type Props = {
   workspaces: Workspace[];
@@ -81,6 +80,7 @@ export function Issues(p: Props) {
             <button className="link" onClick={p.onSettings}>
               Issue tracker accounts
             </button>
+            <PickUp folder={folder} />
           </div>
           <div onKeyDown={arrowRows("[data-row]")}>
             <Listing listed={listed} title={mine ? "Assigned to me" : "Open issues"} openUrl={p.openUrl} onStart={(i) => p.onStart(folder, i)} />
@@ -107,6 +107,50 @@ const issueRow = (i: Issue, openUrl: (url: string) => void, start: () => void): 
   go: () => openUrl(i.url),
   actions: [{ label: "Start", run: start }],
 });
+
+/** The label whose issues a Captain watch picks up, and the words that mark its watch. */
+const LABEL = "kaptn";
+const PICKS_UP = `open issues labelled "${LABEL}"`;
+
+/** Issues labelled kaptn picked up on their own: a Captain watch, every quarter of an hour, starts an
+ *  agent on each one that has none (kaptn refuses a second). Set up here; Home lists it with the
+ *  other watches (pause, remove). */
+function PickUp({ folder }: { folder: string }) {
+  const [watches, setWatches] = useState<Watch[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => void client.request({ t: "watches" }).then((m) => setWatches(m.watches), () => setWatches([])), []);
+  if (!watches) return null;
+  if (watches.some((w) => w.text.includes(PICKS_UP) && w.text.includes(folder))) return <span>Issues labelled {LABEL}: picked up every 15 minutes</span>;
+  const text = `For the repository in ${folder}: list its ${PICKS_UP} (\`kaptn home issues --label ${LABEL} --folder "${folder}"\`). Start an agent on each one that has none yet: \`kaptn pane spawn --issue <number> --cwd "${folder}" --agent <agent>\` (kaptn refuses an issue that has one; \`kaptn pane accounts\` lists the agents). Then say which you started, if any.`;
+  const add = () => void client.request({ t: "watchadd", text, every: 15 }).then((m) => setWatches((w) => [...(w ?? []), ...m.watches]), (e: Error) => setError(e.message));
+  return (
+    <>
+      <button className="link" title={`A Captain watch: every 15 minutes, an agent on each open issue labelled ${LABEL} that has none yet`} onClick={add}>
+        Pick up issues labelled {LABEL}
+      </button>
+      {error && <span className="issues-error">{error}</span>}
+    </>
+  );
+}
+
+/** Home's box of the open issues assigned to you, every account's, newest change first: a click
+ *  opens one; Start (where a workspace is on its repository) puts an agent on it. None while no
+ *  tracker account is set up. */
+export function YourIssues({ covered, onStart, openUrl }: { covered: boolean; onStart: (cwd: string, issue: Issue) => void; openUrl: (url: string) => void }) {
+  const [issues, setIssues] = useState<MyIssue[] | null>(null);
+  const [accounts, setAccounts] = useState(0);
+  useEffect(() => {
+    if (covered) return;
+    client.request({ t: "trackers" }).then((m) => setAccounts(m.accounts.length), () => {});
+    client.request({ t: "myissues" }).then((m) => setIssues(m.issues), () => setIssues([]));
+  }, [covered]);
+  if (!accounts) return null;
+  const rows = (issues ?? []).map((i): Row => {
+    const row = issueRow(i, openUrl, () => onStart(i.folder!, i));
+    return { ...row, key: `${i.host}/${i.repo}#${i.number}`, meta: [i.repo, i.account, ago(Date.parse(i.updated))].join(" · "), actions: i.folder ? row.actions : [] };
+  });
+  return <Rows title="Your issues" rows={rows} limit={3} empty={issues ? "Nothing assigned to you." : "Loading…"} />;
+}
 
 /** Which account the folder's issues come from: the one linked, or whichever is on its host. */
 function AccountPick({ accounts, linked, onPick }: { accounts: TrackerAccount[]; linked: string; onPick: (id: string) => void }) {

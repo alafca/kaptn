@@ -21,6 +21,9 @@ export type TrackerAccount = { id: string; kind: "github" | "gitlab"; name: stri
 export type IssueSource = { account: TrackerAccount; repo: string };
 /** An open issue. `updated`: RFC 3339. */
 export type Issue = { number: number; title: string; url: string; labels: string[]; assignees: string[]; author: string; updated: string };
+/** An open issue assigned to you, wherever it is (trackers.rs `Mine`): `folder`: a workspace's on its
+ *  repository, where Start puts an agent (none: no workspace there). */
+export type MyIssue = Issue & { repo: string; host: string; account: string; folder: string | null };
 /** The issue a pane's worktree was started for. */
 export type IssueRef = { number: number; title: string; url: string };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
@@ -156,7 +159,8 @@ export type Req =
   | { t: "trackeradd"; kind: TrackerAccount["kind"]; name: string; host?: string; existing?: boolean }
   | { t: "trackerremove"; id: string }
   | { t: "trackerlink"; path: string; account: string | null }
-  | { t: "issues"; cwd: string; mine?: boolean; search?: string }
+  | { t: "issues"; cwd: string; mine?: boolean; search?: string; label?: string }
+  | { t: "myissues" }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
   | { t: "usage"; offset?: number }
@@ -173,6 +177,7 @@ export type Req =
   | { t: "alerts" }
   | { t: "alertclear"; id?: number }
   | { t: "watches" }
+  | { t: "watchadd"; text: string; every?: number; at?: number }
   | { t: "watchset"; id: number; paused?: boolean; remove?: boolean }
   /** The window's clock: minutes east of UTC (a watch's time of day is the user's). */
   | { t: "offset"; offset: number }
@@ -244,6 +249,7 @@ export type Msg =
   | { t: "trackers"; accounts: TrackerAccount[]; links: Record<string, string> }
   | { t: "trackeraccount"; account: TrackerAccount }
   | { t: "issues"; source: IssueSource; issues: Issue[] }
+  | { t: "myissues"; issues: MyIssue[] }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -290,11 +296,11 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchset: "ok"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchadd: "watches"; watchset: "ok"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

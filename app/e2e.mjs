@@ -1182,7 +1182,15 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   // Agents ask kaptn for issues too.
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const cli = spawnSync(exe, ["home", "issues"], { cwd: repo, encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
-  assert.match(cli.stdout, /^#7\tCrash on start\tbug\t/m, cli.stderr);
+  assert.match(cli.stdout, /^#7\tCrash on start\tbug, kaptn\t/m, cli.stderr);
+  const labelled = spawnSync(exe, ["home", "issues", "--label", "kaptn", "--folder", repo], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.deepEqual(labelled.stdout.trim().split("\n").map((l) => l.split("\t")[0]), ["#7"], labelled.stderr);
+  // Picked up on their own: a Captain watch, set up from here once.
+  await t.js(`[...document.querySelectorAll(".issues-source button")].find((b) => b.textContent.startsWith("Pick up issues labelled")).click()`);
+  await t.until(`(document.querySelector(".issues-source")?.textContent ?? "").includes("picked up every 15 minutes")`, "the watch set up");
+  const watch = (await daemon({ t: "watches" })).watches.find((w) => w.text.includes("labelled \"kaptn\"") && w.text.includes(repo));
+  assert.equal(watch?.every, 15, "every quarter of an hour");
+  await daemon({ t: "watchset", id: watch.id, remove: true }); // not run during the test
   // Started on #7: an agent in a worktree of its own, the issue in its header and in its task.
   await t.js(`[...document.querySelectorAll(".issues .box-line .btn")].find((b) => b.textContent === "Start").click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "#7 · Which agent?"`, "which agent");
@@ -1201,6 +1209,17 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   // In its worktree too, the issue comes from the account the repository is linked to.
   const shown = spawnSync(exe, ["home", "issue", "7"], { cwd: tree, encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
   assert.match(shown.stdout, /^#7 Crash on start\n[^]*\n--- reporter \([^)]*\)\nStill crashes\./, shown.stderr);
+  // One agent per issue.
+  const again = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--issue", "7", "--cwd", repo], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.match(again.stderr, new RegExp(`issue #7 has an agent already, in pane ${pane.id}`));
+  // Home's Your issues: every account's, the repository's workspace known; and for agents too.
+  const mine = spawnSync(exe, ["home", "my-issues"], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.equal(mine.stdout.trim().split("\n").length, 1, "listed once, though both accounts see it");
+  assert.match(mine.stdout, new RegExp(`^#7\tCrash on start\te2e/demo\t(e2e|work|my login)\t${repo.replace(/\\/g, "\\\\")}\t`), mine.stderr);
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
+  const yours = `document.querySelector(".home .box[aria-label='Your issues']")`;
+  await t.until(`(${yours}?.querySelector(".box-row-text")?.textContent ?? "") === "#7 Crash on start" && !!${yours}.querySelector(".box-line .btn")`, "Your issues on Home, with Start");
+  await axe(t, "home with your issues");
   await t.js(`(async () => ${c}.request({ t: "worktreeend", pane: ${pane.id}, merge: false }).then(() => 1))()`);
   await t.until(`!${panes}.includes(${pane.id})`, "its pane closed");
   await t.js(`document.querySelector(".workspace").click()`);

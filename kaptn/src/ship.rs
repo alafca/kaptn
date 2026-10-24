@@ -1,6 +1,8 @@
-//! A pane's worktree out to GitHub: its work committed, its branch pushed, a pull request opened
-//! with `gh`, and how CI went on it. As the user would do it: their name on the commit, their hooks,
-//! their git and gh sign-ins (kaptn never reads those, and never prompts for them: it would hang).
+//! A pane's worktree out to GitHub or GitLab: its work committed, its branch pushed, a pull (merge)
+//! request opened with `gh` (`glab`), and how CI went on it. As the user would do it: their name on
+//! the commit, their hooks, their git and gh/glab sign-ins (kaptn never reads those, and never
+//! prompts for them: it would hang).
+use crate::trackers::{Forge, Kind};
 use crate::worktrees::{as_user, git, run, Tree};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,32 +10,38 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const NO_GH: &str = "GitHub's gh isn't installed: get it from https://cli.github.com, run `gh auth login` in a terminal, then try again";
-const NO_LOGIN: &str = "gh isn't signed in to GitHub: run `gh auth login` in a terminal, then try again";
 const NO_REMOTE: &str = "this repository has no remote called origin: add one (`git remote add origin <url>`), then push again";
 
-/// gh in `dir`, as the issue-tracker account its folder uses (trackers.rs), as its panes' gh is.
-fn gh(dir: &Path) -> Command {
-    let mut c = Command::new("gh");
-    c.current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1").stdin(Stdio::null());
-    c.envs(crate::trackers::Trackers::new(&crate::state_dir()).pane_env(dir));
+/// Where the worktree's repository is (no origin: GitHub, as before), and its tool there (gh, or
+/// glab for GitLab), as the issue-tracker account its folder uses (trackers.rs), as its panes' is.
+fn forge(dir: &Path) -> (Kind, Option<Forge>) {
+    let f = crate::trackers::Trackers::new(&crate::state_dir()).forge(dir);
+    (f.as_ref().map_or(Kind::Github, |f| f.kind), f)
+}
+
+fn tool(dir: &Path, kind: Kind, f: Option<&Forge>) -> Command {
+    let mut c = Command::new(kind.tool());
+    c.current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("NO_PROMPT", "1").env("NO_COLOR", "1").stdin(Stdio::null());
+    c.envs(f.map(|f| f.env.clone()).unwrap_or_default());
     c
 }
 
-/// What gh printed, or what it said went wrong, said plainly where it's a known setup problem.
-fn out(c: &mut Command) -> anyhow::Result<String> {
-    let o = c.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!(NO_GH) } else { e.into() })?;
-    anyhow::ensure!(o.status.success(), "{}", plain(String::from_utf8_lossy(&o.stderr).trim()));
+/// What the tool printed, or what it said went wrong, said plainly where it's a known setup problem.
+fn out(c: &mut Command, kind: Kind) -> anyhow::Result<String> {
+    let missing = || anyhow::anyhow!("{}'s {} isn't installed: get it from {}, run `{} auth login` in a terminal, then try again", kind.name(), kind.tool(), kind.install(), kind.tool());
+    let o = c.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { missing() } else { e.into() })?;
+    anyhow::ensure!(o.status.success(), "{}", plain(String::from_utf8_lossy(&o.stderr).trim(), kind));
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn plain(err: &str) -> String {
-    if err.contains("gh auth login") {
-        NO_LOGIN.into()
+fn plain(err: &str, kind: Kind) -> String {
+    let tool = kind.tool();
+    if err.contains(&format!("{tool} auth login")) {
+        format!("{tool} isn't signed in to {}: run `{tool} auth login` in a terminal (or sign in from Settings → Issue trackers), then try again", kind.name())
     } else if err.contains("no git remotes") {
         NO_REMOTE.into()
     } else {
-        format!("gh: {err}")
+        format!("{tool}: {err}")
     }
 }
 
@@ -51,21 +59,29 @@ pub fn push(t: &Tree) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens a pull request of the pushed branch into the one it came from (none known: the
-/// repository's default); no title: the issue's it was started for, closing it, else gh fills it
-/// from the commits. Its address.
+/// Opens a pull request (GitLab: a merge request) of the pushed branch into the one it came from
+/// (none known: the repository's default); no title: the issue's it was started for, closing it,
+/// else the tool fills it from the commits. Its address.
 pub fn pr_create(t: &Tree, title: &str, body: &str) -> anyhow::Result<String> {
-    let said = out(gh(&t.path).args(pr_args(t, title, body)))?;
+    let (kind, f) = forge(&t.path);
+    let said = out(tool(&t.path, kind, f.as_ref()).args(pr_args(t, title, body, kind)), kind)?;
     forget(t);
-    Ok(said.lines().last().unwrap_or_default().to_string())
+    Ok(said.lines().rev().find(|l| l.contains("://")).unwrap_or_default().trim().to_string())
 }
 
-fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
-    let mut a: Vec<String> = ["pr", "create", "--head", &t.branch].map(String::from).into();
-    if !t.base.is_empty() {
-        a.extend(["--base".into(), t.base.clone()]);
+fn pr_args(t: &Tree, title: &str, body: &str, kind: Kind) -> Vec<String> {
+    let (branch, base, about) = match kind {
+        Kind::Github => (["pr", "create", "--head"], "--base", "--body"),
+        Kind::Gitlab => (["mr", "create", "--source-branch"], "--target-branch", "--description"),
+    };
+    let mut a: Vec<String> = branch.iter().map(|s| s.to_string()).chain([t.branch.clone()]).collect();
+    if kind == Kind::Gitlab {
+        a.push("--yes".into()); // glab asks to confirm otherwise
     }
-    // No title: the issue's it was started for, else gh's from the commits. An issue's is closed by it.
+    if !t.base.is_empty() {
+        a.extend([base.into(), t.base.clone()]);
+    }
+    // No title: the issue's it was started for, else the tool's from the commits. An issue's is closed by it.
     let title = Some(title.trim()).filter(|t| !t.is_empty()).or(t.issue.as_ref().map(|i| i.title.as_str()));
     let Some(title) = title else {
         a.push("--fill".into());
@@ -75,11 +91,12 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
         Some(closes) if !body.contains(&closes) => [body.trim(), &closes].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n"),
         _ => body.into(),
     };
-    a.extend(["--title".into(), title.into(), "--body".into(), body]);
+    a.extend(["--title".into(), title.into(), about.into(), body]);
     a
 }
 
-/// Where a pane's branch is on GitHub: its pull request's address and state, its latest CI run.
+/// Where a pane's branch is on GitHub or GitLab: its pull (merge) request's address and state, its
+/// latest CI run.
 #[derive(serde::Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Status {
     pub pr: Option<String>,
@@ -136,21 +153,62 @@ pub fn status(t: &Tree) -> Status {
     if crate::worktrees::commit_of(&t.repo, &format!("refs/remotes/origin/{}", t.branch)).is_none() {
         return Status::default();
     }
-    let s = on_github(t);
+    let (kind, f) = forge(&t.path);
+    let s = match (kind, &f) {
+        (Kind::Gitlab, Some(f)) => on_gitlab(t, f),
+        _ => on_github(t, f.as_ref()),
+    };
     ASKED.lock().unwrap().insert(key, (Instant::now(), s.clone()));
     s
 }
 
 /// The pushed branch's pull request and latest CI run, gh asked for both at once. A pull request
 /// whose head isn't in the branch's history is an older branch's of the same name, not this one's.
-fn on_github(t: &Tree) -> Status {
-    let ask = |args: &[&str]| out(gh(&t.repo).args(args)).ok();
+fn on_github(t: &Tree, f: Option<&Forge>) -> Status {
+    let ask = |args: &[&str]| out(tool(&t.repo, Kind::Github, f).args(args), Kind::Github).ok();
     std::thread::scope(|s| {
         let pr = s.spawn(|| ask(&["pr", "view", &t.branch, "--json", "url,state,headRefOid"]).and_then(|j| pr_of(&j)).filter(|(.., head)| ours(t, head)));
         let ci = ask(&["run", "list", "--branch", &t.branch, "--limit", "1", "--json", "status,conclusion,url"]).and_then(|j| latest_run(&j));
         let (pr, pr_state) = pr.join().unwrap_or_default().map(|(url, state, _)| (url, state)).unzip();
         Status { pr, pr_state, ci }
     })
+}
+
+/// The same from GitLab's API: the branch's newest merge request and pipeline.
+fn on_gitlab(t: &Tree, f: &Forge) -> Status {
+    let project = format!("projects/{}", crate::trackers::encode(&f.repo));
+    let branch = crate::trackers::encode(&t.branch);
+    let ask = |path: String| out(tool(&t.repo, Kind::Gitlab, Some(f)).args(["api", "--hostname", &f.host, &path]), Kind::Gitlab).ok();
+    std::thread::scope(|s| {
+        let mr = s.spawn(|| ask(format!("{project}/merge_requests?source_branch={branch}&order_by=updated_at&per_page=1")).and_then(|j| mr_of(&j)).filter(|(.., head)| ours(t, head)));
+        let ci = ask(format!("{project}/pipelines?ref={branch}&per_page=1")).and_then(|j| latest_pipeline(&j));
+        let (pr, pr_state) = mr.join().unwrap_or_default().map(|(url, state, _)| (url, state)).unzip();
+        Status { pr, pr_state, ci }
+    })
+}
+
+/// GitLab's merge requests for a branch, newest first: the first's address, state and head commit.
+fn mr_of(json: &str) -> Option<(String, PrState, String)> {
+    let all: serde_json::Value = serde_json::from_str(json).ok()?;
+    let v = all.get(0)?;
+    let state = match v["state"].as_str()? {
+        "merged" => PrState::Merged,
+        "closed" | "locked" => PrState::Closed,
+        _ => PrState::Open,
+    };
+    Some((v["web_url"].as_str()?.into(), state, v["sha"].as_str().unwrap_or_default().into()))
+}
+
+/// GitLab's pipelines for a branch, newest first: the first's state.
+fn latest_pipeline(json: &str) -> Option<Ci> {
+    let all: serde_json::Value = serde_json::from_str(json).ok()?;
+    let p = all.get(0)?;
+    let state = match p["status"].as_str()? {
+        "success" | "skipped" | "manual" => "passing",
+        "failed" | "canceled" => "failing",
+        _ => "pending",
+    };
+    Some(Ci { state, url: p["web_url"].as_str()?.into() })
 }
 
 /// Commit `head` is the branch's, or in its history, here or on origin.
@@ -205,6 +263,7 @@ mod tests {
     #[test]
     fn pr_request() {
         let t = Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-1".into(), base: "main".into(), issue: None };
+        let pr_args = |t: &Tree, title: &str, body: &str| pr_args(t, title, body, Kind::Github);
         assert_eq!(pr_args(&t, "  ", ""), ["pr", "create", "--head", "kaptn/claude-1", "--base", "main", "--fill"]);
         assert_eq!(pr_args(&Tree { base: String::new(), ..t.clone() }, "Fix it", "Why;\n`rm -rf`"), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Fix it", "--body", "Why;\n`rm -rf`"]);
         // Started for an issue: its title when none is given, and the issue closed by it either way.
@@ -215,10 +274,28 @@ mod tests {
     }
 
     #[test]
+    fn merge_requests_on_gitlab() {
+        let t = Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-1".into(), base: "main".into(), issue: None };
+        assert_eq!(pr_args(&t, "", "", Kind::Gitlab), ["mr", "create", "--source-branch", "kaptn/claude-1", "--yes", "--target-branch", "main", "--fill"]);
+        let t = Tree { issue: Some(crate::trackers::IssueRef { number: 7, title: "Crash".into(), url: "u".into() }), ..t };
+        assert_eq!(pr_args(&t, "", "", Kind::Gitlab)[7..], ["--title", "Crash", "--description", "Closes #7"]);
+        // As GitLab's API answers (v4).
+        assert_eq!(mr_of(r#"[{"state":"merged","web_url":"https://gitlab.com/g/p/-/merge_requests/3","sha":"f00d"}]"#), Some(("https://gitlab.com/g/p/-/merge_requests/3".into(), PrState::Merged, "f00d".into())));
+        assert_eq!(mr_of(r#"[{"state":"opened","web_url":"u","sha":"a"}]"#).map(|m| m.1), Some(PrState::Open));
+        assert_eq!(mr_of("[]"), None);
+        let ci = |j: &str| latest_pipeline(j).map(|c| c.state);
+        assert_eq!(ci(r#"[{"status":"success","web_url":"u"}]"#), Some("passing"));
+        assert_eq!(ci(r#"[{"status":"failed","web_url":"u"}]"#), Some("failing"));
+        assert_eq!(ci(r#"[{"status":"running","web_url":"u"}]"#), Some("pending"));
+        assert_eq!(ci("[]"), None);
+    }
+
+    #[test]
     fn setup_problems_said_plainly() {
-        assert_eq!(plain("To get started with GitHub CLI, please run:  gh auth login"), NO_LOGIN);
-        assert_eq!(plain("no git remotes found"), NO_REMOTE);
-        assert_eq!(plain("x"), "gh: x");
+        assert!(plain("To get started with GitHub CLI, please run:  gh auth login", Kind::Github).starts_with("gh isn't signed in to GitHub"));
+        assert!(plain("run glab auth login first", Kind::Gitlab).starts_with("glab isn't signed in to GitLab"));
+        assert_eq!(plain("no git remotes found", Kind::Github), NO_REMOTE);
+        assert_eq!(plain("x", Kind::Gitlab), "glab: x");
     }
 
     #[test]
