@@ -13,6 +13,12 @@ export type Layout = { workspaces: Workspace[]; workspace: string; names?: Recor
 /** Last path segment, for either slash style. */
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
+export const sameDir = (a: string, b: string) => {
+  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+  return norm(a) === norm(b);
+};
+
 /** A path as the pane's shell reads it, quoted only when it has to be: '…' (PowerShell on Windows,
  *  where "…" would expand `$(…)`; it also ends strings at curly single quotes), '…' elsewhere. */
 export function shellQuote(p: string, windows: boolean) {

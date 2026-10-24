@@ -5,12 +5,12 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
-import { Settings, type Section } from "./Settings";
-import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, PaneState, RunInfo, Target } from "./protocol";
+import { Settings, type Section, type Signable } from "./Settings";
+import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
 import { archivedNote, needsYou as waiting } from "./format";
 import { Captain } from "./Captain";
@@ -23,6 +23,7 @@ import { useLayout } from "./useLayout";
 import { Usage } from "./Usage";
 import { Memory } from "./Memory";
 import { Conversations } from "./Sessions";
+import { Issues } from "./Issues";
 import { Review } from "./Review";
 import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
@@ -34,7 +35,8 @@ import { store, stored, useLatest, useStoredFlag } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
  *  A conversation resumed: its folder and id. */
-type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean };
+/** `issue`: an issue of the folder's repository to work on, in a worktree of its own (trackers.rs). */
+type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean; issue?: number };
 
 type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
@@ -49,6 +51,8 @@ type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
 
 const SHELL: Choice = { label: "Shell" };
+/** What a new pane is for, beyond its agent: a worktree of its own; an issue (in one too); a folder. */
+type Opts = Pick<Choice, "worktree" | "issue" | "cwd">;
 const FLOW_TABS = [
   ["design", "Design"],
   ["runs", "Runs"],
@@ -118,12 +122,6 @@ function Toasts({ stale, status, onClose }: { stale: boolean; status: Status; on
 /** Showing `v` in the factory, where `cur` is open, is showing it as it is: the same file (not a
  *  new flow, nor a draft brought along). */
 const opensAs = (cur: FlowView, v: FlowView) => !!v.file && !v.draft && sameFile(cur, v);
-
-/** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
-const sameDir = (a: string, b: string) => {
-  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
-  return norm(a) === norm(b);
-};
 
 /** A menu's "Move left / right" for an item in a list (what dragging it does), where it can move. */
 function moveItems(list: { id: string }[], item: { id: string }, back: string, on: string, move: (from: number, to: number) => void): MenuItem[] {
@@ -259,26 +257,27 @@ export default function App() {
 
   /** New pane picker: the shell, then each agent that has an account (set up in settings).
    *  An agent with several accounts asks a second time: which account. Enter repeats the last pick at each step. */
-  const pickAgent = (title: string, then: (id: number) => void, worktree = false) => {
+  const pickAgent = (title: string, then: (id: number) => void, o: Opts = {}) => {
     const { agents, accounts } = agentInfo;
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
+    const worktree = !!o.worktree || o.issue !== undefined;
     const items: Item[] = [
-      { label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) },
+      ...(o.issue !== undefined ? [] : [{ label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) }]),
       ...(worktree ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
           label: a.name,
           hint: mine.length === 1 ? mine[0].name : `${mine.length} accounts`,
-          run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, worktree }, then) : pickAccount(a, mine, then, worktree)),
+          run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, ...o }, then) : pickAccount(a, mine, then, o)),
         };
       }),
-      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "A new branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, true) }]),
+      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "A new branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, { worktree: true }) }]),
       { label: ready.length ? "Agent accounts" : "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
   };
-  const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void, worktree: boolean) => {
+  const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void, o: Opts) => {
     const last = stored(`account:${a.id}`, "");
     setModal({
       title: `${a.name} · Which account?`,
@@ -288,7 +287,7 @@ export default function App() {
         hint: x.existing ? "Your existing login" : "",
         run: () => {
           store(`account:${a.id}`, x.id);
-          runAgent({ label: a.name, agent: a.id, account: x.id, worktree }, then);
+          runAgent({ label: a.name, agent: a.id, account: x.id, ...o }, then);
         },
       })),
     });
@@ -296,7 +295,7 @@ export default function App() {
   const runAgent = async (c: Choice, then: (id: number) => void) => {
     store("agent", c.label);
     const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
-    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, cols: 80, rows: 24 }).catch(report);
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
@@ -334,6 +333,15 @@ export default function App() {
       update((l) => placeNew(l, id, "tab"));
     });
   };
+
+  /** An agent on an issue, in a worktree of its own: a new tab in the workspace for its folder. */
+  const startIssue = (cwd: string, issue: Issue) =>
+    pickAgent(`#${issue.number} · Which agent?`, (id) => {
+      const at = ref.current!.workspaces.findIndex((w) => sameDir(w.path, cwd));
+      if (at >= 0) gotoWorkspace(at);
+      setMain(null);
+      update((l) => placeNew(l, id, "tab"));
+    }, { issue: issue.number, cwd });
 
   // ---- the flow designer ----
 
@@ -490,8 +498,9 @@ export default function App() {
     return m.account;
   };
   const removeAccount = (id: string) => client.request({ t: "removeaccount", id }).then((m) => setAgentInfo({ agents: m.agents, accounts: m.accounts }), report);
-  const startLogin = async (account: Account) => {
-    const m = await client.request({ t: "spawn", agent: account.agent, account: account.id, login: true, cols: 90, rows: 18 }).catch(report);
+  const startLogin = async (account: Signable) => {
+    const who = "kind" in account ? { tracker: account.id } : { agent: account.agent, account: account.id };
+    const m = await client.request({ t: "spawn", ...who, login: true, cols: 90, rows: 18 }).catch(report);
     return m ? (m.id as number) : null;
   };
 
@@ -854,6 +863,7 @@ export default function App() {
   );
 
   /** The main views but Home and Flows. */
+  const renderIssues = () => <Issues workspaces={layout.workspaces} folder={activeWs(layout).path} onStart={startIssue} openUrl={openUrl} onSettings={() => setModal({ settings: true, section: "trackers" })} />;
   const renderConversations = () => <Conversations agents={agentInfo.agents} accounts={agentInfo.accounts} onResume={resume} onRestore={restore} openUrl={openUrl} report={report} />;
   const renderMemory = () => <Memory key={ws.path} cwd={ws.path} agents={agentInfo.agents} accounts={agentInfo.accounts} />;
   const renderUsage = () => <Usage agents={agentInfo.agents} onSetUp={() => setModal({ settings: true, section: "accounts" })} />;
@@ -871,6 +881,7 @@ export default function App() {
           switchTo={(id) => switchTarget(id)?.name}
           onSwitch={switchAccount}
           branch={(id) => panes[id]?.worktree}
+          issue={(id) => panes[id]?.issue}
           onReview={(id) => setModal({ review: id })}
           ci={(id) => ships[id]?.ci}
           onOpen={openUrl}
@@ -929,7 +940,7 @@ export default function App() {
       />
 
       <main>
-        {{ home: renderHome, captain: renderCaptain, conversations: renderConversations, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
+        {{ home: renderHome, captain: renderCaptain, conversations: renderConversations, issues: renderIssues, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
             {paneName(layout, panes, paneDrag.drag.src)}

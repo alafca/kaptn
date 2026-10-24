@@ -47,7 +47,7 @@ pub fn commit_of(dir: &Path, rev: &str) -> Option<String> {
 }
 
 /// The root of the repository `dir` is in: git names files from there, wherever in it `dir` is.
-fn root(dir: &Path) -> anyhow::Result<PathBuf> {
+pub fn root(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(run(git(dir).args(["rev-parse", "--show-toplevel"]))?))
 }
 
@@ -181,6 +181,9 @@ pub struct Tree {
     /// (empty: a detached HEAD then, or a pane from before this was kept).
     #[serde(default)]
     pub base: String,
+    /// The issue it was started for (trackers.rs), if one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<crate::trackers::IssueRef>,
 }
 
 /// A new worktree for a pane, beside the repository `cwd` is in: `<repo>-<name>` on a new branch
@@ -202,7 +205,7 @@ pub fn for_pane(cwd: &Path, name: &str) -> anyhow::Result<(Tree, PathBuf)> {
     set_up(&repo, &path);
     let at = prefix(cwd)?;
     let start = if at.is_empty() { path.clone() } else { path.join(at) };
-    Ok((Tree { repo, path, branch, base }, start))
+    Ok((Tree { repo, path, branch, base, issue: None }, start))
 }
 
 /// A branch name a new worktree can't have: one the repository or origin has, or an archived
@@ -532,7 +535,7 @@ mod tests {
     #[test]
     fn left_behind_is_kept_not_open_and_still_there_newest_first() {
         let base = std::env::temp_dir().join(format!("kaptn-left-{}", std::process::id()));
-        let tree = |name: &str| Tree { repo: base.clone(), path: base.join(name), branch: format!("kaptn/{name}"), base: "main".into() };
+        let tree = |name: &str| Tree { repo: base.clone(), path: base.join(name), branch: format!("kaptn/{name}"), base: "main".into(), issue: None };
         for d in ["a", "b", "c"] {
             std::fs::create_dir_all(base.join(d)).unwrap();
         }

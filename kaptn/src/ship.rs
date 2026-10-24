@@ -50,7 +50,8 @@ pub fn push(t: &Tree) -> anyhow::Result<()> {
 }
 
 /// Opens a pull request of the pushed branch into the one it came from (none known: the
-/// repository's default); no title: gh fills it from the commits. Its address.
+/// repository's default); no title: the issue's it was started for, closing it, else gh fills it
+/// from the commits. Its address.
 pub fn pr_create(t: &Tree, title: &str, body: &str) -> anyhow::Result<String> {
     let said = out(gh(&t.path).args(pr_args(t, title, body)))?;
     forget(t);
@@ -62,7 +63,10 @@ fn pr_args(t: &Tree, title: &str, body: &str) -> Vec<String> {
     if !t.base.is_empty() {
         a.extend(["--base".into(), t.base.clone()]);
     }
-    if title.trim().is_empty() {
+    if let (true, Some(i)) = (title.trim().is_empty(), &t.issue) {
+        let body = if body.trim().is_empty() { format!("Closes #{}", i.number) } else { format!("{}\n\nCloses #{}", body.trim(), i.number) };
+        a.extend(["--title".into(), i.title.clone(), "--body".into(), body]);
+    } else if title.trim().is_empty() {
         a.push("--fill".into());
     } else {
         a.extend(["--title".into(), title.trim().into(), "--body".into(), body.into()]);
@@ -195,7 +199,7 @@ mod tests {
 
     #[test]
     fn pr_request() {
-        let t = Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-1".into(), base: "main".into() };
+        let t = Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-1".into(), base: "main".into(), issue: None };
         assert_eq!(pr_args(&t, "  ", ""), ["pr", "create", "--head", "kaptn/claude-1", "--base", "main", "--fill"]);
         assert_eq!(pr_args(&Tree { base: String::new(), ..t.clone() }, "Fix it", "Why;\n`rm -rf`"), ["pr", "create", "--head", "kaptn/claude-1", "--title", "Fix it", "--body", "Why;\n`rm -rf`"]);
     }

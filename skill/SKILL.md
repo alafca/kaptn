@@ -37,6 +37,8 @@ kaptn home projects [--group <name>]              # the user's projects: folder,
 kaptn home workspaces | open <folder>             # workspaces; the one for a folder (made if there's none)
 kaptn home sessions [--folder <dir>]              # past conversations, to continue one with --session
 kaptn home archived                               # worktrees archived once their PR was merged (the user restores them)
+kaptn home issues [--mine] [--search "…"]         # this repo's open issues (GitHub, GitLab), as the user's account sees them
+kaptn home issue [<number>]                       # an issue with its comments; no number: the one your pane was started for
 ```
 
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a

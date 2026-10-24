@@ -28,7 +28,7 @@ export const K = {
 } as const;
 
 /** What fills the window beside the sidebar instead of a workspace's tabs (null: the tabs). */
-export type Main = "home" | "captain" | "conversations" | "memory" | "usage" | "flows" | null;
+export type Main = "home" | "captain" | "conversations" | "issues" | "memory" | "usage" | "flows" | null;
 
 /** The palette's sections, in its order (the shortcuts list in settings follows it). */
 export const GROUPS = ["Go to", "Pane", "Tab", "Workspace", "App"] as const;
@@ -96,6 +96,7 @@ export function commands(a: CommandActions) {
     home: { label: "Home", group: go, keys: K.home, run: () => a.go("home") },
     captain: { label: "Captain", group: go, keys: K.captain, run: () => a.go("captain") },
     conversations: { label: "Conversations", group: go, keys: K.conversations, run: () => a.go("conversations") },
+    issues: { label: "Issues", group: go, run: () => a.go("issues") },
     // hidden for now (only its shortcut opens it), as in the sidebar
     memory: { label: "Memory", group: go, keys: K.memory, run: () => a.go("memory"), hidden: true },
     usage: { label: "Usage", group: go, keys: K.usage, run: () => a.go("usage") },

@@ -324,6 +324,7 @@ impl Pane {
             thread: self.parent_thread(),
             asking: self.asking(),
             worktree: self.tree.as_ref().map(|t| t.branch.clone()),
+            issue: self.tree.as_ref().and_then(|t| t.issue.clone()),
             since: *self.since.lock().unwrap(),
         }
     }

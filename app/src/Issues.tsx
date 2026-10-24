@@ -1,0 +1,121 @@
+// Issues: the open issues of a workspace's repository (GitHub, GitLab; trackers.rs), to read one or
+// start an agent on it in a worktree of its own. Which account they come from: the folder's link,
+// else the only one on the repository's host.
+import { useEffect, useState } from "react";
+import { client } from "./client";
+import { ago } from "./format";
+import { Rows, type Row } from "./Home";
+import { basename, sameDir, type Workspace } from "./layout";
+import type { Issue, IssueSource, TrackerAccount } from "./protocol";
+import { Page } from "./widgets";
+
+type Props = {
+  workspaces: Workspace[];
+  /** The active workspace's folder: the one shown first. */
+  folder: string;
+  onStart: (cwd: string, issue: Issue) => void;
+  openUrl: (url: string) => void;
+  onSettings: () => void;
+};
+
+type Listed = { source: IssueSource; issues: Issue[] } | { error: string };
+
+export function Issues(p: Props) {
+  const folders = [...new Set(p.workspaces.map((w) => w.path).filter(Boolean))];
+  const [folder, setFolder] = useState(folders.includes(p.folder) ? p.folder : folders[0] ?? "");
+  const [mine, setMine] = useState(false);
+  const [q, setQ] = useState("");
+  const [listed, setListed] = useState<Listed | null>(null);
+  const [accounts, setAccounts] = useState<TrackerAccount[]>([]);
+  const [links, setLinks] = useState<Record<string, string>>({});
+  // Bumped to ask again (another account chosen).
+  const [asked, setAsked] = useState(0);
+
+  useEffect(() => {
+    client.request({ t: "trackers" }).then((m) => (setAccounts(m.accounts), setLinks(m.links)), () => {});
+  }, [asked]);
+  useEffect(() => {
+    if (!folder) return;
+    setListed(null);
+    let current = true;
+    // Typing waits a moment: one request per pause, not per key.
+    const t = setTimeout(() => {
+      client.request({ t: "issues", cwd: folder, mine, search: q }).then(
+        (m) => current && setListed({ source: m.source, issues: m.issues }),
+        (e: Error) => current && setListed({ error: e.message }),
+      );
+    }, 300);
+    return () => ((current = false), clearTimeout(t));
+  }, [folder, mine, q, asked]);
+
+  const link = (account: string) => void client.request({ t: "trackerlink", path: folder, account: account || null }).then(() => setAsked((n) => n + 1), (e: Error) => setListed({ error: e.message }));
+  const linked = Object.entries(links).find(([k]) => sameDir(k, folder))?.[1] ?? "";
+
+  const head = (
+    <>
+      <select aria-label="Workspace" value={folder} onChange={(e) => setFolder(e.target.value)}>
+        {folders.map((f) => (
+          <option key={f} value={f}>
+            {basename(f)}
+          </option>
+        ))}
+      </select>
+      <label className="issues-mine">
+        <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Assigned to me
+      </label>
+      <input className="issues-search" type="search" aria-label="Search issues" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+    </>
+  );
+  return (
+    <Page title="Issues" className="issues" actions={head}>
+      {!folders.length ? (
+        <p className="box-empty">Open a workspace on a repository's folder to see its issues.</p>
+      ) : (
+        <>
+          <div className="issues-source">
+            <span className="mono">{listed && "source" in listed ? `${listed.source.repo} · ${listed.source.account.host}` : basename(folder)}</span>
+            <AccountPick accounts={accounts} linked={linked} onPick={link} />
+            <button className="link" onClick={p.onSettings}>
+              Issue tracker accounts
+            </button>
+          </div>
+          <Listing listed={listed} title={mine ? "Assigned to me" : "Open issues"} openUrl={p.openUrl} onStart={(i) => p.onStart(folder, i)} />
+        </>
+      )}
+    </Page>
+  );
+}
+
+/** The issues, or why there are none (no account, not signed in…). */
+function Listing({ listed, title, openUrl, onStart }: { listed: Listed | null; title: string; openUrl: (url: string) => void; onStart: (i: Issue) => void }) {
+  if (listed && "error" in listed) return <p className="box-empty issues-error">{listed.error}</p>;
+  const rows = listed ? listed.issues.map((i) => issueRow(i, openUrl, () => onStart(i))) : [];
+  return <Rows title={title} rows={rows} empty={listed ? "No open issues." : "Loading…"} />;
+}
+
+/** An issue's row: a click opens it on the web; Start puts an agent on it. */
+const issueRow = (i: Issue, openUrl: (url: string) => void, start: () => void): Row => ({
+  key: String(i.number),
+  text: `#${i.number} ${i.title}`,
+  meta: [i.labels.join(", "), i.assignees.join(", "), ago(Date.parse(i.updated))].filter(Boolean).join(" · "),
+  title: `${i.title}\nby ${i.author}. Click to open it on the web.`,
+  go: () => openUrl(i.url),
+  actions: [{ label: "Start", run: start }],
+});
+
+/** Which account the folder's issues come from: the one linked, or whichever is on its host. */
+function AccountPick({ accounts, linked, onPick }: { accounts: TrackerAccount[]; linked: string; onPick: (id: string) => void }) {
+  return (
+    <label>
+      Account{" "}
+      <select value={linked} onChange={(e) => onPick(e.target.value)}>
+        <option value="">The one on its host</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name} ({a.host})
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}

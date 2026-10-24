@@ -39,6 +39,30 @@ pub enum Req {
         existing: bool,
     },
     RemoveAccount { id: String },
+    /// Issue trackers' accounts (with who each is signed in as) and the folders linked to one.
+    Trackers,
+    TrackerAdd {
+        kind: crate::trackers::Kind,
+        name: String,
+        #[serde(default)]
+        host: String,
+        #[serde(default)]
+        existing: bool,
+    },
+    TrackerRemove { id: String },
+    /// The repository `path` is in takes its issues from `account` (none: whichever is on its host).
+    TrackerLink { path: String, account: Option<String> },
+    /// The open issues of `cwd`'s repository; `mine`: assigned to the account.
+    Issues {
+        cwd: String,
+        #[serde(default)]
+        mine: bool,
+        #[serde(default)]
+        search: String,
+    },
+    /// One issue of `cwd`'s repository with its comments; no number: the one the asking pane's
+    /// worktree was started for.
+    Issue { cwd: Option<String>, number: Option<u64> },
     /// The user looked at the pane: "done" becomes "idle".
     Seen { id: u32 },
     /// Token use and limits per account, from the agents' own local files. `offset`: the asker's
@@ -302,6 +326,11 @@ pub struct SpawnReq {
     /// In a new worktree of the folder's repository, on a branch of its own (worktrees.rs).
     #[serde(default)]
     pub worktree: bool,
+    /// Work on this issue of the folder's repository (trackers.rs): in a worktree of its own, the
+    /// issue for its first prompt.
+    pub issue: Option<u64>,
+    /// With `login`: a tracker account's sign-in (trackers.rs) instead of an agent's.
+    pub tracker: Option<String>,
     /// Can't change files (its agent's own sandbox), but for its answer (`.kaptn/out`).
     #[serde(default)]
     pub read_only: bool,
@@ -424,6 +453,17 @@ pub struct PaneInfo {
     /// While it's working: since when (unix ms).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// The issue its worktree was started for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<crate::trackers::IssueRef>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct TrackerInfo {
+    #[serde(flatten)]
+    pub account: crate::trackers::Account,
+    /// Who it's signed in as; None: not signed in, or its tool isn't installed.
+    pub user: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -506,6 +546,10 @@ pub enum Msg {
     },
     Result { text: String, path: PathBuf },
     Account { account: crate::agents::Account },
+    Trackers { accounts: Vec<TrackerInfo>, links: std::collections::BTreeMap<String, String> },
+    TrackerAccount { account: crate::trackers::Account },
+    Issues { source: Box<crate::trackers::Source>, issues: Vec<crate::trackers::Issue> },
+    Issue { source: Box<crate::trackers::Source>, issue: Box<crate::trackers::Detail> },
     Agents { agents: Vec<AgentName>, accounts: Vec<AccountInfo> },
     Config { account: String, files: Vec<ConfigFile> },
     Settings { settings: crate::settings::Settings },
@@ -578,7 +622,7 @@ mod tests {
 
     #[test]
     fn the_wire_format() {
-        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, thread: None, asking: None, worktree: None, since: None };
+        let info = PaneInfo { id: 3, title: "pwsh".into(), cwd: "C:\\".into(), state: PaneState::Done, resume_at: None, switch_to: None, login: false, agent: None, parent: None, thread: None, asking: None, worktree: None, since: None, issue: None };
         let v: serde_json::Value = serde_json::from_str(&Msg::Pane(info.clone()).to_json(None)).unwrap();
         assert_eq!(v, serde_json::json!({"t": "pane", "id": 3, "title": "pwsh", "cwd": "C:\\", "state": "done", "resume_at": null, "login": false, "agent": null, "parent": null}));
         let v: serde_json::Value = serde_json::from_str(&Msg::Spawned(info).to_json(Some(&7.into()))).unwrap();

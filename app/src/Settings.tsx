@@ -5,16 +5,17 @@ import { THEMES } from "./themes";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Box, Commit, grouped, Keys, Sheet, type Item } from "./widgets";
-import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings } from "./protocol";
+import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings, type TrackerAccount } from "./protocol";
 import { count, shortPath } from "./format";
 
 // "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
-const SECTIONS = ["general", "theme", "accounts", "shortcuts"] as const;
+const SECTIONS = ["general", "theme", "accounts", "trackers", "shortcuts"] as const;
 export type Section = (typeof SECTIONS)[number];
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
   accounts: "Accounts",
+  trackers: "Issue trackers",
   shortcuts: "Keyboard shortcuts",
 };
 
@@ -27,8 +28,10 @@ const THEME_GROUPS: [string, typeof THEMES][] = [
   ["Retro palettes", THEMES.filter((t) => t.id.startsWith("gbc-"))],
 ];
 
+/** An account that signs in: an agent's, or an issue tracker's. */
+export type Signable = Account | TrackerAccount;
 /** A running sign-in: the account being logged in and its terminal pane. */
-type Login = { account: Account; agentName: string; pane?: number; failed?: boolean };
+type Login = { account: Signable; agentName: string; pane?: number; failed?: boolean };
 
 /** Settings pop-up, laid out like herdr's: section tabs on top, the section below, esc to close. */
 export function Settings(props: {
@@ -47,8 +50,8 @@ export function Settings(props: {
   /** Registers an account; resolves to it, or null on error (already reported). */
   addAccount: (agent: string, name: string, existing: boolean) => Promise<Account | null>;
   removeAccount: (id: string) => void;
-  /** Starts the agent's sign-in for an account; resolves to the pane id. */
-  startLogin: (account: Account) => Promise<number | null>;
+  /** Starts the sign-in for an account (an agent's, a tracker's); resolves to the pane id. */
+  startLogin: (account: Signable) => Promise<number | null>;
   /** Calls back once with whether the pane's process exited successfully. */
   onPaneExit: (id: number, cb: (ok: boolean) => void) => void;
   onClose: () => void;
@@ -86,7 +89,7 @@ export function Settings(props: {
     (e.currentTarget.children[i] as HTMLElement).focus();
   };
 
-  const beginLogin = async (account: Account, agentName: string) => {
+  const beginLogin = async (account: Signable, agentName: string) => {
     if (loginRef.current && !loginRef.current.failed) return; // one at a time (a double click)
     setLogin((loginRef.current = { account, agentName }));
     const pane = await props.startLogin(account);
@@ -166,6 +169,8 @@ export function Settings(props: {
               {section === "accounts" && (
                 <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
+
+              {section === "trackers" && <Trackers onLogin={beginLogin} />}
 
               {section === "shortcuts" &&
                 grouped(props.commands.filter((c) => c.keys)).map(([group, rows]) => (
@@ -286,7 +291,98 @@ function Accounts(props: {
   );
 }
 
-/** The agent's own sign-in command, running in a small terminal inside the settings pop-up. */
+const TRACKERS = [
+  ["github", "GitHub", "gh", "https://cli.github.com", "github.com"],
+  ["gitlab", "GitLab", "glab", "https://gitlab.com/gitlab-org/cli", "gitlab.com"],
+] as const;
+
+/** Issue trackers' accounts, laid out like the agents' accounts: GitHub and GitLab on the left, the
+ *  chosen one's accounts on the right. They sign in with the tracker's own tool (gh, glab), which
+ *  keeps the login; several accounts can be on one host (a folder is linked to one in Issues). */
+function Trackers({ onLogin }: { onLogin: (a: TrackerAccount, name: string) => void }) {
+  const [sel, setSel] = useState<TrackerAccount["kind"]>("github");
+  const [all, setAll] = useState<TrackerAccount[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const load = () => client.request({ t: "trackers" }).then((m) => setAll(m.accounts), (e: Error) => setError(e.message));
+  useEffect(() => void load(), []);
+  const [, name, tool, site, host] = TRACKERS.find(([k]) => k === sel)!;
+  const mine = (all ?? []).filter((a) => a.kind === sel);
+  const add = async (form: HTMLFormElement) => {
+    const f = new FormData(form);
+    const m = await client.request({ t: "trackeradd", kind: sel, name: String(f.get("name")), host: String(f.get("host")) }).catch((e: Error) => setError(e.message));
+    if (m) onLogin(m.account, name);
+  };
+  const existing = () => client.request({ t: "trackeradd", kind: sel, name: "my login", existing: true }).then(load, (e: Error) => setError(e.message));
+  const remove = (id: string) => client.request({ t: "trackerremove", id }).then(load, (e: Error) => setError(e.message));
+  return (
+    <div className="vs">
+      <nav className="vs-nav">
+        {TRACKERS.map(([k, n]) => (
+          <button key={k} className={"vs-account" + (k === sel ? " on" : "")} onClick={() => (setSel(k), setAdding(false), setConfirm(null), setError(""))}>
+            {n}
+            <span className="vs-hint">{accountsIn((all ?? []).filter((a) => a.kind === k).length)}</span>
+          </button>
+        ))}
+      </nav>
+      <section className="vs-body">
+        <div className="vs-group-name">{name}</div>
+        <p className="settings-help">
+          Issues and their sign-in come from {name}'s own tool, <span className="mono">{tool}</span> ({site}). Each account kaptn adds keeps its sign-in in a folder of its own; kaptn never reads it. Agents in a folder linked to an account use it too.
+        </p>
+        {error && <p className="settings-help issues-error">{error}</p>}
+        {all === null && <p className="settings-help">Checking who each account is…</p>}
+        {mine.map((x) => (
+          <div key={x.id} className="account-card">
+            <div className="account-text">
+              <div className="vs-key">{x.name}</div>
+              <div className="account-dir">
+                {x.host} · {x.user ? `signed in as ${x.user}` : "not signed in"}
+                {x.existing ? ` · your ${tool} login` : ""}
+              </div>
+            </div>
+            <button className="btn" onClick={() => onLogin(x, name)}>
+              {x.user ? "Sign in again" : "Sign in"}
+            </button>
+            {confirm === x.id ? (
+              <button className="btn danger" title="Its sign-in stays on disk" onClick={() => (setConfirm(null), remove(x.id))}>
+                Remove?
+              </button>
+            ) : (
+              <button className="btn" onClick={() => setConfirm(x.id)}>
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+        {adding ? (
+          <form className="tracker-add" onSubmit={(e) => (e.preventDefault(), setAdding(false), add(e.currentTarget))}>
+            <input name="name" aria-label="Name for the new account" placeholder="Name, e.g. work" required autoFocus data-own-escape onKeyDown={(e) => e.key === "Escape" && setAdding(false)} />
+            <input name="host" aria-label="Server" placeholder={`Server: ${host}, or your own`} data-own-escape onKeyDown={(e) => e.key === "Escape" && setAdding(false)} />
+            <button className="btn primary">Add and sign in</button>
+            <button type="button" className="btn" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <div className="account-actions">
+            {all && !mine.some((x) => x.existing) && (
+              <button className="btn" onClick={existing}>
+                + Use my {tool} login
+              </button>
+            )}
+            <button className="btn" onClick={() => setAdding(true)}>
+              {mine.length ? "+ Add another account" : "+ Add an account"}
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** The account's sign-in command, running in a small terminal inside the settings pop-up. */
 function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => void; onDone: () => void }) {
   useEffect(() => {
     if (login.pane !== undefined && !login.failed) client.focus(login.pane); // after the terminal's own effect

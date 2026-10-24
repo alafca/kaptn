@@ -237,7 +237,7 @@ mod tests {
     use super::*;
 
     fn done(merged: bool, unpushed: u32, changed: u32) -> Finished {
-        Finished { tree: Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-3".into(), base: "main".into() }, pane: None, pr: "https://github.com/o/r/pull/71".into(), merged, unpushed, changed }
+        Finished { tree: Tree { repo: "r".into(), path: "p".into(), branch: "kaptn/claude-3".into(), base: "main".into(), issue: None }, pane: None, pr: "https://github.com/o/r/pull/71".into(), merged, unpushed, changed }
     }
 
     #[test]

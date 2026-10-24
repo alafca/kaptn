@@ -274,8 +274,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   overflow: hidden;
 }
 .leaf.focused { border-color: var(--accent); }
-.leaf-branch, .leaf-ci { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
-.leaf-branch:hover, .leaf-ci:hover { color: var(--text); background: var(--hover); }
+.leaf-branch, .leaf-ci, .leaf-issue { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--muted); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
+.leaf-branch:hover, .leaf-ci:hover, .leaf-issue:hover { color: var(--text); background: var(--hover); }
 .leaf-ci.passing { color: var(--success); }
 .leaf-ci.failing { color: var(--danger); }
 .leaf-switch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--warning); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
@@ -1079,3 +1079,14 @@ label.set-row { cursor: pointer; }
 .fe-run { width: min(560px, 92vw); height: auto; max-height: calc(100vh - 32px); }
 .fe-run-body { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5) var(--sp-6); }
 .fe-run-body textarea, .fe-run-body input { width: 100%; padding: var(--sp-3) var(--sp-4); }
+
+/* Issues (Issues.tsx): where they come from, then the list */
+.issues .page-body { overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-5); width: 100%; max-width: 1080px; margin: 0 auto; padding: var(--sp-7) var(--sp-6); }
+.issues-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-5); color: var(--muted); font-size: var(--text-xs); }
+.issues-source .mono { color: var(--text); }
+.issues-mine { display: inline-flex; align-items: center; gap: var(--sp-3); font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
+.issues-search { width: 200px; }
+.issues-error { border: 1px solid var(--border); background: var(--panel); }
+/* adding a tracker account: its name and server, then add */
+.tracker-add { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
+.tracker-add input { flex: 1 1 160px; min-width: 0; }

@@ -26,6 +26,7 @@ mod settings;
 mod ship;
 mod statusline;
 mod switch;
+mod trackers;
 mod usage;
 mod wake;
 mod watches;

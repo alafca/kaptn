@@ -213,7 +213,7 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 // ---- the rows ----
 
 /** A row: its mark, what it is, a detail after it; a click goes to it. `actions`: buttons beside it. */
-type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
+export type Row = { key: string; state?: string; text: string; meta?: string; title?: string; mono?: boolean; go: () => void; actions?: { label: string; run: () => void }[] };
 
 /** The row beside `from`'s (after it, else before): where the keyboard goes when its row may go. */
 const nextRow = (from: HTMLElement) => {
@@ -223,7 +223,7 @@ const nextRow = (from: HTMLElement) => {
 
 /** A box of rows, their count in its strip; `empty`: what it says with none. `limit`: at most that
  *  many shown, the rest behind "Show all". */
-function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
+export function Rows({ title, rows, empty, tone, limit, action }: { title: string; rows: Row[]; empty: string; tone?: "needs"; limit?: number; action?: React.ReactNode }) {
   const [all, setAll] = useState(false);
   const more = limit !== undefined && rows.length > limit;
   const toggle = more && (

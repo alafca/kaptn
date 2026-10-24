@@ -22,7 +22,12 @@ const state = mkdtempSync(join(tmpdir(), "kaptn-e2e-"));
 const fakeScript = new URL("../kaptn/fake-agent.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
 mkdirSync(join(state, "agents"));
 writeFileSync(join(state, "agents", "fake.toml"), readFileSync(new URL("../kaptn/fake-agent.toml", import.meta.url), "utf8").replaceAll("{script}", fakeScript).replaceAll("{home}", join(state, "fake-home").replace(/\\/g, "/")));
+// A fake gh (kaptn/fake-gh.mjs) first on the instance's PATH, for its issue trackers.
+const fakeGh = new URL("../kaptn/fake-gh.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
+mkdirSync(join(state, "bin"));
+writeFileSync(join(state, "bin", "gh.cmd"), `@node "${fakeGh}" %*\r\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PATH = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
 
 // ---- start the isolated instance ----
 const TARGET = new URL("../target/test", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
@@ -39,6 +44,8 @@ const app = spawn(`pnpm tauri dev -c "${overrides}"`, {
   env: {
     ...process.env,
     KAPTN_STATE_DIR: state,
+    // Windows spells it Path: one key, or the child gets two.
+    [PATH]: `${join(state, "bin")};${process.env[PATH]}`,
     CARGO_TARGET_DIR: TARGET,
     WEBVIEW2_USER_DATA_FOLDER: join(state, "webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}`,
@@ -1106,6 +1113,63 @@ step("an archived worktree: under Conversations, restored from its branch on ori
   const id = await t.js(`(async () => (await ${c}.request({ t: "list" })).panes.find((p) => p.worktree === "kaptn/e2e-done").id)()`);
   await t.js(`(async () => ${c}.request({ t: "worktreeend", pane: ${id}, merge: false }).then(() => 1))()`);
   await t.until(`!${panes}.includes(${id})`, "its pane closed");
+  await t.js(`document.querySelector(".workspace").click()`);
+  await t.until(`${panes}.length > 0`, "a workspace with panes");
+});
+step("issues: two GitHub accounts, one signed in from Settings; a folder linked to one lists its issues; an agent started on one works on it in a worktree", async (t) => {
+  const repo = join(state, "issue-repo");
+  mkdirSync(repo);
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=e2e", "-c", "user.email=e2e@e2e", "commit", "-q", "--allow-empty", "-m", "init");
+  git("remote", "add", "origin", "https://github.com/e2e/demo.git");
+  await editLayout((layout) => layout.workspaces.push({ id: "w-issues", path: repo, tab: "t-issues", tabs: [{ id: "t-issues", root: null }] }));
+  // Settings: the usual gh login, then an account of kaptn's, signed in there.
+  await t.key("Ctrl+Shift+,");
+  await t.until(`!!document.querySelector(".settings")`, "settings");
+  await t.js(`[...document.querySelectorAll(".settings-tabs [role=tab]")].find((b) => b.textContent === "Issue trackers").click()`);
+  await t.until(`[...document.querySelectorAll(".settings .btn")].some((b) => b.textContent === "+ Use my gh login")`, "GitHub's accounts");
+  await t.js(`[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === "+ Use my gh login").click()`);
+  await t.until(`(document.querySelector(".settings .account-card .account-dir")?.textContent ?? "").includes("signed in as e2e")`, "the usual login, signed in");
+  await t.js(`[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === "+ Add another account").click()`);
+  await t.until(`document.activeElement?.name === "name"`, "the new account's name");
+  await t.type("work");
+  await t.key("Enter");
+  // The sign-in (the fake gh's) ends by itself, and the accounts come back.
+  await t.until(`[...document.querySelectorAll(".settings .account-dir")].some((e) => e.textContent.includes("signed in as e2e-work"))`, "the new account, signed in");
+  await axe(t, "issue trackers");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings")`, "settings closed");
+  // Issues: two accounts on github.com, so the folder needs one chosen.
+  await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Issues").click()`);
+  await t.until(`!!document.querySelector(".issues")`, "the issues view");
+  const pick = (sel, value) => t.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await pick(".issues select[aria-label=Workspace]", repo);
+  await t.until(`/several accounts/.test(document.querySelector(".issues-error")?.textContent ?? "")`, "asked which account");
+  await pick(".issues-source select", "gh-work");
+  await t.until(`[...document.querySelectorAll(".issues .box-row-text")].map((e) => e.textContent).join("|") === "#7 Crash on start|#8 Docs typo"`, "its issues, from the account chosen");
+  await t.js(`document.querySelector(".issues-mine input").click()`);
+  await t.until(`document.querySelectorAll(".issues .box-row-text").length === 1`, "only those assigned to it");
+  await axe(t, "issues");
+  // Agents ask kaptn for issues too.
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const cli = spawnSync(exe, ["home", "issues"], { cwd: repo, encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.match(cli.stdout, /^#7\tCrash on start\tbug\t/m, cli.stderr);
+  // Started on #7: an agent in a worktree of its own, the issue in its header and in its task.
+  await t.js(`[...document.querySelectorAll(".issues .box-line .btn")].find((b) => b.textContent === "Start").click()`);
+  await t.until(`document.querySelector(".palette-title")?.textContent === "#7 · Which agent?"`, "which agent");
+  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("Fake")).click()`);
+  await t.until(`document.querySelector(".stage .leaf-issue")?.textContent.trim() === "#7"`, "the issue, in its header");
+  await t.until(`document.querySelector(".workspace.active")?.dataset.path === ${JSON.stringify(repo)}`, "in the folder's workspace");
+  const c = `(await import("/src/client.ts")).client`;
+  const pane = await t.js(`(async () => (await ${c}.request({ t: "list" })).panes.find((p) => p.issue?.number === 7))()`);
+  assert.match(pane.worktree, /^kaptn\/fake-\d+-issue-7$/);
+  await t.until(`(async () => (await ${c}.request({ t: "result", id: ${pane.id} }).catch(() => ({ text: "" }))).text.includes("read issue 7"))()`, "the agent read the issue");
+  const task = readFileSync(join(state, `issue-repo-${pane.worktree.slice("kaptn/".length)}`, ".kaptn", "in", `${pane.id}.md`), "utf8");
+  assert.match(task, /Work on GitHub issue #7 in e2e\/demo: Crash on start/);
+  assert.match(task, /<comment author="reporter"[^>]*>\nStill crashes\.\n<\/comment>/);
+  await t.js(`(async () => ${c}.request({ t: "worktreeend", pane: ${pane.id}, merge: false }).then(() => 1))()`);
+  await t.until(`!${panes}.includes(${pane.id})`, "its pane closed");
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });

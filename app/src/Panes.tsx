@@ -4,8 +4,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { ArrowRightLeft, Check, CircleDashed, GitBranch, Hourglass, RotateCw, X } from "lucide-react";
-import type { Ship } from "./protocol";
+import { ArrowRightLeft, Check, CircleDashed, CircleDot, GitBranch, Hourglass, RotateCw, X } from "lucide-react";
+import type { IssueRef, Ship } from "./protocol";
 import { Dot, Rename } from "./widgets";
 import { time } from "./format";
 
@@ -112,6 +112,8 @@ type SplitProps = {
   onSwitch: (id: number) => void;
   /** The branch of a pane's own worktree, if it has one. */
   branch: (id: number) => string | undefined;
+  /** The issue its worktree was started for, if one. */
+  issue: (id: number) => IssueRef | undefined;
   /** Opens what the pane changed, to review. */
   onReview: (id: number) => void;
   /** The latest CI run on its worktree's branch, once pushed; `onOpen` opens its page. */
@@ -202,7 +204,7 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state, resume time and reload too. */
-function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, onReview, ci, onOpen, renaming, onRename, onStartRename, onReload, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, issue, onReview, ci, onOpen, renaming, onRename, onStartRename, onReload, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -214,6 +216,7 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
     >
       {pane && <Dot state={state(id)} />}
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
+      {pane && <IssueBadge issue={issue(id)} onOpen={onOpen} />}
       {pane && branch(id) && (
         <button className="leaf-branch" tabIndex={-1} title="The branch of this pane's worktree. Click to review the changes." onMouseDown={(e) => e.stopPropagation()} onClick={() => onReview(id)}>
           <GitBranch size={11} aria-hidden /> {branch(id)}
@@ -272,6 +275,16 @@ function CiBadge({ ci, onOpen }: { ci?: Ship["ci"]; onOpen: (url: string) => voi
   return (
     <button className={"leaf-ci " + ci.state} tabIndex={-1} title="The latest CI run on this branch. Click to open it." onMouseDown={(e) => e.stopPropagation()} onClick={() => onOpen(ci.url)}>
       <Icon size={11} aria-hidden /> CI {ci.state}
+    </button>
+  );
+}
+
+/** The issue a pane works on: its number; a click opens it on the web. */
+function IssueBadge({ issue, onOpen }: { issue?: IssueRef; onOpen: (url: string) => void }) {
+  if (!issue) return null;
+  return (
+    <button className="leaf-issue" tabIndex={-1} title={`Working on issue #${issue.number}: ${issue.title}. Click to open it.`} onMouseDown={(e) => e.stopPropagation()} onClick={() => onOpen(issue.url)}>
+      <CircleDot size={11} aria-hidden /> #{issue.number}
     </button>
   );
 }

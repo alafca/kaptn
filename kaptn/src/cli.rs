@@ -377,6 +377,17 @@ enum HomeCmd {
         #[arg(long)]
         folder: Option<String>,
     },
+    /// The open issues of this folder's repository (GitHub, GitLab), latest change first: number,
+    /// title, labels, assignees, address.
+    Issues {
+        /// Only those assigned to you.
+        #[arg(long)]
+        mine: bool,
+        #[arg(long, default_value = "")]
+        search: String,
+    },
+    /// An issue with its comments. No number: the one this pane was started for.
+    Issue { number: Option<u64> },
 }
 
 /// Runs one `kaptn home` command; the exit code.
@@ -408,7 +419,32 @@ fn home_command(cmd: HomeCmd, as_json: bool) -> anyhow::Result<()> {
         HomeCmd::Archived => out(json!({"t": "archives"}), &archived_text),
         HomeCmd::Open { folder, name } => out(json!({"t": "workspaceopen", "path": absolute(&folder), "name": name}), &|r| text_of(&r["id"])),
         HomeCmd::Sessions { folder } => out(json!({"t": "sessions"}), &|r| sessions_text(r, folder.as_deref())),
+        HomeCmd::Issues { mine, search } => out(json!({"t": "issues", "cwd": absolute("."), "mine": mine, "search": search}), &issues_text),
+        // Inside a pane started for an issue, no number and no folder: the daemon knows which.
+        HomeCmd::Issue { number } => out(json!({"t": "issue", "cwd": number.map(|_| absolute(".")), "number": number}), &issue_text),
     }
+}
+
+fn issues_text(r: &Value) -> String {
+    let all = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+    lines(&r["issues"], |i| vec![format!("#{}", i["number"]), text_of(&i["title"]), all(&i["labels"]), all(&i["assignees"]), text_of(&i["url"])])
+}
+
+fn issue_text(r: &Value) -> String {
+    let i = &r["issue"];
+    let mut t = format!("#{} {}
+{}
+by {}
+
+{}
+", i["number"], text_of(&i["title"]), text_of(&i["url"]), text_of(&i["author"]), text_of(&i["body"]).trim());
+    for c in i["comments"].as_array().into_iter().flatten() {
+        t.push_str(&format!("
+--- {} ({})
+{}
+", text_of(&c["author"]), text_of(&c["at"]), text_of(&c["body"]).trim()));
+    }
+    t
 }
 
 fn text_of(v: &Value) -> String {

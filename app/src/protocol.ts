@@ -8,12 +8,21 @@ export type WaitEnd = "done" | "text" | "needs" | "exited" | "timeout";
  *  the account it offers to go on in. `agent`: none for a shell. `parent`: the pane whose agent started
  *  it (none: the user did); `thread`: the Captain chat that did. `asking`: what it needs the user for. `since`: while it works, since when
  *  (unix ms). */
-export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; thread?: number; asking?: string; worktree?: string; since?: number };
+export type PaneInfo = { id: number; title: string; cwd: string; state: PaneState; resume_at: number | null; switch_to?: string; login: boolean; agent: string | null; parent: number | null; thread?: number; asking?: string; worktree?: string; since?: number; issue?: IssueRef };
 /** `limits_help`: what the usage view says before the agent reported any limits. `captain`: it can be
  *  the Captain. `accounts`: it can have accounts in folders of their own (else only its existing login). */
 export type Agent = { id: string; name: string; limits_help: string; captain?: boolean; accounts: boolean };
 /** `existing`: the agent's usual login. `dir`: its config dir (none: the agent's usual one). */
 export type Account = { id: string; agent: string; name: string; existing?: boolean; dir?: string | null };
+/** An issue tracker's account (trackers.rs): `existing`: the tool's (gh, glab) usual login. `user`:
+ *  who it's signed in as (none: not signed in, or the tool isn't installed). */
+export type TrackerAccount = { id: string; kind: "github" | "gitlab"; name: string; host: string; existing?: boolean; user?: string | null };
+/** Where a folder's issues come from: an account and its repository ("owner/repo"). */
+export type IssueSource = { account: TrackerAccount; repo: string };
+/** An open issue. `updated`: RFC 3339. */
+export type Issue = { number: number; title: string; url: string; labels: string[]; assignees: string[]; author: string; updated: string };
+/** The issue a pane's worktree was started for. */
+export type IssueRef = { number: number; title: string; url: string };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */
 export type Conversation = { agent: string; account: string; id: string; cwd: string; title: string; updated: number };
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
@@ -127,7 +136,7 @@ export type Conflict = { node: string; folder: string; files: string[]; branch: 
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string; worktree?: boolean }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string; worktree?: boolean; issue?: number; tracker?: string }
   | { t: "send"; id: number; text: string; enter?: boolean }
   | { t: "read"; id: number; lines?: number }
   | { t: "wait"; id: number; text?: string; timeout?: number }
@@ -142,6 +151,11 @@ export type Req =
   | { t: "agents" }
   | { t: "addaccount"; agent: string; name: string; existing?: boolean }
   | { t: "removeaccount"; id: string }
+  | { t: "trackers" }
+  | { t: "trackeradd"; kind: TrackerAccount["kind"]; name: string; host?: string; existing?: boolean }
+  | { t: "trackerremove"; id: string }
+  | { t: "trackerlink"; path: string; account: string | null }
+  | { t: "issues"; cwd: string; mine?: boolean; search?: string }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
   | { t: "usage"; offset?: number }
@@ -226,6 +240,9 @@ export type Msg =
   | { t: "waited"; state: WaitEnd; asking?: string }
   | { t: "result"; text: string; path: string }
   | { t: "account"; account: Account }
+  | { t: "trackers"; accounts: TrackerAccount[]; links: Record<string, string> }
+  | { t: "trackeraccount"; account: TrackerAccount }
+  | { t: "issues"; source: IssueSource; issues: Issue[] }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -276,6 +293,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
+  trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

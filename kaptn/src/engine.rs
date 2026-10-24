@@ -1,7 +1,7 @@
 //! What the daemon does: its state (`St`) and the answer to every request (`dispatch`), whoever sends
 //! it. Transport-free: server.rs carries requests in (WebSocket, HTTP) and answers out.
 use crate::pane::{Pane, Spawn};
-use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, Target, WaitEnd};
+use crate::protocol::{AccountInfo, AccountUsage, AgentName, ConfigFile, Msg, PaneState, Req, SpawnReq, Target, TrackerInfo, WaitEnd};
 use crate::settings::Settings;
 use crate::wake::Parent;
 use crate::worktrees::Tree;
@@ -26,6 +26,8 @@ pub struct St {
     /// Workspaces, tabs and split trees (layout.rs).
     pub layout: Mutex<crate::layout::Current>,
     pub accounts: agents::Accounts,
+    /// Issue trackers' accounts, and which folders use which (trackers.rs).
+    pub trackers: crate::trackers::Trackers,
     pub settings: Mutex<Settings>,
     /// Asks the saver thread to write `panes.json` (saved.rs).
     pub save: std::sync::mpsc::SyncSender<()>,
@@ -67,6 +69,8 @@ impl St {
 
 /// A request's answer: ready now, or later (slow work, which mustn't hold up the sender's other
 /// requests and terminal input).
+// A reply lives only until it's sent: its size doesn't matter, boxing every one would.
+#[allow(clippy::large_enum_variant)]
 pub enum Answer {
     Now(Msg),
     Later(Pin<Box<dyn Future<Output = Msg> + Send>>),
@@ -204,6 +208,14 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
             }
             Err(e) => Msg::error(e),
         },
+        // The user's to change (a window), not an agent's in a pane.
+        Req::TrackerAdd { .. } | Req::TrackerRemove { .. } | Req::TrackerLink { .. } if by.pane.is_some() => Msg::error("that's the user's to change, in Settings"),
+        Req::Trackers => return blocking(move || trackers_msg(&st2)),
+        Req::TrackerAdd { kind, name, host, existing } => st.trackers.add(kind, &name, &host, existing).map_or_else(Msg::error, |account| Msg::TrackerAccount { account }),
+        Req::TrackerRemove { id } => st.trackers.remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
+        Req::TrackerLink { path, account } => return blocking(move || st2.trackers.link(Path::new(&path), account.as_deref()).map_or_else(Msg::error, |()| Msg::Ok)),
+        Req::Issues { cwd, mine, search } => return blocking(move || st2.trackers.issues(Path::new(&cwd), mine, search.trim()).map_or_else(Msg::error, |(source, issues)| Msg::Issues { source: Box::new(source), issues })),
+        Req::Issue { cwd, number } => return blocking(move || issue_msg(&st2, by, cwd, number)),
         Req::Config { account } => config_msg(st, &account),
         Req::SetConfig { account, file, key, value } => match config_file(st, &account, &file).and_then(|f| config::write(&f, &key, &value)) {
             Ok(()) => config_msg(st, &account),
@@ -547,6 +559,11 @@ struct LaunchSpec {
 }
 
 fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
+    if let (true, Some(id)) = (s.login, &s.tracker) {
+        let a = st.trackers.get(id).ok_or_else(|| anyhow::anyhow!("no tracker account {id}"))?;
+        let (cmd, env) = st.trackers.login(&a);
+        return Ok(LaunchSpec { cmd, env, title: Some(format!("sign in · {}", a.name)), activity: false, agent: None, login: true, account: None, tail: vec![] });
+    }
     let Some(agent) = &s.agent else {
         let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
         return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None, tail: vec![] });
@@ -611,6 +628,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
             Err(e) => return Msg::error(e),
         }
     }
+    let issue = match s.issue.map(|n| for_issue(st, &mut s, n)).transpose() {
+        Ok(i) => i,
+        Err(e) => return Msg::error(e),
+    };
     let mut spec = match launch_spec(st, &s) {
         Ok(s) => s,
         Err(e) => return Msg::error(e),
@@ -627,6 +648,9 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         Ok(m) => m,
         Err(e) => return Msg::error(e),
     };
+    if let Some(t) = s.tree.as_mut().filter(|t| t.issue.is_none()) {
+        t.issue = issue;
+    }
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
         // A helper that ended on its own (not closed): the pane or thread that started it hears of it.
@@ -658,6 +682,8 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
         st3.emit(0, &m)
     };
     let start_dir = start_of(&s);
+    // The folder's tracker account, for gh or glab run in it.
+    spec.env.extend(st.trackers.pane_env(&start_dir));
     let mut resumed = None;
     if let Some((agent, config)) = &spec.agent {
         resumed = s.session.as_deref().filter(|id| resume_session(agent, config, &start_dir, id, &mut spec.cmd)).map(String::from);
@@ -758,10 +784,23 @@ fn new_worktree(s: &mut SpawnReq, id: u32) -> anyhow::Result<Unmade> {
     if !s.worktree || s.tree.is_some() {
         return Ok(Unmade(None));
     }
-    let (tree, start) = crate::worktrees::for_pane(&start_of(s), &format!("{}-{id}", s.agent.as_deref().unwrap_or("shell")))?;
+    let issue = s.issue.map_or_else(String::new, |n| format!("-issue-{n}"));
+    let (tree, start) = crate::worktrees::for_pane(&start_of(s), &format!("{}-{id}{issue}", s.agent.as_deref().unwrap_or("shell")))?;
     s.cwd = Some(start.to_string_lossy().into());
     s.tree = Some(Box::new(tree.clone()));
     Ok(Unmade(Some(tree)))
+}
+
+/// An agent pane for issue `n` of the folder's repository: in a worktree of its own, the issue for
+/// its first prompt. The issue, for the worktree to keep.
+fn for_issue(st: &St, s: &mut SpawnReq, n: u64) -> anyhow::Result<crate::trackers::IssueRef> {
+    anyhow::ensure!(s.agent.is_some(), "an issue is worked on by an agent: say which");
+    anyhow::ensure!(s.prompt.is_none() && s.session.is_none(), "an issue's pane starts with the issue, not a prompt or a past conversation");
+    let (source, d) = st.trackers.issue(&start_of(s), n)?;
+    s.prompt = Some(crate::trackers::task(&source, &d));
+    s.worktree = true;
+    s.name = s.name.take().or_else(|| Some(format!("#{n} {}", d.issue.title)));
+    Ok(crate::trackers::IssueRef { number: n, title: d.issue.title, url: d.issue.url })
 }
 
 /// Resumes conversation `id` (a pane brought back after a restart) when it still exists; false
@@ -932,6 +971,26 @@ fn open_in_editor(path: &Path) -> anyhow::Result<()> {
     }
     std::process::Command::new(crate::links::OPENER).arg(path).spawn()?;
     Ok(())
+}
+
+/// The trackers' accounts with who each is signed in as (each asks its tool: on the blocking pool).
+fn trackers_msg(st: &St) -> Msg {
+    let (accounts, links) = st.trackers.list();
+    let accounts = std::thread::scope(|s| {
+        let asks: Vec<_> = accounts.into_iter().map(|a| s.spawn(move || TrackerInfo { user: st.trackers.user(&a), account: a })).collect();
+        asks.into_iter().map(|h| h.join().expect("asking a tracker")).collect()
+    });
+    Msg::Trackers { accounts, links }
+}
+
+/// An issue with its comments: `number` in `cwd`'s repository, or else the one the asking pane's
+/// worktree was started for (`kaptn home issue` inside it).
+fn issue_msg(st: &St, by: Caller, cwd: Option<String>, number: Option<u64>) -> Msg {
+    let pane = by.pane.and_then(|id| st.pane(id));
+    let mine = pane.as_ref().and_then(|p| p.tree.as_ref()?.issue.as_ref().map(|i| i.number));
+    let Some(n) = number.or(mine) else { return Msg::error("which issue? Give its number (this pane wasn't started for one)") };
+    let Some(cwd) = cwd.or_else(|| pane.map(|p| p.cwd.lock().unwrap().clone())) else { return Msg::error("which folder's issue?") };
+    st.trackers.issue(Path::new(&cwd), n).map_or_else(Msg::error, |(source, issue)| Msg::Issue { source: Box::new(source), issue: Box::new(issue) })
 }
 
 fn accounts_msg(st: &St) -> Msg {
