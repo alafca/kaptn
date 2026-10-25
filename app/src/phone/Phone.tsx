@@ -3,7 +3,7 @@
 // daemon as the window is (useDaemon); what this phone may do comes from the daemon (DeviceMe), and
 // what it may not isn't offered.
 import { useCallback, useEffect, useState } from "react";
-import { Anchor, ChevronLeft, House } from "lucide-react";
+import { Anchor, ChevronLeft, House, LayoutGrid } from "lucide-react";
 import { client } from "../client";
 import { Captain } from "../Captain";
 import { useSeen } from "../chat";
@@ -13,8 +13,16 @@ import { useDaemon } from "../useDaemon";
 import { Confirm, ContextMenu, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
 import { Now } from "./Now";
 import { PaneView } from "./PaneView";
+import { Workspaces } from "./Workspaces";
 
-type View = { k: "now" } | { k: "captain" } | { k: "pane"; id: number };
+type View = { k: "now" } | { k: "workspaces" } | { k: "captain" } | { k: "pane"; id: number };
+const NAV = [
+  ["now", House, "Now"],
+  ["workspaces", LayoutGrid, "Workspaces"],
+  ["captain", Anchor, "Captain"],
+] as const;
+/** Where a menu opens: at the tap, or (from the keyboard) near the top. */
+const at = (e: React.MouseEvent | React.KeyboardEvent) => ("clientX" in e ? { x: e.clientX, y: e.clientY } : { x: 16, y: 120 });
 
 export function Phone({ paired, error }: { paired: boolean; error?: string }) {
   if (!paired)
@@ -55,10 +63,11 @@ function Paired() {
     }));
     setPick({ title: `#${issue.number} · Which agent?`, items });
   };
-  const at = (e: React.MouseEvent | React.KeyboardEvent) => ("clientX" in e ? { x: e.clientX, y: e.clientY } : { x: 16, y: 120 });
   const body =
     view.k === "pane" ? (
       <PaneView id={view.id} pane={d.panes[view.id]} layout={layout} panes={d.panes} typing={!!me?.perms.typing} report={report} />
+    ) : view.k === "workspaces" ? (
+      <Workspaces layout={layout} panes={d.panes} onPane={(id) => setView({ k: "pane", id })} />
     ) : view.k === "captain" ? (
       <div className={"phone-captain" + (chats ? " list" : "")}>
         <Captain
@@ -90,15 +99,7 @@ function Paired() {
     );
   return (
     <div className="phone-app">
-      <header className="phone-head">
-        {view.k !== "now" && (
-          <button className="phone-back" aria-label="Back" onClick={() => setView({ k: "now" })}>
-            <ChevronLeft size={20} aria-hidden />
-          </button>
-        )}
-        <span className="phone-brand">KAPTN</span>
-        <span className="phone-who">{me?.name ?? ""}</span>
-      </header>
+      <Head back={view.k === "now" ? undefined : () => setView({ k: "now" })} who={me?.name} />
       {d.status && (
         <div className={"phone-toast " + d.status.kind} role="status">
           {d.status.text}
@@ -106,16 +107,30 @@ function Paired() {
       )}
       <main className="phone-body">{body}</main>
       <nav className="phone-nav" aria-label="Views">
-        <button aria-current={view.k === "now"} onClick={() => setView({ k: "now" })}>
-          <House size={20} aria-hidden /> Now
-        </button>
-        <button aria-current={view.k === "captain"} onClick={() => setView({ k: "captain" })}>
-          <Anchor size={20} aria-hidden /> Captain
-        </button>
+        {NAV.map(([k, Icon, label]) => (
+          <button key={k} aria-current={view.k === k} onClick={() => setView({ k })}>
+            <Icon size={20} aria-hidden /> {label}
+          </button>
+        ))}
       </nav>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {confirm && <Confirm title={confirm.title} body={confirm.body} confirm={confirm.action} onConfirm={confirm.run} onClose={() => setConfirm(null)} />}
       {pick && <Palette title={pick.title} items={pick.items} onClose={() => setPick(null)} />}
     </div>
+  );
+}
+
+/** The top strip: Back (but on Now), kaptn, and this phone's name. */
+function Head({ back, who }: { back?: () => void; who?: string }) {
+  return (
+    <header className="phone-head">
+      {back && (
+        <button className="phone-back" aria-label="Back" onClick={back}>
+          <ChevronLeft size={20} aria-hidden />
+        </button>
+      )}
+      <span className="phone-brand">KAPTN</span>
+      <span className="phone-who">{who}</span>
+    </header>
   );
 }
