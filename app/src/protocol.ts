@@ -30,7 +30,7 @@ export type Perms = { answer: boolean; drive: boolean; typing: boolean };
 export type Device = { id: string; name: string; perms: Perms; added: number; seen: number };
 /** Tailscale on this computer: `name` is its private address (`pc.tailnet.ts.net`); `serving`: it
  *  brings that address to kaptn's door. */
-export type Tailscale = { installed: boolean; running: boolean; name: string | null; serving: boolean };
+export type Tailscale = { installed: boolean; running: boolean; name: string | null; https: boolean; serving: boolean };
 /** The issue a pane's worktree was started for. */
 export type IssueRef = { number: number; title: string; url: string };
 /** A conversation an account has, to resume: newest first. `updated`: unix ms. */

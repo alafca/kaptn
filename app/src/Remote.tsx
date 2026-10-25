@@ -5,10 +5,10 @@
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import { ago } from "./format";
-import type { Device, KaptnSettings, Perms } from "./protocol";
+import type { Device, KaptnSettings, Perms, Tailscale } from "./protocol";
 import { Group, SetRow, Toggle } from "./widgets";
 
-type Status = { open: boolean; port: number; tailscale: { installed: boolean; running: boolean; name: string | null; serving: boolean }; devices: Device[] };
+type Status = { open: boolean; port: number; tailscale: Tailscale; devices: Device[] };
 type Pairing = { link: string; svg: string; minutes: number; private: boolean };
 
 /** What a device may do, as switches; watching is always allowed. */
@@ -24,6 +24,12 @@ export function RemoteAccess({ settings }: { settings: KaptnSettings | null }) {
   const fail = (e: Error) => setError(e.message);
   const load = () => client.request({ t: "remotestatus" }).then((m) => (setStatus(m), setError("")), fail);
   useEffect(() => void load(), [settings?.remote]);
+  // Back from Tailscale's admin page (in the browser): what changed there shows.
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, []);
   if (!settings) return <p className="settings-help">Loading…</p>;
   const on = settings.remote;
   const toggle = (v: boolean) => void client.request({ t: "setsetting", key: "remote", value: v }).catch(fail);
@@ -56,6 +62,14 @@ function TailscaleRow({ status, reload, fail }: { status: Status; reload: (s: St
       </SetRow>
     );
   if (!ts.running || !ts.name) return <SetRow title="Tailscale isn't connected" help="Open Tailscale on this computer and sign in, then come back here." />;
+  if (!ts.https && !ts.serving)
+    return (
+      <SetRow title="Turn on HTTPS on Tailscale" help="In Tailscale's admin page, DNS: keep MagicDNS on and enable HTTPS Certificates, once for your network. Then come back here.">
+        <button className="btn" onClick={() => void client.request({ t: "openlink", target: "https://login.tailscale.com/admin/dns" })}>
+          Open the DNS page
+        </button>
+      </SetRow>
+    );
   const address = `https://${ts.name}:${status.port}`;
   return (
     <>

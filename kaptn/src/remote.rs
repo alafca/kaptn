@@ -337,6 +337,9 @@ pub struct Tailscale {
     pub installed: bool,
     pub running: bool,
     pub name: Option<String>,
+    /// The tailnet gives this computer HTTPS certificates (its admin's DNS page turns them on);
+    /// `serve` needs them.
+    pub https: bool,
     pub serving: bool,
 }
 
@@ -355,8 +358,9 @@ pub fn tailscale_status(port: u16) -> Tailscale {
     let s = json(status.args(["status", "--json"])).unwrap_or_default();
     let running = s["BackendState"] == "Running";
     let name = s["Self"]["DNSName"].as_str().map(|n| n.trim_end_matches('.').to_string()).filter(|n| !n.is_empty());
+    let https = s["CertDomains"].as_array().is_some_and(|d| !d.is_empty());
     let serve = tailscale().and_then(|mut c| json(c.args(["serve", "status", "--json"]))).unwrap_or_default();
-    Tailscale { installed: true, running, name, serving: serves(&serve, port) }
+    Tailscale { installed: true, running, name, https, serving: serves(&serve, port) }
 }
 
 /// `tailscale serve status --json` proxies something to kaptn's door.
@@ -369,6 +373,8 @@ fn serves(status: &serde_json::Value, port: u16) -> bool {
 /// network only, never Funnel's public internet) to kaptn's door, or that undone.
 pub fn tailscale_serve(on: bool, port: u16) -> anyhow::Result<()> {
     let mut c = tailscale().ok_or_else(|| anyhow::anyhow!("Tailscale isn't installed: get it from https://tailscale.com/download and sign in, then try again"))?;
+    // Without certificates, `serve` stops to ask for them in a browser, and this would wait on it.
+    anyhow::ensure!(!on || tailscale_status(port).https, "turn on HTTPS certificates for your Tailscale network first (its admin page, DNS), then try again");
     let https = format!("--https={port}");
     let target = format!("http://127.0.0.1:{port}");
     let args: Vec<&str> = if on { vec!["serve", "--bg", &https, &target] } else { vec!["serve", &https, "off"] };

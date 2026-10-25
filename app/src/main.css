@@ -641,6 +641,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .set-card .switch-list { padding: 0 var(--sp-5) var(--sp-4) calc(var(--sp-5) + var(--sp-6)); }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); min-height: var(--box-row); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--border); }
 .box-head + .set-row { border-top: 0; }
+/* A note straight in a card lines up with its rows. */
+.set-card > .settings-help { margin: 0; padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--border); }
+.box-head + .settings-help { border-top: 0; }
 label.set-row { cursor: pointer; }
 .set-row b { display: block; font-weight: 600; }
 .set-row select, .set-row input { flex: none; width: 220px; }

@@ -1087,8 +1087,9 @@ fn remote_msg(st: &St) -> Msg {
 /// A pairing on offer, as the link a device opens on this computer's private address.
 fn pairing_msg(st: &St, perms: crate::remote::Perms) -> Msg {
     let port = st.settings.lock().unwrap().remote_port;
-    // No Tailscale: a link for this computer only (to try it in a browser here).
-    let name = crate::remote::tailscale_status(port).name;
+    // Not served on Tailscale yet: a link for this computer only (to try it in a browser here).
+    let ts = crate::remote::tailscale_status(port);
+    let name = ts.name.filter(|_| ts.serving);
     let (link, svg) = crate::remote::pairing_link(name.as_deref(), port, &crate::remote::offer(perms));
     Msg::Pairing { link, svg, minutes: 5, private: name.is_some() }
 }
