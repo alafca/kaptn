@@ -248,7 +248,7 @@ pub async fn daemon() -> anyhow::Result<()> {
         next_conn: AtomicU64::new(1),
         // As it was saved: the panes it holds come back below, into their places (fitting it to no
         // panes now would empty every tab, and each pane coming back would get a new one).
-        layout: Mutex::new(layout::Current { layout: startup_state(&layout::path()).filter(|l: &layout::Layout| !l.workspaces.is_empty()).unwrap_or_else(|| layout::Layout::fit(None, &[])), rev: 0 }),
+        layout: Mutex::new(layout::Current { layout: startup_state(&layout::path()).filter(|l: &layout::Layout| !l.workspaces.is_empty()).unwrap_or_else(|| layout::Layout::fit(None, &[], &[])), rev: 0 }),
         accounts: agents::Accounts::new(&state_dir()),
         trackers: crate::trackers::Trackers::new(&state_dir()),
         settings: Mutex::new(settings::load()),
@@ -268,10 +268,12 @@ pub async fn daemon() -> anyhow::Result<()> {
     crate::runner::resume(&st);
     crate::runner::spawn_thread(st.clone());
     {
-        // Back in shape over the panes that came back (a pane the layout lacked gets a tab).
+        // Back in shape over the panes that came back (a pane the layout lacked gets a tab, but a
+        // Captain chat's agents: they're its).
         let alive: Vec<u32> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.id).collect();
+        let apart: Vec<u32> = st.all_panes().iter().filter(|p| p.parent_thread().is_some()).map(|p| p.id).collect();
         let mut cur = st.layout.lock().unwrap();
-        cur.layout = layout::Layout::fit(Some(cur.layout.clone()), &alive);
+        cur.layout = layout::Layout::fit(Some(cur.layout.clone()), &alive, &apart);
     }
     layout::persist(&st);
     write_atomic(&info_path(), &serde_json::to_vec(&info)?)?;

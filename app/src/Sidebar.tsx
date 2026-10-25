@@ -21,8 +21,10 @@ type Props = {
   onGoto: (i: number) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, w: Workspace) => void;
   onNew: () => void;
-  /** A pane in a workspace's list: show it. */
+  /** A pane in a workspace's list (or the Captain's): show it. */
   onPane: (id: number) => void;
+  /** The agents Captain chats started: they're in no workspace, listed under the Captain. */
+  helpers: number[];
   /** What fills the right side instead of a workspace, if anything. */
   main: Main;
   /** The Captain's chats: one waiting for the user, working, or done since seen (its row's dot). */
@@ -59,7 +61,30 @@ const VIEWS = [
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;
 
-export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, onPane, main, captain, needs, onMain, onSettings, narrow, onToggle }: Props) {
+/** Shows or hides `what` (a workspace's panes, the Captain's agents) below its row. */
+function Chevron({ open, what, onToggle }: { open: boolean; what: string; onToggle: () => void }) {
+  const says = `${open ? "Hide" : "Show"} ${what}`;
+  return (
+    <button className="ws-chev" aria-expanded={open} aria-label={says} title={says} onClick={onToggle}>
+      <ChevronRight size={14} aria-hidden />
+    </button>
+  );
+}
+
+/** A pane's row in a list under the Captain or a workspace. */
+function PaneRow({ id, layout, panes, onPane }: { id: number; layout: Layout; panes: Panes; onPane: (id: number) => void }) {
+  return (
+    <button className="ws-pane" title="Show this pane" onClick={() => onPane(id)}>
+      <span className="dot-slot">
+        <Dot state={panes[id]?.state} />
+      </span>
+      <span className="box-row-text">{paneName(layout, panes, id)}</span>
+      <span className="box-row-meta">{paneMeta(panes[id])}</span>
+    </button>
+  );
+}
+
+export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onReorder, onGoto, onMenu, onNew, onPane, helpers, main, captain, needs, onMain, onSettings, narrow, onToggle }: Props) {
   const drag = useReorder("y", onReorder);
   /** The workspaces whose panes are listed. */
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -89,14 +114,24 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
               <Dot state={needs ? "needs" : undefined} />
             </>,
           )}
-          {row(
-            "captain",
-            `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
-            <>
-              <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
-              <span className="grow" />
-              <Dot state={captain} />
-            </>,
+          <div className="ws-line">
+            {row(
+              "captain",
+              `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
+              <>
+                <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
+                <span className="grow" />
+                <Dot state={captain} />
+              </>,
+            )}
+            {helpers.length > 0 && <Chevron open={!!open.captain} what="the agents the Captain started" onToggle={() => setOpen((o) => ({ ...o, captain: !o.captain }))} />}
+          </div>
+          {open.captain && helpers.length > 0 && (
+            <div className="ws-panes">
+              {helpers.map((id) => (
+                <PaneRow key={id} id={id} layout={layout} panes={panes} onPane={onPane} />
+              ))}
+            </div>
           )}
         </div>
         <Box
@@ -136,28 +171,12 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
                     <div className="workspace-text">{renaming === w.id ? <Rename value={wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}</div>
                     <span className="box-row-meta">{summary(states)}</span>
                   </div>
-                  {ids.length > 0 && (
-                    <button
-                      className="ws-chev"
-                      aria-expanded={shown}
-                      aria-label={`${shown ? "Hide" : "Show"} the panes of ${wsName(w)}`}
-                      title={shown ? "Hide its panes" : "Show its panes"}
-                      onClick={() => setOpen((o) => ({ ...o, [w.id]: !o[w.id] }))}
-                    >
-                      <ChevronRight size={14} aria-hidden />
-                    </button>
-                  )}
+                  {ids.length > 0 && <Chevron open={shown} what={`the panes of ${wsName(w)}`} onToggle={() => setOpen((o) => ({ ...o, [w.id]: !o[w.id] }))} />}
                 </div>
                 {shown && (
                   <div className="ws-panes">
                     {ids.map((id) => (
-                      <button key={id} className="ws-pane" title="Show this pane" onClick={() => onPane(id)}>
-                        <span className="dot-slot">
-                          <Dot state={panes[id]?.state} />
-                        </span>
-                        <span className="box-row-text">{paneName(layout, panes, id)}</span>
-                        <span className="box-row-meta">{paneMeta(panes[id])}</span>
-                      </button>
+                      <PaneRow key={id} id={id} layout={layout} panes={panes} onPane={onPane} />
                     ))}
                   </div>
                 )}

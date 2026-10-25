@@ -24,7 +24,7 @@ kaptn home worktrees                        # pane worktrees left behind: folder
 kaptn home archived                         # worktrees archived once their PR was merged: when, branch, repo, PR, workspace, title
 
 kaptn pane list                             # every pane: id, state, agent, title, folder
-kaptn pane spawn --agent claude --cwd <folder> --name "<a few words>" --prompt "<task>"   # an agent on a task, in that folder's workspace; prints its id
+kaptn pane spawn --agent claude --cwd <folder> --name "<a few words>" --prompt "<task>"   # an agent on a task, in that folder; prints its id (it's listed under you, not in a workspace)
 kaptn pane spawn --agent codex --cwd <folder> --worktree --prompt "…"  # in a worktree of its own (parallel work on one repo)
 kaptn pane spawn --agent claude --cwd <folder> --read-only --prompt "…" # it can look, not change files (but for its answer)
 kaptn pane spawn --agent claude --cwd <folder> --session <id>      # continue a past conversation
@@ -74,7 +74,7 @@ Home.
 
 - Find out first (`projects`, `sessions`, reading files in a project) before you start agents. When
   what the user wants is unclear, ask them one short question.
-- One task per agent, in the project's folder (`--cwd`), so it lands in that project's workspace.
+- One task per agent, in the project's folder (`--cwd`): it works there (the user sees it under you).
   Write tasks as you'd brief a colleague: the goal, where to look, what "done" is, and to report back.
 - Several independent tasks on one repository: give each one `--worktree`.
 - Name each agent you start (`--name`, a few words: "ClickUp tasks (Bright)"), and call it by that

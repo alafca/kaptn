@@ -37,6 +37,8 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   toggleList: () => void;
   /** Goes to a pane (an agent the Captain started). */
   onPane: (id: number) => void;
+  /** An agent a chat started, shown beside the chat (the window's; they're in no workspace). */
+  helper?: React.ReactNode;
 };
 
 /** What a chat in the list can have done to it, all from its menu (right-click, the menu key):
@@ -92,6 +94,7 @@ export function Captain(p: Props) {
       <div className="cap-body">
         {p.listOpen && <ChatList panes={p.panes} threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onNew={newChat} onHide={p.toggleList} />}
         <Chat key={p.thread ?? "new"} {...p} t={t} known={known} />
+        {p.helper}
       </div>
     </Page>
   );

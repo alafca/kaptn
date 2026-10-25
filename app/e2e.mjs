@@ -864,6 +864,16 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`[...document.querySelectorAll(".captain .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
   const helper = Number(await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.find((p) => p.thread !== undefined)?.id))()`));
   assert.ok(helper > 0, "the window knows which chat started it");
+  // The Captain's, not a workspace's: listed under the Captain, its card opening it beside the chat.
+  assert.ok(!JSON.stringify((await daemon({ t: "layout" })).layout.workspaces).includes(`"pane":${helper}}`), "in no workspace");
+  assert.equal((await daemon({ t: "layout" })).layout.names[helper], "e2e-helper", "named as it was started");
+  await t.until(`!!document.querySelector(".sidebar .ws-chev[aria-label*='Captain']")`, "the Captain's list of agents");
+  await t.click(".sidebar .ws-chev[aria-label*='Captain']");
+  await t.until(`[...document.querySelectorAll(".sidebar .ws-pane")].some((e) => e.textContent.includes("e2e-helper"))`, "listed under the Captain");
+  await t.js(`[...document.querySelectorAll(".captain .msg-agent")].find((e) => e.textContent.includes("e2e-helper")).click()`);
+  await t.until(`!!document.querySelector(".captain .cap-helper .xterm")`, "beside the chat, its terminal");
+  await t.click(".cap-helper button[aria-label=Hide]");
+  await t.until(`!document.querySelector(".cap-helper")`, "hidden again (it goes on)");
   await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.some((p) => p.id === ${helper} && p.state === "done")))()`, "the agent done");
   await say(`fake: run pane result ${helper}`);
   await t.until(`[...document.querySelectorAll(".captain .msg-agent")].some((e) => e.disabled && e.textContent.includes("e2e-helper") && e.textContent.includes("done"))`, "closed: done");

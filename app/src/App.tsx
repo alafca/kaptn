@@ -5,10 +5,10 @@ import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, sameDir, within, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placeNew, reveal, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, within, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
-import { nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
+import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section, type Signable } from "./Settings";
 import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
@@ -222,6 +222,8 @@ export default function App() {
   // The Captain's chat open: the window's, kept across restarts.
   const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);
   const setCaptainThread = (id: number | null) => (setThreadState(id), store("captain-thread", id === null ? "" : String(id)));
+  /** The Captain's agent shown beside its chat, if one is. */
+  const [captainPane, setCaptainPane] = useState<number | null>(null);
   const loadThreads = () => void client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), (e) => setStatus(e.message));
   const [seen, markSeen] = useSeen();
   const [modal, setModalState] = useState<Modal>(null);
@@ -379,8 +381,15 @@ export default function App() {
       setMain(null);
       f(...a);
     };
-  /** A pane in view (a step's, a run's), a main view put away. */
+  /** A pane in view (a step's, a run's), a main view put away; one a Captain chat started (in no
+   *  workspace) beside its chat. */
   const revealPane = (id: number) => {
+    const thread = panes[id]?.thread;
+    if (thread !== undefined && !placed(ref.current!, id)) {
+      // Its chat, unless that was deleted (the agent is shown all the same).
+      if (threads.some((t) => t.id === thread)) setCaptainThread(thread);
+      return (setCaptainPane(id), setMain("captain"));
+    }
     setMain(null);
     update((l) => reveal(l, id));
   };
@@ -842,7 +851,18 @@ export default function App() {
       covered={!!modal}
     />
   );
-  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} onPane={revealPane} />;
+  /** The agent beside the chat: the one opened, while it's open, the chat's own (or one whose chat
+   *  was deleted), and in no workspace. */
+  const helperShown = () => {
+    const thread = captainPane === null ? undefined : panes[captainPane]?.thread;
+    if (thread === undefined || placed(layout, captainPane!)) return null;
+    return thread === captainThread || !threads.some((t) => t.id === thread) ? captainPane : null;
+  };
+  // Hidden or closed: the keyboard goes back to the chat.
+  const hideHelper = () => (setCaptainPane(null), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
+  const renderHelper = (id = helperShown()) =>
+    id !== null && <HelperPane key={id} id={id} name={paneName(layout, panes, id)} state={panes[id].state} onHide={hideHelper} onClose={() => askClose([id], "Close this agent?", "Close", () => (killPane(id), hideHelper()))} />;
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} onPane={revealPane} helper={renderHelper()} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>
@@ -960,6 +980,7 @@ export default function App() {
         onMenu={wsMenu}
         onNew={onStage(startWorkspace)}
         onPane={revealPane}
+        helpers={unplaced(layout, panes).captains}
         main={main}
         captain={captainMark}
         needs={needsYou}

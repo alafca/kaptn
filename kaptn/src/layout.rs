@@ -181,6 +181,12 @@ impl Layout {
         }
     }
 
+    /// Pane `id` called `name` (none, or blank: as it was); whether that changed anything.
+    fn set_name(&mut self, id: u32, name: Option<&str>) -> bool {
+        let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) else { return false };
+        self.names.insert(id.to_string(), n.into()) != Some(n.into())
+    }
+
     /// The workspace pane `pane` is in, else the one on folder `dir`.
     fn workspace_for(&self, pane: Option<u32>, dir: Option<&std::path::Path>) -> Option<usize> {
         let ws = &self.workspaces;
@@ -205,7 +211,8 @@ impl Layout {
     /// A valid layout over the panes that are alive: gone ones dropped (and a tab they leave empty,
     /// with their names), ones it doesn't hold (from an older layout, or none) placed, at least one
     /// workspace, an active workspace and tab (the one it had, still there).
-    pub fn fit(raw: Option<Layout>, alive: &[u32]) -> Layout {
+    /// `apart`: live panes that get no tab of their own (a Captain chat's agents: they're its).
+    pub fn fit(raw: Option<Layout>, alive: &[u32], apart: &[u32]) -> Layout {
         let mut l = raw.filter(|l| !l.workspaces.is_empty()).unwrap_or_else(|| {
             let w = new_workspace("");
             Layout { workspace: w.id.clone(), workspaces: vec![w], names: BTreeMap::new(), views: BTreeMap::new(), factory: None }
@@ -232,7 +239,7 @@ impl Layout {
                 w.tab = w.tabs[0].id.clone();
             }
         }
-        for &p in alive {
+        for &p in alive.iter().filter(|p| !apart.contains(p)) {
             l.place_new(p, None, false, None);
         }
         l
@@ -285,11 +292,14 @@ pub fn place_new(st: &St, id: u32, near: Option<u32>, tab: bool, name: Option<&s
     change(st, true, |l| {
         let before = l.panes().len();
         l.place_new(id, near, tab, cwd);
-        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
-            l.names.insert(id.to_string(), n.into());
-        }
-        l.panes().len() != before
+        let named = l.set_name(id, name);
+        l.panes().len() != before || named
     });
+}
+
+/// A pane placed nowhere (a Captain chat's agent) still gets its `name`.
+pub fn name(st: &St, id: u32, name: Option<&str>) {
+    change(st, true, |l| l.set_name(id, name));
 }
 
 /// Pane `new` takes `old`'s place, focus and name (the same conversation, in another account: switch.rs).
@@ -407,7 +417,7 @@ mod tests {
 
     #[test]
     fn panes_come_and_go() {
-        let mut l = Layout::fit(None, &[]);
+        let mut l = Layout::fit(None, &[], &[]);
         assert_eq!((l.workspaces.len(), l.panes()), (1, vec![]), "a fresh start: one empty workspace");
         l.place_new(1, None, false, None);
         l.place_new(2, Some(1), false, None);
@@ -421,21 +431,26 @@ mod tests {
         l.retain(&|p| p != 1);
         let tab = l.workspaces[0].tabs.iter().find(|t| t.root.is_some()).unwrap();
         assert_eq!((tab.root.clone(), tab.focus), (Some(leaf(2)), Some(2)), "the sibling takes its place, and the focus");
-        let back = Layout::fit(Some(l.clone()), &[2, 5]);
+        let back = Layout::fit(Some(l.clone()), &[2, 5], &[]);
+        // A Captain chat's agent, back after a restart: still in no workspace, its name kept.
+        let mut named = l.clone();
+        named.names.insert("7".into(), "helper".into());
+        let apart = Layout::fit(Some(named), &[2, 7], &[7]);
+        assert!(!apart.panes().contains(&7) && apart.names.get("7").is_some_and(|n| n == "helper"));
         assert_eq!(back.panes(), vec![2, 5], "a pane the layout lacked gets a tab");
-        assert!(Layout::fit(Some(l.clone()), &[]).panes().is_empty());
+        assert!(Layout::fit(Some(l.clone()), &[], &[]).panes().is_empty());
         // A view is a leaf the daemon keeps, pane or not; one no tab holds goes.
         let mut v = l.clone();
         v.place_new(9, None, true, None);
         v.views.insert("9".into(), serde_json::json!({"kind": "flow"}));
         v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
-        let kept = Layout::fit(Some(v), &[2]);
+        let kept = Layout::fit(Some(v), &[2], &[]);
         assert_eq!((kept.panes(), kept.views.keys().cloned().collect::<Vec<_>>()), (vec![2, 9], vec!["9".to_string()]));
     }
 
     #[test]
     fn a_pane_closed_for_good_takes_its_own_tab_along() {
-        let mut l = Layout::fit(None, &[]);
+        let mut l = Layout::fit(None, &[], &[]);
         l.place_new(1, None, false, None);
         l.place_new(2, None, true, None);
         l.place_new(3, None, true, None);
@@ -453,7 +468,7 @@ mod tests {
         let n = l.workspaces[0].tabs.len();
         l.drop_tabs_of(3);
         assert_eq!(l.workspaces[0].tabs.len(), n, "not a tab it shares");
-        let mut one = Layout::fit(None, &[]);
+        let mut one = Layout::fit(None, &[], &[]);
         one.workspaces[0].tabs[0].root = Some(leaf(5)); // its only tab
         one.drop_tabs_of(5);
         assert_eq!(one.workspaces[0].tabs.len(), 1, "a workspace keeps one tab");
@@ -461,7 +476,7 @@ mod tests {
 
     #[test]
     fn a_restart_brings_the_tabs_back_as_they_were() {
-        let mut l = Layout::fit(None, &[]);
+        let mut l = Layout::fit(None, &[], &[]);
         l.place_new(1, None, true, None);
         l.place_new(2, None, true, None);
         l.place_new(3, Some(2), false, None);
@@ -472,13 +487,13 @@ mod tests {
         let tabs = |l: &Layout| l.workspaces[0].tabs.iter().map(|t| t.leaves()).collect::<Vec<_>>();
         assert_eq!(tabs(&l), [vec![], vec![1], vec![2, 3]], "a fresh workspace's empty tab, then two");
 
-        let back = Layout::fit(Some(l.clone()), &[1, 2, 3]);
+        let back = Layout::fit(Some(l.clone()), &[1, 2, 3], &[]);
         assert_eq!(tabs(&back), tabs(&l), "every pane back where it was, no tab added");
         assert_eq!(back.workspaces[0].tab, l.workspaces[0].tab, "the tab that was shown");
         assert!(back.views.is_empty(), "a view whose id a pane has now is gone: the pane is shown");
         assert_eq!(back.names.keys().collect::<Vec<_>>(), ["3"], "names of panes gone are forgotten");
 
-        let without = Layout::fit(Some(l), &[2, 3]);
+        let without = Layout::fit(Some(l), &[2, 3], &[]);
         assert_eq!(tabs(&without), [vec![], vec![2, 3]], "a tab its pane left empty goes; one that was empty stays");
     }
 

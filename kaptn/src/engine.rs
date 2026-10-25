@@ -770,12 +770,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     }
     saved::save(st);
     st.emit(from, &Msg::Pane(p.info()));
-    // A window places the panes it starts itself (it knows where: a split, a tab).
-    if let Some(old) = s.instead {
-        crate::layout::replace(st, old, id);
-    } else if from == 0 && !p.login {
-        crate::layout::place_new(st, id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
-    }
+    place(st, &p, &s, from);
     if let (true, Some((agent, _))) = (s.prompt.is_some() || s.go_on, &p.agent) {
         p.began();
         prompt::watch_asks(p.clone(), agents::agent(agent).map(|a| a.asks.clone()).unwrap_or_default());
@@ -1149,6 +1144,19 @@ fn accounts_msg(st: &St) -> Msg {
     let agents = agents.into_iter().map(|a| AgentName { id: a.id.clone(), name: a.name.clone(), captain: a.headless.is_some(), accounts: a.account_env.is_some(), limits_help: a.limits_help.clone() }).collect();
     let accounts = st.accounts.list().into_iter().map(|a| AccountInfo { dir: st.accounts.config_dir(&a), account: a }).collect();
     Msg::Agents { agents, accounts }
+}
+
+/// Where a new pane goes. A window places the panes it starts itself (it knows where: a split, a
+/// tab); a Captain chat's agents go in no workspace (they're its, shown under it), only named.
+fn place(st: &St, p: &Pane, s: &SpawnReq, from: u64) {
+    if p.parent_thread().is_some() {
+        return crate::layout::name(st, p.id, s.name.as_deref());
+    }
+    if let Some(old) = s.instead {
+        crate::layout::replace(st, old, p.id);
+    } else if from == 0 && !p.login {
+        crate::layout::place_new(st, p.id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
+    }
 }
 
 fn default_shell() -> Vec<String> {

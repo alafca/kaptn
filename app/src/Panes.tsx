@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
-import { ArrowRightLeft, Check, CircleDashed, CircleDot, GitBranch, Hourglass, RotateCw, X } from "lucide-react";
+import { ArrowRightLeft, Check, CircleDashed, CircleDot, GitBranch, Hourglass, PanelRightClose, RotateCw, X } from "lucide-react";
 import type { IssueRef, Ship } from "./protocol";
 import { Dot, Rename } from "./widgets";
 import { time } from "./format";
@@ -201,6 +201,28 @@ export function Terminal({ id, className = "leaf-body" }: { id: number; classNam
     };
   }, [id]);
   return <div className={className} ref={body} />;
+}
+
+/** An agent a Captain chat started, beside the chat (it's in no workspace): its name and state,
+ *  Hide (it keeps working), Close, and its terminal. */
+export function HelperPane({ id, name, state, onHide, onClose }: { id: number; name: string; state?: string; onHide: () => void; onClose: () => void }) {
+  return (
+    <section className="cap-helper" aria-label={name}>
+      <header className="leaf-head">
+        <Dot state={state} />
+        <span className="leaf-title" title={name}>
+          {name}
+        </span>
+        <button className="x" aria-label="Hide" title="Hide it (it keeps working)" onClick={onHide}>
+          <PanelRightClose size={14} aria-hidden />
+        </button>
+        <button className="x" aria-label="Close" title="Close it (stops it)" onClick={onClose}>
+          <X size={14} aria-hidden />
+        </button>
+      </header>
+      <Terminal id={id} />
+    </section>
+  );
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state, resume time and reload too. */

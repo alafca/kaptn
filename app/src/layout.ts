@@ -115,6 +115,17 @@ export function keepView(next: Layout, mine: Layout | null): Layout {
   return { ...next, workspaces, workspace: workspaces.some((w) => w.id === mine.workspace) ? mine.workspace : next.workspace };
 }
 
+/** Whether pane `id` is in a workspace (the Captain's agents aren't). */
+export const placed = (l: Layout, id: number) => l.workspaces.some((w) => w.tabs.some((t) => leaves(t.root).includes(id)));
+
+/** The panes in no workspace: the agents Captain chats started (`captains`; older ones already in a
+ *  tab stay there), and any other (`rest`: one a window hasn't placed yet). */
+export function unplaced(l: Layout, panes: Record<number, { thread?: number }>) {
+  const inTabs = new Set(l.workspaces.flatMap((w) => w.tabs.flatMap((t) => leaves(t.root))));
+  const out = Object.keys(panes).map(Number).filter((id) => !inTabs.has(id));
+  return { captains: out.filter((id) => panes[id].thread !== undefined), rest: out.filter((id) => panes[id].thread === undefined) };
+}
+
 /** The layout with pane `id` in view: its workspace and tab active, the pane focused. */
 export function reveal(l: Layout, id: number): Layout {
   const w = l.workspaces.find((w) => w.tabs.some((t) => leaves(t.root).includes(id)));

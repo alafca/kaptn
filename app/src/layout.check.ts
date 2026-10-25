@@ -1,7 +1,7 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
 import { isHome, shortPath } from "./format.ts";
-import { basename, sameDir, within, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
+import { basename, sameDir, within, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, unplaced, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -70,3 +70,9 @@ assert.deepEqual(namePane(namePane(one, "1", "build"), "1").names, {}, "an empty
   assert.deepEqual(leaves(placeNew(first, 2, "here").workspaces[0].tabs[0].root), [1, 2], "beside, not instead");
 }
 console.log("layout ok");
+
+// The Captain's agents: in no workspace and started by a chat; an older one in a tab stays a pane there.
+{
+  const l: Layout = { workspace: "w", workspaces: [{ id: "w", path: "", tab: "t", tabs: [{ id: "t", root: { pane: 1 } }] }] };
+  assert.deepEqual(unplaced(l, { 1: { thread: 5 }, 2: { thread: 5 }, 3: {} }), { captains: [2], rest: [3] });
+}
