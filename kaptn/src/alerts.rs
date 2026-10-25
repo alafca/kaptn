@@ -1,6 +1,7 @@
 //! Home's feed of what happened that the user should know: a flow run at a checkpoint or ended, an
 //! account out of usage, and what the Captain found on a watch (`kaptn alert`). Each window shows
-//! them under Needs you, with a desktop notification as one comes, until the user clears it.
+//! them under Needs you, with a desktop notification as one comes (and one on the phones that asked
+//! for them: push.rs), until the user clears it.
 use crate::engine::St;
 use crate::protocol::Msg;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,12 @@ pub fn add(st: &St, text: &str, thread: Option<u64>, pane: Option<u32>) {
         let over = all.len().saturating_sub(KEEP);
         all.drain(..over);
     });
+    let open = match (thread, pane) {
+        (Some(t), _) => crate::push::Open::Thread(t),
+        (None, Some(p)) => crate::push::Open::Pane(p),
+        _ => crate::push::Open::Now,
+    };
+    crate::push::tell(st, "kaptn", text, open);
 }
 
 /// Clears alert `id`, or (None) all of them.

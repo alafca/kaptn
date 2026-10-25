@@ -80,6 +80,10 @@ pub enum Req {
     DeviceRemove { id: String },
     /// A device asking what it is and may do (remote.rs answers it).
     DeviceMe,
+    /// The key a phone subscribes to notifications with (push.rs).
+    PushKey,
+    /// A device's own notifications: where they go, or (None) off (remote.rs answers it).
+    PushSet { sub: Option<crate::push::Sub> },
     /// The open issues assigned to each tracker account, in every repository, with the workspace
     /// folder on each one's repository (trackers.rs `mine`).
     MyIssues,
@@ -587,6 +591,7 @@ pub enum Msg {
     MyIssues { issues: Vec<crate::trackers::Mine>, accounts: usize },
     /// The asking device itself: its name and what it may do.
     Device { device: crate::remote::Device },
+    PushKey { key: String },
     /// `open`: the door listens; `port`: where.
     Remote { open: bool, port: u16, tailscale: crate::remote::Tailscale, devices: Vec<crate::remote::Device> },
     /// A pairing on offer: the link a device opens (as a QR code too), good for `minutes`;

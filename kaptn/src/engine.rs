@@ -234,7 +234,8 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::PairStart { perms } => return blocking(move || pairing_msg(&st2, perms)),
         Req::DeviceSet { id, name, perms } => device_set(st, &id, name, perms),
         Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
-        Req::DeviceMe => Msg::error("only a paired device asks what it is"),
+        Req::DeviceMe | Req::PushSet { .. } => Msg::error("only a paired device asks that"),
+        Req::PushKey => crate::push::public_key().map_or_else(Msg::error, |key| Msg::PushKey { key }),
         Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
         Req::Reorder { agents, accounts } => reorder(st, from, agents, &accounts),
         Req::Config { account } => config_msg(st, &account),
@@ -696,6 +697,11 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
                 let st = st3.clone();
                 std::thread::spawn(move || learn_session(&st, id));
                 after_turn(st3.clone(), id);
+            }
+            // On the phones that asked for notifications too.
+            Msg::State { state: PaneState::Needs, asking, .. } => {
+                let name = st3.pane(id).map_or_else(|| format!("pane {id}"), |p| crate::alerts::pane_called(&st3, &p));
+                crate::push::tell(&st3, &format!("{name} needs you"), asking.as_deref().unwrap_or(""), crate::push::Open::Pane(id));
             }
             Msg::Cwd { cwd, .. } => {
                 saved::save(&st3);

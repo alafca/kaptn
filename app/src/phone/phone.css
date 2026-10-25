@@ -6,6 +6,8 @@ body { background: var(--bg); }
 .phone-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-height: 48px; padding: 0 var(--sp-5); padding-top: env(safe-area-inset-top); border-bottom: 1px solid var(--border); background: var(--panel); }
 .phone-back { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-left: calc(-1 * var(--sp-4)); color: var(--text); }
 .phone-who { margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
+.phone-bell { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-right: calc(-1 * var(--sp-3)); color: var(--muted); }
+.phone-bell[aria-pressed="true"] { color: var(--accent); }
 .phone-toast { flex: none; padding: var(--sp-3) var(--sp-5); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); }
 .phone-toast.error { color: var(--danger); }
 .phone-body { flex: 1; min-height: 0; overflow-y: auto; }

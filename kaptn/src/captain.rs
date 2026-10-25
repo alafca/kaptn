@@ -1069,6 +1069,7 @@ async fn approval(st: &Arc<St>, thread: u64, kind: Kind, what: String, req: Req,
     st.captain.approvals.lock().unwrap().insert(id, Waiting { thread, kind, what: what.clone(), tx });
     log(st, thread, json!({"type": "kaptn_approval", "id": id, "kind": kind, "what": what}));
     tell_threads(st);
+    crate::push::tell(st, "The Captain asks", &what, crate::push::Open::Thread(thread));
     match rx.await {
         Ok(Ok(())) => run(st, thread, req, by).await,
         Ok(Err(Some(note))) => Msg::error(format!("{SAID_NO}, and wants this instead: {note}")),

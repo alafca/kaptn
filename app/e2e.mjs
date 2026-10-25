@@ -1245,6 +1245,8 @@ step("remote access: the door opened from Settings; a device paired with a one-t
   };
   await untilDoor(true, "the door open");
   assert.match(await door(), /<title>kaptn<\/title>/, "serving the phone page");
+  const sw = await fetch(`http://127.0.0.1:${port}/sw.js`);
+  assert.equal(sw.headers.get("content-type"), "text/javascript", "and its service worker (notifications), as a script");
   await t.until(`[...document.querySelectorAll(".settings .set-row b")].some((b) => /^Tailscale isn't (installed|connected)$|^Your phone opens$|^This computer on Tailscale$/.test(b.textContent))`, "how Tailscale is");
   await t.until(`[...document.querySelectorAll(".settings .btn")].some((b) => b.textContent === "Show the code")`, "add a phone");
   await axe(t, "remote access");
@@ -1269,6 +1271,18 @@ step("remote access: the door opened from Settings; a device paired with a one-t
   assert.equal((await ask({ t: "list" })).t, "panes", "watching");
   assert.match((await ask({ t: "input", id: 1, data: "x" })).error ?? "", /isn't allowed/, "typing, not allowed it");
   assert.match((await ask({ t: "setsetting", key: "remote", value: false })).error ?? "", /isn't allowed/, "settings stay on the computer");
+  // Its notifications, turned on and off from the phone: the computer's key to subscribe with, and
+  // the subscription kept with the device (push.rs; the push service itself isn't reached here).
+  const { key } = await ask({ t: "pushkey" });
+  assert.match(key, /^[\w-]{87}$/, "a P-256 public key, base64url");
+  assert.equal((await ask({ t: "pushkey" })).key, key, "the same one each time (phones subscribed with it)");
+  const devices = () => JSON.parse(readFileSync(join(state, "devices.json"), "utf8"));
+  const sub = { endpoint: "https://push.invalid/e2e", keys: { p256dh: key, auth: "AAAAAAAAAAAAAAAAAAAAAA" } };
+  assert.match((await ask({ t: "pushset", sub: { ...sub, endpoint: "http://push.invalid/e2e" } })).error ?? "", /bad address/, "only an https push service");
+  assert.equal((await ask({ t: "pushset", sub })).t, "ok", "subscribed");
+  assert.equal(devices()[0].push.endpoint, sub.endpoint, "kept with the device");
+  assert.equal((await ask({ t: "pushset", sub: null })).t, "ok", "unsubscribed");
+  assert.ok(!devices()[0].push, "and gone");
   await t.js(`[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === "Done").click()`);
   await t.until(`[...document.querySelectorAll(".settings .device b")].some((b) => b.textContent === "E2E phone")`, "listed among the paired phones");
   const closed = new Promise((r) => (ws.onclose = () => r(true)));

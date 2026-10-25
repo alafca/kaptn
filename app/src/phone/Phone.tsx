@@ -3,7 +3,7 @@
 // daemon as the window is (useDaemon); what this phone may do comes from the daemon (DeviceMe), and
 // what it may not isn't offered.
 import { useCallback, useEffect, useState } from "react";
-import { Anchor, ChevronLeft, House, LayoutGrid } from "lucide-react";
+import { Anchor, Bell, BellOff, ChevronLeft, House, LayoutGrid } from "lucide-react";
 import { client } from "../client";
 import { Captain } from "../Captain";
 import { useSeen } from "../chat";
@@ -11,6 +11,7 @@ import type { Layout } from "../layout";
 import type { Device, Issue } from "../protocol";
 import { useDaemon } from "../useDaemon";
 import { Confirm, ContextMenu, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
+import { usePush, useOpened } from "./notify";
 import { Now } from "./Now";
 import { PaneView } from "./PaneView";
 import { Workspaces } from "./Workspaces";
@@ -47,6 +48,8 @@ function Paired() {
   // The chats or one chat, each filling the screen (the window shows both side by side).
   const [chats, setChats] = useState(true);
   const openChat = (id: number | null) => (setThread(id), setChats(false));
+  const toPane = (id: number) => setView({ k: "pane", id });
+  const toThread = (id: number) => (openChat(id), setView({ k: "captain" }));
   const [seen, markSeen] = useSeen();
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
@@ -54,12 +57,18 @@ function Paired() {
   const report = (e: Error) => d.setStatus(e.message);
   // What this phone may do, once connected (again after a reconnect: it may have changed).
   useEffect(() => void (d.settings && client.request({ t: "deviceme" }).then((m) => setMe(m.device), report)), [d.settings]);
+  // A tapped notification: its pane, or its chat.
+  useOpened(!!d.settings, (open) => {
+    const [kind, id] = open.split("=");
+    if (kind === "pane") toPane(+id);
+    if (kind === "thread") toThread(+id);
+  });
 
   /** An agent on an issue, in its folder (asked which agent: those with an account). */
   const startIssue = (cwd: string, issue: Issue) => {
     const items = d.agentInfo.accounts.map((a) => ({
       label: `${d.agentInfo.agents.find((x) => x.id === a.agent)?.name ?? a.agent} · ${a.name}`,
-      run: () => void client.request({ t: "spawn", agent: a.agent, account: a.id, cwd, issue: issue.number, cols: 100, rows: 30 }).then((m) => setView({ k: "pane", id: m.id }), report),
+      run: () => void client.request({ t: "spawn", agent: a.agent, account: a.id, cwd, issue: issue.number, cols: 100, rows: 30 }).then((m) => toPane(m.id), report),
     }));
     setPick({ title: `#${issue.number} · Which agent?`, items });
   };
@@ -67,7 +76,7 @@ function Paired() {
     view.k === "pane" ? (
       <PaneView id={view.id} pane={d.panes[view.id]} layout={layout} panes={d.panes} typing={!!me?.perms.typing} report={report} />
     ) : view.k === "workspaces" ? (
-      <Workspaces layout={layout} panes={d.panes} onPane={(id) => setView({ k: "pane", id })} />
+      <Workspaces layout={layout} panes={d.panes} onPane={toPane} />
     ) : view.k === "captain" ? (
       <div className={"phone-captain" + (chats ? " list" : "")}>
         <Captain
@@ -91,15 +100,15 @@ function Paired() {
           confirm={setConfirm}
           listOpen={chats}
           toggleList={() => setChats(!chats)}
-          onPane={(id) => setView({ k: "pane", id })}
+          onPane={toPane}
         />
       </div>
     ) : (
-      <Now d={d} layout={layout} seen={seen} me={me} onPane={(id) => setView({ k: "pane", id })} onThread={(id) => (openChat(id), setView({ k: "captain" }))} onStartIssue={startIssue} report={report} />
+      <Now d={d} layout={layout} seen={seen} me={me} onPane={toPane} onThread={toThread} onStartIssue={startIssue} report={report} />
     );
   return (
     <div className="phone-app">
-      <Head back={view.k === "now" ? undefined : () => setView({ k: "now" })} who={me?.name} />
+      <Head back={view.k === "now" ? undefined : () => setView({ k: "now" })} who={me?.name} connected={!!d.settings} report={report} />
       {d.status && (
         <div className={"phone-toast " + d.status.kind} role="status">
           {d.status.text}
@@ -121,7 +130,8 @@ function Paired() {
 }
 
 /** The top strip: Back (but on Now), kaptn, and this phone's name. */
-function Head({ back, who }: { back?: () => void; who?: string }) {
+function Head({ back, who, connected, report }: { back?: () => void; who?: string; connected: boolean; report: (e: Error) => void }) {
+  const [notified, toggle] = usePush(connected, report);
   return (
     <header className="phone-head">
       {back && (
@@ -131,6 +141,11 @@ function Head({ back, who }: { back?: () => void; who?: string }) {
       )}
       <span className="phone-brand">KAPTN</span>
       <span className="phone-who">{who}</span>
+      {notified !== null && (
+        <button className="phone-bell" aria-pressed={notified} aria-label="Notifications" title={notified ? "Notifications on: when an agent or the Captain needs you" : "Turn on notifications: when an agent or the Captain needs you"} onClick={toggle}>
+          {notified ? <Bell size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
+        </button>
+      )}
     </header>
   );
 }

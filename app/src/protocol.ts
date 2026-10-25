@@ -178,6 +178,8 @@ export type Req =
   | { t: "deviceset"; id: string; name?: string; perms?: Perms }
   | { t: "deviceremove"; id: string }
   | { t: "deviceme" }
+  | { t: "pushkey" }
+  | { t: "pushset"; sub: PushSubscriptionJSON | null }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
   | { t: "usage"; offset?: number }
@@ -270,6 +272,7 @@ export type Msg =
   | { t: "remote"; open: boolean; port: number; tailscale: Tailscale; devices: Device[] }
   | { t: "pairing"; link: string; svg: string; minutes: number; private: boolean }
   | { t: "device"; device: Device }
+  | { t: "pushkey"; key: string }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -320,7 +323,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

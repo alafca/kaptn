@@ -40,6 +40,9 @@ struct Stored {
     #[serde(flatten)]
     device: Device,
     token: String,
+    /// Where its notifications go, once it asked for them (push.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<crate::push::Sub>,
 }
 
 /// A pairing on offer: its one-time code, what the device will be allowed, until when, and how
@@ -91,6 +94,31 @@ pub fn set(id: &str, name: Option<String>, perms: Option<Perms>) -> anyhow::Resu
     found.ok_or_else(|| anyhow::anyhow!("no device {id}"))
 }
 
+/// The devices that asked for notifications, and where each one's go.
+pub fn subscriptions() -> Vec<(String, crate::push::Sub)> {
+    load(&dir()).into_iter().filter_map(|s| Some((s.device.id, s.push?))).collect()
+}
+
+/// Device `id`'s notifications: going to `sub`, or (None) not any more.
+pub fn set_push(id: &str, sub: Option<crate::push::Sub>) -> anyhow::Result<()> {
+    swap_push(&dir(), id, None, sub)
+}
+
+/// Device `id`'s notifications off, its subscription `gone` having ended: only if it's still that
+/// one (the phone may have subscribed anew while a notification to the old one was on its way).
+pub fn drop_push(id: &str, gone: &crate::push::Sub) -> anyhow::Result<()> {
+    swap_push(&dir(), id, Some(gone), None)
+}
+
+/// Device `id`'s subscription set to `to`, if it's `from` (None: whatever it is).
+fn swap_push(dir: &std::path::Path, id: &str, from: Option<&crate::push::Sub>, to: Option<crate::push::Sub>) -> anyhow::Result<()> {
+    change(dir, |all| {
+        if let Some(s) = all.iter_mut().find(|s| s.device.id == id && from.is_none_or(|f| s.push.as_ref() == Some(f))) {
+            s.push = to;
+        }
+    })
+}
+
 /// Forgets the device: its key works no more, and its open connection ends at once.
 pub fn remove(id: &str) -> anyhow::Result<()> {
     remove_in(&dir(), id)
@@ -131,7 +159,7 @@ fn pair(dir: &std::path::Path, code: &str, name: &str) -> anyhow::Result<(String
     let name = Some(name.trim()).filter(|n| !n.is_empty()).unwrap_or("A phone").chars().take(60).collect();
     let device = Device { id: format!("d{now}"), name, perms, added: now, seen: now };
     let token = crate::lifecycle::secret();
-    change(dir, |all| all.push(Stored { device: device.clone(), token: token.clone() }))?;
+    change(dir, |all| all.push(Stored { device: device.clone(), token: token.clone(), push: None }))?;
     Ok((token, device))
 }
 
@@ -152,7 +180,7 @@ fn by_token(dir: &std::path::Path, token: &str) -> Option<Device> {
 pub fn may(p: &Perms, req: &Req) -> bool {
     use Req::*;
     match req {
-        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe | Offset { .. } | Models { .. } => true,
+        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe | Offset { .. } | Models { .. } | PushKey | PushSet { .. } => true,
         Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | CaptainRevoke { .. } | AlertClear { .. } | Seen { .. } => p.answer,
         // An agent, not a shell or a command of its own (that's typing), nor a sign-in.
         Spawn(s) if s.login || s.tracker.is_some() => false,
@@ -252,6 +280,8 @@ pub fn answer(st: &Arc<St>, device: &str, req: Req, by: Caller) -> Answer {
     }
     match req {
         Req::DeviceMe => Answer::Now(Msg::Device { device: d }),
+        // Its own notifications, on or off (the phone asks; nothing else may for it).
+        Req::PushSet { sub } => Answer::Now(sub.as_ref().map_or(Ok(()), crate::push::check).and_then(|()| set_push(&d.id, sub)).map_or_else(Msg::error, |()| Msg::Ok)),
         // As from outside a window: kaptn places a pane it starts, and closes a pane's own tab with it
         // (the phone has no layout of its own to place them in).
         Req::Spawn(_) | Req::Kill { .. } => dispatch(st, req, Caller { conn: 0, ..by }),
@@ -431,6 +461,23 @@ mod tests {
         assert!(pair(&dir, &code, "x").is_err(), "gone after five wrong codes");
         remove_in(&dir, &d.id).unwrap();
         assert!(by_token(&dir, &token).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_late_gone_subscription_leaves_a_new_one_alone() {
+        let dir = std::env::temp_dir().join(format!("kaptn-push-{}", std::process::id()));
+        // Added as pairing would (not through the one offer, which another test uses at the same time).
+        let d = Device { id: "d1".into(), name: "x".into(), perms: Perms::default(), added: 0, seen: 0 };
+        change(&dir, |all| all.push(Stored { device: d.clone(), token: "t".into(), push: None })).unwrap();
+        let sub = |e: &str| crate::push::Sub { endpoint: e.into(), keys: crate::push::SubKeys { p256dh: "k".into(), auth: "a".into() } };
+        let push = || load(&dir).into_iter().find(|s| s.device.id == d.id).unwrap().push;
+        swap_push(&dir, &d.id, None, Some(sub("https://a"))).unwrap();
+        swap_push(&dir, &d.id, None, Some(sub("https://b"))).unwrap();
+        swap_push(&dir, &d.id, Some(&sub("https://a")), None).unwrap();
+        assert_eq!(push(), Some(sub("https://b")), "a's 410 came after b was set");
+        swap_push(&dir, &d.id, Some(&sub("https://b")), None).unwrap();
+        assert_eq!(push(), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
