@@ -22,6 +22,7 @@ const steps = [
   ["flow model check", "node src/flowModel.check.ts", join(root, "app")],
   ["diff check", "node src/diff.check.ts", join(root, "app")],
   ["links check", "node src/links.check.ts", join(root, "app")],
+  ["phone screen check", "node src/phone/screen.check.ts", join(root, "app")],
   ["theme contrast", "node src/themes.check.ts", join(root, "app")],
   ["style tokens", "node src/styles.check.ts", join(root, "app")],
   ["build", "cargo build -q --workspace --bin kaptn", root],

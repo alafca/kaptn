@@ -25,9 +25,11 @@ body { background: var(--bg); }
 /* a pane: its screen, then the keys and the line to send */
 .phone-pane { display: flex; flex-direction: column; height: 100%; }
 .phone-pane-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
-.phone-asking { margin-left: auto; color: var(--state-needs); font-size: var(--text-xs); }
-.phone-screen { flex: 1; min-height: 0; margin: 0; padding: var(--sp-4); overflow: auto; font-size: var(--text-xs); line-height: 1.35; white-space: pre; background: var(--surface-sunken); }
-.phone-keys { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) 0; }
-.phone-keys .btn { min-height: 40px; min-width: 52px; }
+.phone-pane-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-pane-head .btn { min-height: 36px; }
+.phone-asking { flex: none; padding: var(--sp-3) var(--sp-5); color: var(--state-needs); font-size: var(--text-xs); border-bottom: 1px solid var(--border); }
+/* wrapped to the phone's width: a line too long goes on below, as a chat would */
+.phone-screen { flex: 1; min-height: 0; padding: var(--sp-4); overflow-y: auto; font-size: var(--text-xs); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); }
+.phone-screen hr { margin: var(--sp-2) 0; border: 0; border-top: 1px solid var(--border); }
 .phone-send { flex: none; display: flex; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); }
 .phone-send input { flex: 1; min-width: 0; min-height: 44px; }
