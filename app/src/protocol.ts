@@ -149,7 +149,7 @@ export type Conflict = { node: string; folder: string; files: string[]; branch: 
 /** A window's requests. (`notify` exists too, for agents' hooks; windows never send it.) */
 export type Req =
   | { t: "list" }
-  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string; worktree?: boolean; issue?: number; tracker?: string }
+  | { t: "spawn"; agent?: string; account?: string; cmd?: string[]; terminal?: boolean; login?: boolean; cwd?: string; cols?: number; rows?: number; prompt?: string; near?: number; fresh?: boolean; name?: string; tab?: boolean; session?: string; worktree?: boolean; issue?: number; tracker?: string }
   | { t: "send"; id: number; text: string; enter?: boolean }
   | { t: "read"; id: number; lines?: number }
   | { t: "wait"; id: number; text?: string; timeout?: number }
@@ -179,6 +179,7 @@ export type Req =
   | { t: "deviceremove"; id: string }
   | { t: "deviceme" }
   | { t: "pushkey" }
+  | { t: "shells" }
   | { t: "pushset"; sub: PushSubscriptionJSON | null }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
@@ -273,6 +274,7 @@ export type Msg =
   | { t: "pairing"; link: string; svg: string; minutes: number; private: boolean }
   | { t: "device"; device: Device }
   | { t: "pushkey"; key: string }
+  | { t: "shells"; shells: { name: string; cmd: string[] }[] }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -323,7 +325,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

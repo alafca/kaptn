@@ -38,6 +38,9 @@ pub struct Saved {
     /// Its own worktree, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<crate::worktrees::Tree>,
+    /// A terminal the user picked, when it isn't the default shell (`Pane::cmd`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<Vec<String>>,
 }
 
 fn path() -> PathBuf {
@@ -135,7 +138,7 @@ pub fn restore(st: &Arc<St>) {
             st.held.lock().unwrap().remove(&id);
             continue;
         }
-        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent.map(Parent::Pane).or(p.thread.map(Parent::Thread)), opts: p.opts, tree: p.tree.map(Box::new), ..Default::default() };
+        let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent.map(Parent::Pane).or(p.thread.map(Parent::Thread)), opts: p.opts, tree: p.tree.map(Box::new), cmd: p.cmd, ..Default::default() };
         match spawn_pane(st, req, 0) {
             Msg::Error { error } => eprintln!("bringing back pane {id} next time: {error}"),
             _ => drop(st.held.lock().unwrap().remove(&id)),
@@ -160,7 +163,7 @@ mod tests {
     fn roundtrip() {
         let path = std::env::temp_dir().join(format!("kaptn-saved-{}.json", std::process::id()));
         assert_eq!(load(&path), vec![], "no file yet: nothing to restore");
-        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), cols: 120, rows: 32, parent: None, thread: None, opts: Default::default(), tree: None }];
+        let panes = vec![Saved { id: 3, agent: Some("claude".into()), account: Some("claude-work".into()), cwd: "/w".into(), session: Some("s1".into()), cols: 120, rows: 32, parent: None, thread: None, opts: Default::default(), tree: None, cmd: None }, Saved { id: 4, agent: None, account: None, cwd: "/w".into(), session: None, cols: 80, rows: 24, parent: None, thread: None, opts: Default::default(), tree: None, cmd: Some(vec!["cmd".into()]) }];
         store(&path, &panes);
         assert_eq!(load(&path), panes);
         std::fs::remove_file(&path).unwrap();

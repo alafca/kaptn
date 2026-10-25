@@ -36,7 +36,8 @@ import { store, stored, useLatest, useStoredFlag } from "./util";
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
  *  A conversation resumed: its folder and id. */
 /** `issue`: an issue of the folder's repository to work on, in a worktree of its own (trackers.rs). */
-type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean; issue?: number };
+/** `cmd`: a terminal picked (its program), not the default shell. */
+type Choice = { label: string; agent?: string; account?: string; cwd?: string; session?: string; worktree?: boolean; issue?: number; cmd?: string[] };
 
 type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
@@ -274,11 +275,21 @@ export default function App() {
           run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, ...o }, then) : pickAccount(a, mine, then, o)),
         };
       }),
+      // After the agents: the number keys pick the same agents as before.
+      ...(o.issue !== undefined ? [] : [{ label: "Terminal…", hint: "One of those installed here", run: () => pickTerminal(then, worktree) }]),
       ...(worktree ? [] : [{ label: "In a new worktree…", hint: "A new branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, { worktree: true }) }]),
       { label: ready.length ? "Agent accounts" : "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
     ];
-    setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === stored("agent", "Shell"))) });
+    // The last pick again (a terminal's: Terminal…).
+    const last = stored("agent", "Shell");
+    setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === last || (i.label === "Terminal…" && last.startsWith("terminal:")))) });
   };
+  /** The terminals installed here (the daemon looks), to run one in the new pane. */
+  const pickTerminal = (then: (id: number) => void, worktree: boolean) =>
+    void client.request({ t: "shells" }).then(({ shells }) => {
+      const items = shells.map((s) => ({ label: s.name, hint: s.cmd.join(" "), run: () => runAgent({ label: `terminal:${s.name}`, cmd: s.cmd, worktree }, then) }));
+      setModal({ title: "Which terminal?", items, start: Math.max(0, items.findIndex((i) => `terminal:${i.label}` === stored("agent", ""))) });
+    }, report);
   const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void, o: Opts) => {
     const last = stored(`account:${a.id}`, "");
     setModal({
@@ -297,7 +308,7 @@ export default function App() {
   const runAgent = async (c: Choice, then: (id: number) => void) => {
     store("agent", c.label);
     const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
-    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cols: 80, rows: 24 }).catch(report);
+    const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cmd: c.cmd, terminal: !!c.cmd, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);

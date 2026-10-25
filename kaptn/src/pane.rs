@@ -116,6 +116,8 @@ pub struct Pane {
     pub opts: crate::protocol::AgentOpts,
     /// Its own worktree (a pane started in one), kept when it comes back after a restart.
     pub tree: Option<crate::worktrees::Tree>,
+    /// A terminal the user picked (not the default shell): it comes back running it.
+    pub cmd: Option<Vec<String>>,
 }
 
 /// A pane's state as `Pane::watch` sees it change.
@@ -150,6 +152,7 @@ pub struct Spawn<'a> {
     pub token: String,
     pub opts: crate::protocol::AgentOpts,
     pub tree: Option<crate::worktrees::Tree>,
+    pub cmd_kept: Option<Vec<String>>,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
@@ -239,7 +242,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree, cmd_kept } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
@@ -289,10 +292,11 @@ impl Pane {
             sent: Mutex::new(None),
             opts,
             tree,
+            cmd: cmd_kept,
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
         let stem = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
-        let scrape_prompt = matches!(stem.as_str(), "pwsh" | "powershell");
+        let scrape_prompt = matches!(stem.as_str(), "pwsh" | "powershell" | "cmd");
         let reader = pane.master.lock().unwrap().as_ref().unwrap().try_clone_reader()?;
         let p = pane.clone();
         std::thread::spawn(move || read_loop(p, reader, scrape_prompt));
@@ -466,6 +470,7 @@ impl Pane {
             thread: self.parent_thread(),
             opts: self.opts.clone(),
             tree: self.tree.clone(),
+            cmd: self.cmd.clone(),
         }
     }
 
@@ -811,9 +816,10 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// PowerShell's default prompt, `PS C:\path> `, possibly after a prefix like `(base) `.
+/// PowerShell's default prompt, `PS C:\path> `, possibly after a prefix like `(base) `; cmd's,
+/// `C:\path>`.
 fn prompt_cwd(line: &str) -> Option<String> {
-    let i = line.rfind("PS ")? + 3;
+    let i = line.rfind("PS ").map_or(0, |i| i + 3);
     let rest = &line[i..];
     let b = rest.as_bytes();
     if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
@@ -841,6 +847,8 @@ mod tests {
         assert_eq!(prompt_cwd(r"(base) PS C:\Users\me\kaptn> git status").as_deref(), Some(r"C:\Users\me\kaptn"));
         assert_eq!(prompt_cwd(r"PS D:\> ").as_deref(), Some(r"D:\"));
         assert_eq!(prompt_cwd("echo PS hello"), None);
+        assert_eq!(prompt_cwd(r"C:\Users\me>dir").as_deref(), Some(r"C:\Users\me"), "cmd's");
+        assert_eq!(prompt_cwd("Microsoft Windows [Version 10.0]"), None);
         assert_eq!(percent_decode("a%20b%2Fc").as_deref(), Some("a b/c"));
         assert_eq!(percent_decode("bad%2"), None);
     }

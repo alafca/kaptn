@@ -82,6 +82,8 @@ pub enum Req {
     DeviceMe,
     /// The key a phone subscribes to notifications with (push.rs).
     PushKey,
+    /// The terminals installed, for a new pane (shells.rs).
+    Shells,
     /// A device's own notifications: where they go, or (None) off (remote.rs answers it).
     PushSet { sub: Option<crate::push::Sub> },
     /// The open issues assigned to each tracker account, in every repository, with the workspace
@@ -336,6 +338,10 @@ pub enum Target {
 #[derive(Deserialize, Default)]
 pub struct SpawnReq {
     pub cmd: Option<Vec<String>>,
+    /// `cmd` is a terminal the user picked (the window's "Terminal…"): the pane comes back running
+    /// it after a restart. Any other command (one the Captain was allowed to run) isn't run again.
+    #[serde(default)]
+    pub terminal: bool,
     pub agent: Option<String>,
     /// Account id or name. None: the agent's only account, or else its default config.
     pub account: Option<String>,
@@ -592,6 +598,7 @@ pub enum Msg {
     /// The asking device itself: its name and what it may do.
     Device { device: crate::remote::Device },
     PushKey { key: String },
+    Shells { shells: Vec<crate::shells::Shell> },
     /// `open`: the door listens; `port`: where.
     Remote { open: bool, port: u16, tailscale: crate::remote::Tailscale, devices: Vec<crate::remote::Device> },
     /// A pairing on offer: the link a device opens (as a QR code too), good for `minutes`;

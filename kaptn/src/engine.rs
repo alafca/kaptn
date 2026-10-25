@@ -236,6 +236,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::DeviceRemove { id } => crate::remote::remove(&id).map_or_else(Msg::error, |()| Msg::Ok),
         Req::DeviceMe | Req::PushSet { .. } => Msg::error("only a paired device asks that"),
         Req::PushKey => crate::push::public_key().map_or_else(Msg::error, |key| Msg::PushKey { key }),
+        Req::Shells => return blocking(|| Msg::Shells { shells: crate::shells::installed() }),
         Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
         Req::Reorder { agents, accounts } => reorder(st, from, agents, &accounts),
         Req::Config { account } => config_msg(st, &account),
@@ -589,7 +590,7 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
         return Ok(LaunchSpec { cmd, env, title: Some(format!("sign in · {}", a.name)), activity: false, agent: None, login: true, account: None, tail: vec![] });
     }
     let Some(agent) = &s.agent else {
-        let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(default_shell);
+        let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(crate::shells::default);
         return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None, tail: vec![] });
     };
     let login = s.login;
@@ -748,7 +749,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     let tail = std::mem::take(&mut spec.tail);
     spec.cmd.extend(tail);
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned() };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()) };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
@@ -1156,15 +1157,6 @@ fn place(st: &St, p: &Pane, s: &SpawnReq, from: u64) {
         crate::layout::replace(st, old, p.id);
     } else if from == 0 && !p.login {
         crate::layout::place_new(st, p.id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
-    }
-}
-
-fn default_shell() -> Vec<String> {
-    if cfg!(windows) {
-        let sh = if which::which("pwsh").is_ok() { "pwsh" } else { "powershell" };
-        vec![sh.into(), "-NoLogo".into()]
-    } else {
-        vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())]
     }
 }
 

@@ -40,11 +40,9 @@ pub fn run(state_dir: &Path) -> anyhow::Result<()> {
 /// The shell Claude Code itself would use for a status line: Git Bash on Windows when installed,
 /// else PowerShell; `sh` elsewhere.
 fn shell(cmd: &str) -> Command {
-    // Git Bash lives next to git (Git/cmd/git.exe -> Git/bin/bash.exe); a bare `bash` could be WSL's.
-    let git_bash = || which::which("git").ok().and_then(|g| Some(g.parent()?.parent()?.join("bin").join("bash.exe"))).filter(|b| b.exists());
     let (program, args): (PathBuf, &[&str]) = if !cfg!(windows) {
         ("sh".into(), &["-c"])
-    } else if let Some(bash) = git_bash() {
+    } else if let Some(bash) = crate::shells::git_bash() {
         (bash, &["-c"])
     } else {
         ("powershell".into(), &["-NoProfile", "-Command"])

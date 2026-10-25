@@ -1353,6 +1353,15 @@ step("the sidebar collapses to icons and initials, its button and Ctrl+Shift+B, 
   await t.key("Ctrl+Shift+B");
   await t.until(`!document.querySelector(".sidebar.narrow") && document.querySelector(".sidebar .workspace-name")?.offsetWidth > 0`, "the names back");
 });
+step("Terminal… lists the terminals installed here; one picked runs in the new pane", async (t) => {
+  const label = (text) => `[...document.querySelectorAll(".palette li")].find((l) => l.querySelector(".label")?.textContent === ${JSON.stringify(text)})`;
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!${label("Terminal…")}`, "the picker, with Terminal…");
+  await t.js(`${label("Terminal…")}.click()`);
+  await t.until(`!!${label("Command Prompt")}`, "the terminals, Command Prompt among them");
+  await t.js(`${label("Command Prompt")}.click()`);
+  await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.some((p) => p.title === "cmd")))()`, "cmd in a new pane");
+});
 // E2E_ONLY="orchestrator": only the steps whose name has it (or one of "a|b"), and the first two,
 // which every one needs.
 const only = process.env.E2E_ONLY?.split("|");

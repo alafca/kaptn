@@ -25,6 +25,7 @@ mod server;
 mod sessions;
 mod remote;
 mod settings;
+mod shells;
 mod ship;
 mod statusline;
 mod switch;
