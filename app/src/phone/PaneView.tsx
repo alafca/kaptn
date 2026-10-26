@@ -81,8 +81,8 @@ export function PaneView({ id, pane, layout, panes, typing, report }: { id: numb
       {asking && <Ask id={id} question={pane.asking} text={text} sent={sent} input={input} report={report} onType={() => field.current?.focus()} />}
       {typing && (
         <form className="phone-send" onSubmit={(e) => (e.preventDefault(), send())}>
-          <input ref={field} aria-label="Send to the pane" placeholder="Message (empty: Enter)" enterKeyHint="send" autoCapitalize="off" autoCorrect="off" value={line} onChange={(e) => setLine(e.target.value)} />
-          <button className="btn primary">Send</button>
+          <input ref={field} aria-label="Send to the pane" placeholder="Message" enterKeyHint="send" autoCapitalize="off" autoCorrect="off" value={line} onChange={(e) => setLine(e.target.value)} />
+          <button className="btn primary">{line ? "Send" : "Enter"}</button>
         </form>
       )}
     </section>

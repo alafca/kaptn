@@ -1,28 +1,41 @@
 /* The phone page (phone/): a head, one column of boxes, the views at the bottom within a thumb's reach. */
-body { background: var(--bg); }
+/* The phone's own scale (the window's is a setting): larger type, square corners everywhere. */
+:root { --text-scale: 1.15; --radius-sm: 0; --radius: 0; --radius-lg: 0; }
+body { background: var(--bg); -webkit-tap-highlight-color: transparent; }
+button, a, [data-row] { touch-action: manipulation; }
+/* a field under 16px makes iOS zoom in on it */
+.phone-app input, .phone-app textarea { font-size: var(--text-md); }
+/* pressed, as hover never shows on a touch screen */
+.phone-app .btn:not(.primary, .danger, :disabled):active, .phone-app [data-row]:active, .phone-nav button:active { background: var(--hover); }
+.phone-app .dot.needs { box-shadow: none; }
 .phone { display: flex; flex-direction: column; gap: var(--sp-5); max-width: 640px; margin: 0 auto; padding: var(--sp-6); color: var(--text); }
 .phone-brand { margin: 0; font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.06em; color: var(--text); }
 .phone-app { display: flex; flex-direction: column; height: 100dvh; color: var(--text); }
 .phone-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-height: 48px; padding: 0 var(--sp-5); padding-top: env(safe-area-inset-top); border-bottom: 1px solid var(--border); background: var(--panel); }
-.phone-back { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-left: calc(-1 * var(--sp-4)); color: var(--text); }
-.phone-who { margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
-.phone-bell { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-right: calc(-1 * var(--sp-3)); color: var(--muted); }
+.phone-back { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin-left: calc(-1 * var(--sp-4)); color: var(--text); }
+.phone-conn { margin-left: auto; color: var(--state-needs); font-size: var(--text-xs); }
+.phone-bell { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin-right: calc(-1 * var(--sp-3)); color: var(--muted); }
 .phone-bell[aria-pressed="true"] { color: var(--accent); }
-.phone-toast { flex: none; padding: var(--sp-3) var(--sp-5); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); }
+.phone-toast { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-5); font-size: var(--text-xs); background: var(--raised); border-bottom: 1px solid var(--border); }
 .phone-toast.error { color: var(--danger); }
-.phone-body { flex: 1; min-height: 0; overflow-y: auto; }
+.phone-toast > span { flex: 1; min-width: 0; }
+.phone-toast-x { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--muted); }
+.phone-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .phone-now { display: flex; flex-direction: column; gap: var(--sp-5); width: 100%; max-width: 640px; margin: 0 auto; padding: var(--sp-5); }
 /* thumb-sized rows */
 .phone-now .box-line { min-height: 52px; }
 .phone-now .box-line .btn { min-height: 36px; }
 .phone-nav { flex: none; display: flex; border-top: 1px solid var(--border); background: var(--panel); padding-bottom: env(safe-area-inset-bottom); }
 .phone-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-1); min-height: 56px; color: var(--muted); font-size: var(--text-xs); }
-.phone-nav button[aria-current="true"] { color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
+.phone-nav button[aria-current="page"] { color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
 /* the Captain's own view, at the phone's width: its list or one chat */
 .phone-captain { height: 100%; display: flex; }
 .phone-captain > * { flex: 1; min-width: 0; }
 .phone-captain .page-head { display: none; }
-.phone-captain .cap-list { width: 100%; border-right: 0; }
+.phone-captain .cap-list { width: 100%; border-right: 0; background: var(--bg); }
+/* the window's show/hide of the list: here Back is that */
+.phone-captain .cap-fold { display: none; }
+.phone-captain .cap-list > .cap-new { align-self: stretch; justify-content: center; min-height: 44px; margin: var(--sp-4) var(--sp-5) var(--sp-2); }
 .phone-captain.list .cap-chat { display: none; }
 /* a pane: its screen, then the keys and the line to send */
 .phone-pane { display: flex; flex-direction: column; height: 100%; }

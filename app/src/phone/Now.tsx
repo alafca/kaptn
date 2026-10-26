@@ -35,7 +35,7 @@ export function Now({ d, layout, seen, me, onPane, onThread, onStartIssue, repor
   const done: Row[] = panes.filter(([, p]) => p.state === "done").map(([id, p]) => ({ key: `p${id}`, state: "done", text: name(id), meta: p.agent ?? "", go: () => onPane(id) }));
   const idle: Row[] = panes.filter(([, p]) => p.state === "idle").map(([id, p]) => ({ key: `p${id}`, text: name(id), meta: p.agent ?? "shell", go: () => onPane(id) }));
   const clear = (id: number) => void client.request({ t: "alertclear", id }).catch(report);
-  const alerts: Row[] = [...(d.alerts ?? [])].reverse().map((a) => ({ key: `a${a.id}`, state: "done", text: a.text, meta: ago(a.at), go: () => (a.thread !== undefined ? onThread(a.thread) : a.pane !== undefined ? onPane(a.pane) : undefined), actions: me?.perms.answer ? [{ label: "Clear", run: () => clear(a.id) }] : [] }));
+  const alerts: Row[] = [...(d.alerts ?? [])].reverse().map((a) => ({ key: `a${a.id}`, text: a.text, meta: ago(a.at), go: () => (a.thread !== undefined ? onThread(a.thread) : a.pane !== undefined ? onPane(a.pane) : undefined), actions: me?.perms.answer ? [{ label: "Clear", run: () => clear(a.id) }] : [] }));
   return (
     <div className="phone-now" onKeyDown={arrowRows("[data-row]")}>
       <Rows title="Needs you" tone="needs" rows={needs} empty="Nothing needs you." />

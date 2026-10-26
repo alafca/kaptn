@@ -142,7 +142,7 @@ function ChatList({ panes, threads, current, open, seen, renaming, onRenamed, to
         {pinned.map(row)}
         {pinned.length > 0 && recent.length > 0 && <h2 className="cap-group">Recent</h2>}
         {recent.map(row)}
-        {!shown.length && <p className="cap-none">{threads.length ? `No chat matches “${q}”.` : "No chats yet. Your first message starts one."}</p>}
+        {!shown.length && <p className="cap-none">{threads.length ? `No chat matches “${q}”.` : "No chats yet."}</p>}
       </div>
     </nav>
   );

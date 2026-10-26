@@ -2,21 +2,23 @@
 // window's own chat view), and a pane's screen (read; typed into, if this phone may). Live from the
 // daemon as the window is (useDaemon); what this phone may do comes from the daemon (DeviceMe), and
 // what it may not isn't offered.
-import { useCallback, useEffect, useState } from "react";
-import { Anchor, Bell, BellOff, ChevronLeft, House, LayoutGrid } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Anchor, Bell, BellOff, ChevronLeft, House, LayoutGrid, X } from "lucide-react";
 import { client } from "../client";
 import { Captain } from "../Captain";
 import { useSeen } from "../chat";
 import type { Layout } from "../layout";
 import type { Device, Issue } from "../protocol";
-import { useDaemon } from "../useDaemon";
+import { useDaemon, type Status } from "../useDaemon";
 import { Confirm, ContextMenu, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
 import { usePush, useOpened } from "./notify";
 import { Now } from "./Now";
 import { PaneView } from "./PaneView";
 import { Workspaces } from "./Workspaces";
 
-type View = { k: "now" } | { k: "workspaces" } | { k: "captain" } | { k: "pane"; id: number };
+type Tab = "now" | "workspaces" | "captain";
+/** A tab, or a pane opened from one (its tab stays lit, and Back goes there). */
+type View = { k: Tab } | { k: "pane"; id: number; from: Tab };
 const NAV = [
   ["now", House, "Now"],
   ["workspaces", LayoutGrid, "Workspaces"],
@@ -30,7 +32,7 @@ export function Phone({ paired, error }: { paired: boolean; error?: string }) {
     return (
       <main className="phone">
         <h1 className="phone-brand">KAPTN</h1>
-        {error && <p className="vs-warn">{error}</p>}
+        {error && <p className="vs-warn">Pairing didn't work ({error}). A code works once, for a few minutes: on your computer, show a new one.</p>}
         <p>This phone isn't paired. On your computer, open kaptn → Settings → Remote access → Add a phone, and scan the code.</p>
       </main>
     );
@@ -43,13 +45,7 @@ function Paired() {
   const quiet = useCallback(() => {}, []);
   const d = useDaemon(replace, quiet, quiet);
   const [me, setMe] = useState<Device | null>(null);
-  const [view, setView] = useState<View>({ k: "now" });
-  const [thread, setThread] = useState<number | null>(null);
-  // The chats or one chat, each filling the screen (the window shows both side by side).
-  const [chats, setChats] = useState(true);
-  const openChat = (id: number | null) => (setThread(id), setChats(false));
-  const toPane = (id: number) => setView({ k: "pane", id });
-  const toThread = (id: number) => (openChat(id), setView({ k: "captain" }));
+  const { view, setView, tab, deep, up, chats, setChats, thread, openChat, toPane, toThread } = useNav();
   const [seen, markSeen] = useSeen();
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
@@ -108,20 +104,10 @@ function Paired() {
     );
   return (
     <div className="phone-app">
-      <Head back={view.k === "now" ? undefined : () => setView({ k: "now" })} who={me?.name} connected={!!d.settings} report={report} />
-      {d.status && (
-        <div className={"phone-toast " + d.status.kind} role="status">
-          {d.status.text}
-        </div>
-      )}
+      <Head back={deep ? up : undefined} waiting={d.status?.kind === "wait" ? d.status.text : undefined} connected={!!d.settings} report={report} />
+      <Toast status={d.status} onClose={() => d.setStatus(null)} />
       <main className="phone-body">{body}</main>
-      <nav className="phone-nav" aria-label="Views">
-        {NAV.map(([k, Icon, label]) => (
-          <button key={k} aria-current={view.k === k} onClick={() => setView({ k })}>
-            <Icon size={20} aria-hidden /> {label}
-          </button>
-        ))}
-      </nav>
+      <Nav tab={tab} go={(k) => (k === tab && deep ? up() : setView({ k }))} />
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {confirm && <Confirm title={confirm.title} body={confirm.body} confirm={confirm.action} onConfirm={confirm.run} onClose={() => setConfirm(null)} />}
       {pick && <Palette title={pick.title} items={pick.items} onClose={() => setPick(null)} />}
@@ -129,8 +115,71 @@ function Paired() {
   );
 }
 
-/** The top strip: Back (but on Now), kaptn, and this phone's name. */
-function Head({ back, who, connected, report }: { back?: () => void; who?: string; connected: boolean; report: (e: Error) => void }) {
+/** Where the phone is: a tab, or a pane opened from one; on the Captain's, its chats or one chat
+ *  (each filling the screen: the window shows both side by side). */
+function useNav() {
+  const [view, setView] = useState<View>({ k: "now" });
+  const [thread, setThread] = useState<number | null>(null);
+  const [chats, setChats] = useState(true);
+  const openChat = (id: number | null) => (setThread(id), setChats(false));
+  const tab = view.k === "pane" ? view.from : view.k;
+  const toPane = (id: number) => setView({ k: "pane", id, from: tab });
+  const toThread = (id: number) => (openChat(id), setView({ k: "captain" }));
+  // A pane, or one chat: Back (the phone's own too) goes up, to its tab or the chats.
+  const deep = view.k === "pane" || (view.k === "captain" && !chats);
+  const up = () => (view.k === "pane" ? setView({ k: view.from }) : setChats(true));
+  useBack(deep, up);
+  return { view, setView, tab, deep, up, chats, setChats, thread, openChat, toPane, toThread };
+}
+
+/** The tabs, at the bottom: the one you're on lit (a pane's too). */
+function Nav({ tab, go }: { tab: Tab; go: (k: Tab) => void }) {
+  return (
+    <nav className="phone-nav" aria-label="Views">
+      {NAV.map(([k, Icon, label]) => (
+        <button key={k} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
+          <Icon size={20} aria-hidden /> {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** While `deep`, the phone's own Back (a history entry of its own) calls `up` instead of leaving the
+ *  page, and a pop that leaves it still deep (a pane opened from a chat) puts the entry back; left
+ *  another way (Back in the page, a tab), the entry goes.
+ *  ponytail: an entry pushed without a tap (a notification's pane) may be skipped by Chrome's Back. */
+function useBack(deep: boolean, up: () => void) {
+  const latest = useRef(up);
+  latest.current = up;
+  const [pops, setPops] = useState(0);
+  useEffect(() => {
+    if (!deep) return;
+    history.pushState({ deep: true }, "");
+    const on = () => (setPops((n) => n + 1), latest.current());
+    addEventListener("popstate", on);
+    return () => {
+      removeEventListener("popstate", on);
+      if (history.state?.deep) history.back();
+    };
+  }, [deep, pops]);
+}
+
+/** A message from kaptn (an error stays until closed); not waiting to reconnect: the head says that. */
+function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
+  if (!status || status.kind === "wait") return null;
+  return (
+    <div className={"phone-toast " + status.kind} role={status.kind === "error" ? "alert" : "status"}>
+      <span>{status.text}</span>
+      <button className="phone-toast-x" aria-label="Dismiss" onClick={onClose}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** The top strip: Back (from a pane or a chat), kaptn, whether it's connected, notifications. */
+function Head({ back, waiting, connected, report }: { back?: () => void; waiting?: string; connected: boolean; report: (e: Error) => void }) {
   const [notified, toggle] = usePush(connected, report);
   return (
     <header className="phone-head">
@@ -140,7 +189,9 @@ function Head({ back, who, connected, report }: { back?: () => void; who?: strin
         </button>
       )}
       <span className="phone-brand">KAPTN</span>
-      <span className="phone-who">{who}</span>
+      <span className="phone-conn" role="status">
+        {waiting}
+      </span>
       {notified !== null && (
         <button className="phone-bell" aria-pressed={notified} aria-label="Notifications" title={notified ? "Notifications on: when an agent or the Captain needs you" : "Turn on notifications: when an agent or the Captain needs you"} onClick={toggle}>
           {notified ? <Bell size={18} aria-hidden /> : <BellOff size={18} aria-hidden />}
