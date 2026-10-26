@@ -28,10 +28,20 @@ body { background: var(--bg); }
 .phone-pane { display: flex; flex-direction: column; height: 100%; }
 .phone-pane-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
 .phone-pane-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone-pane-head .btn { min-height: 36px; }
+.phone-pane-head .btn { min-height: 44px; }
 .phone-asking { flex: none; padding: var(--sp-3) var(--sp-5); color: var(--state-needs); font-size: var(--text-xs); border-bottom: 1px solid var(--border); }
 /* wrapped to the phone's width: a line too long goes on below, as a chat would */
 .phone-screen { flex: 1; min-height: 0; padding: var(--sp-4); overflow-y: auto; font-size: var(--text-xs); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); }
 .phone-screen hr { margin: var(--sp-2) 0; border: 0; border-top: 1px solid var(--border); }
 .phone-send { flex: none; display: flex; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); }
 .phone-send input { flex: 1; min-width: 0; min-height: 44px; }
+/* what an agent asks: its question, a button per option, the keys; above the line to send, in a thumb's reach */
+.phone-ask { flex: none; max-height: 60%; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5); border-top: 2px solid var(--state-needs); background: var(--raised); }
+.phone-ask-q { margin: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.phone-ask-options { display: flex; flex-direction: column; gap: var(--sp-3); }
+.phone-ask-options .btn { display: flex; align-items: center; gap: var(--sp-4); min-height: 48px; text-align: left; }
+.phone-ask-options .btn[aria-current="true"] { border-color: var(--state-needs); }
+.phone-ask-n { flex: none; color: var(--muted); font-family: var(--mono); font-size: var(--text-xs); }
+.phone-keys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.phone-keys .btn { min-width: 44px; min-height: 44px; font-family: var(--mono); font-size: var(--text-xs); }
+.phone-sent { color: var(--muted); font-size: var(--text-xs); }

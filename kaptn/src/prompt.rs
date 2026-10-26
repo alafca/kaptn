@@ -60,6 +60,14 @@ pub const HANDED: &str = "Your task is in the file .kaptn/in/";
 /// as if it had just been given it (`Pane::began`).
 // ponytail: reads the screen every half second, until 20 s pass with no question on it (30 minutes
 // at most).
+/// What an agent asks, from its screen: the line with the marker, unless that's one of the answers
+/// ("❯ 1. Yes, I trust this folder"): then the marker.
+fn question(screen: &str, marker: &str) -> String {
+    let line = screen.lines().rfind(|l| l.contains(marker)).unwrap_or(marker);
+    let option = line.trim_start_matches(|c: char| c.is_whitespace() || "│┃║|❯›>".contains(c)).split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if option { format!("it asks: {marker}") } else { line.to_string() }
+}
+
 pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
     if asks.is_empty() {
         return;
@@ -74,7 +82,7 @@ pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
             let screen = p.text(60);
             let ask = asks.iter().find(|a| screen.contains(a.as_str()));
             match (ask, asked) {
-                (Some(a), false) => p.set_needs(Some(format!("it asks: {a}"))),
+                (Some(a), false) => p.set_needs(Some(question(&screen, a))),
                 (None, true) => {
                     p.set_state(PaneState::Idle);
                     p.began();

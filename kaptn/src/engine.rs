@@ -166,8 +166,10 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
         Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
             Err(e) => Msg::error(e),
-            // Text typed into a question would answer it (a permission prompt takes Enter as "yes").
-            Ok(()) if p.state() == PaneState::Needs => Msg::error(format!("pane {id} is asking the user something; it needs them, not a message")),
+            // Text typed into a question would answer it (a permission prompt takes Enter as "yes"):
+            // that's the user's, from a window or a phone; not an agent's, nor a command's (`kaptn pane
+            // send`, which an agent can run too).
+            Ok(()) if p.state() == PaneState::Needs && (by.parent.is_some() || by.conn == 0) => Msg::error(format!("pane {id} is asking the user something; it needs them, not a message")),
             Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
         }),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),

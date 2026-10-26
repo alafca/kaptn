@@ -623,7 +623,7 @@ fn run_text(r: &Value) -> String {
 /// (`--hook`); Codex appends a JSON argument with `thread-id`. Never fails loudly: a hook that errors
 /// shows up inside the agent's UI.
 pub fn notify(args: &[String]) -> anyhow::Result<()> {
-    let state = args.first().cloned().unwrap_or_default();
+    let mut state = args.first().cloned().unwrap_or_default();
     let input = if args.iter().any(|a| a == "--hook") {
         let mut s = String::new();
         let _ = std::io::stdin().read_to_string(&mut s);
@@ -637,13 +637,24 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
         return Ok(()); // the agent's own side work (naming the conversation), not the turn it was given
     }
     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
-    let reason = v["message"].as_str().map(String::from).or_else(|| v["tool_name"].as_str().map(|t| format!("permission to use {t}")));
+    // Claude's question to the user is a tool: it needs the user from the moment it's asked.
+    if v["tool_name"] == "AskUserQuestion" && v["hook_event_name"] == "PreToolUse" {
+        state = "needs".into();
+    }
+    let reason = reason(&v);
     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
     // One connection, no liveness probe first, and a short wait: hooks run on every tool call and
     // block Claude meanwhile.
     let req = json!({"t": "notify", "pane": pane, "state": state, "session": session, "reason": reason});
     let _ = ask_within(req, Duration::from_secs(3));
     Ok(())
+}
+
+/// What a hook's agent asks the user: its question, else what it says, else the tool it asks to use
+/// (not the command: that would be on a phone's lock screen).
+fn reason(v: &Value) -> Option<String> {
+    let said = v["tool_input"]["questions"][0]["question"].as_str().or_else(|| v["message"].as_str());
+    said.map(String::from).or_else(|| v["tool_name"].as_str().map(|t| format!("permission to use {t}")))
 }
 
 /// `kaptn plan "<step>" …`: the Captain's plan, shown to the user to allow before its agents start.
@@ -821,6 +832,16 @@ fn ask_within(req: Value, patience: Duration) -> anyhow::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hooks_reason() {
+        let question = json!({"tool_name": "AskUserQuestion", "message": "x", "tool_input": {"questions": [{"question": "Which database?"}]}});
+        assert_eq!(reason(&question).as_deref(), Some("Which database?"), "the question first");
+        assert_eq!(reason(&json!({"message": "Claude needs your permission"})).as_deref(), Some("Claude needs your permission"));
+        let bash = json!({"tool_name": "Bash", "tool_input": {"command": "curl -H 'Authorization: x'"}});
+        assert_eq!(reason(&bash).as_deref(), Some("permission to use Bash"), "not the command");
+        assert_eq!(reason(&json!({})), None);
+    }
 
     fn parse(args: &[&str]) -> Result<Pane, clap::Error> {
         Pane::try_parse_from(std::iter::once("kaptn pane").chain(args.iter().copied()))

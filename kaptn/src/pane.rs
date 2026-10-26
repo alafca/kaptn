@@ -370,8 +370,17 @@ impl Pane {
     /// Needs the user, for `why` as the agent says it: one line, short, so a pane's own words can't
     /// pass for kaptn's (`[kaptn]` news, the Captain's view of the panes).
     pub fn set_needs(&self, why: Option<String>) {
-        let line = |w: String| w.lines().next().unwrap_or_default().trim().trim_start_matches('[').chars().take(200).collect::<String>();
-        *self.asking.lock().unwrap() = why.map(line).filter(|w| !w.is_empty());
+        // Its first line, off a box's border.
+        let line = |w: String| w.lines().next().unwrap_or_default().trim_matches(|c: char| c.is_whitespace() || "│┃║|[".contains(c)).chars().take(200).collect::<String>();
+        // Asked already: what it said first stays (Claude's notification after its question only
+        // says it needs input).
+        // ponytail: a second question while still asking keeps the first's words; clear it when an
+        // agent chains them.
+        let mut asking = self.asking.lock().unwrap();
+        if self.state() != PaneState::Needs || asking.is_none() {
+            *asking = why.map(line).filter(|w| !w.is_empty());
+        }
+        drop(asking);
         self.set_state(PaneState::Needs);
     }
 

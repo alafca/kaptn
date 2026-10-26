@@ -75,6 +75,10 @@ await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state
 b.send({ t: "list", rid: 61 });
 const asking = (await b.until(() => b.msgs.find((m) => m.rid === 61))).panes.find((p) => p.id === id).asking;
 assert.equal(asking, "permission to use Bash", "a pane that needs you says what for");
+// Claude's question to you (a tool, before it runs): it needs you from then, and says what it asks.
+const question = `'{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which database?"}]}}' | kaptn notify working --hook`;
+b.send({ t: "input", id, data: (process.platform === "win32" ? `kaptn notify working; ${question}` : `kaptn notify working; echo ${question}`) + "\r" });
+await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state === "needs" && m.asking === "Which database?"));
 // Every request with a `rid` gets exactly one reply: "ok" when there's nothing to report, else an error.
 b.send({ t: "seen", id, rid: 21 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");
@@ -144,8 +148,11 @@ if (process.env.KAPTN_STATE_DIR) {
   const shy = cli("spawn", "--agent", "fake", "--prompt", "fake: ask may I?\nfake: answer asked first").stdout.trim();
   const asked = cli("wait", shy, "--timeout", "60s");
   assert.equal(asked.status, 2, `it asks: ${asked.stdout}`);
-  assert.match(asked.stdout, /needs\tit asks: Fake asks:/);
-  b.send({ t: "input", id: +shy, data: "\r" });
+  assert.match(asked.stdout, /needs\tFake asks: may I\?/);
+  assert.match(cli("send", shy, "yes").stderr, /asking the user something/, "a command can't answer it (an agent could run one)");
+  // Answered by the user typing (Enter, here): a window may, as a phone may.
+  b.send({ t: "send", id: +shy, text: "", rid: 63 });
+  assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 63))).t, "ok", "the user answers by typing");
   await new Promise((r) => setTimeout(r, 1500)); // kaptn looks at a question's screen every half second
   assert.equal(cli("wait", shy, "--timeout", "60s").status, 0, "it carried on once answered");
   assert.equal(cli("result", shy).stdout.trim(), "asked first");
