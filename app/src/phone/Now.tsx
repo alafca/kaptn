@@ -2,7 +2,6 @@
 // running, alerts, and your issues (Start, if this phone may start agents). A row opens its pane or
 // its chat.
 import { client } from "../client";
-import { stateOf, helping, type Seen } from "../chat";
 import { ago, lasted } from "../format";
 import { YourIssues } from "../Issues";
 import type { Layout } from "../layout";
@@ -14,7 +13,6 @@ import { arrowRows, Rows, type Row } from "../widgets";
 type Props = {
   d: ReturnType<typeof useDaemon>;
   layout: Layout | null;
-  seen: Seen;
   me: Device | null;
   onPane: (id: number) => void;
   onThread: (id: number) => void;
@@ -22,11 +20,14 @@ type Props = {
   report: (e: Error) => void;
 };
 
-export function Now({ d, layout, seen, me, onPane, onThread, onStartIssue, report }: Props) {
+/** The Captain's chats waiting on you: asking something (Now's first rows; the tabs' counts). */
+export const waiting = (d: Props["d"]) => d.threads.filter((t) => t.asks.length);
+
+export function Now({ d, layout, me, onPane, onThread, onStartIssue, report }: Props) {
   const panes = Object.entries(d.panes).map(([id, p]) => [+id, p] as const);
   const name = (id: number) => paneName(layout, d.panes, id);
   const needs: Row[] = [
-    ...d.threads.filter((t) => stateOf(t, seen, helping(d.panes, t.id)) === "needs").map((t) => ({ key: `t${t.id}`, state: "needs", text: `Captain: ${t.title}`, meta: t.asks[0]?.what ?? "", go: () => onThread(t.id) })),
+    ...waiting(d).map((t) => ({ key: `t${t.id}`, state: "needs", text: `Captain: ${t.title}`, meta: t.asks[0]?.what ?? "", go: () => onThread(t.id) })),
     ...panes.filter(([, p]) => p.state === "needs").map(([id, p]) => ({ key: `p${id}`, state: "needs", text: name(id), meta: p.asking ?? "asks you", go: () => onPane(id) })),
   ];
   const running: Row[] = panes

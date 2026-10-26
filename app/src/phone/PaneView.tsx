@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "../client";
 import type { Layout } from "../layout";
 import { paneName, type PaneInfo, type Panes } from "../names";
-import { Dot } from "../widgets";
 import { fit, menu, moves } from "./screen";
 
 /** The keys for a question the options don't cover. */
@@ -62,15 +61,6 @@ export function PaneView({ id, pane, layout, panes, typing, report }: { id: numb
   const asking = typing && pane.state === "needs";
   return (
     <section className="phone-pane" aria-label={paneName(layout, panes, id)}>
-      <div className="phone-pane-head">
-        <Dot state={pane.state} />
-        <b>{paneName(layout, panes, id)}</b>
-        {typing && pane.state === "working" && (
-          <button className="btn" onClick={() => input("\u001b")}>
-            Stop
-          </button>
-        )}
-      </div>
       {pane.asking && !asking && <div className="phone-asking">{pane.asking}</div>}
       <div ref={screen} className="phone-screen mono" tabIndex={0} aria-label="Its screen" onScroll={onScroll}>
         {text.split("\n").map((l, i) => {
@@ -78,6 +68,14 @@ export function PaneView({ id, pane, layout, panes, typing, report }: { id: numb
           return f === null ? <hr key={i} /> : <div key={i}>{f || " "}</div>;
         })}
       </div>
+      {typing && pane.state === "working" && (
+        <div className="phone-dock">
+          <span>Working…</span>
+          <button className="btn" onClick={() => input("\u001b")}>
+            Stop
+          </button>
+        </div>
+      )}
       {asking && <Ask id={id} question={pane.asking} text={text} sent={sent} input={input} report={report} onType={() => field.current?.focus()} />}
       {typing && (
         <form className="phone-send" onSubmit={(e) => (e.preventDefault(), send())}>

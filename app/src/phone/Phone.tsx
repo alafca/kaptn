@@ -9,10 +9,11 @@ import { Captain } from "../Captain";
 import { useSeen } from "../chat";
 import type { Layout } from "../layout";
 import type { Device, Issue } from "../protocol";
+import { paneName, type Panes } from "../names";
 import { useDaemon, type Status } from "../useDaemon";
-import { Confirm, ContextMenu, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
+import { Confirm, ContextMenu, Dot, Palette, type Confirmation, type Item, type MenuItem } from "../widgets";
 import { usePush, useOpened } from "./notify";
-import { Now } from "./Now";
+import { Now, waiting } from "./Now";
 import { PaneView } from "./PaneView";
 import { Workspaces } from "./Workspaces";
 
@@ -100,14 +101,14 @@ function Paired() {
         />
       </div>
     ) : (
-      <Now d={d} layout={layout} seen={seen} me={me} onPane={toPane} onThread={toThread} onStartIssue={startIssue} report={report} />
+      <Now d={d} layout={layout} me={me} onPane={toPane} onThread={toThread} onStartIssue={startIssue} report={report} />
     );
   return (
     <div className="phone-app">
-      <Head back={deep ? up : undefined} waiting={d.status?.kind === "wait" ? d.status.text : undefined} connected={!!d.settings} report={report} />
+      <Head back={deep ? up : undefined} title={paneTitle(view, d.panes, layout)} status={d.status} connected={!!d.settings} report={report} />
       <Toast status={d.status} onClose={() => d.setStatus(null)} />
       <main className="phone-body">{body}</main>
-      <Nav tab={tab} go={(k) => (k === tab && deep ? up() : setView({ k }))} />
+      <Nav tab={tab} needs={needing(d)} go={(k) => (k === tab && deep ? up() : setView({ k }))} />
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {confirm && <Confirm title={confirm.title} body={confirm.body} confirm={confirm.action} onConfirm={confirm.run} onClose={() => setConfirm(null)} />}
       {pick && <Palette title={pick.title} items={pick.items} onClose={() => setPick(null)} />}
@@ -132,16 +133,42 @@ function useNav() {
   return { view, setView, tab, deep, up, chats, setChats, thread, openChat, toPane, toThread };
 }
 
-/** The tabs, at the bottom: the one you're on lit (a pane's too). */
-function Nav({ tab, go }: { tab: Tab; go: (k: Tab) => void }) {
+/** How many things need you, by tab: Now has them all, the Captain's tab its chats. */
+function needing(d: ReturnType<typeof useDaemon>): Partial<Record<Tab, number>> {
+  const chats = waiting(d).length;
+  return { now: chats + Object.values(d.panes).filter((p) => p.state === "needs").length, captain: chats };
+}
+
+/** The tabs, at the bottom: the one you're on lit (a pane's too), with how many need you. */
+function Nav({ tab, needs, go }: { tab: Tab; needs: Partial<Record<Tab, number>>; go: (k: Tab) => void }) {
   return (
     <nav className="phone-nav" aria-label="Views">
       {NAV.map(([k, Icon, label]) => (
         <button key={k} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
-          <Icon size={20} aria-hidden /> {label}
+          <span className="phone-nav-icon">
+            <Icon size={20} aria-hidden />
+            {!!needs[k] && (
+              <span className="phone-nav-count" aria-hidden>
+                {needs[k]}
+              </span>
+            )}
+          </span>
+          {label}
+          {!!needs[k] && <span className="sr-only">, {needs[k] === 1 ? "1 needs you" : `${needs[k]} need you`}</span>}
         </button>
       ))}
     </nav>
+  );
+}
+
+/** The head's title on a pane: its name, with its state (else kaptn's). */
+function paneTitle(view: View, panes: Panes, layout: Layout | null) {
+  if (view.k !== "pane") return undefined;
+  return (
+    <span className="phone-title">
+      <Dot state={panes[view.id]?.state} />
+      <b>{paneName(layout, panes, view.id)}</b>
+    </span>
   );
 }
 
@@ -178,8 +205,10 @@ function Toast({ status, onClose }: { status: Status; onClose: () => void }) {
   );
 }
 
-/** The top strip: Back (from a pane or a chat), kaptn, whether it's connected, notifications. */
-function Head({ back, waiting, connected, report }: { back?: () => void; waiting?: string; connected: boolean; report: (e: Error) => void }) {
+/** The top strip: Back (from a pane or a chat), kaptn (a pane's name, on one), whether it's
+ *  connected, notifications. */
+type HeadProps = { back?: () => void; title?: React.ReactNode; status: Status; connected: boolean; report: (e: Error) => void };
+function Head({ back, title, status, connected, report }: HeadProps) {
   const [notified, toggle] = usePush(connected, report);
   return (
     <header className="phone-head">
@@ -188,9 +217,9 @@ function Head({ back, waiting, connected, report }: { back?: () => void; waiting
           <ChevronLeft size={20} aria-hidden />
         </button>
       )}
-      <span className="phone-brand">KAPTN</span>
+      {title || <span className="phone-brand">KAPTN</span>}
       <span className="phone-conn" role="status">
-        {waiting}
+        {status?.kind === "wait" && status.text}
       </span>
       {notified !== null && (
         <button className="phone-bell" aria-pressed={notified} aria-label="Notifications" title={notified ? "Notifications on: when an agent or the Captain needs you" : "Turn on notifications: when an agent or the Captain needs you"} onClick={toggle}>

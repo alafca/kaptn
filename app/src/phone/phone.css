@@ -1,4 +1,5 @@
-/* The phone page (phone/): a head, one column of boxes, the views at the bottom within a thumb's reach. */
+/* The phone page (phone/): a head, one column (what needs you boxed, the rest plain lists), the views at
+   the bottom within a thumb's reach. */
 /* The phone's own scale (the window's is a setting): larger type, square corners everywhere. */
 :root { --text-scale: 1.15; --radius-sm: 0; --radius: 0; --radius-lg: 0; }
 body { background: var(--bg); -webkit-tap-highlight-color: transparent; }
@@ -27,6 +28,8 @@ button, a, [data-row] { touch-action: manipulation; }
 .phone-now .box-line .btn { min-height: 36px; }
 .phone-nav { flex: none; display: flex; border-top: 1px solid var(--border); background: var(--panel); padding-bottom: env(safe-area-inset-bottom); }
 .phone-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-1); min-height: 56px; color: var(--muted); font-size: var(--text-xs); }
+.phone-nav-icon { position: relative; display: inline-flex; }
+.phone-nav-count { position: absolute; top: calc(-1 * var(--sp-2)); left: calc(100% - var(--sp-2)); min-width: 16px; padding: var(--sp-1) var(--sp-2); font: 600 var(--text-xs)/1 var(--mono); color: var(--bg); background: var(--state-needs); text-align: center; }
 .phone-nav button[aria-current="page"] { color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
 /* the Captain's own view, at the phone's width: its list or one chat */
 .phone-captain { height: 100%; display: flex; }
@@ -37,17 +40,39 @@ button, a, [data-row] { touch-action: manipulation; }
 .phone-captain .cap-fold { display: none; }
 .phone-captain .cap-list > .cap-new { align-self: stretch; justify-content: center; min-height: 44px; margin: var(--sp-4) var(--sp-5) var(--sp-2); }
 .phone-captain.list .cap-chat { display: none; }
-/* a pane: its screen, then the keys and the line to send */
+/* a pane's name in the head, for kaptn's */
+.phone-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-4); }
+.phone-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); }
+/* Now and Workspaces: what needs you is the one box (tinted, a bar on its edge); the rest are plain
+   lists, each row's detail on a line of its own (none cut short) */
+.phone-now .box:not(.needs) { background: transparent; border: 0; box-shadow: none; }
+.phone-now .box:not(.needs) .box-head { padding: 0; background: transparent; }
+.phone-now .box-head .box-title { font-family: var(--ui); font-size: var(--text-xs); letter-spacing: 0.04em; color: var(--muted); }
+.phone-now .box.needs { border-left-width: 3px; background: color-mix(in srgb, var(--state-needs) 8%, var(--panel)); }
+.phone-now .box.needs .box-head { background: transparent; }
+.phone-now .box.needs .box-title { color: var(--state-needs); }
+.phone-now .box:not(.needs) .box-row { padding-left: 0; }
+.phone-now .box-row { flex-wrap: wrap; row-gap: var(--sp-1); padding-block: var(--sp-4); }
+.phone-now .box-row-text { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+/* under the row's words: past its dot's slot (10px) and the gap after it */
+.phone-now .box-row-meta { flex-basis: 100%; margin-left: calc(10px + var(--sp-4)); font-family: var(--ui); white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.phone-now .box.needs .box-row-text { font-weight: 600; font-size: var(--text-md); }
+.phone-now .box.needs .box-row-meta { color: var(--text); font-size: var(--text-sm); }
+.phone-now .box-empty { padding: var(--sp-4) 0; }
+/* a pane: its screen, then Stop or its question, and the line to send */
 .phone-pane { display: flex; flex-direction: column; height: 100%; }
-.phone-pane-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
-.phone-pane-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone-pane-head .btn { min-height: 44px; }
 .phone-asking { flex: none; padding: var(--sp-3) var(--sp-5); color: var(--state-needs); font-size: var(--text-xs); border-bottom: 1px solid var(--border); }
-/* wrapped to the phone's width: a line too long goes on below, as a chat would */
-.phone-screen { flex: 1; min-height: 0; padding: var(--sp-4); overflow-y: auto; font-size: var(--text-xs); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); }
+/* wrapped to the phone's width (a line too long goes on below, as a chat would), its end at the bottom
+   as a terminal's (a short screen sits by the line to send) */
+.phone-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--sp-4); overflow-y: auto; font-size: var(--text-sm); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); }
+.phone-screen > :first-child { margin-top: auto; }
 .phone-screen hr { margin: var(--sp-2) 0; border: 0; border-top: 1px solid var(--border); }
 .phone-send { flex: none; display: flex; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); }
 .phone-send input { flex: 1; min-width: 0; min-height: 44px; }
+/* one working: Stop, in a thumb's reach */
+.phone-dock { flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); background: var(--raised); color: var(--muted); }
+.phone-dock span { flex: 1; }
+.phone-dock .btn { min-height: 44px; }
 /* what an agent asks: its question, a button per option, the keys; above the line to send, in a thumb's reach */
 .phone-ask { flex: none; max-height: 60%; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5); border-top: 2px solid var(--state-needs); background: var(--raised); }
 .phone-ask-q { margin: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
