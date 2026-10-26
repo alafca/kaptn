@@ -51,7 +51,6 @@ type Modal =
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
 
-const SHELL: Choice = { label: "Shell" };
 /** What a new pane is for, beyond its agent: a worktree of its own; an issue (in one too); a folder. */
 type Opts = Pick<Choice, "worktree" | "issue" | "cwd">;
 const FLOW_TABS = [
@@ -265,7 +264,7 @@ export default function App() {
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const worktree = !!o.worktree || o.issue !== undefined;
     const items: Item[] = [
-      ...(o.issue !== undefined ? [] : [{ label: "Shell", hint: "Default shell", run: () => runAgent({ ...SHELL, worktree }, then) }]),
+      ...(o.issue !== undefined ? [] : [{ label: "Terminal…", hint: "PowerShell, cmd… (those installed here)", run: () => pickTerminal(then, worktree) }]),
       ...(worktree ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
@@ -275,13 +274,11 @@ export default function App() {
           run: () => (mine.length === 1 ? runAgent({ label: a.name, agent: a.id, account: mine[0].id, ...o }, then) : pickAccount(a, mine, then, o)),
         };
       }),
-      // After the agents: the number keys pick the same agents as before.
-      ...(o.issue !== undefined ? [] : [{ label: "Terminal…", hint: "One of those installed here", run: () => pickTerminal(then, worktree) }]),
-      ...(worktree ? [] : [{ label: "In a new worktree…", hint: "A new branch and folder, beside the repo", run: () => pickAgent("New pane in a worktree", then, { worktree: true }) }]),
-      { label: ready.length ? "Agent accounts" : "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) },
+      // No agent set up yet: where to (with some, Settings has them).
+      ...(ready.length ? [] : [{ label: "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) }]),
     ];
     // The last pick again (a terminal's: Terminal…).
-    const last = stored("agent", "Shell");
+    const last = stored("agent", "");
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === last || (i.label === "Terminal…" && last.startsWith("terminal:")))) });
   };
   /** The terminals installed here (the daemon looks), to run one in the new pane. */
@@ -559,13 +556,13 @@ export default function App() {
       title: "New workspace",
       items: [
         {
-          label: "Shell",
+          label: "Terminal…",
           hint: "In your home folder",
-          run: () => addWorkspace("", () => runAgent(SHELL, (id) => update((l) => placeNew(l, id, "here")))),
+          run: () => addWorkspace("", () => pickTerminal((id) => update((l) => placeNew(l, id, "here")), false)),
         },
         {
           label: "Choose folder…",
-          hint: "Then pick a shell or an agent",
+          hint: "Then pick a terminal or an agent",
           run: async () => {
             const path = await open({ directory: true, title: "New workspace folder" });
             if (typeof path === "string") addWorkspace(path, () => spawnPane("here"));
@@ -651,6 +648,11 @@ export default function App() {
     closePane: onStage(() => closePane(ref.current ? focused(ref.current) : undefined)),
     closeTab: onStage(() => closeTab(activeTab(activeWs(ref.current!)).id)),
     newWorkspace: onStage(startWorkspace),
+    // In the active tab if it's empty, else a tab of its own.
+    worktreePane: onStage(() => {
+      const where = activeTab(activeWs(ref.current!)).root ? "tab" : "here";
+      pickAgent("New pane in a worktree", (id) => update((l) => placeNew(withView(l, id), id, where)), { worktree: true });
+    }),
     renameWorkspace: () => setRenaming({ kind: "ws", id: activeWs(ref.current!).id }),
     renameTab: onStage(() => setRenaming({ kind: "tab", id: activeTab(activeWs(ref.current!)).id })),
     renamePane: onStage(() => {

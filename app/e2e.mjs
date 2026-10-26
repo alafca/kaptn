@@ -205,11 +205,15 @@ step("starts on Home when nothing is open; its workspace shows the empty tab wit
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
   await t.js(`document.activeElement?.blur()`);
 });
-step("Enter opens the picker; picking Shell opens a pane", async (t) => {
+step("Enter opens the picker; Terminal… first, then which one (the default shell first): a pane", async (t) => {
   await t.key("Enter");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  assert.equal(await t.js(`document.querySelector(".palette li .label").textContent`), "Shell");
-  await t.click(".palette li");
+  assert.equal(await t.js(`document.querySelector(".palette li .label").textContent`), "Terminal…");
+  assert.ok(await t.js(`![...document.querySelectorAll(".palette li .label")].some((e) => /^(Shell|Agent accounts|In a new worktree…)$/.test(e.textContent))`), "no Shell, Settings or worktree there");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  assert.match(await t.js(`document.querySelector(".palette li .label").textContent`), /PowerShell/);
+  await t.key("Enter");
   await t.until(`${panes}.length === 1`, "one pane");
 });
 // The system clipboard (this step uses it; whatever text was there is put back afterwards).
@@ -342,6 +346,8 @@ step("split right and down make three panes", async (t) => {
     await t.key(chord);
     await t.until(`!!document.querySelector(".palette")`, "the picker");
     await t.key("1");
+    await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+    await t.key("1"); // the default shell
   }
   await t.until(`${panes}.length === 3`, "three panes");
   // In the workspace's folder (the cd above moved it), not home.
@@ -373,6 +379,8 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
   await t.key("1");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  await t.key("1"); // the default shell
   await t.until(`document.querySelectorAll(".tab").length === 2`, "two tabs");
   const labels = () => t.js(`[...document.querySelectorAll(".tab-label")].map((e) => e.textContent)`);
   const before = await labels();
@@ -382,6 +390,8 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
   await t.key("1");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  await t.key("1"); // the default shell
   await t.until(`document.querySelectorAll(".tab").length === 3`, "three tabs");
   await t.click(".tab:nth-child(3)", "middle");
   await t.until(`document.querySelectorAll(".tab").length === 2`, "the middle-clicked tab closed");
@@ -392,6 +402,8 @@ step("right-click anywhere on an empty tab offers New pane", async (t) => {
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
   await t.key("1");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  await t.key("1"); // the default shell
   await t.until(`document.querySelectorAll(".tab").length === 3`, "a third tab");
   await t.until(`${panes}.length === 1`, "its pane");
   await t.key("Ctrl+Shift+W");
@@ -687,6 +699,8 @@ step("usage opens from a terminal as a view: Escape leaves it be, its workspace'
 step("a second workspace appears and workspaces reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+N");
   await t.until(`!!document.querySelector(".palette")`, "the new-workspace picker");
+  await t.click(".palette li"); // Terminal…
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
   await t.click(".palette li");
   await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
   const ids = () => t.js(`[...document.querySelectorAll(".workspace")].map((e) => e.querySelector(".workspace-name").textContent + e.className.includes("active"))`);
@@ -714,6 +728,8 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.key("Ctrl+Shift+D");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
   await t.key("1");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  await t.key("1"); // the default shell
   await t.until(`${panes}.length === 2`, "the shell beside it");
   const cwds = `(async () => { const ids = ${panes}; return (await ${c}.request({ t: "list" })).panes.filter((p) => ids.includes(p.id)).map((p) => p.cwd.toLowerCase()).join("|"); })()`;
   await t.until(`${cwds}.then((s) => s === ${JSON.stringify((dir + "|" + dir).toLowerCase())})`, "both in the folder").catch(async (e) => {
@@ -1047,10 +1063,12 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.until(`[...document.querySelectorAll(".workspace")].some((e) => e.textContent.includes("wt-repo"))`, "the repo's workspace");
   await t.js(`[...document.querySelectorAll(".workspace")].find((e) => e.textContent.includes("wt-repo")).click()`);
   await t.until(`!!document.querySelector(".empty")`, "its empty tab");
-  await t.click(".empty");
-  await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("In a new worktree"))?.click()`);
-  await t.until(`document.querySelector(".palette-title")?.textContent === "New pane in a worktree"`, "asked again: what, in the worktree");
+  // From the palette (the new-pane picker keeps to terminals and agents).
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  await t.type("New pane in a worktree");
+  await t.key("Enter");
+  await t.until(`document.querySelector(".palette-title")?.textContent === "New pane in a worktree"`, "what, in the worktree");
   await t.key("2"); // the fake agent (comments are sent to an agent, not a shell)
   await t.until(`(document.querySelector(".leaf-branch")?.textContent.trim() ?? "").startsWith("kaptn/fake-")`, "its branch, in its header");
   const branch = await t.js(`document.querySelector(".leaf-branch").textContent.trim()`);

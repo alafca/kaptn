@@ -61,6 +61,8 @@ type CommandActions = {
   closePane: () => void;
   closeTab: () => void;
   newWorkspace: () => void;
+  /** A terminal or an agent in a new worktree of the active workspace's repo. */
+  worktreePane: () => void;
   renameWorkspace: () => void;
   renameTab: () => void;
   renamePane: () => void;
@@ -105,6 +107,7 @@ export function commands(a: CommandActions) {
     pickWorkspace: { label: "Go to workspace…", group: go, run: a.pickWorkspace },
     splitRight: { label: "Split right", group: pane, keys: K.right, run: () => a.split("right") },
     splitDown: { label: "Split down", group: pane, keys: K.down, run: () => a.split("down") },
+    worktreePane: { label: "New pane in a worktree…", group: pane, run: a.worktreePane },
     renamePane: { label: "Rename pane", group: pane, run: a.renamePane },
     review: { label: "Review changes…", group: pane, run: a.review },
     closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },
