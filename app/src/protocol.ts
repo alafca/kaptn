@@ -38,6 +38,8 @@ export type Conversation = { agent: string; account: string; id: string; cwd: st
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
  *  account of it). */
 export type MemoryFile = { path: string; name: string; about: string; group: string; text: string; exists: boolean };
+/** A repository on GitHub or GitLab: "owner/repo" (GitLab's "group/subgroup/project"). */
+export type Repo = { kind: "github" | "gitlab"; repo: string };
 /** A folder you've worked in (Home's Recent, projects.rs). `updated`: unix ms (0: never). */
 export type Project = { path: string; updated: number; agents: string[]; panes: number; needs: number; branch: string | null; groups: string[] };
 /** Project groups: a group is every project under one of its `roots`, plus its `folders`. */
@@ -180,6 +182,7 @@ export type Req =
   | { t: "deviceme" }
   | { t: "pushkey" }
   | { t: "shells" }
+  | { t: "repos"; paths: string[] }
   | { t: "pushset"; sub: PushSubscriptionJSON | null }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
@@ -275,6 +278,8 @@ export type Msg =
   | { t: "device"; device: Device }
   | { t: "pushkey"; key: string }
   | { t: "shells"; shells: { name: string; cmd: string[] }[] }
+  /** By folder: the GitHub or GitLab repository it's in (none: not listed). */
+  | { t: "repos"; repos: Record<string, Repo> }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -325,7 +330,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells"; repos: "repos";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

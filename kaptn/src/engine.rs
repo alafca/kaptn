@@ -237,6 +237,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::DeviceMe | Req::PushSet { .. } => Msg::error("only a paired device asks that"),
         Req::PushKey => crate::push::public_key().map_or_else(Msg::error, |key| Msg::PushKey { key }),
         Req::Shells => return blocking(|| Msg::Shells { shells: crate::shells::installed() }),
+        Req::Repos { paths } => return blocking(move || Msg::Repos { repos: paths.into_iter().filter_map(|p| Some((st2.trackers.repo(Path::new(&p))?, p)).map(|(r, p)| (p, r))).collect() }),
         Req::Reorder { .. } if by.pane.is_some() => Msg::error("the order is the user's"),
         Req::Reorder { agents, accounts } => reorder(st, from, agents, &accounts),
         Req::Config { account } => config_msg(st, &account),

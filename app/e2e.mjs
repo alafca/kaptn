@@ -152,7 +152,9 @@ async function connect(url) {
   const type = (text) => cmd("Input.insertText", { text });
   /** The window as it looks now, as a PNG file. */
   const shot = async (file) => writeFileSync(file, Buffer.from((await cmd("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
-  return { js, key, type, click, dblclick, drag, until, viewport, shot, errors, close: () => ws.close() };
+  /** The pointer to page point [x, y]. */
+  const hover = (at) => mouse("mouseMoved", at);
+  return { js, key, type, click, dblclick, drag, hover, until, viewport, shot, errors, close: () => ws.close() };
 }
 
 // axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
@@ -340,6 +342,28 @@ step("paths that are there, and web addresses, are underlined in the terminal", 
   await t.js(`(async () => (await import("/src/client.ts")).client.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(say + "\r")} }))()`);
   // The command line and its output: the folder and the address, twice each (prompts' folders too).
   await t.until(`document.querySelectorAll(".term-link").length >= 4`, "the links underlined");
+});
+step("a full-screen program's paths (Claude Code's, on its alternate screen) are links under the pointer", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  // The alternate screen on, a folder printed there; then back.
+  const say = (codes, text) => t.js(`(async () => ${c}.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`Write-Host "${codes.map((x) => "$([char]27)[" + x).join("")}${text}"\r`)} }))()`);
+  await say(["?1049h", "2;5H"], `${(process.env.SystemRoot ?? "C:\\Windows").replace(/\\/g, "/")}/System32/drivers`);
+  const term = `${c}.terms.get(${panes}[0]).term`;
+  // Where it is on the page: its cell, from the terminal's size.
+  const at = `(async () => { const t = ${term}; const b = t.buffer.active; if (b.type !== "alternate") return null; for (let y = 0; y < t.rows; y++) { const x = (b.getLine(y)?.translateToString() ?? "").indexOf("System32/"); if (x < 0) continue; const r = t.element.querySelector(".xterm-screen").getBoundingClientRect(); return [r.x + ((x + 3) * r.width) / t.cols, r.y + ((y + 0.5) * r.height) / t.rows]; } return null; })()`;
+  await t.until(`${at}.then((p) => !!p)`, "the folder on the full screen").catch(async (e) => {
+    throw new Error(e.message + ": " + (await t.js(`(async () => { const b = ${term}.buffer.active; return JSON.stringify([b.type, ...[...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).filter(Boolean).slice(-6)]); })()`)));
+  });
+  // Asked about once printed, so the pointer finds a link there.
+  const title = `(async () => ${term}.element.getAttribute("title"))()`;
+  for (const t0 = Date.now(); Date.now() - t0 < 15000 && (await t.js(title)) !== "Ctrl+click to open"; await new Promise((r) => setTimeout(r, 300))) {
+    await t.hover([5, 5]);
+    await t.hover(await t.js(at));
+  }
+  assert.equal(await t.js(title), "Ctrl+click to open", "a link under the pointer");
+  await t.hover([5, 5]);
+  await say(["?1049l"], "");
+  await t.until(`(async () => ${term}.buffer.active.type === "normal")()`, "back to its screen");
 });
 step("split right and down make three panes", async (t) => {
   for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
@@ -1181,6 +1205,10 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   git("-c", "user.name=e2e", "-c", "user.email=e2e@e2e", "commit", "-q", "--allow-empty", "-m", "init");
   git("remote", "add", "origin", "https://github.com/e2e/demo.git");
   await editLayout((layout) => layout.workspaces.push({ id: "w-issues", path: repo, tab: "t-issues", tabs: [{ id: "t-issues", root: null }] }));
+  // Its repository under its name in the sidebar (no account yet: github.com says GitHub).
+  const repoLine = `[...document.querySelectorAll(".workspace")].find((e) => e.dataset.path === ${JSON.stringify(repo)})?.querySelector(".ws-repo")`;
+  await t.until(`${repoLine}?.textContent === "e2e/demo"`, "its repository in the sidebar");
+  assert.equal(await t.js(`${repoLine}.querySelector("svg").getAttribute("aria-label")`), "GitHub");
   // Settings: the usual gh login, then an account of kaptn's, signed in there.
   await t.key("Ctrl+Shift+,");
   await t.until(`!!document.querySelector(".settings")`, "settings");

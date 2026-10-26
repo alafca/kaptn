@@ -184,6 +184,9 @@ kbd {
 .workspace-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 :is(.ws-line:hover, .ws-line:has(> .active)) .workspace { color: var(--text); }
 .workspace.active .workspace-name { font-weight: 600; }
+.ws-repo { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); color: var(--muted); font-size: var(--text-xs); }
+.ws-repo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-repo svg { flex: none; }
 .workspace .box-row-meta { flex: none; }
 .ws-chev svg { transition: transform var(--dur-fast); }
 .ws-chev[aria-expanded="true"] svg { transform: rotate(90deg); }

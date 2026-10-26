@@ -1,11 +1,13 @@
 // The sidebar, in boxes like Home's: Home and the Captain, the workspaces (each can open to list its
 // panes), and the app-wide views at the foot. Collapsed, a rail of square tiles.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { client } from "./client";
 import { K, type Main } from "./commands";
 import { useReorder } from "./drag";
 import { lasted } from "./format";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
+import type { Repo } from "./protocol";
 import { Anchor, BarChart3, ChevronRight, CircleDot, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Box, Dot, Rename, rowKeys } from "./widgets";
 
@@ -61,6 +63,40 @@ const VIEWS = [
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;
 
+/** GitHub's and GitLab's marks (Simple Icons; lucide has no brands). */
+const MARK = {
+  github:
+    "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
+  gitlab:
+    "m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z",
+};
+
+/** A workspace's repository, under its name: the forge's mark and "owner/repo". */
+function RepoLine({ r }: { r: Repo }) {
+  return (
+    <div className="ws-repo">
+      <svg viewBox="0 0 24 24" width={11} height={11} fill="currentColor" role="img" aria-label={r.kind === "github" ? "GitHub" : "GitLab"}>
+        <path d={MARK[r.kind]} />
+      </svg>
+      <span>{r.repo}</span>
+    </div>
+  );
+}
+
+/** Each workspace folder's repository, asked again when the folders change. */
+function useRepos(paths: string[]) {
+  const key = paths.join("\n");
+  const [repos, setRepos] = useState<Record<string, Repo>>({});
+  useEffect(() => {
+    if (!key) return;
+    client
+      .request({ t: "repos", paths: key.split("\n") })
+      .then((m) => setRepos(m.repos))
+      .catch(() => {}); // a sidebar without repositories is still a sidebar
+  }, [key]);
+  return repos;
+}
+
 /** Shows or hides `what` (a workspace's panes, the Captain's agents) below its row. */
 function Chevron({ open, what, onToggle }: { open: boolean; what: string; onToggle: () => void }) {
   const says = `${open ? "Hide" : "Show"} ${what}`;
@@ -89,6 +125,7 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
   /** The workspaces whose panes are listed. */
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const active = main ? undefined : activeWs(layout).id;
+  const repos = useRepos(layout.workspaces.map((w) => w.path).filter(Boolean));
   /** A row that shows a main view, marked while it's the one shown. */
   const row = (m: Exclude<Main, null>, title: string, children: React.ReactNode) => (
     <button key={m} className={"action" + (main === m ? " on" : "")} aria-current={main === m} title={title} onClick={() => onMain(m)}>
@@ -168,7 +205,10 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
                     <span className="dot-slot">
                       <Dot state={worst(states)} />
                     </span>
-                    <div className="workspace-text">{renaming === w.id ? <Rename value={wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}</div>
+                    <div className="workspace-text">
+                      {renaming === w.id ? <Rename value={wsName(w)} onDone={onRename} /> : <div className="workspace-name">{wsName(w)}</div>}
+                      {repos[w.path] && <RepoLine r={repos[w.path]} />}
+                    </div>
                     <span className="box-row-meta">{summary(states)}</span>
                   </div>
                   {ids.length > 0 && <Chevron open={shown} what={`the panes of ${wsName(w)}`} onToggle={() => setOpen((o) => ({ ...o, [w.id]: !o[w.id] }))} />}

@@ -39,10 +39,10 @@ const RECHECK_MS = 10_000;
  *  opens one. */
 export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string[]>, open: (target: string) => void) {
   const key = navigator.userAgent.includes("Mac") ? "Cmd" : "Ctrl";
-  // A program that takes the mouse (Claude Code full screen) gets the click and opens its own links:
-  // opening it here too opened it twice. ponytail: such a program that doesn't open links leaves
-  // Ctrl+click doing nothing; it can be told apart only by watching whether it opened one.
-  const go = (e: MouseEvent, target: string) => (e.ctrlKey || e.metaKey) && term.modes.mouseTrackingMode === "none" && open(target);
+  // A program that takes the mouse (Claude Code full screen) gets the click and opens its own web
+  // links: opening one here too opened it twice. A path it doesn't open: kaptn does.
+  // ponytail: such a program that doesn't open web links leaves Ctrl+click on one doing nothing.
+  const go = (e: MouseEvent, target: string) => (e.ctrlKey || e.metaKey) && (term.modes.mouseTrackingMode === "none" || !/^https?:/.test(target)) && open(target);
   // Links a program marks itself (OSC 8): the same click.
   term.options.linkHandler = { activate: go, allowNonHttpProtocols: true };
   /** Path → 0 if it's there, else when it was found missing. */
@@ -107,11 +107,13 @@ export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string
     const buf = term.buffer.active;
     const want = new Set<string>();
     const unsure: string[] = [];
-    const rows = term.element && buf.type === "normal" ? term.rows : 0;
+    // A full-screen program's paths are asked about too: they're links under the pointer.
+    const rows = term.element ? term.rows : 0;
+    const full = buf.type !== "normal";
     for (let y = buf.viewportY; y < buf.viewportY + rows; y++) {
       for (const l of linksOn(y)) {
         if (!known(l)) unsure.push(l.text);
-        if (!known(l) || l.underlined) continue;
+        if (!known(l) || l.underlined || full) continue;
         const k = `${y}:${l.x}:${l.text}`;
         want.add(k);
         const d = shown.get(k) ?? underline(y, l.x, l.end);

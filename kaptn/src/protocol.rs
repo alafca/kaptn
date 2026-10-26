@@ -84,6 +84,8 @@ pub enum Req {
     PushKey,
     /// The terminals installed, for a new pane (shells.rs).
     Shells,
+    /// The GitHub or GitLab repository each folder is in (the sidebar's workspaces).
+    Repos { paths: Vec<String> },
     /// A device's own notifications: where they go, or (None) off (remote.rs answers it).
     PushSet { sub: Option<crate::push::Sub> },
     /// The open issues assigned to each tracker account, in every repository, with the workspace
@@ -599,6 +601,8 @@ pub enum Msg {
     Device { device: crate::remote::Device },
     PushKey { key: String },
     Shells { shells: Vec<crate::shells::Shell> },
+    /// By folder; one in none isn't there.
+    Repos { repos: std::collections::BTreeMap<String, crate::trackers::Repo> },
     /// `open`: the door listens; `port`: where.
     Remote { open: bool, port: u16, tailscale: crate::remote::Tailscale, devices: Vec<crate::remote::Device> },
     /// A pairing on offer: the link a device opens (as a QR code too), good for `minutes`;

@@ -131,6 +131,14 @@ pub struct Forge {
     pub env: Option<(String, String)>,
 }
 
+/// A folder's repository on GitHub or GitLab, as the sidebar shows it.
+#[derive(Serialize, Clone, Debug)]
+pub struct Repo {
+    pub kind: Kind,
+    /// "owner/repo", or GitLab's "group/subgroup/project".
+    pub repo: String,
+}
+
 /// Where a folder's issues come from.
 #[derive(Serialize, Clone, Debug)]
 pub struct Source {
@@ -362,6 +370,20 @@ impl Trackers {
         // named otherwise needs an account linked).
         let kind = if host.contains("gitlab") { Kind::Gitlab } else { Kind::Github };
         Some(Forge { kind, host, repo, env: None })
+    }
+
+    /// The GitHub or GitLab repository `folder` is in: by the account on its host, else by the host's
+    /// name (one on another server isn't one).
+    pub fn repo(&self, folder: &Path) -> Option<Repo> {
+        let (root, host, repo) = origin(folder).ok()?;
+        let (accounts, links) = self.list();
+        let kind = match pick(&accounts, &links, &root, &host) {
+            Ok(a) => a.kind,
+            Err(_) if host.contains("gitlab") => Kind::Gitlab,
+            Err(_) if host.contains("github") => Kind::Github,
+            Err(_) => return None,
+        };
+        Some(Repo { kind, repo })
     }
 
     /// The tool's sign-in for the account, run in a pane: its command and env.
