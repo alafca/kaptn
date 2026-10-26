@@ -109,6 +109,8 @@ pub struct Pane {
     answered: AtomicBool,
     /// Its turn ended while it still worked in the background: done once that's off the screen.
     done_behind: AtomicBool,
+    /// The user last pressed or clicked while its screen offered a restart (`Agent::restarts`).
+    restart: AtomicBool,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
     /// what came after.
     sent: Mutex<Option<(String, String)>>,
@@ -289,6 +291,7 @@ impl Pane {
             since: Mutex::new(None),
             answered: AtomicBool::new(false),
             done_behind: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
             sent: Mutex::new(None),
             opts,
             tree,
@@ -564,7 +567,16 @@ impl Pane {
     }
 
     pub fn input(&self, bytes: &[u8]) {
+        // A click counts too (a mouse report): the restart is a button.
+        let mark = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).and_then(|a| a.restarts.as_deref());
+        let rows = self.size.lock().unwrap().1 as usize;
+        self.restart.store(mark.is_some_and(|m| self.text(rows).contains(m)), Ordering::Relaxed);
         self.write(bytes, true);
+    }
+
+    /// It ends to be started again: the user's last key or click was on its restart.
+    pub fn restarting(&self) -> bool {
+        self.restart.load(Ordering::Relaxed) && !self.was_killed()
     }
 
     /// Bytes into the program: the user's (`input`), or kaptn's (`send_text`: a message, a helper's

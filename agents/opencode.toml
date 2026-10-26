@@ -17,6 +17,8 @@ skills_dir = "~/.config/opencode/skills"
 # redo (Ctrl+.), as kitty-protocol keys (it reads those; on Unix a plain Ctrl+Z would suspend it).
 # It doesn't say which conversation it's in: kaptn takes the folder's newest after each turn.
 session = "newest"
+# After an update, its Restart only closes it ("then run opencode"): kaptn starts it again.
+restarts = "Restart closes OpenCode"
 limits_help = "opencode has no limits of its own; they're its providers'."
 # A flow node's model, as provider/model (`opencode models` lists them). Its effort isn't a launch option.
 model = ["-m", "{model}"]

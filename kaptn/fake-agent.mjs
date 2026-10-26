@@ -13,6 +13,7 @@
 //   fake: ask <question>       asks the user first ("Fake asks: …") and waits for Enter
 //   fake: write <path> <text>  writes a file in its folder
 //   fake: crash                exits with an error
+//   fake: restart              says it updated, and closes on Enter (as opencode's Restart does)
 //   fake: stall                never finishes
 //   fake: own <ms>             once done, takes a turn of its own a second later, this long (as an
 //                              agent does when a background task of its own finishes)
@@ -82,6 +83,11 @@ async function handle(message) {
   let answer = `done: ${first.trim()}`;
   let limited = false;
   for (const [what, arg] of directives) {
+    if (what === "restart") {
+      console.log("Fake updated. Restart closes Fake, then run it again.");
+      await new Promise((r) => (onLine = r));
+      process.exit(0);
+    }
     if (what === "ask") {
       console.log(`Fake asks: ${arg}`);
       await new Promise((r) => (onLine = r));

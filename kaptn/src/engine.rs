@@ -679,6 +679,12 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     }
     let st2 = st.clone();
     let on_exit = move |ok: bool| {
+        if let Some(p) = st2.pane(id).filter(|p| p.restarting()) {
+            match crate::switch::restarted(&st2, &p) {
+                Ok(new) => eprintln!("pane {id}: its agent closed to restart, it goes on in pane {new}"),
+                Err(e) => eprintln!("pane {id}: its agent closed to restart, but it can't: {e}"),
+            }
+        }
         // A helper that ended on its own (not closed): the pane or thread that started it hears of it.
         if let Some(p) = st2.pane(id).filter(|p| !p.was_killed()) {
             crate::wake::tell(&st2, &p, None);

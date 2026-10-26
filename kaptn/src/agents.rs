@@ -93,6 +93,10 @@ pub struct Agent {
     /// no with Enter: it says so nowhere else (no hook).
     #[serde(default)]
     pub interrupted: Option<String>,
+    /// Screen text offering a restart that only closes the agent (an update's): ended while it
+    /// showed, the agent starts again in its pane, on its conversation (switch.rs).
+    #[serde(default)]
+    pub restarts: Option<String>,
     /// Screen text near the bottom meaning it still works in the background after its turn (a shell
     /// it left running), `#` for a number: the pane stays working, not done, while it shows.
     #[serde(default)]

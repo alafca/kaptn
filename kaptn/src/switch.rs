@@ -147,6 +147,13 @@ pub fn reload(st: &Arc<St>, p: &Pane) -> anyhow::Result<u32> {
     respawn(st, p, p.account.clone(), session.filter(|_| resumes), false)
 }
 
+/// `p`'s agent ended to restart (`Pane::restarting`): it starts again in its place, on its
+/// conversation (one kaptn hasn't learned yet: as a new pane would, the folder's newest).
+pub fn restarted(st: &Arc<St>, p: &Pane) -> anyhow::Result<u32> {
+    anyhow::ensure!(unknown_by_id(st, p), "pane {} is known by its id", p.id);
+    respawn(st, p, p.account.clone(), p.session(), false)
+}
+
 /// A new pane in `p`'s place, as `p` (its agent, folder, size, options and worktree), in `account`
 /// on conversation `session`; then `p` ends.
 fn respawn(st: &Arc<St>, p: &Pane, account: Option<String>, session: Option<String>, go_on: bool) -> anyhow::Result<u32> {

@@ -149,7 +149,13 @@ if (process.env.KAPTN_STATE_DIR) {
   await new Promise((r) => setTimeout(r, 1500)); // kaptn looks at a question's screen every half second
   assert.equal(cli("wait", shy, "--timeout", "60s").status, 0, "it carried on once answered");
   assert.equal(cli("result", shy).stdout.trim(), "asked first");
-  for (const id of [f, shy]) assert.equal(cli("close", id).status, 0);
+  // An agent whose update's Restart only closes it (opencode's) starts again in its place.
+  const upd = +cli("spawn", "--agent", "fake", "--prompt", "fake: restart").stdout.trim();
+  await b.until(() => cli("read", String(upd)).stdout.includes("Restart closes Fake"), 30000);
+  b.send({ t: "input", id: upd, data: "\r" });
+  const restarted = (await b.until(() => b.msgs.find((m) => m.t === "pane" && m.agent === "fake" && m.id > upd), 30000)).id;
+  await b.until(() => b.msgs.findLast((m) => m.t === "layout")?.layout && JSON.stringify(b.msgs.findLast((m) => m.t === "layout").layout).includes(`{"pane":${restarted}}`));
+  for (const id of [f, shy, String(restarted)]) assert.equal(cli("close", id).status, 0);
   const keep = +cli("spawn").stdout.trim();
   const gone = +cli("spawn", "--name", "gone").stdout.trim();
   const ended = +cli("spawn").stdout.trim(); // its program ends on its own, as a reboot ends them

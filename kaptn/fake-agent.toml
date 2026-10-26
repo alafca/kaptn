@@ -9,6 +9,7 @@ default_dir = "{home}"
 store = "claude-transcripts"
 prompt = ["{prompt}"]
 asks = ["Fake asks:"]
+restarts = "Restart closes Fake"
 limits_help = "A fake agent has no limits."
 
 [headless]
