@@ -785,6 +785,85 @@ step("Changes and Files open beside an agent, once each, and close with it", asy
   await t.js(`(async () => ${c}.request({ t: "kill", id: ${agent} }).then(() => 1))()`);
   await t.until(`${titled("Changes · ")} === 0 && ${titled("Files · ")} === 0`, "both gone with their agent");
 });
+/** A repository in the state dir with a.txt committed, and a fake agent (started from the command
+ *  line: kaptn places it, in a workspace for the folder) told `prompt` there, shown. Its pane's id. */
+async function agentInRepo(t, name, prompt) {
+  const repo = join(state, name);
+  mkdirSync(repo, { recursive: true });
+  const git = (...a) => execFileSync("git", ["-c", "user.email=k@k", "-c", "user.name=k", ...a], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "init");
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const env = { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: "", KAPTN_PANE_TOKEN: "" };
+  const spawned = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--cwd", repo, "--prompt", prompt], { encoding: "utf8", env });
+  const id = +spawned.stdout.trim();
+  assert.ok(id, spawned.stderr);
+  // Placed in a tab of its own (its folder's workspace, or the one shown): that one clicked.
+  const holds = (t) => JSON.stringify(t.root ?? null).includes(`"pane":${id}}`);
+  let at;
+  for (let i = 0; i < 50 && !at; i++, await sleep(200)) {
+    const { layout } = await daemon({ t: "layout" });
+    const w = layout.workspaces.findIndex((w) => w.tabs.some(holds));
+    if (w >= 0) at = [w, layout.workspaces[w].tabs.findIndex(holds)];
+  }
+  assert.ok(at, `pane ${id} placed`);
+  await t.js(`document.querySelectorAll(".workspace")[${at[0]}].click()`);
+  await t.until(`document.querySelectorAll(".tabs .tab").length > ${at[1]}`, "its tab");
+  await t.js(`document.querySelectorAll(".tabs .tab")[${at[1]}].click()`);
+  await t.until(`${panes}.includes(${id})`, "its pane shown").catch(async (e) => {
+    throw new Error(`${e.message}: pane ${id}, on screen ${await t.js(panes)}, layout ${JSON.stringify((await daemon({ t: "layout" })).layout)}`);
+  });
+  return { repo, id, wait: () => spawnSync(exe, ["pane", "wait", String(id), "--timeout", "60s"], { env }) };
+}
+/** Opens pane `id`'s Changes pane from its menu. */
+async function openChanges(t, id) {
+  await t.js(`(() => { const e = document.querySelector('.stage [data-pane="${id}"]'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.x + 40, clientY: r.y + 60 })); })()`);
+  await t.until(`[...document.querySelectorAll(".menu button")].some((b) => b.textContent.startsWith("Changes"))`, "Changes on its menu");
+  await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Changes")).click()`);
+}
+const button = (label) => `[...document.querySelectorAll(".changes button")].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
+step("Changes: a comment goes to the agent; once it's done, an edit is saved and a file undone", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  const a = await agentInRepo(t, "chg-repo", "fake: write b.txt hello\nfake: answer ok");
+  a.wait();
+  await openChanges(t, a.id);
+  await t.until(`[...document.querySelectorAll(".change-files button")].some((b) => b.textContent.includes("b.txt"))`, "b.txt among its changes");
+  await t.until(`!!document.querySelector(".changes .cm-content")`, "its diff, in the editor");
+  // A comment on line 1, sent: the agent gets where it is.
+  await t.js(`${button("Comment on line 1")}.click()`);
+  await t.until(`!!document.querySelector(".change-note textarea")`, "the comment box");
+  await t.js(`document.querySelector(".change-note textarea").focus()`);
+  await t.type("Say hello properly");
+  await t.js(`${button("Add comment")}.click()`);
+  await t.js(`${button("Send the comment")}.click()`);
+  await t.until(`(async () => (await ${c}.request({ t: "read", id: ${a.id}, lines: 80 })).text.includes("b.txt:1"))()`, "the comment in the agent's pane");
+  a.wait();
+  // Done: an edit, saved with Ctrl+S, is on disk.
+  await t.js(`document.querySelector(".changes .cm-content").focus()`);
+  await t.key("Ctrl+End");
+  await t.type(" world");
+  await t.key("Ctrl+S");
+  for (let i = 0; i < 50 && !readFileSync(join(a.repo, "b.txt"), "utf8").includes("world"); i++) await new Promise((r) => setTimeout(r, 200));
+  assert.match(readFileSync(join(a.repo, "b.txt"), "utf8"), /world/, "saved");
+  // Undone (asked first): the file it added is gone.
+  await t.js(`${button("Undo file")}.click()`);
+  await t.until(`!!${button("Undo")} && !!document.querySelector(".change-bar")`, "asked first");
+  await t.js(`[...document.querySelectorAll(".change-bar button")].find((b) => b.textContent === "Undo").click()`);
+  for (let i = 0; i < 50 && existsSync(join(a.repo, "b.txt")); i++) await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!existsSync(join(a.repo, "b.txt")), "undone");
+  await axe(t, "the changes pane");
+});
+step("Changes: while its agent works, read and comment only", async (t) => {
+  const a = await agentInRepo(t, "busy-repo", "fake: write c.txt x\nfake: stall");
+  await openChanges(t, a.id);
+  await t.until(`(document.querySelector(".side-lock")?.textContent ?? "").includes("is working")`, "the line saying it works");
+  await t.until(`document.querySelector(".changes .cm-content")?.getAttribute("contenteditable") === "false"`, "the editor read-only");
+  assert.ok(!(await t.js(`!!${button("Undo file")}`)), "no undo");
+  assert.ok(await t.js(`!!${button("Comment on")}`), "comments still");
+  await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "kill", id: ${a.id} }).then(() => 1))()`);
+});
 step("sessions: a past conversation listed, found by its folder, continued in its folder's workspace, in a new tab", async (t) => {
   const dir = join(state, "folder-ws");
   // A conversation of the fake account's (its home), as Claude keeps one: its folder, what was typed.

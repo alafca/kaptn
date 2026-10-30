@@ -345,6 +345,11 @@ export default function App() {
     // Asked again in the edit: another came first (a key held down), or the pane closed meanwhile.
     update((l) => (sideOf(l, kind, id) !== undefined || !placed(l, id) ? l : placeNew({ ...reveal(l, id), views: { ...l.views, [m.id]: { kind, pane: id } } }, m.id, "right")));
   };
+  /** Flow pane `id`'s flow, for its Changes pane to run again with comments (it then shows that run). */
+  const flowOf = (id: number) => {
+    const fv = ref.current?.views?.[id];
+    return fv?.kind === "flow" ? { file: fv.file, from: fv.from, onRun: (run: string) => setView(id, { ...fv, run }) } : undefined;
+  };
   const sideOfFocused = (kind: SideKind) => {
     const id = ref.current ? focused(ref.current) : undefined;
     if (id !== undefined && sideable(id)) onStage(() => void openSide(kind, id))();
@@ -1008,7 +1013,7 @@ export default function App() {
               const Side = v.kind === "changes" ? ChangesPane : FilesPane;
               return (
                 <Suspense fallback={<div className="fe-loading">Loading…</div>}>
-                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => sideDirty.current.set(id, d)} />
+                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => void sideDirty.current.set(id, d)} flow={flowOf(v.pane)} />
                 </Suspense>
               );
             }

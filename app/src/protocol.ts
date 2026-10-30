@@ -249,7 +249,7 @@ export type Req =
   | { t: "flowruns" }
   // flowshow and restart are the CLI's (`kaptn flow show`, `kaptn restart`): a window has the runs as
   // events, and restarts through the app (client.restart).
-  | { t: "flowrun"; flow: string; from?: string; input: string; input_file?: string; cwd: string; set?: Record<string, string> }
+  | { t: "flowrun"; flow: string; from?: string; input: string; input_file?: string; cwd: string; follows?: string; set?: Record<string, string> }
   | { t: "flowfiles"; cwd: string }
   | { t: "flowget"; name: string; from?: string; cwd: string }
   | { t: "flowcheck"; flow: unknown; cwd: string }

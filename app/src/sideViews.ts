@@ -23,5 +23,6 @@ export function sideOf(l: Layout, kind: SideKind, id: number): number | undefine
 }
 
 /** What a Changes or Files pane is given. `name`: its agent's (or flow pane's); `onDirty`: whether
- *  it holds edits not saved (closing it, or its agent, asks first). */
-export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void };
+ *  it holds edits not saved (closing it, or its agent, asks first); `flow`: a flow pane's flow, to
+ *  run again with the user's comments (`onRun`: the new run, for the flow pane to show). */
+export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void; flow?: { file?: string; from?: string; onRun: (run: string) => void } };

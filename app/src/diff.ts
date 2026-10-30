@@ -54,11 +54,43 @@ function header(f: FileDiff, l: string) {
   else if (l.startsWith("+++ ") && side(l.slice(4))) f.path = side(l.slice(4))!;
 }
 
-/** A comment on one line of a file's diff. */
-export type Comment = { path: string; line: Line; text: string };
+/** A comment on one line of a file's diff, or on lines `line`..`end` of the new file. */
+export type Comment = { path: string; line: Line; end?: number; text: string };
 
-/** Where a comment is, as the agent reads it: the new file's line, or the line it removed. */
-export const where = (c: Comment) => (c.line.new !== undefined ? `${c.path}:${c.line.new}` : `${c.path}, the removed line ${c.line.old}`);
+/** Where a comment is, as the agent reads it: the new file's line (or lines), or the line it removed. */
+export function where(c: Comment) {
+  if (c.line.new === undefined) return `${c.path}, the removed line ${c.line.old}`;
+  return c.end !== undefined && c.end !== c.line.new ? `${c.path}:${c.line.new}-${c.end}` : `${c.path}:${c.line.new}`;
+}
+
+/** The file as it was, from its text now and its diff's hunks (in order): what a diff view shows
+ *  beside it. */
+export function original(now: string, hunks: Hunk[]): string {
+  const lines = now.split("\n");
+  const out: string[] = [];
+  let p = 0;
+  for (const h of hunks) {
+    // Where the hunk starts in the new file: after line n when it has no lines there (",0").
+    const m = h.header.match(/\+(\d+)(,0)? /);
+    const at = Math.max(0, +(m?.[1] ?? 1) - (m?.[2] ? 0 : 1));
+    out.push(...lines.slice(p, at));
+    p = at;
+    for (const l of h.lines) {
+      if (l.kind !== "add") out.push(l.text);
+      if (l.kind !== "del") p++;
+    }
+  }
+  out.push(...lines.slice(p));
+  return out.join("\n");
+}
+
+/** Hunk `i` of file `path` in diff `text`, as `git apply` takes it: the file's header, then it. */
+export function hunkPatch(text: string, path: string, i: number): string {
+  const blocks = text.split(/^(?=diff --git )/m);
+  const block = blocks.find((b) => b.split("\n", 1)[0].endsWith(` b/${path}`)) ?? "";
+  const [head, ...hunks] = block.split(/^(?=@@)/m);
+  return (head + (hunks[i] ?? "")).replace(/\n?$/, "\n");
+}
 
 /** The comments as one message to the agent: each where it is, the line, and what was said. */
 export function message(comments: Comment[]) {

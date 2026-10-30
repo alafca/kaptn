@@ -1122,3 +1122,52 @@ label.set-row { cursor: pointer; }
 .vs-nav [data-reorder] > .vs-agent { cursor: grab; }
 /* a Changes or Files pane with nothing to show (no run yet) */
 .side-none { margin: 0; padding: var(--sp-6); color: var(--muted); }
+/* Changes and Files panes: a lock line, the files changed beside one file's diff (an editor), the
+   comments for the agent below */
+.changes { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.side-lock { margin: 0; padding: var(--sp-3) var(--sp-5); color: var(--state-needs); border-bottom: 1px solid var(--border); background: var(--raised); }
+.changes-body { flex: 1; min-height: 0; display: flex; }
+.change-files { flex: none; width: clamp(160px, 28%, 280px); margin: 0; padding: 0; list-style: none; overflow-y: auto; border-right: 1px solid var(--border); }
+.change-files button { display: flex; align-items: center; gap: var(--sp-3); width: 100%; padding: var(--sp-3) var(--sp-4); text-align: left; color: var(--text); }
+.change-files button:hover { background: var(--hover); }
+.change-files button[aria-current="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.change-mark { flex: none; width: 1.5em; font: 600 var(--text-xs)/1 var(--mono); text-align: center; }
+.change-mark.added { color: var(--success); }
+.change-mark.deleted { color: var(--danger); }
+.change-mark.modified, .change-mark.renamed { color: var(--state-needs); }
+.change-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.change-count { flex: none; color: var(--muted); font: var(--text-xs)/1 var(--mono); }
+.change-file { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.change-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+.change-tools > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-tools .btn { padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); }
+.change-tools .btn[aria-pressed="true"] { border-color: var(--accent); }
+.change-why { color: var(--muted); font-size: var(--text-xs); }
+.change-note { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.change-note textarea { flex-basis: 100%; min-height: 4em; }
+.change-hunks { flex: none; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0; padding: var(--sp-2) var(--sp-4); list-style: none; border-bottom: 1px solid var(--border); font-size: var(--text-xs); }
+.change-hunks li { display: flex; align-items: center; gap: var(--sp-2); color: var(--muted); }
+.change-hunks .btn { padding: var(--sp-1) var(--sp-3); font-size: var(--text-xs); }
+.change-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--warning-subtle); border-bottom: 1px solid var(--border); }
+.change-bar > span { flex: 1; min-width: 0; }
+.change-comments { flex: none; max-height: 40%; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border-top: 1px solid var(--border); background: var(--raised); }
+.change-comments ol { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); }
+.change-comments .btn.primary { align-self: flex-start; }
+/* the editor: kaptn's colours, its type */
+.editor { flex: 1; min-height: 0; overflow: hidden; }
+.editor .cm-editor, .editor .cm-mergeView { height: 100%; }
+.editor .cm-editor { color: var(--text); background: var(--surface-sunken); font-size: var(--text-sm); }
+.editor .cm-scroller { font-family: var(--mono); }
+.editor .cm-gutters { color: var(--muted); background: var(--panel); border-right: 1px solid var(--border); }
+.editor .cm-activeLine, .editor .cm-activeLineGutter { background: var(--hover); }
+.editor .cm-cursor { border-left-color: var(--text); }
+.editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground { background: var(--selection, var(--hover)) !important; }
+.editor .cm-changedLine, .editor .cm-insertedLine { background: var(--success-subtle); }
+.editor .cm-deletedChunk, .editor .cm-deletedLine { background: var(--danger-subtle); }
+.editor .cm-changedText { background: var(--success-subtle); }
+.editor .cm-deletedText { background: var(--danger-subtle); }
+.editor .tok-keyword, .editor .tok-operatorKeyword, .editor .tok-modifier { color: var(--code-keyword); }
+.editor .tok-string, .editor .tok-string2 { color: var(--code-string); }
+.editor .tok-number, .editor .tok-bool, .editor .tok-atom, .editor .tok-literal { color: var(--code-number); }
+.editor .tok-comment { color: var(--code-comment); font-style: italic; }
+.editor .tok-typeName, .editor .tok-className { color: var(--accent); }
