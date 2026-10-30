@@ -2,7 +2,8 @@
 // usage: cargo build && node kaptn/smoke.mjs   (or `node check.mjs`, which runs it isolated)
 import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 
@@ -165,6 +166,35 @@ if (process.env.KAPTN_STATE_DIR) {
   b.send({ t: "input", id: +asks, data: "\r" });
   assert.equal(cli("wait", asks, "--timeout", "60s").status, 0, "it carried on once approved");
   assert.equal(cli("result", asks).stdout.trim(), "approved first");
+  // What an agent changed (its Changes pane): in a folder it shares, only its own changes (against
+  // where it started, not the user's earlier ones); while something works there, the folder is busy.
+  let rid = 700;
+  const ask = async (m) => {
+    const r = ++rid;
+    b.send({ ...m, rid: r });
+    return b.until(() => b.msgs.find((x) => x.rid === r));
+  };
+  const shared = mkdtempSync(join(tmpdir(), "kaptn-changes-"));
+  const g = (...args) => execFileSync("git", ["-c", "user.email=k@k", "-c", "user.name=k", ...args], { cwd: shared, encoding: "utf8" });
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(shared, "a.txt"), "one\n");
+  g("add", "-A");
+  g("commit", "-q", "-m", "init");
+  writeFileSync(join(shared, "a.txt"), "one, mine\n"); // the user's, before the agent starts
+  const wrote = cli("spawn", "--agent", "fake", "--cwd", shared, "--prompt", "fake: write b.txt hello").stdout.trim();
+  assert.equal(cli("wait", wrote, "--timeout", "60s").status, 0);
+  const changed = await ask({ t: "changes", of: { pane: +wrote } });
+  assert.equal(changed.t, "changes", JSON.stringify(changed));
+  assert.ok(changed.text.includes("b/b.txt") && !changed.text.includes("a.txt"), changed.text);
+  assert.deepEqual([changed.locked, changed.git], [false, true]);
+  const stalls = cli("spawn", "--agent", "fake", "--cwd", shared, "--prompt", "fake: stall").stdout.trim();
+  for (let i = 0; i < 100 && !(await ask({ t: "changes", of: { pane: +wrote } })).locked; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await ask({ t: "changes", of: { pane: +wrote } })).locked, true, "another agent works in that folder");
+  cli("close", stalls);
+  const plain = mkdtempSync(join(tmpdir(), "kaptn-nogit-"));
+  const outside = cli("spawn", "--agent", "fake", "--cwd", plain, "--prompt", "fake: answer ok").stdout.trim();
+  assert.equal(cli("wait", outside, "--timeout", "60s").status, 0);
+  assert.equal((await ask({ t: "changes", of: { pane: +outside } })).git, false, "not a repository");
   // An agent whose update's Restart only closes it (opencode's) starts again in its place.
   const upd = +cli("spawn", "--agent", "fake", "--prompt", "fake: restart").stdout.trim();
   await b.until(() => cli("read", String(upd)).stdout.includes("Restart closes Fake"), 30000);

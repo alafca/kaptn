@@ -368,9 +368,22 @@ pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, Strin
     };
     let exclude = tree.map(|t| untracked_copies(&t.repo)).unwrap_or_default();
     let now = snapshot_except(dir, None, "kaptn: the changes to review", &exclude)?;
-    let text = run(git(dir).args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", &base, &now]))?;
+    Ok((diff_between(dir, &base, &now)?, against))
+}
+
+/// What changed in `dir` since `start` (`start_snapshot`): its files now against then.
+pub fn changes_since(dir: &Path, start: &str) -> anyhow::Result<String> {
+    let kept = run(git(dir).args(["cat-file", "-e", &format!("{start}^{{commit}}")])).is_ok();
+    anyhow::ensure!(kept, "where it started is gone (git cleaned it up): its changes can't be told apart any more");
+    let now = snapshot(dir, None, "kaptn: the changes to review")?;
+    diff_between(dir, start, &now)
+}
+
+/// git's diff from commit `a` to commit `b` (renames found), refused past `DIFF_MAX`.
+fn diff_between(dir: &Path, a: &str, b: &str) -> anyhow::Result<String> {
+    let text = run(git(dir).args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", a, b]))?;
     anyhow::ensure!(text.len() <= DIFF_MAX, "the changes are too big to show here ({} MB of diff)", text.len() >> 20);
-    Ok((text, against))
+    Ok(text)
 }
 
 /// Removes a pane's worktree and its branch, whatever they hold.

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 pub enum Req {
     List,
     Spawn(Box<SpawnReq>),
+    /// What an agent (a pane) or a flow run changed, for its Changes pane (changes.rs).
+    Changes { of: Of },
     /// Types `text` into a pane as a paste, then Enter (unless `enter` is false).
     Send {
         id: u32,
@@ -453,6 +455,14 @@ pub(crate) fn default_rows() -> u16 {
     32
 }
 
+/// What a Changes or Files pane is tied to: an agent's pane, or a flow run (in its folder).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Of {
+    Pane { pane: u32 },
+    Run { run: String, cwd: String },
+}
+
 /// What an agent pane is doing. Shells stay idle.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -625,6 +635,9 @@ pub enum Msg {
     Memory { files: Vec<crate::memory::File> },
     /// A unified diff, and what it's against ("kaptn/claude-3 since it branched from main").
     Diff { text: String, against: String },
+    /// `Req::Changes`: the diff, what it's against, the folder, whether something works there now
+    /// (`locked`: no editing or undoing), and whether it's a git repository.
+    Changes { text: String, against: String, dir: String, locked: bool, git: bool },
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
     Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
     Ship(crate::ship::Status),

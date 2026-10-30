@@ -2,6 +2,7 @@ mod agents;
 mod alerts;
 mod archive;
 mod captain;
+mod changes;
 mod cli;
 mod config;
 mod engine;

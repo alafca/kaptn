@@ -433,6 +433,13 @@ fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String, String) {
     (start, input, task)
 }
 
+/// Where run `run` (in folder `cwd`) started: the folder as it was then (`worktrees::start_snapshot`),
+/// or its first run's, for a follow-up. None outside git, or for a run from before kaptn kept it.
+pub fn run_start(run: &str, cwd: &Path) -> Option<String> {
+    let dir = followed(cwd, run).ok()?;
+    std::fs::read_to_string(dir.join("start")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 /// "20261016-1530": runs sort by when they started.
 fn chrono_id() -> String {
     let secs = now_ms() / 1000;

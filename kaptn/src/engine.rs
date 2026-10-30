@@ -146,6 +146,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Sessions => return blocking(move || sessions_msg(&st2)),
         Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: crate::worktrees::ahead(left(&st2)) }),
         Req::Diff { of } => return diff(st, of, by),
+        Req::Changes { of } => return blocking(move || crate::changes::changes(&st2, &of).unwrap_or_else(Msg::error)),
         Req::WorktreeEnd { of, merge } => return blocking(move || end_tree(&st2, by, &of, merge).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Commit { of, message } => return on_tree(st, by, of, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),
         Req::Push { of } => return on_tree(st, by, of, |t| crate::ship::push(&t).map(|()| Msg::Ok)),
