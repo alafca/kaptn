@@ -376,15 +376,25 @@ fn parse_table(mut t: toml::Table, cwd: &Path) -> anyhow::Result<Flow> {
 
 /// Starts a run of `flow` in `cwd`, with `set` over its vars; its id. The run keeps the flow as it
 /// started (vars set), so editing the file later changes nothing for it.
-pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, String>, cwd: PathBuf, parent: Option<Parent>) -> anyhow::Result<String> {
+pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, String>, cwd: PathBuf, parent: Option<Parent>, follows: Option<&str>) -> anyhow::Result<String> {
     for (k, v) in set {
         anyhow::ensure!(flow.vars.contains_key(&k), "the flow has no var {k} (it has: {})", flow.vars.keys().cloned().collect::<Vec<_>>().join(", "));
         flow.vars.insert(k, v);
     }
     let src = toml::to_string(&flow)?;
+    // Where its changes are told from: the folder now, or (a follow-up) the run it follows's.
+    let (begun, input) = match follows {
+        // A run's id, not a path (it names a folder under .kaptn/runs).
+        Some(prev) if !prev.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => anyhow::bail!("no run {prev}"),
+        Some(prev) => follow_up(&run_dir(&cwd, prev), &input),
+        None => (crate::worktrees::start_snapshot(&cwd), input),
+    };
     let id = format!("{}-{}", chrono_id(), &crate::lifecycle::secret()[..4]);
     let dir = run_dir(&cwd, &id);
     std::fs::create_dir_all(&dir)?;
+    if let Some(b) = begun {
+        crate::files::write_atomic(&dir.join("start"), b.as_bytes())?;
+    }
     let kaptn = cwd.join(".kaptn").join(".gitignore");
     if !kaptn.exists() {
         crate::files::write_atomic(&kaptn, b"# kaptn's hand-offs between agents\n*\n")?;
@@ -399,6 +409,15 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     st.runs.lock().unwrap().insert(id.clone(), a);
     save_list(st);
     Ok(id)
+}
+
+/// A run following run folder `prev` (the user's review comments on its result, `comments`): that
+/// run's start, and a task carrying that run's task and summary before the comments.
+fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String) {
+    let read = |f: &str| std::fs::read_to_string(prev.join(f)).unwrap_or_default().trim().to_string();
+    let start = Some(read("start")).filter(|s| !s.is_empty());
+    let input = format!("The task before:\n\n{}\n\nWhat was done:\n\n{}\n\nReview comments to address:\n\n{comments}", read("input.md"), read("summary.md"));
+    (start, input)
 }
 
 /// "20261016-1530": runs sort by when they started.
@@ -1307,6 +1326,20 @@ pub fn spawn_thread(st: Arc<St>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_follow_up_keeps_the_start_and_the_earlier_task() {
+        let prev = std::env::temp_dir().join(format!("kaptn-follow-{}", std::process::id()));
+        std::fs::create_dir_all(&prev).unwrap();
+        std::fs::write(prev.join("start"), "abc123\n").unwrap();
+        std::fs::write(prev.join("input.md"), "Add a login page").unwrap();
+        std::fs::write(prev.join("summary.md"), "Added the page and its tests").unwrap();
+        let (start, input) = follow_up(&prev, "src/a.ts:3-5: rename this");
+        assert_eq!(start.as_deref(), Some("abc123"), "the first run's start");
+        let (task, summary, comments) = (input.find("Add a login page"), input.find("Added the page"), input.find("src/a.ts:3-5"));
+        assert!(task < summary && summary < comments && task.is_some(), "the earlier task, its summary, then the comments: {input}");
+        let _ = std::fs::remove_dir_all(&prev);
+    }
 
     #[test]
     fn results_are_checked_against_the_role() {

@@ -120,6 +120,9 @@ pub struct Pane {
     pub opts: crate::protocol::AgentOpts,
     /// Its own worktree (a pane started in one), kept when it comes back after a restart.
     pub tree: Option<crate::worktrees::Tree>,
+    /// An agent in a folder it shares: the folder as it was when it started there
+    /// (`worktrees::start_snapshot`), what its changes are told against.
+    pub start: Option<String>,
     /// A terminal the user picked (not the default shell): it comes back running it.
     pub cmd: Option<Vec<String>>,
 }
@@ -156,6 +159,7 @@ pub struct Spawn<'a> {
     pub token: String,
     pub opts: crate::protocol::AgentOpts,
     pub tree: Option<crate::worktrees::Tree>,
+    pub start: Option<String>,
     pub cmd_kept: Option<Vec<String>>,
 }
 
@@ -246,7 +250,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree, cmd_kept } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree, start, cmd_kept } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
@@ -298,6 +302,7 @@ impl Pane {
             sent: Mutex::new(None),
             opts,
             tree,
+            start,
             cmd: cmd_kept,
         });
         // PowerShell doesn't report its folder (OSC 7) by default; read it off its prompt instead.
@@ -523,6 +528,7 @@ impl Pane {
             thread: self.parent_thread(),
             opts: self.opts.clone(),
             tree: self.tree.clone(),
+            start: self.start.clone(),
             cmd: self.cmd.clone(),
         }
     }

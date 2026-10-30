@@ -63,6 +63,15 @@ pub fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> anyhow::Resu
     snapshot_except(dir, parent, message, &[])
 }
 
+/// The folder as it is when an agent (or a flow's first run) starts in it, uncommitted work
+/// included: what its changes are told against, and what undoing them goes back to. None outside
+/// a git repository.
+// ponytail: an unreferenced commit; `git gc` prunes those after two weeks (gc.pruneExpire), so a
+// pane older than that loses its start (its Changes say so). A ref under refs/kaptn/ if that bites.
+pub fn start_snapshot(dir: &Path) -> Option<String> {
+    is_repo(dir).then(|| snapshot(dir, None, "kaptn: where it started").ok()).flatten()
+}
+
 /// `snapshot`, leaving out what `exclude` names (`:(top,exclude)…` pathspecs).
 fn snapshot_except(dir: &Path, parent: Option<&str>, message: &str, exclude: &[String]) -> anyhow::Result<String> {
     let index = std::env::temp_dir().join(format!("kaptn-index-{}-{}", std::process::id(), crate::lifecycle::secret()));
@@ -441,6 +450,37 @@ mod tests {
 
     fn sh(dir: &Path, args: &[&str]) -> String {
         run(git(dir).args(args)).unwrap()
+    }
+
+    #[test]
+    fn start_snapshot_keeps_uncommitted_and_leaves_the_repo_alone() {
+        let repo = std::env::temp_dir().join(format!("kaptn-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-q", "-m", "init"]);
+        // The user's own work, before the agent starts: an edit and a new file.
+        std::fs::write(repo.join("a.txt"), "one, mine\n").unwrap();
+        std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
+        let status = sh(&repo, &["status", "--porcelain"]);
+        let start = start_snapshot(&repo).expect("a repository");
+        assert_eq!(sh(&repo, &["status", "--porcelain"]), status, "the index and files untouched");
+        assert!(sh(&repo, &["stash", "list"]).is_empty(), "no stash");
+        // What the agent does after: only that is the difference.
+        std::fs::write(repo.join("b.txt"), "its\n").unwrap();
+        let now = start_snapshot(&repo).unwrap();
+        assert_eq!(sh(&repo, &["diff", "--name-only", &start, &now]), "b.txt");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn start_snapshot_outside_git_is_none() {
+        let dir = std::env::temp_dir().join(format!("kaptn-nogit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(start_snapshot(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Req {
     List,
-    Spawn(SpawnReq),
+    Spawn(Box<SpawnReq>),
     /// Types `text` into a pane as a paste, then Enter (unless `enter` is false).
     Send {
         id: u32,
@@ -267,6 +267,10 @@ pub enum Req {
         /// Values for the flow's vars.
         #[serde(default)]
         set: std::collections::BTreeMap<String, String>,
+        /// A run whose result this one goes on from (the user's review comments, `input`): it keeps
+        /// that run's start, and its task carries that run's.
+        #[serde(default)]
+        follows: Option<String>,
     },
     /// The runs going now.
     FlowRuns,
@@ -382,6 +386,10 @@ pub struct SpawnReq {
     /// Bringing back a pane that had one: it, as it was.
     #[serde(skip)]
     pub tree: Option<Box<crate::worktrees::Tree>>,
+    /// Bringing back an agent pane: its folder as it was when the agent started there
+    /// (`worktrees::start_snapshot`).
+    #[serde(skip)]
+    pub start: Option<String>,
     /// Bringing back a pane after a restart (saved.rs): its old id, its conversation, the pane that
     /// started it.
     #[serde(skip)]

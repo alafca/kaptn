@@ -120,7 +120,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
-        Req::Spawn(s) => return spawn_for(st, s, by),
+        Req::Spawn(s) => return spawn_for(st, *s, by),
         Req::Usage { offset } => return blocking(move || usage_msg(&st2, offset)),
         Req::Projects => return blocking(move || projects_msg(&st2)),
         Req::WorkspaceOpen { path, name } => Msg::Workspace { id: crate::layout::open_workspace(st, &path, name.as_deref()) },
@@ -473,11 +473,11 @@ fn helper(st: &St, by: Caller) -> Option<u32> {
 /// The flow requests (runner.rs); a run started has `parent` for its parent (wake.rs).
 fn flows(st: &Arc<St>, req: Req, parent: Option<crate::wake::Parent>) -> Msg {
     match req {
-        Req::FlowRun { flow, from, input, input_file, cwd, set } => match crate::runner::find(&flow, from.as_deref(), &crate::flowfile::folder(&cwd)).and_then(|f| {
+        Req::FlowRun { flow, from, input, input_file, cwd, set, follows } => match crate::runner::find(&flow, from.as_deref(), &crate::flowfile::folder(&cwd)).and_then(|f| {
             let cwd = crate::flowfile::folder(&cwd);
             let input = crate::runner::input_for(&f, &input, input_file.as_deref(), &cwd)?;
             anyhow::ensure!(!input.trim().is_empty(), "the run needs its input: a task, or a file (--file)");
-            crate::runner::start(st, f, input, set, cwd, parent)
+            crate::runner::start(st, f, input, set, cwd, parent, follows.as_deref())
         }) {
             Ok(id) => crate::runner::show(st, &id, Path::new("")).map_or_else(Msg::error, |r| Msg::Run(Box::new(r))),
             Err(e) => Msg::error(e),
@@ -762,7 +762,10 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     let tail = std::mem::take(&mut spec.tail);
     spec.cmd.extend(tail);
     let start = start_dir.to_string_lossy();
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()) };
+    // An agent in a folder it shares (not a worktree of its own): where it started, for its
+    // changes to be told against (a pane brought back keeps the one it had).
+    let begun = s.start.clone().or_else(|| (spec.agent.is_some() && s.tree.is_none()).then(|| crate::worktrees::start_snapshot(Path::new(start.as_ref()))).flatten());
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), start: begun, cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()) };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
