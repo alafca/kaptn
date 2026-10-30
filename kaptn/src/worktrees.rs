@@ -69,7 +69,7 @@ pub fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> anyhow::Resu
 // ponytail: an unreferenced commit; `git gc` prunes those after two weeks (gc.pruneExpire), so a
 // pane older than that loses its start (its Changes say so). A ref under refs/kaptn/ if that bites.
 pub fn start_snapshot(dir: &Path) -> Option<String> {
-    is_repo(dir).then(|| snapshot(dir, None, "kaptn: where it started").ok()).flatten()
+    snapshot(dir, None, "kaptn: where it started").ok()
 }
 
 /// `snapshot`, leaving out what `exclude` names (`:(top,exclude)…` pathspecs).

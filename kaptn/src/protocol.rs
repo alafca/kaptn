@@ -268,7 +268,7 @@ pub enum Req {
         #[serde(default)]
         set: std::collections::BTreeMap<String, String>,
         /// A run whose result this one goes on from (the user's review comments, `input`): it keeps
-        /// that run's start, and its task carries that run's.
+        /// that run's start, and its task carries that run's task and summary.
         #[serde(default)]
         follows: Option<String>,
     },

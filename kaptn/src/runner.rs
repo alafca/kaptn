@@ -383,18 +383,20 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     }
     let src = toml::to_string(&flow)?;
     // Where its changes are told from: the folder now, or (a follow-up) the run it follows's.
-    let (begun, input) = match follows {
-        // A run's id, not a path (it names a folder under .kaptn/runs).
-        Some(prev) if !prev.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => anyhow::bail!("no run {prev}"),
-        Some(prev) => follow_up(&run_dir(&cwd, prev), &input),
-        None => (crate::worktrees::start_snapshot(&cwd), input),
+    let (begun, input, task) = match follows {
+        Some(prev) => follow_up(&followed(&cwd, prev)?, &input),
+        None => (None, input.clone(), input),
     };
+    // Its start: the run it follows's (one from before kaptn kept it has none: the folder now).
+    let begun = begun.or_else(|| crate::worktrees::start_snapshot(&cwd));
     let id = format!("{}-{}", chrono_id(), &crate::lifecycle::secret()[..4]);
     let dir = run_dir(&cwd, &id);
     std::fs::create_dir_all(&dir)?;
     if let Some(b) = begun {
         crate::files::write_atomic(&dir.join("start"), b.as_bytes())?;
     }
+    // The task it goes on with (a follow-up's is its first run's), for a follow-up of this one.
+    crate::files::write_atomic(&dir.join("task.md"), task.as_bytes())?;
     let kaptn = cwd.join(".kaptn").join(".gitignore");
     if !kaptn.exists() {
         crate::files::write_atomic(&kaptn, b"# kaptn's hand-offs between agents\n*\n")?;
@@ -411,13 +413,24 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
     Ok(id)
 }
 
+/// The folder of run `id` in `cwd`, for a run to follow: a run's id (not a path) whose run is there.
+fn followed(cwd: &Path, id: &str) -> anyhow::Result<PathBuf> {
+    let dir = run_dir(cwd, id);
+    let named = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    anyhow::ensure!(named && dir.join("input.md").is_file(), "no run {id} in {}", cwd.display());
+    Ok(dir)
+}
+
 /// A run following run folder `prev` (the user's review comments on its result, `comments`): that
-/// run's start, and a task carrying that run's task and summary before the comments.
-fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String) {
+/// run's start; a task carrying the task it went on with (its first run's), its summary, then the
+/// comments; and that task again, for a follow-up of this one.
+fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String, String) {
     let read = |f: &str| std::fs::read_to_string(prev.join(f)).unwrap_or_default().trim().to_string();
     let start = Some(read("start")).filter(|s| !s.is_empty());
-    let input = format!("The task before:\n\n{}\n\nWhat was done:\n\n{}\n\nReview comments to address:\n\n{comments}", read("input.md"), read("summary.md"));
-    (start, input)
+    // A run from before kaptn kept its task apart: its input is its task.
+    let task = Some(read("task.md")).filter(|t| !t.is_empty()).unwrap_or_else(|| read("input.md"));
+    let input = format!("The task before:\n\n{task}\n\nWhat was done:\n\n{}\n\nReview comments to address:\n\n{comments}", read("summary.md"));
+    (start, input, task)
 }
 
 /// "20261016-1530": runs sort by when they started.
@@ -1334,11 +1347,30 @@ mod tests {
         std::fs::write(prev.join("start"), "abc123\n").unwrap();
         std::fs::write(prev.join("input.md"), "Add a login page").unwrap();
         std::fs::write(prev.join("summary.md"), "Added the page and its tests").unwrap();
-        let (start, input) = follow_up(&prev, "src/a.ts:3-5: rename this");
+        let (start, input, task) = follow_up(&prev, "src/a.ts:3-5: rename this");
         assert_eq!(start.as_deref(), Some("abc123"), "the first run's start");
-        let (task, summary, comments) = (input.find("Add a login page"), input.find("Added the page"), input.find("src/a.ts:3-5"));
-        assert!(task < summary && summary < comments && task.is_some(), "the earlier task, its summary, then the comments: {input}");
+        let (at, summary, comments) = (input.find("Add a login page"), input.find("Added the page"), input.find("src/a.ts:3-5"));
+        assert!(at < summary && summary < comments && at.is_some(), "the earlier task, its summary, then the comments: {input}");
+        assert_eq!(task, "Add a login page", "the task it goes on with, for a follow-up of it");
+        // A follow-up of a follow-up: the first task, once (not the whole earlier message, nested).
+        std::fs::write(prev.join("input.md"), &input).unwrap();
+        std::fs::write(prev.join("task.md"), &task).unwrap();
+        let (_, again, _) = follow_up(&prev, "one more");
+        assert_eq!(again.matches("The task before:").count(), 1, "{again}");
         let _ = std::fs::remove_dir_all(&prev);
+    }
+
+    #[test]
+    fn a_follow_up_names_a_run_there_is() {
+        let cwd = std::env::temp_dir().join(format!("kaptn-follows-{}", std::process::id()));
+        let run = run_dir(&cwd, "20261030-1200-ab12");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("input.md"), "a task").unwrap();
+        assert_eq!(followed(&cwd, "20261030-1200-ab12").unwrap(), run);
+        for bad in ["", "../x", "nope", "20261030-1200-ab12/.."] {
+            assert!(followed(&cwd, bad).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&cwd);
     }
 
     #[test]

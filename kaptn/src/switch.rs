@@ -167,6 +167,7 @@ fn respawn(st: &Arc<St>, p: &Pane, account: Option<String>, session: Option<Stri
         session,
         opts: was.opts,
         tree: was.tree.map(Box::new),
+        start: was.start,
         instead: Some(p.id),
         go_on,
         ..Default::default()
