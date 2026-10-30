@@ -29,6 +29,7 @@ pub fn base(st: &St, of: &Of) -> anyhow::Result<Base> {
         }
         Of::Run { run, cwd } => {
             let dir = crate::flowfile::folder(cwd);
+            crate::runner::followed(&dir, run)?; // a run there is, not another folder's diff
             Ok(Base { start: crate::runner::run_start(run, &dir), dir, tree: None })
         }
     }
@@ -45,20 +46,26 @@ pub fn changes(st: &St, of: &Of) -> anyhow::Result<Msg> {
     }
     let (text, against) = match (&b.tree, &b.start) {
         (Some(t), _) => worktrees::changes(&t.path, Some(t))?,
-        (None, Some(start)) => (worktrees::changes_since(&b.dir, start)?, "since it started".into()),
-        // A pane from before kaptn kept where its agent started.
+        // Where it started gone (git cleaned it up): said in place of the diff, the rest still told.
+        // ponytail: a shell-like cwd move (OSC 7) to another repository keeps the first one's start.
+        (None, Some(start)) => worktrees::changes_since(&b.dir, start).map_or_else(|e| (String::new(), e.to_string()), |t| (t, "since it started".into())),
+        // A pane or a run from before kaptn kept where it started: what isn't committed.
         (None, None) => worktrees::changes(&b.dir, None)?,
     };
     Ok(Msg::Changes { text, against, dir, locked, git: true })
 }
 
-/// Whether something works in folder `dir` (or in one it's inside, or inside it): an agent pane
-/// working there, or a flow run going there. Then nothing there is edited or undone but by it.
+/// Whether something works in folder `dir`: an agent pane working in it, inside it, or in a folder
+/// it's in (that agent could write there too), but the home folder (where an agent with no folder
+/// of its own starts: not every project under it); or a flow run working there (its nodes'
+/// worktrees are inside its folder). Then nothing there is edited or undone but by it.
 pub fn busy_in(st: &St, dir: &Path) -> bool {
-    let near = |d: &Path| crate::sessions::within(d, dir) || crate::sessions::within(dir, d);
+    let home = dirs::home_dir().unwrap_or_default();
+    let near = |d: &Path| crate::sessions::within(d, dir) || (crate::sessions::within(dir, d) && !crate::sessions::same_dir(d, &home));
     let agents = st.all_panes().into_iter().any(|p| {
         let folder = p.tree.as_ref().map_or_else(|| PathBuf::from(&*p.cwd.lock().unwrap()), |t| t.path.clone());
         p.agent.is_some() && p.state() == PaneState::Working && near(&folder)
     });
-    agents || st.runs.lock().unwrap().values().any(|r| r.run.ended.is_none() && near(&r.cwd))
+    let near = |d: &Path| crate::sessions::within(d, dir) || crate::sessions::within(dir, d);
+    agents || st.runs.lock().unwrap().values().any(|r| crate::runner::working(r) && near(&r.cwd))
 }

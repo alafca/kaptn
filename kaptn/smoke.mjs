@@ -195,6 +195,7 @@ if (process.env.KAPTN_STATE_DIR) {
   const outside = cli("spawn", "--agent", "fake", "--cwd", plain, "--prompt", "fake: answer ok").stdout.trim();
   assert.equal(cli("wait", outside, "--timeout", "60s").status, 0);
   assert.equal((await ask({ t: "changes", of: { pane: +outside } })).git, false, "not a repository");
+  assert.match((await ask({ t: "changes", of: { run: "20990101-0000-zz99", cwd: shared } })).error ?? "", /no run/, "a run that isn't there: said, not the folder's diff");
   // An agent whose update's Restart only closes it (opencode's) starts again in its place.
   const upd = +cli("spawn", "--agent", "fake", "--prompt", "fake: restart").stdout.trim();
   await b.until(() => cli("read", String(upd)).stdout.includes("Restart closes Fake"), 30000);

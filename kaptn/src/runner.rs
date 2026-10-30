@@ -414,7 +414,7 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
 }
 
 /// The folder of run `id` in `cwd`, for a run to follow: a run's id (not a path) whose run is there.
-fn followed(cwd: &Path, id: &str) -> anyhow::Result<PathBuf> {
+pub fn followed(cwd: &Path, id: &str) -> anyhow::Result<PathBuf> {
     let dir = run_dir(cwd, id);
     let named = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     anyhow::ensure!(named && dir.join("input.md").is_file(), "no run {id} in {}", cwd.display());
@@ -426,7 +426,7 @@ fn followed(cwd: &Path, id: &str) -> anyhow::Result<PathBuf> {
 /// comments; and that task again, for a follow-up of this one.
 fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String, String) {
     let read = |f: &str| std::fs::read_to_string(prev.join(f)).unwrap_or_default().trim().to_string();
-    let start = Some(read("start")).filter(|s| !s.is_empty());
+    let start = started(prev);
     // A run from before kaptn kept its task apart: its input is its task.
     let task = Some(read("task.md")).filter(|t| !t.is_empty()).unwrap_or_else(|| read("input.md"));
     let input = format!("The task before:\n\n{task}\n\nWhat was done:\n\n{}\n\nReview comments to address:\n\n{comments}", read("summary.md"));
@@ -436,7 +436,11 @@ fn follow_up(prev: &Path, comments: &str) -> (Option<String>, String, String) {
 /// Where run `run` (in folder `cwd`) started: the folder as it was then (`worktrees::start_snapshot`),
 /// or its first run's, for a follow-up. None outside git, or for a run from before kaptn kept it.
 pub fn run_start(run: &str, cwd: &Path) -> Option<String> {
-    let dir = followed(cwd, run).ok()?;
+    started(&followed(cwd, run).ok()?)
+}
+
+/// The start a run folder keeps (`start`), if it does.
+fn started(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join("start")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
@@ -1301,6 +1305,12 @@ pub struct NodeInfo {
     pub worktree: Option<PathBuf>,
 }
 
+/// Whether run `a` works now: a node running that isn't waiting on the user (a checkpoint, or a
+/// pane asking something), as `summary` tells them apart.
+pub fn working(a: &Active) -> bool {
+    a.flow.nodes.iter().any(|n| matches!(a.run.status.get(&n.id), Some(Status::Running { .. })) && n.kind() != Kind::Checkpoint && !a.needing.contains(&n.id))
+}
+
 pub fn summary(a: &Active) -> RunInfo {
     let nodes = a
         .flow
@@ -1365,6 +1375,23 @@ mod tests {
         let (_, again, _) = follow_up(&prev, "one more");
         assert_eq!(again.matches("The task before:").count(), 1, "{again}");
         let _ = std::fs::remove_dir_all(&prev);
+    }
+
+    #[test]
+    fn a_run_waiting_on_the_user_isnt_working() {
+        let cwd = std::env::temp_dir();
+        let src = "name = \"t\"\n\n[[node]]\nid = \"do\"\nagent = \"claude\"\nafter = [\"entry\"]\ntask = \"x\"\n\n[[node]]\nid = \"ok\"\nask = \"Looks right?\"\nafter = [\"do\"]\n";
+        let flow = parse(src, &cwd).unwrap();
+        let mut a = Active::new("r".into(), cwd, flow.clone(), String::new(), flow::replay(&flow, &[]));
+        assert!(!working(&a), "nothing started yet");
+        a.run.status.insert("do".into(), Status::Running { pane: Some(1) });
+        assert!(working(&a), "an agent at work");
+        a.needing.insert("do".into());
+        assert!(!working(&a), "its pane asks the user");
+        a.needing.clear();
+        a.run.status.insert("do".into(), Status::Done(None));
+        a.run.status.insert("ok".into(), Status::Running { pane: None });
+        assert!(!working(&a), "a checkpoint waits on the user");
     }
 
     #[test]

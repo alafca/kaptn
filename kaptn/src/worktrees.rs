@@ -373,8 +373,7 @@ pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, Strin
 
 /// What changed in `dir` since `start` (`start_snapshot`): its files now against then.
 pub fn changes_since(dir: &Path, start: &str) -> anyhow::Result<String> {
-    let kept = run(git(dir).args(["cat-file", "-e", &format!("{start}^{{commit}}")])).is_ok();
-    anyhow::ensure!(kept, "where it started is gone (git cleaned it up): its changes can't be told apart any more");
+    anyhow::ensure!(commit_of(dir, start).is_some(), "where it started is gone (git cleaned it up): its changes can't be told apart any more");
     let now = snapshot(dir, None, "kaptn: the changes to review")?;
     diff_between(dir, start, &now)
 }
@@ -485,6 +484,17 @@ mod tests {
         std::fs::write(repo.join("b.txt"), "its\n").unwrap();
         let now = start_snapshot(&repo).unwrap();
         assert_eq!(sh(&repo, &["diff", "--name-only", &start, &now]), "b.txt");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn changes_since_a_start_git_cleaned_up_say_so() {
+        let repo = std::env::temp_dir().join(format!("kaptn-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        let err = changes_since(&repo, "0123456789abcdef0123456789abcdef01234567").unwrap_err().to_string();
+        assert!(err.contains("where it started is gone"), "{err}");
         let _ = std::fs::remove_dir_all(&repo);
     }
 
