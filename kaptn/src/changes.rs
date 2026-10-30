@@ -35,6 +35,16 @@ pub fn base(st: &St, of: &Of) -> anyhow::Result<Base> {
     }
 }
 
+/// The commit `b`'s changes are told against: its worktree's branch point, where it started, or
+/// (from before kaptn kept that) HEAD.
+pub fn base_commit(b: &Base) -> anyhow::Result<String> {
+    match (&b.tree, &b.start) {
+        (Some(t), _) => Ok(worktrees::branch_point(&t.path, t)?.0),
+        (None, Some(start)) => Ok(start.clone()),
+        (None, None) => worktrees::run(worktrees::git(&b.dir).args(["rev-parse", "--verify", "HEAD"])),
+    }
+}
+
 /// `Req::Changes`: the diff of what `of` changed, what it's against, its folder, whether that's busy,
 /// and whether it's a git repository at all (outside one there's no diff, nor undo).
 pub fn changes(st: &St, of: &Of) -> anyhow::Result<Msg> {

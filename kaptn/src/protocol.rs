@@ -11,6 +11,25 @@ pub enum Req {
     Spawn(Box<SpawnReq>),
     /// What an agent (a pane) or a flow run changed, for its Changes pane (changes.rs).
     Changes { of: Of },
+    /// Its folder's files (files_pane.rs): the repository's paths, or the folder's outside git.
+    Files { of: Of },
+    /// One of them, to edit.
+    FileRead { of: Of, path: String },
+    /// One of them written: refused while something works in the folder, or when it isn't what
+    /// was read any more (`was`: its hash then) unless `force`.
+    FileWrite {
+        of: Of,
+        path: String,
+        text: String,
+        was: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// What its agent changed in a file undone: all of it, or one hunk (`hunk`: its diff, with
+    /// the file's header). Refused while something works in the folder.
+    Undo { of: Of, path: String, hunk: Option<String> },
+    /// One of them opened in the user's editor (Zed, else the system's), at `line`.
+    OpenIn { of: Of, path: String, line: u32 },
     /// Types `text` into a pane as a paste, then Enter (unless `enter` is false).
     Send {
         id: u32,
@@ -638,6 +657,11 @@ pub enum Msg {
     /// `Req::Changes`: the diff, what it's against, the folder, whether something works there now
     /// (`locked`: no editing or undoing), and whether it's a git repository.
     Changes { text: String, against: String, dir: String, locked: bool, git: bool },
+    /// A folder's files (`Req::Files`), from `dir`.
+    Files { dir: String, files: Vec<String> },
+    /// A file read (its text, and its hash for writing it back), or why it isn't edited here; after
+    /// a write, its new hash.
+    File { path: String, text: Option<String>, hash: String, why: Option<String> },
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
     Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
     Ship(crate::ship::Status),

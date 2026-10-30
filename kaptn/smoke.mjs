@@ -190,6 +190,12 @@ if (process.env.KAPTN_STATE_DIR) {
   const stalls = cli("spawn", "--agent", "fake", "--cwd", shared, "--prompt", "fake: stall").stdout.trim();
   for (let i = 0; i < 100 && !(await ask({ t: "changes", of: { pane: +wrote } })).locked; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await ask({ t: "changes", of: { pane: +wrote } })).locked, true, "another agent works in that folder");
+  // Its files meanwhile: read, not written (nor undone) while that one works.
+  assert.ok((await ask({ t: "files", of: { pane: +wrote } })).files.includes("b.txt"));
+  const read = await ask({ t: "fileread", of: { pane: +wrote }, path: "b.txt" });
+  assert.equal(read.text?.trim(), "hello", JSON.stringify(read));
+  assert.match((await ask({ t: "filewrite", of: { pane: +wrote }, path: "b.txt", text: "mine", was: read.hash })).error ?? "", /working in this folder/);
+  assert.match((await ask({ t: "undo", of: { pane: +wrote }, path: "b.txt" })).error ?? "", /working in this folder/);
   cli("close", stalls);
   const plain = mkdtempSync(join(tmpdir(), "kaptn-nogit-"));
   const outside = cli("spawn", "--agent", "fake", "--cwd", plain, "--prompt", "fake: answer ok").stdout.trim();

@@ -361,14 +361,21 @@ pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, Strin
     anyhow::ensure!(is_repo(dir), "{} isn't in a git repository", dir.display());
     let (base, against) = match tree {
         Some(t) => {
-            let from = if t.base.is_empty() { run(git(&t.repo).args(["branch", "--show-current"]))? } else { t.base.clone() };
-            (run(git(dir).args(["merge-base", "HEAD", &from]))?, format!("{} since it branched from {from}", t.branch))
+            let (base, from) = branch_point(dir, t)?;
+            (base, format!("{} since it branched from {from}", t.branch))
         }
         None => (run(git(dir).args(["rev-parse", "--verify", "HEAD"]))?, "what isn't committed yet".into()),
     };
     let exclude = tree.map(|t| untracked_copies(&t.repo)).unwrap_or_default();
     let now = snapshot_except(dir, None, "kaptn: the changes to review", &exclude)?;
     Ok((diff_between(dir, &base, &now)?, against))
+}
+
+/// Where worktree `t` (checked out in `dir`) branched off its base branch: that commit, and the
+/// branch.
+pub fn branch_point(dir: &Path, t: &Tree) -> anyhow::Result<(String, String)> {
+    let from = if t.base.is_empty() { run(git(&t.repo).args(["branch", "--show-current"]))? } else { t.base.clone() };
+    Ok((run(git(dir).args(["merge-base", "HEAD", &from]))?, from))
 }
 
 /// What changed in `dir` since `start` (`start_snapshot`): its files now against then.

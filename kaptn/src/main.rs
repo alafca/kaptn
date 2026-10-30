@@ -6,6 +6,7 @@ mod changes;
 mod cli;
 mod config;
 mod engine;
+mod files_pane;
 mod files;
 mod flow;
 mod flowfile;

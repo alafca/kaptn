@@ -186,6 +186,11 @@ export type Req =
   | { t: "shells" }
   | { t: "repos"; paths: string[] }
   | { t: "changes"; of: Of }
+  | { t: "files"; of: Of }
+  | { t: "fileread"; of: Of; path: string }
+  | { t: "filewrite"; of: Of; path: string; text: string; was: string; force?: boolean }
+  | { t: "undo"; of: Of; path: string; hunk?: string }
+  | { t: "openin"; of: Of; path: string; line: number }
   | { t: "pushset"; sub: PushSubscriptionJSON | null }
   | { t: "seen"; id: number }
   /** `offset`: minutes east of UTC, so the days are this window's local ones. */
@@ -286,6 +291,10 @@ export type Msg =
   /** What an agent or a flow run changed: the diff, against what, its folder, whether something
    *  works there now (`locked`: no editing or undoing), and whether it's a git repository. */
   | { t: "changes"; text: string; against: string; dir: string; locked: boolean; git: boolean }
+  /** A folder's files, by the repository's paths (the folder's outside git). */
+  | { t: "files"; dir: string; files: string[] }
+  /** A file to edit (its hash, for writing it back), or why it isn't edited here; after a write, its new hash. */
+  | { t: "file"; path: string; text?: string; hash: string; why?: string }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }
@@ -336,7 +345,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells"; repos: "repos"; changes: "changes";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells"; repos: "repos"; changes: "changes"; files: "files"; fileread: "file"; filewrite: "file"; undo: "ok"; openin: "ok";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

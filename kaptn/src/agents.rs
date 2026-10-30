@@ -473,7 +473,7 @@ pub fn install_skill(agent: &str, config: &Path) {
 }
 
 /// FNV-1a: a hash that stays the same across Rust versions (std's doesn't promise to).
-fn fnv(bytes: &[u8]) -> String {
+pub fn fnv(bytes: &[u8]) -> String {
     format!("{:016x}", bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)))
 }
 
