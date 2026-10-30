@@ -232,7 +232,10 @@ impl Layout {
         });
         // A view's id is a pane's now (a closed view's state outlived it): the pane's leaf it is.
         l.views.retain(|k, _| k.parse().is_ok_and(|v: u32| !alive.contains(&v)));
-        // A view tied to a pane (a Changes or Files pane) whose pane is gone goes with it.
+        // A view tied to a pane (a Changes or Files pane) whose pane is gone goes with it: told
+        // once the views no tab holds are gone (one tied to such a view goes too).
+        let shown = l.panes();
+        l.views.retain(|k, _| k.parse().is_ok_and(|v| shown.contains(&v)));
         let viewed: Vec<String> = l.views.keys().cloned().collect();
         l.views.retain(|_, v| tied(v).is_none_or(|p| alive.contains(&p) || viewed.contains(&p.to_string())));
         let views: Vec<u32> = l.views.keys().filter_map(|k| k.parse().ok()).collect();
@@ -368,9 +371,10 @@ impl Workspace {
     }
 }
 
-/// The pane a view is tied to (a Changes or Files pane's `pane`), if it's tied to one.
+/// The pane a view is tied to (a Changes or Files pane's `pane`), if it's one of those.
 fn tied(v: &serde_json::Value) -> Option<u32> {
-    v["pane"].as_u64().and_then(|p| u32::try_from(p).ok())
+    let side = matches!(v["kind"].as_str(), Some("changes" | "files"));
+    v["pane"].as_u64().filter(|_| side).and_then(|p| u32::try_from(p).ok())
 }
 
 /// An id for a new view: the window that asked records what it shows (`views`) as it places it, in

@@ -11,6 +11,8 @@ export const K = {
   memory: "Ctrl+Shift+M",
   right: "Ctrl+Shift+D",
   down: "Ctrl+Shift+E",
+  changes: "Ctrl+Shift+G",
+  files: "Ctrl+Shift+F",
   tab: "Ctrl+Shift+T",
   close: "Ctrl+Shift+W",
   workspace: "Ctrl+Shift+N",
@@ -24,8 +26,6 @@ export const K = {
   nextArea: "F6",
   prevArea: "Shift+F6",
   nextWs: "Ctrl+Alt+PageDown",
-  changes: "Ctrl+Shift+G",
-  files: "Ctrl+Shift+F",
   prevWs: "Ctrl+Alt+PageUp",
 } as const;
 

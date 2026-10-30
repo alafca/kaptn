@@ -342,14 +342,24 @@ export default function App() {
     const m = await client.request({ t: "newview" }).catch(report);
     if (!m) return;
     setMain(null);
-    update((l) => placeNew({ ...mapTab(l, (t) => (leaves(t.root).includes(id) ? { ...t, focus: id } : t)), views: { ...l.views, [m.id]: { kind, pane: id } } }, m.id, "right"));
+    // Asked again in the edit: another came first (a key held down), or the pane closed meanwhile.
+    update((l) => (sideOf(l, kind, id) !== undefined || !placed(l, id) ? l : placeNew({ ...reveal(l, id), views: { ...l.views, [m.id]: { kind, pane: id } } }, m.id, "right")));
   };
   const sideOfFocused = (kind: SideKind) => {
     const id = ref.current ? focused(ref.current) : undefined;
-    if (id !== undefined && sideable(id)) void openSide(kind, id);
+    if (id !== undefined && sideable(id)) onStage(() => void openSide(kind, id))();
   };
-  // Which Changes or Files panes hold edits not saved (closing one, or its agent, asks first).
+  // Which Changes or Files panes hold edits not saved (closing one, its agent, its tab or its
+  // workspace asks first).
   const sideDirty = useRef(new Map<number, boolean>());
+  // A view gone forgets its edits (its id may come back as a new pane's after a restart).
+  useEffect(() => sideDirty.current.forEach((_, k) => !layout?.views?.[k] && sideDirty.current.delete(k)), [layout]);
+  const unsavedIn = (ids: number[]) => ids.some((id) => sideDirty.current.get(id) || Object.entries(ref.current?.views ?? {}).some(([k, v]) => isSide(v) && v.pane === id && sideDirty.current.get(+k)));
+  /** `go`, once the user agreed to lose edits not saved in `ids` (or their Changes and Files panes). */
+  const guardUnsaved = (ids: number[], go: () => void) => {
+    if (!unsavedIn(ids)) return go();
+    setModal({ confirm: { title: "Close with edits not saved?", body: "A Changes or Files pane here has edits that aren't saved. Closing loses them.", action: "Close", run: go } });
+  };
   // Kept, not taken: an edit the daemon refuses (another came first) is made again, with it again.
   const withView = (l: Layout, id: number) => {
     const v = viewsMade.current.get(id);
@@ -439,12 +449,11 @@ export default function App() {
     const names = risky.map((id) => paneName(ref.current, panes, id)).join(", ");
     setModal({ confirm: { title, body: `This stops ${names}. The agent keeps the conversation, so a new pane in this folder can continue it.`, action, run } });
   };
-  const closePane = (id?: number) => {
-    if (id === undefined) return;
+  const closePane = (id?: number) => id !== undefined && guardUnsaved([id], () => closeChecked(id));
+  const closeChecked = (id: number) => {
     const view = ref.current?.views?.[id];
-    const unsaved = [id, ...Object.entries(ref.current?.views ?? {}).filter(([, v]) => isSide(v) && v.pane === id).map(([k]) => +k)].some((k) => sideDirty.current.get(k));
-    if (unsaved) return setModal({ confirm: { title: "Close with edits not saved?", body: "A Changes or Files pane here has edits that aren't saved. Closing loses them.", action: "Close", run: () => killPane(id) } });
-    if (view && view.kind === "flow" && isDirty(view))
+    if (isSide(view)) return killPane(id);
+    if (view && isDirty(view))
       return setModal({ confirm: { title: "Close this flow pane?", body: "The flow in this pane has unsaved changes. Closing the pane loses them.", action: "Close", run: () => killPane(id) } });
     const branch = panes[id]?.worktree;
     if (branch) return closeWorktree(id, branch);
@@ -562,7 +571,7 @@ export default function App() {
   const closeTab = (tabId: string, wsId = activeWs(ref.current!).id) => {
     const w = ref.current!.workspaces.find((w) => w.id === wsId)!;
     const ids = leaves(w.tabs.find((t) => t.id === tabId)?.root ?? null);
-    askClose(ids, "Close this tab?", "Close tab", () => removeTab(tabId, wsId, ids));
+    guardUnsaved(ids, () => askClose(ids, "Close this tab?", "Close tab", () => removeTab(tabId, wsId, ids)));
   };
   const removeTab = (tabId: string, wsId: string, ids: number[]) => {
     ids.forEach(killPane);
@@ -570,7 +579,7 @@ export default function App() {
   };
   const closeWorkspace = (id: string) => {
     const ids = ref.current!.workspaces.find((w) => w.id === id)?.tabs.flatMap((t) => leaves(t.root)) ?? [];
-    askClose(ids, "Close this workspace?", "Close workspace", () => removeWorkspace(id, ids));
+    guardUnsaved(ids, () => askClose(ids, "Close this workspace?", "Close workspace", () => removeWorkspace(id, ids)));
   };
   const removeWorkspace = (id: string, ids: number[]) => {
     ids.forEach(killPane);
@@ -634,6 +643,7 @@ export default function App() {
   const reloadPane = (id: number) => void client.request({ t: "reload", id }).catch(report);
   const paneMenu = (e: React.MouseEvent | React.KeyboardEvent, id: number) => {
     focusPane(id); // splits act on the focused pane
+    if (isSide(ref.current?.views?.[id])) return setMenu({ ...at(e), items: [cmd.splitRight, cmd.splitDown, { ...cmd.closePane, danger: true, run: () => closePane(id) }] });
     const custom = !!ref.current?.names?.[id];
     setMenu({
       ...at(e),
@@ -700,8 +710,8 @@ export default function App() {
       const id = ref.current ? focused(ref.current) : undefined;
       if (id !== undefined && !ref.current?.views?.[id]) setModal({ review: id });
     }),
-    changes: onStage(() => sideOfFocused("changes")),
-    files: onStage(() => sideOfFocused("files")),
+    changes: () => sideOfFocused("changes"),
+    files: () => sideOfFocused("files"),
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
