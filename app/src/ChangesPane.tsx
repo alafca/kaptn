@@ -17,14 +17,14 @@ type Disk = Extract<Msg, { t: "file" }>;
 const EVERY_MS = 2000;
 /** Edits not saved, by pane and file; comments not sent, by pane: kept while the window is open. */
 const drafts = new Map<string, string>();
-const notes = new Map<string, Comment[]>();
+export const notes = new Map<string, Comment[]>();
 
 /** Windows' line ends as the editor has them (it works in \n); a file written back keeps its own. */
 const lf = (s: string) => s.replace(/\r\n/g, "\n");
 
 /** `of`'s changes, read now and again every `EVERY_MS` (kept as they were when nothing changed);
  *  `reload` reads them at once. */
-function useChanges(of: Of | undefined, report: (e: Error) => void): [Changes | undefined, () => void] {
+export function useChanges(of: Of | undefined, report: (e: Error) => void): [Changes | undefined, () => void] {
   const [data, setData] = useState<Changes>();
   const key = JSON.stringify(of ?? null);
   const same = (a: Changes | undefined, b: Changes) => a?.text === b.text && a.locked === b.locked && a.against === b.against;
@@ -87,7 +87,7 @@ type FileViewProps = { side: SideProps; of: Of; file: FileDiff; diff: string; lo
 
 /** One file: its diff, in an editor that's the file (editable once nothing works in its folder),
  *  with undo, a comment on the lines selected, saving, and opening it in Zed. */
-function FileView({ side, of, file, diff, locked, onComment, reload }: FileViewProps) {
+export function FileView({ side, of, file, diff, locked, onComment, reload }: FileViewProps) {
   const f = useFile(of, file, side);
   const [split, setSplit] = useState(false);
   const [lines, setLines] = useState<[number, number]>([1, 1]);
@@ -104,7 +104,7 @@ function FileView({ side, of, file, diff, locked, onComment, reload }: FileViewP
   const open = () => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(side.report);
   return (
     <div className="change-file">
-      <FileTools path={file.path} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
+      <FileTools path={file.path} changed={file.hunks.length > 0 || file.status !== "modified"} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
       {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
       {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
       <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />
@@ -160,7 +160,7 @@ function hunkLines(file: FileDiff, i: number) {
   return n <= 1 ? `line ${from}` : `lines ${from}–${from + n - 1}`;
 }
 
-type ToolsProps = { path: string; split: boolean; onSplit: (s: boolean) => void; lines: [number, number]; locked: boolean; dirty: boolean; why?: string; onUndo: () => void; onSave: () => void; onOpen: () => void; onComment: (note: string) => void };
+type ToolsProps = { path: string; changed: boolean; split: boolean; onSplit: (s: boolean) => void; lines: [number, number]; locked: boolean; dirty: boolean; why?: string; onUndo: () => void; onSave: () => void; onOpen: () => void; onComment: (note: string) => void };
 
 /** A file's tools: its name, one column or two, a comment on the lines selected, undo, open, save. */
 function FileTools(t: ToolsProps) {
@@ -176,7 +176,7 @@ function FileTools(t: ToolsProps) {
       <button className="btn" onClick={() => setNote("")}>
         Comment on {span}
       </button>
-      {!t.locked && (
+      {!t.locked && t.changed && (
         <button className="btn" onClick={t.onUndo}>
           Undo file…
         </button>
@@ -241,7 +241,7 @@ type CommentsProps = SideProps & { of: Of; comments: Comment[]; onChange: (c: Co
 
 /** The comments so far, sent together: to the agent as one message, or (a flow) as a new run of it,
  *  once the one going ends. */
-function Comments({ of, comments, onChange, flow, report, confirm }: CommentsProps) {
+export function Comments({ of, comments, onChange, flow, report, confirm }: CommentsProps) {
   if (!comments.length) return null;
   const toFlow = async () => {
     if ("pane" in of) return;

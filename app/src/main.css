@@ -1178,3 +1178,15 @@ label.set-row { cursor: pointer; }
 .editor .tok-number, .editor .tok-bool, .editor .tok-atom, .editor .tok-literal { color: var(--code-number); }
 .editor .tok-comment { color: var(--code-comment); font-style: italic; }
 .editor .tok-typeName, .editor .tok-className { color: var(--accent); }
+/* the Files pane: a name to find, the tree, then the file as the Changes pane shows it */
+.files-side { flex: none; width: clamp(180px, 30%, 300px); display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+.files-find { flex: none; display: flex; gap: var(--sp-2); padding: var(--sp-3); border-bottom: 1px solid var(--border); }
+.files-find input { flex: 1; min-width: 0; }
+.files-find .btn { padding: var(--sp-2) var(--sp-3); font-size: var(--text-xs); }
+.files-find .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.files-tree, .files-tree ul { margin: 0; padding: 0; list-style: none; }
+.files-tree { flex: 1; min-height: 0; overflow-y: auto; padding-block: var(--sp-2); }
+.files-tree button { display: flex; align-items: center; gap: var(--sp-2); width: 100%; padding-block: var(--sp-1); padding-right: var(--sp-3); text-align: left; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.files-tree button:hover { background: var(--hover); }
+.files-tree button[aria-current="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.files-tree button[aria-expanded] { color: var(--muted); }

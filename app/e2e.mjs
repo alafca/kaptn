@@ -858,6 +858,26 @@ step("Changes: a comment goes to the agent; once it's done, an edit is saved and
   assert.ok(!existsSync(join(a.repo, "b.txt")), "undone");
   await axe(t, "the changes pane");
 });
+step("Files: the agent's folder, its changes marked, a file opens in the editor or its diff", async (t) => {
+  const a = await agentInRepo(t, "files-repo", "fake: write b.txt hello\nfake: answer ok");
+  assert.equal(a.wait().status, 0, "it finished");
+  await t.js(`(() => { const e = document.querySelector('.stage [data-pane="${a.id}"]'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.x + 40, clientY: r.y + 60 })); })()`);
+  await t.until(`[...document.querySelectorAll(".menu button")].some((b) => b.textContent.startsWith("Files"))`, "Files on its menu");
+  await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Files")).click()`);
+  const rows = `[...document.querySelectorAll(".files-tree [data-file]")].map((e) => e.dataset.file + ":" + (e.querySelector(".change-mark")?.textContent ?? "")).join(",")`;
+  await t.until(`${rows} === "a.txt:,b.txt:A"`, "its files, the one it added marked").catch(async (e) => {
+    throw new Error(`${e.message}: ${await t.js(rows)}`);
+  });
+  await t.js(`document.querySelector(".files [aria-label='Changed only']").click()`);
+  await t.until(`${rows} === "b.txt:A"`, "changed only");
+  await t.js(`document.querySelector(".files [aria-label='Changed only']").click()`);
+  await t.until(`${rows}.startsWith("a.txt")`, "all again");
+  await t.js(`document.querySelector('.files-tree [data-file="a.txt"]').click()`);
+  await t.until(`(document.querySelector(".files .cm-content")?.textContent ?? "").includes("one")`, "a.txt in the editor");
+  await t.js(`document.querySelector('.files-tree [data-file="b.txt"]').click()`);
+  await t.until(`(document.querySelector(".files .cm-content")?.textContent ?? "").includes("hello") && !!document.querySelector(".files .cm-changedLine, .files .cm-insertedLine")`, "b.txt as its diff");
+  await axe(t, "the files pane");
+});
 step("Changes: while its agent works, read and comment only", async (t) => {
   const a = await agentInRepo(t, "busy-repo", "fake: write c.txt x\nfake: stall");
   await openChanges(t, a.id);
