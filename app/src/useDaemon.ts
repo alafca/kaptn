@@ -57,7 +57,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
         const waiter = exitWaiters.current.get(m.id);
         exitWaiters.current.delete(m.id);
         waiter?.(m.ok);
-        client.drop(m.id);
+        client.onExited(m.id);
         // Gone from what's running (Home's sections list every pane).
         setPanes(({ [m.id]: _, ...rest }) => rest);
       },
@@ -102,7 +102,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
         // Panes that ended while this window was away: their terminals, and whoever waits on them, go.
         const live = new Set(pm.panes.map((p) => p.id));
-        client.keep(live);
+        client.onLive(live);
         exitWaiters.current.forEach((done, id) => !live.has(id) && (exitWaiters.current.delete(id), done(false)));
         // Sign-in panes belong to the settings pop-up, not the layout.
         setPanes(Object.fromEntries(pm.panes.filter((p) => !p.login).map((p) => [p.id, paneInfo(p)])));

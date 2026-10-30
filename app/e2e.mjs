@@ -232,7 +232,7 @@ step("Ctrl+V pastes into a terminal; Ctrl+C copies its selection", async (t) => 
   }
 });
 async function pasteAndCopy(t) {
-  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const term = `(await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term`;
   const marker = `pasted-${Date.now()}`;
   const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
   // A shell that is still starting drops what's pasted: wait for its prompt.
@@ -292,19 +292,19 @@ step("files dropped on a pane are typed in as paths (quoted when they have space
   const file = "C:\\Program Files\\kaptn drop test.txt";
   await send("tauri://drag-drop", `{ paths: [${JSON.stringify(file)}], position: ${center} }`);
   await t.until(`!document.querySelector(".leaf.file-over")`, "the highlight to clear");
-  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const term = `(await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term`;
   const screen = `(async () => { const b = (${term}).buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join("\\n"); })()`;
   await t.until(`${screen}.then((s) => s.includes(${JSON.stringify(`'${file}'`)}))`, "the quoted path in the terminal");
   await t.key("Escape"); // PowerShell clears the line
 });
 step("an emoji takes two columns, as the pane's program and Windows count it", async (t) => {
-  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const term = `(await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term`;
   // Drawn here only (the shell never hears of it), then cleared: cursor saved, emoji, cursor back, erase.
   const moved = await t.js(`(async () => { const term = ${term}; const w = (s) => new Promise((r) => term.write(s, r)); await w("\x1b7"); const x = term.buffer.active.cursorX; await w("✅🚀"); const d = term.buffer.active.cursorX - x; await w("\x1b8\x1b[K"); return d; })()`);
   assert.equal(moved, 4);
 });
 step("right-click on a terminal opens the pane menu and reaches no program (one reading the mouse pastes on it)", async (t) => {
-  const term = `(await import("/src/client.ts")).client.terms.get(${panes}[0]).term`;
+  const term = `(await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term`;
   // A program asks for the mouse (as Claude Code does); its mouse reports (SGR) are recorded.
   await t.js(`(async () => { const term = ${term}; window.sent = []; window.spy = term.onData((d) => d.startsWith("\x1b[<") && sent.push(d)); await new Promise((r) => term.write("\x1b[?1000h\x1b[?1006h", r)); })()`);
   try {
@@ -324,7 +324,7 @@ step("connecting again (a hot reload) doesn't draw a pane's output twice", async
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => { const c = ${c}; c.connect(); c.connect(); await new Promise((r) => setTimeout(r, 1500)); })()`); // a second one would be open by now
   await t.js(`(async () => ${c}.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify('Write-Output ("kaptn-" + "once")' + String.fromCharCode(13))} }))()`);
-  const screen = `(async () => { const b = ${c}.terms.get(${panes}[0]).term.buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join(String.fromCharCode(10)); })()`;
+  const screen = `(async () => { const b = (await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term.buffer.active; return [...Array(b.length).keys()].map((i) => b.getLine(i)?.translateToString(true)).join(String.fromCharCode(10)); })()`;
   // Its output once: drawn twice, it would be there twice (and typed letters doubled, in an agent).
   const lines = `${screen}.then((s) => s.split(String.fromCharCode(10)).filter((l) => l.trim() === "kaptn-once").length)`;
   await t.until(`${lines}.then((n) => n > 0)`, "the command's output");
@@ -348,7 +348,7 @@ step("a full-screen program's paths (Claude Code's, on its alternate screen) are
   // The alternate screen on, a folder printed there; then back.
   const say = (codes, text) => t.js(`(async () => ${c}.send({ t: "input", id: ${panes}[0], data: ${JSON.stringify(`Write-Host "${codes.map((x) => "$([char]27)[" + x).join("")}${text}"\r`)} }))()`);
   await say(["?1049h", "2;5H"], `${(process.env.SystemRoot ?? "C:\\Windows").replace(/\\/g, "/")}/System32/drivers`);
-  const term = `${c}.terms.get(${panes}[0]).term`;
+  const term = `(await import("/src/terminals.ts")).terminals.terms.get(${panes}[0]).term`;
   // Where it is on the page: its cell, from the terminal's size.
   const at = `(async () => { const t = ${term}; const b = t.buffer.active; if (b.type !== "alternate") return null; for (let y = 0; y < t.rows; y++) { const x = (b.getLine(y)?.translateToString() ?? "").indexOf("System32/"); if (x < 0) continue; const r = t.element.querySelector(".xterm-screen").getBoundingClientRect(); return [r.x + ((x + 3) * r.width) / t.cols, r.y + ((y + 0.5) * r.height) / t.rows]; } return null; })()`;
   await t.until(`${at}.then((p) => !!p)`, "the folder on the full screen").catch(async (e) => {
@@ -371,6 +371,8 @@ step("split right and down make three panes", async (t) => {
     await t.until(`!!document.querySelector(".palette")`, "the picker");
     await t.key("1");
     await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+    // The one last used in this workspace (the first step's) first, marked.
+    assert.match(await t.js(`document.querySelector(".palette li .hint").textContent`), /^★ Last used here/);
     await t.key("1"); // the default shell
   }
   await t.until(`${panes}.length === 3`, "three panes");
@@ -535,7 +537,7 @@ step("theme switch recolors the window", async (t) => {
   await t.key("Ctrl+Shift+L"); // leave it as it was for the next run's eyes
 });
 step("the terminal font size setting applies to open terminals", async (t) => {
-  const size = `(async () => [...(await import("/src/client.ts")).client.terms.values()].map((e) => e.term.options.fontSize).join())()`;
+  const size = `(async () => [...(await import("/src/terminals.ts")).terminals.terms.values()].map((e) => e.term.options.fontSize).join())()`;
   const set = (v) => t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "setsetting", key: "font_size", value: ${v} }))()`);
   await set(16);
   await t.until(`${size}.then((s) => s.split(",").every((n) => n === "16"))`, "the terminals at 16");

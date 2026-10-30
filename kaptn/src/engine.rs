@@ -87,6 +87,31 @@ pub struct Caller {
     pub parent: Option<crate::wake::Parent>,
 }
 
+/// What pane `p`'s agent reports (`Req::Notify`, its hooks): its state, what it asks, its
+/// conversation.
+fn notified(st: &St, p: &Pane, state: PaneState, session: Option<&str>, reason: Option<String>) -> Msg {
+    if session.is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
+        saved::save(st);
+    }
+    match state {
+        PaneState::Needs => p.set_needs(reason),
+        _ => p.set_state(state),
+    }
+    Msg::Ok
+}
+
+/// Types `text` into pane `p` (`Req::Send`), if `by` may drive it.
+fn send(st: &St, by: Caller, p: &Arc<Pane>, text: &str, enter: bool) -> Msg {
+    match may_drive(st, by, p) {
+        Err(e) => Msg::error(e),
+        // Text typed into a question would answer it (a permission prompt takes Enter as "yes"):
+        // that's the user's, from a window or a phone; not an agent's, nor a command's (`kaptn pane
+        // send`, which an agent can run too).
+        Ok(()) if p.state() == PaneState::Needs && (by.parent.is_some() || by.conn == 0) => Msg::error(format!("pane {} is asking the user something; it needs them, not a message", p.id)),
+        Ok(()) => (p.send_text(text, enter), Msg::Ok).1,
+    }
+}
+
 /// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
 const MAX_DEPTH: usize = 2;
 
@@ -108,13 +133,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Approve { id, allow, always, note } => crate::captain::decide(st, id, allow, always, note),
         Req::Plan { .. } => Msg::error("only the Captain shows plans"),
         Req::Alerts => Msg::Alerts { alerts: crate::alerts::list() },
-        Req::Alert { text, pane } => {
-            let thread = match by.parent {
-                Some(crate::wake::Parent::Thread(t)) => Some(t),
-                _ => None,
-            };
-            (crate::alerts::add(st, &text, thread, pane), Msg::Ok).1
-        }
+        Req::Alert { text, pane } => (crate::alerts::add(st, &text, by.parent.and_then(crate::wake::Parent::thread), pane), Msg::Ok).1,
         Req::AlertClear { id } => (crate::alerts::clear(st, id), Msg::Ok).1,
         Req::Watches => Msg::Watches { watches: crate::watches::list() },
         // The user's (a window, the Captain once they allowed it): not an agent's in a pane.
@@ -164,14 +183,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::FlowDelete { name, from, cwd } => return blocking(move || crate::flowfile::change(&name, &from, None, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::FlowSave { name, to_folder, replace, flow, cwd } => return blocking(move || crate::flowfile::save(&name, to_folder, replace, &flow, &crate::flowfile::folder(&cwd)).map_or_else(Msg::error, |(path, problems)| Msg::FlowSaved { path, problems })),
         Req::NewView => Msg::Viewed { id: crate::layout::view_id(st) },
-        Req::Send { id, text, enter } => on_pane(id, &|p| match may_drive(st, by, p) {
-            Err(e) => Msg::error(e),
-            // Text typed into a question would answer it (a permission prompt takes Enter as "yes"):
-            // that's the user's, from a window or a phone; not an agent's, nor a command's (`kaptn pane
-            // send`, which an agent can run too).
-            Ok(()) if p.state() == PaneState::Needs && (by.parent.is_some() || by.conn == 0) => Msg::error(format!("pane {id} is asking the user something; it needs them, not a message")),
-            Ok(()) => (p.send_text(&text, enter), Msg::Ok).1,
-        }),
+        Req::Send { id, text, enter } => on_pane(id, &|p| send(st, by, p, &text, enter)),
         Req::Read { id, lines } => on_pane(id, &|p| Msg::Text { text: p.text(lines.unwrap_or(200)) }),
         Req::Result { id } => on_pane(id, &|p| result(st, p, by)),
         Req::Seen { id } => on_pane(id, &|p| {
@@ -187,16 +199,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::FlowRun { .. } if helper(st, by).is_some() => Msg::error("a helper can't start a flow: the agent that started it can"),
         req @ (Req::FlowRun { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req, by.parent)),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
-        Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| {
-            if session.as_deref().is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
-                saved::save(st);
-            }
-            match state {
-                PaneState::Needs => p.set_needs(reason.clone()),
-                _ => p.set_state(state),
-            }
-            Msg::Ok
-        }),
+        Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| notified(st, p, state, session.as_deref(), reason.clone())),
         Req::Attach { .. } => Msg::error("attach needs a window's connection"),
         Req::Agents => accounts_msg(st),
         Req::AddAccount { agent, name, existing } => match st.accounts.add(&agent, &name, existing) {
@@ -594,7 +597,8 @@ fn launch_spec(st: &St, s: &SpawnReq) -> anyhow::Result<LaunchSpec> {
     }
     let Some(agent) = &s.agent else {
         let cmd = s.cmd.clone().filter(|c| !c.is_empty()).unwrap_or_else(crate::shells::default);
-        return Ok(LaunchSpec { cmd, env: vec![], title: None, activity: false, agent: None, login: false, account: None, tail: vec![] });
+        let env = crate::shells::reports_folder(&cmd);
+        return Ok(LaunchSpec { cmd, env, title: None, activity: false, agent: None, login: false, account: None, tail: vec![] });
     };
     let login = s.login;
     let a = agents::agent(agent).ok_or_else(|| anyhow::anyhow!("unknown agent {agent}"))?;

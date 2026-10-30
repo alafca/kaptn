@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { client } from "./client";
+import { terminals } from "./terminals";
 import { startDrag } from "./drag";
 import { shellQuote, type Node, type Side } from "./layout";
 import { ArrowRightLeft, Check, CircleDashed, CircleDot, GitBranch, Hourglass, PanelRightClose, RotateCw, X } from "lucide-react";
@@ -72,7 +73,7 @@ export function useFileDrop(onDrop: (pane: number) => void) {
       if (e.type !== "drop") return light(el);
       light(null);
       if (!el || !e.paths.length) return;
-      client.paste(paneOf(el), e.paths.map((p) => shellQuote(p, WINDOWS)).join(" "));
+      terminals.paste(paneOf(el), e.paths.map((p) => shellQuote(p, WINDOWS)).join(" "));
       onDrop(paneOf(el));
     });
     return () => void off.then((f) => f());
@@ -184,20 +185,20 @@ export function SplitView(props: SplitProps) {
 export function Terminal({ id, className = "leaf-body" }: { id: number; className?: string }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const e = client.entry(id);
+    const e = terminals.entry(id);
     body.current!.appendChild(e.el);
-    client.show(id);
+    terminals.show(id);
     let frame = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => client.show(id));
+      frame = requestAnimationFrame(() => terminals.show(id));
     });
     ro.observe(body.current!);
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
       e.el.remove();
-      client.hide(id);
+      terminals.hide(id);
     };
   }, [id]);
   return <div className={className} ref={body} />;

@@ -89,6 +89,10 @@ pub struct Agent {
     /// pane needs you until it's answered.
     #[serde(default)]
     pub asks: Vec<String>,
+    /// Screen text meaning it waits mid-turn for the user to approve something (a command, an
+    /// edit): the pane needs you while it shows, not "done" because it went quiet.
+    #[serde(default)]
+    pub approvals: Vec<String>,
     /// Screen text meaning it stopped its turn, said just after a question of its own was answered
     /// no with Enter: it says so nowhere else (no hook).
     #[serde(default)]

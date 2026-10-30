@@ -11,6 +11,8 @@
 //   fake: answer <text>        what it answers (default: "done: " and the message's first line)
 //   fake: sleep <ms>           takes this long
 //   fake: ask <question>       asks the user first ("Fake asks: …") and waits for Enter
+//   fake: approve <what>       mid-turn, asks to approve it ("Fake would like to: …"), quiet until
+//                              Enter (as Codex and opencode ask)
 //   fake: write <path> <text>  writes a file in its folder
 //   fake: crash                exits with an error
 //   fake: restart              says it updated, and closes on Enter (as opencode's Restart does)
@@ -109,6 +111,12 @@ async function handle(message) {
     }
     if (what === "crash") process.exit(3);
     if (what === "stall") await new Promise(() => {});
+    if (what === "approve") {
+      console.log(`Fake would like to: ${arg}`);
+      await new Promise((r) => (onLine = r));
+      process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+      console.log("approved");
+    }
     if (what === "answer") answer = arg;
     if (what === "write") {
       const [path, ...text] = arg.split(" ");

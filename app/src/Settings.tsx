@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { client } from "./client";
+import { terminals } from "./terminals";
 import { THEMES } from "./themes";
 import { Terminal } from "./Panes";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
@@ -103,7 +104,7 @@ export function Settings(props: {
     setLogin({ account, agentName, pane });
     // What this sign-in's pane ending means, for this sign-in only (another may have begun since).
     props.onPaneExit(pane, (ok) => {
-      client.drop(pane);
+      terminals.drop(pane);
       setLogin((l) => (l?.pane !== pane ? l : ok ? null : { ...l, failed: true }));
     });
   };
@@ -393,7 +394,7 @@ function Trackers({ sel, setSel, onLogin }: { sel: TrackerAccount["kind"]; setSe
 /** The account's sign-in command, running in a small terminal inside the settings pop-up. */
 function LoginView({ login, onRetry, onDone }: { login: Login; onRetry: () => void; onDone: () => void }) {
   useEffect(() => {
-    if (login.pane !== undefined && !login.failed) client.focus(login.pane); // after the terminal's own effect
+    if (login.pane !== undefined && !login.failed) terminals.focus(login.pane); // after the terminal's own effect
   }, [login.pane, login.failed]);
   return (
     <div className="login">

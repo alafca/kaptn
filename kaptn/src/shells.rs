@@ -20,6 +20,27 @@ pub fn git_bash() -> Option<PathBuf> {
     which::which("git").ok().and_then(|g| Some(g.parent()?.parent()?.join("bin").join("bash.exe"))).filter(|b| b.exists())
 }
 
+/// What bash prints after each prompt: its folder, as a terminal's OSC 7 (`pane::osc7_cwd` reads it;
+/// Git Bash's `/c/...` and WSL's `/mnt/c/...` are Windows paths there), its `%` escaped as a URI's.
+const OSC7: &str = r#"printf '\e]7;file://localhost%s\a' "${PWD//%/%25}""#;
+
+/// The env that makes a shell say which folder it's in, as it changes (PowerShell's and cmd's prompt
+/// are read instead): bash's (Git Bash's, a WSL distro's, through `WSLENV`) prompt command. A
+/// `.bashrc` that sets its own replaces it.
+// ponytail: bash only; zsh or fish in WSL keep their folder to themselves.
+pub fn reports_folder(cmd: &[String]) -> Vec<(String, String)> {
+    let program = cmd.first().map(|c| std::path::Path::new(c).file_stem().unwrap_or_default().to_string_lossy().to_lowercase()).unwrap_or_default();
+    let prompt = ("PROMPT_COMMAND".to_string(), OSC7.to_string());
+    match program.as_str() {
+        "bash" => vec![prompt],
+        "wsl" => {
+            let wslenv = std::env::var("WSLENV").ok().filter(|w| !w.is_empty()).map_or("PROMPT_COMMAND".into(), |w| format!("{w}:PROMPT_COMMAND"));
+            vec![prompt, ("WSLENV".into(), wslenv)]
+        }
+        _ => vec![],
+    }
+}
+
 /// The shell a pane runs when none is picked: PowerShell (7 if it's there) on Windows, the user's
 /// own elsewhere.
 pub fn default() -> Vec<String> {
@@ -61,13 +82,16 @@ pub fn installed() -> Vec<Shell> {
     out
 }
 
-/// The distros `wsl -l -q` names, but Docker's own. It writes UTF-16 (UTF-8 with `WSL_UTF8` set);
-/// names are plain ASCII either way, so the NULs UTF-16 puts between letters are dropped. A line
-/// with a space isn't a name (a message, such as WSL's own "install me").
-// ponytail: only docker-desktop's distros are left out by name; another tool's (rancher-desktop,
-// podman) show among the user's.
+/// Distros container tools make for themselves (Docker Desktop's, Rancher Desktop's, Podman's
+/// machines), not the user's to open.
+const TOOLS: [&str; 3] = ["docker-desktop", "rancher-desktop", "podman-machine"];
+
+/// The distros `wsl -l -q` names, but container tools' own. It writes UTF-16 (UTF-8 with `WSL_UTF8`
+/// set); names are plain ASCII either way, so the NULs UTF-16 puts between letters are dropped. A
+/// line with a space isn't a name (a message, such as WSL's own "install me").
 fn distros(text: &str) -> Vec<String> {
-    text.replace('\0', "").lines().map(str::trim).filter(|d| !d.is_empty() && !d.contains(' ') && !d.starts_with("docker-desktop")).map(String::from).collect()
+    let tools = |d: &str| TOOLS.iter().any(|t| d.to_ascii_lowercase().starts_with(t));
+    text.replace('\0', "").lines().map(str::trim).filter(|d| !d.is_empty() && !d.contains(' ') && !tools(d)).map(String::from).collect()
 }
 
 /// The shells /etc/shells lists that `exists` finds, once each by name (/bin/bash and /usr/bin/bash
@@ -88,9 +112,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bash_and_wsl_say_their_folder() {
+        let cmd = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(reports_folder(&cmd(&[r"C:\Program Files\Git\bin\bash.exe", "--login", "-i"])), [("PROMPT_COMMAND".to_string(), OSC7.to_string())]);
+        let wsl = reports_folder(&cmd(&["wsl.exe", "-d", "Ubuntu"]));
+        assert!(wsl.iter().any(|(k, v)| k == "WSLENV" && v.ends_with("PROMPT_COMMAND")), "passed into WSL");
+        assert!(reports_folder(&cmd(&["pwsh", "-NoLogo"])).is_empty(), "PowerShell's prompt is read instead");
+    }
+
+    #[test]
     fn wsl_distros_from_its_utf16_list() {
         // As read (UTF-8, lossily): UTF-16's NULs between the letters.
-        let utf16: Vec<u8> = "Ubuntu\r\ndocker-desktop\r\nDebian\r\n\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let utf16: Vec<u8> = "Ubuntu\r\ndocker-desktop\r\nrancher-desktop-data\r\npodman-machine-default\r\nDebian\r\n\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(distros(&String::from_utf8_lossy(&utf16)), ["Ubuntu", "Debian"]);
         assert_eq!(distros("Ubuntu\nDebian\n"), ["Ubuntu", "Debian"], "WSL_UTF8 set");
         assert!(distros("Windows Subsystem for Linux has no installed distributions.\n").is_empty());

@@ -109,6 +109,8 @@ pub struct Pane {
     answered: AtomicBool,
     /// Its turn ended while it still worked in the background: done once that's off the screen.
     done_behind: AtomicBool,
+    /// It needs you for an approval on its screen (`Agent::approvals`), until that goes.
+    approving: AtomicBool,
     /// The user last pressed or clicked while its screen offered a restart (`Agent::restarts`).
     restart: AtomicBool,
     /// What `send_text` last typed (its first line) and the screen just before: `shows` counts only
@@ -291,6 +293,7 @@ impl Pane {
             since: Mutex::new(None),
             answered: AtomicBool::new(false),
             done_behind: AtomicBool::new(false),
+            approving: AtomicBool::new(false),
             restart: AtomicBool::new(false),
             sent: Mutex::new(None),
             opts,
@@ -425,17 +428,55 @@ impl Pane {
     }
 
     /// Called every second: activity-watched panes that went quiet are done.
-    // ponytail: 4 s of silence = done; a pattern per agent if a TUI pauses mid-turn.
+    // ponytail: 4 s of silence = done (but while an approval of its own shows, `approval`); a
+    // pattern per agent if a TUI pauses mid-turn otherwise.
     pub fn tick(&self) {
+        if self.approval() {
+            return;
+        }
         let quiet = self.activity && self.state() == PaneState::Working && self.last_output.lock().unwrap().elapsed() > Duration::from_secs(4);
         if quiet || (self.done_behind.load(Ordering::Relaxed) && !self.behind()) {
             self.set_state(PaneState::Done);
         }
     }
 
+    /// Whether it waits on an approval (`Agent::approvals`): one shown while it works needs you
+    /// (what it asks, its line); gone unanswered (it carried on by itself), it works again. Just
+    /// after a key, the old one may still be on screen: that's not a new one.
+    fn approval(&self) -> bool {
+        const APPROVAL_LINES: usize = 15;
+        let Some(marks) = self.def().map(|a| &a.approvals).filter(|m| !m.is_empty()) else { return false };
+        let state = self.state();
+        if self.approving.load(Ordering::Relaxed) && state != PaneState::Needs {
+            self.approving.store(false, Ordering::Relaxed); // answered
+        }
+        let watching = self.approving.load(Ordering::Relaxed) || (state == PaneState::Working && self.last_input().elapsed() > Duration::from_secs(2));
+        if !watching {
+            return false;
+        }
+        // Its last lines only: a dialog sits at the bottom; the same words in what it wrote above
+        // (a file it read, a diff) aren't one.
+        let screen = self.text(APPROVAL_LINES);
+        match (marks.iter().find(|m| screen.contains(m.as_str())), self.approving.load(Ordering::Relaxed)) {
+            (Some(m), false) => {
+                self.approving.store(true, Ordering::Relaxed);
+                self.set_needs(Some(crate::prompt::question(&screen, m)));
+                true
+            }
+            (Some(_), true) => true,
+            (None, true) => {
+                self.approving.store(false, Ordering::Relaxed);
+                *self.last_output.lock().unwrap() = Instant::now();
+                self.set_state(PaneState::Working);
+                true
+            }
+            (None, false) => false,
+        }
+    }
+
     /// The bottom of the screen says its agent still works in the background (`Agent::background`).
     fn behind(&self) -> bool {
-        let Some(marks) = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).map(|a| &a.background).filter(|m| !m.is_empty()) else { return false };
+        let Some(marks) = self.def().map(|a| &a.background).filter(|m| !m.is_empty()) else { return false };
         self.text(3).lines().any(|l| marks.iter().any(|m| shows_mark(l, m)))
     }
 
@@ -488,10 +529,12 @@ impl Pane {
 
     /// The Captain chat that started it, if one did.
     pub fn parent_thread(&self) -> Option<u64> {
-        match self.parent {
-            Some(crate::wake::Parent::Thread(t)) => Some(t),
-            _ => None,
-        }
+        self.parent.and_then(crate::wake::Parent::thread)
+    }
+
+    /// Its agent's definition (agents/*.toml), if it runs one.
+    fn def(&self) -> Option<&'static crate::agents::Agent> {
+        self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a))
     }
 
     /// Whether the user typed into it (in a window): they took it over.
@@ -565,7 +608,7 @@ impl Pane {
 
     /// The bottom of the screen says its agent's turn was interrupted (`Agent::interrupted`).
     fn interrupted(&self) -> bool {
-        let mark = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).and_then(|a| a.interrupted.as_deref());
+        let mark = self.def().and_then(|a| a.interrupted.as_deref());
         mark.is_some_and(|m| self.text(8).contains(m))
     }
 
@@ -577,7 +620,7 @@ impl Pane {
 
     pub fn input(&self, bytes: &[u8]) {
         // A click counts too (a mouse report): the restart is a button.
-        let mark = self.agent.as_ref().and_then(|(a, _)| crate::agents::agent(a)).and_then(|a| a.restarts.as_deref());
+        let mark = self.def().and_then(|a| a.restarts.as_deref());
         let rows = self.size.lock().unwrap().1 as usize;
         self.restart.store(mark.is_some_and(|m| self.text(rows).contains(m)), Ordering::Relaxed);
         self.write(bytes, true);
@@ -610,6 +653,12 @@ impl Pane {
                 && let Some(s) = answer(bytes)
             {
                 self.answered.store(s == PaneState::Working, Ordering::Relaxed);
+                // Quiet counts from the answer (its output stopped while it asked); a no ends the
+                // turn, and the redraw after it isn't work.
+                *self.last_output.lock().unwrap() = Instant::now();
+                if s == PaneState::Idle {
+                    self.armed.store(false, Ordering::Relaxed);
+                }
                 self.set_state(s);
             }
         }
@@ -813,13 +862,26 @@ fn osc7_path(chunk: &[u8]) -> Option<String> {
     let end = rest.iter().position(|&b| b == 0x07 || b == 0x1b)?;
     let uri = std::str::from_utf8(&rest[..end]).ok()?.strip_prefix("file://")?;
     let path = percent_decode(&uri[uri.find('/')?..])?; // drop the host
-    // file:///C:/Users → C:/Users on Windows.
+    // file:///C:/Users → C:/Users on Windows; Git Bash's /c/Users and WSL's /mnt/c/Users too.
     let path = match path.as_bytes() {
         [b'/', d, b':', ..] if d.is_ascii_alphabetic() => path[1..].to_string(),
+        // A Unix path on no drive (Git Bash's `/`, WSL's home) isn't one here: Windows would take it
+        // on the current drive.
+        _ if cfg!(windows) => drive_path(&path)?,
         _ => path,
     };
     let unc = path.starts_with("//") || path.starts_with("\\\\");
     (!path.is_empty() && !unc).then_some(path)
+}
+
+/// A Unix-style path to a Windows drive as Windows writes it: `/c/Users` (Git Bash's) or
+/// `/mnt/c/Users` (WSL's) → `C:/Users`.
+fn drive_path(p: &str) -> Option<String> {
+    let rest = p.strip_prefix("/mnt/").unwrap_or(p.strip_prefix('/')?);
+    let mut chars = rest.chars();
+    let d = chars.next().filter(char::is_ascii_alphabetic)?;
+    let after = chars.as_str();
+    (after.is_empty() || after.starts_with('/')).then(|| format!("{}:{}", d.to_ascii_uppercase(), if after.is_empty() { "/" } else { after }))
 }
 
 /// `%20` → space, etc. None on a malformed escape or invalid UTF-8.
@@ -854,8 +916,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unix_paths_to_a_drive() {
+        assert_eq!(drive_path("/c/Users/me").as_deref(), Some("C:/Users/me"), "Git Bash's");
+        assert_eq!(drive_path("/mnt/d").as_deref(), Some("D:/"), "WSL's");
+        assert_eq!(drive_path("/home/me"), None, "not a drive");
+        assert_eq!(drive_path("/usr/bin"), None);
+        // Bash's `/` on Windows is no folder there (not the current drive's root).
+        assert_eq!(osc7_path(b"\x1b]7;file://localhost/\x07").is_none(), cfg!(windows));
+    }
+
+    #[test]
     fn cwd_detection() {
-        assert_eq!(osc7_path(b"x\x1b]7;file://localhost/tmp/my%20repo\x07y").as_deref(), Some("/tmp/my repo"));
+        let repo = if cfg!(windows) { "C:/my repo" } else { "/c/my repo" };
+        assert_eq!(osc7_path(b"x\x1b]7;file://localhost/c/my%20repo\x07y").as_deref(), Some(repo));
         assert_eq!(osc7_path(b"\x1b]7;file:///C:/Users/me\x1b\\").as_deref(), Some("C:/Users/me"));
         assert_eq!(osc7_path(b"no osc here"), None);
         assert_eq!(osc7_path(b"\x1b]7;file:////server/share\x07"), None, "a network path");

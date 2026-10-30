@@ -17,7 +17,7 @@ a u32 LE pane id, then the bytes.
 
 | Path | What |
 |------|------|
-| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation or start one with a prompt, the questions it asks before starting, its own background turns, how kaptn learns its conversation, its own env vars, what the usage view says about its limits, what undo / redo type (`[keys]`), and how a flow node's model, effort and read-only access are given to it (`model`, `effort`, `[read_only]`). Parsed once. Built into the daemon. |
+| `agents/*.toml` | Everything that differs between agents: command, sign-in, account env var, state source, usage source, settings files, how to resume a conversation or start one with a prompt, the questions it asks before starting, the approvals it asks for mid-turn, its own background turns, how kaptn learns its conversation, its own env vars, what the usage view says about its limits, what undo / redo type (`[keys]`), and how a flow node's model, effort and read-only access are given to it (`model`, `effort`, `[read_only]`). Parsed once. Built into the daemon. |
 | `kaptn/src/main.rs` | The commands (`daemon`, `ensure`, `notify`, `statusline`, `pane`, `flow`; none: open the window), the state dir, and `BUILD` (which build this is) |
 | `kaptn/src/protocol.rs`, `app/src/protocol.ts` | The protocol, typed on both sides: requests (`Req`), replies and events (`Msg`), pane states |
 | `kaptn/src/engine.rs` | The daemon's state (`St`) and `dispatch`, which answers every request whoever sends it; spawning panes |
@@ -42,7 +42,8 @@ a u32 LE pane id, then the bytes.
 | `kaptn/src/sessions.rs` | Each agent's newest conversation for a folder (new panes continue it) |
 | `kaptn/src/usage.rs`, `statusline.rs`, `resume.rs` | Usage per account, Claude's limits via its status line, auto-continue |
 | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
-| `app/src/client.ts` | The daemon connection and the terminals (one xterm per pane, reused across re-renders) |
+| `app/src/client.ts` | The daemon connection (the window's, or the phone page's) |
+| `app/src/terminals.ts` | The window's terminals: one xterm per pane, reused across re-renders, over that connection |
 | `app/src/useDaemon.ts` | What's running (panes, agents, accounts) and the events that change it |
 | `kaptn/src/layout.rs` | The layout, owned by the daemon: its shape, revisions, and the changes the daemon makes itself |
 | `app/src/useLayout.ts`, `layout.ts` | The window's side of the layout: edits as pure functions, sent with the revision they were made on |

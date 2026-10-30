@@ -74,7 +74,9 @@ export function Conversations(p: Props) {
   const [sel, setSel] = useState(0);
   const [archived, setArchived] = useState<Archived[] | null>(null);
   useEffect(() => void client.request({ t: "sessions" }).then((m) => setAll(m.sessions), p.report), []);
-  useEffect(() => void client.request({ t: "archives" }).then((m) => setArchived(m.archived), p.report), []);
+  // Read again each time they're opened: kaptn may have archived one since.
+  const loadArchived = () => void client.request({ t: "archives" }).then((m) => setArchived(m.archived), p.report);
+  useEffect(loadArchived, []);
   const unarchive = (a: Archived) => void client.request({ t: "archivedremove", at: a.at }).then(() => setArchived((l) => l?.filter((x) => x.at !== a.at) ?? null), p.report);
 
   const who = (c: Conversation) => [agentName(p.agents, c.agent), p.accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
@@ -116,7 +118,7 @@ export function Conversations(p: Props) {
   return (
     <Page title="Conversations" className="sessions" actions={<span className="page-note">Pick a conversation to continue it in a new tab, in the workspace of the conversation's folder. Right-click one to delete it.</span>}>
       <div className="vs">
-        <FolderNav all={all} folder={folder} setFolder={setFolder} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} archived={archived} />
+        <FolderNav all={all} folder={folder} setFolder={setFolder} archivedOpen={archivedOpen} setArchivedOpen={(open) => (setArchivedOpen(open), open && loadArchived())} archived={archived} />
         {archivedOpen && <ArchivedList list={archived} today={today} onRestore={p.onRestore} onRemove={unarchive} openUrl={p.openUrl} />}
         <section className="sessions-body" hidden={archivedOpen}>
           <div className="sessions-bar">

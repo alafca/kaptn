@@ -156,6 +156,15 @@ if (process.env.KAPTN_STATE_DIR) {
   await new Promise((r) => setTimeout(r, 1500)); // kaptn looks at a question's screen every half second
   assert.equal(cli("wait", shy, "--timeout", "60s").status, 0, "it carried on once answered");
   assert.equal(cli("result", shy).stdout.trim(), "asked first");
+  // One that asks mid-turn to approve something (as Codex and opencode do) needs you, and isn't
+  // done for going quiet; approved, it carries on.
+  const asks = cli("spawn", "--agent", "fake", "--prompt", "fake: approve run npm test\nfake: answer approved first").stdout.trim();
+  const approving = cli("wait", asks, "--timeout", "60s");
+  assert.equal(approving.status, 2, `it waits on an approval: ${approving.stdout}`);
+  assert.match(approving.stdout, /needs\tFake would like to: run npm test/);
+  b.send({ t: "input", id: +asks, data: "\r" });
+  assert.equal(cli("wait", asks, "--timeout", "60s").status, 0, "it carried on once approved");
+  assert.equal(cli("result", asks).stdout.trim(), "approved first");
   // An agent whose update's Restart only closes it (opencode's) starts again in its place.
   const upd = +cli("spawn", "--agent", "fake", "--prompt", "fake: restart").stdout.trim();
   await b.until(() => cli("read", String(upd)).stdout.includes("Restart closes Fake"), 30000);
@@ -174,6 +183,17 @@ if (process.env.KAPTN_STATE_DIR) {
     const dir = process.env.SystemRoot;
     cli("send", String(keep), `cd ${dir}`);
     await b.until(() => b.msgs.find((m) => m.t === "cwd" && m.id === keep && m.cwd.toLowerCase() === dir.toLowerCase()));
+    // Git Bash says its folder too (its /c/... a Windows path), when it's installed.
+    b.send({ t: "shells", rid: 64 });
+    const bash = (await b.until(() => b.msgs.find((m) => m.rid === 64))).shells.find((s) => s.name === "Git Bash");
+    if (bash) {
+      b.send({ t: "spawn", cmd: bash.cmd, cols: 100, rows: 30, rid: 65 });
+      const gb = (await b.until(() => b.msgs.find((m) => m.rid === 65))).id;
+      await b.until(() => cli("read", String(gb)).stdout.includes("$"), 30000);
+      b.send({ t: "input", id: gb, data: "cd /c/Windows\r" });
+      await b.until(() => b.msgs.find((m) => m.t === "cwd" && m.id === gb && m.cwd.toLowerCase() === "c:/windows"), 15000);
+      b.send({ t: "kill", id: gb });
+    }
   }
   // --text waits for what comes after the last send: not the command's own echo, not what was there.
   cli("send", String(keep), win ? "rem only-in-the-command" : ": only-in-the-command");

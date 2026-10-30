@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { client, MAC } from "./client";
+import { terminals } from "./terminals";
 import { chordMatches, commands, type Command, type Main } from "./commands";
 import { activeTab, activeWs, basename, sameDir, within, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
@@ -141,7 +142,7 @@ const at = (e: React.MouseEvent | React.KeyboardEvent) => {
 
 /** The keyboard to a pane: its terminal, or what a view draws there (a flow pane's graph). */
 function focusKeys(id: number) {
-  if (!client.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
+  if (!terminals.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
 }
 
 /** Once the layout first comes: Home, if no workspace has a pane. */
@@ -281,11 +282,19 @@ export default function App() {
     const last = stored("agent", "");
     setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === last || (i.label === "Terminal…" && last.startsWith("terminal:")))) });
   };
-  /** The terminals installed here (the daemon looks), to run one in the new pane. */
+  /** The terminals installed here (the daemon looks), to run one in the new pane: the one last used
+   *  in this workspace first, marked. */
   const pickTerminal = (then: (id: number) => void, worktree: boolean) =>
     void client.request({ t: "shells" }).then(({ shells }) => {
-      const items = shells.map((s) => ({ label: s.name, hint: s.cmd.join(" "), run: () => runAgent({ label: `terminal:${s.name}`, cmd: s.cmd, worktree }, then) }));
-      setModal({ title: "Which terminal?", items, start: Math.max(0, items.findIndex((i) => `terminal:${i.label}` === stored("agent", ""))) });
+      const key = `terminal:${activeWs(ref.current!).id}`;
+      const last = stored(key, "");
+      const sorted = [...shells].sort((a, b) => +(b.name === last) - +(a.name === last));
+      const items = sorted.map((s) => ({
+        label: s.name,
+        hint: (s.name === last ? "★ Last used here · " : "") + s.cmd.join(" "),
+        run: () => (store(key, s.name), runAgent({ label: `terminal:${s.name}`, cmd: s.cmd, worktree }, then)),
+      }));
+      setModal({ title: "Which terminal?", items, start: 0 });
     }, report);
   const pickAccount = (a: Agent, mine: Account[], then: (id: number) => void, o: Opts) => {
     const last = stored(`account:${a.id}`, "");
@@ -701,13 +710,13 @@ export default function App() {
   // ---- effects ----
 
   useEffect(() => {
-    if (settings) client.setLook(settings.font_family, settings.font_size, settings.scrollback, settings.screen_reader);
+    if (settings) terminals.setLook(settings.font_family, settings.font_size, settings.scrollback, settings.screen_reader);
   }, [settings]);
 
   useEffect(() => {
     const t = themeById(theme);
     applyUi(t);
-    client.setTheme(t.term);
+    terminals.setTheme(t.term);
     store("theme", t.id);
   }, [theme]);
 

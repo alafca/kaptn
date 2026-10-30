@@ -54,20 +54,20 @@ pub fn hand_off(cwd: &Path, id: u32, prompt: &str, own_answer: bool, answers: &P
 /// How a helper's conversation opens: kaptn started it, not you (sessions.rs leaves those out).
 pub const HANDED: &str = "Your task is in the file .kaptn/in/";
 
+/// What an agent asks, from its screen: the line with the marker, unless that's one of the answers
+/// ("❯ 1. Yes, I trust this folder"): then the marker.
+pub fn question(screen: &str, marker: &str) -> String {
+    let line = screen.lines().rfind(|l| l.contains(marker)).unwrap_or(marker);
+    let option = line.trim_start_matches(|c: char| c.is_whitespace() || "│┃║|❯›>".contains(c)).split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if option { format!("it asks: {marker}") } else { line.to_string() }
+}
+
 /// While one of the agent's own questions is on screen (`asks` in its TOML, e.g. trust this folder?),
 /// the pane needs the user: agents ask these before any hook runs, and a question on screen looks
 /// to activity tracking like work that went quiet. Once it's answered, the agent starts on its task
 /// as if it had just been given it (`Pane::began`).
 // ponytail: reads the screen every half second, until 20 s pass with no question on it (30 minutes
 // at most).
-/// What an agent asks, from its screen: the line with the marker, unless that's one of the answers
-/// ("❯ 1. Yes, I trust this folder"): then the marker.
-fn question(screen: &str, marker: &str) -> String {
-    let line = screen.lines().rfind(|l| l.contains(marker)).unwrap_or(marker);
-    let option = line.trim_start_matches(|c: char| c.is_whitespace() || "│┃║|❯›>".contains(c)).split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    if option { format!("it asks: {marker}") } else { line.to_string() }
-}
-
 pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
     if asks.is_empty() {
         return;

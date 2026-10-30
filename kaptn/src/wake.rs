@@ -18,6 +18,16 @@ pub enum Parent {
     Thread(u64),
 }
 
+impl Parent {
+    /// The Captain thread it is, if it's one.
+    pub fn thread(self) -> Option<u64> {
+        match self {
+            Parent::Thread(t) => Some(t),
+            Parent::Pane(_) => None,
+        }
+    }
+}
+
 
 /// A helper: a pane, or a flow run.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]

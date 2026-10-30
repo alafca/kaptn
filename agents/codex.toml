@@ -11,6 +11,9 @@ store = "codex-rollouts"
 skills_dir = "skills"
 # Questions it asks before it starts: while one is on screen, the pane needs you.
 asks = ["Trust this folder?"]
+# What it asks to approve mid-turn (a command, an edit, more permissions, network access): the pane
+# needs you, not "done" because it went quiet.
+approvals = ["Would you like to run the following command", "Would you like to make the following edits", "Would you like to grant these permissions", "Would you like to send input to", "approve network access to"]
 # Turns Codex runs on its own (naming the conversation) also notify "turn complete"; a notification
 # whose first input message starts like this isn't the user's turn ending.
 background_turns = ["Generate a concise, single-line task title"]

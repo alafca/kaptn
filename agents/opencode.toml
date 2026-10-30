@@ -4,6 +4,9 @@ login = ["opencode", "auth", "login"]
 # Login lives in $XDG_DATA_HOME/opencode/auth.json; config stays shared.
 account_env = "XDG_DATA_HOME"
 state = "activity"
+# Its permission prompt mid-turn (a command, an edit…): the pane needs you, not "done" because it
+# went quiet.
+approvals = ["Permission required"]
 default_dir = "~/.local/share"
 store = "opencode-db"
 # Opens a past conversation (kaptn picks the folder's newest one for new panes).
