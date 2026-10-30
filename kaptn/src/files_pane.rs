@@ -27,31 +27,37 @@ pub fn answer(st: &St, req: Req) -> anyhow::Result<Msg> {
             Ok(Msg::File { path, text, hash, why })
         }
         Req::FileWrite { of, path, text, was, force } => {
-            let b = unlocked(st, &of)?;
-            let hash = write_file(&inside(&top(&b)?, &path)?, &text, &was, force)?;
+            let b = base(st, &of)?;
+            let file = unlocked(st, &top(&b)?, &path)?;
+            let hash = write_file(&file, &text, &was, force)?;
             Ok(Msg::File { path, text: None, hash, why: None })
         }
         Req::Undo { of, path, hunk } => {
-            let b = unlocked(st, &of)?;
+            let b = base(st, &of)?;
             let top = top(&b)?;
+            unlocked(st, &top, &path)?;
             anyhow::ensure!(crate::worktrees::is_repo(&top), "undoing needs a git repository");
-            inside(&top, &path)?;
             match hunk {
-                Some(patch) => undo_hunk(&top, &patch)?,
+                Some(patch) => undo_hunk(&top, &path, &patch)?,
                 None => undo_file(&top, &crate::changes::base_commit(&b)?, &path)?,
             }
             Ok(Msg::Ok)
         }
-        Req::OpenIn { of, path, line } => open_in(&inside(&top(&base(st, &of)?)?, &path)?, line).map(|()| Msg::Ok),
+        Req::OpenIn { of, path, line } => {
+            let top = top(&base(st, &of)?)?;
+            open_in(&top, &inside(&top, &path)?, &path, line).map(|()| Msg::Ok)
+        }
         _ => anyhow::bail!("not a request about a pane's files"),
     }
 }
 
-/// The base of `of`, if nothing works in its folder now (else no editing nor undoing).
-fn unlocked(st: &St, of: &crate::protocol::Of) -> anyhow::Result<Base> {
-    let b = base(st, of)?;
-    anyhow::ensure!(!busy_in(st, &b.dir), "something is working in this folder: edit once it's done");
-    Ok(b)
+/// File `path` in `top`, if nothing works where it is now (an agent in a folder it's in, or one in
+/// it): else no editing nor undoing it.
+fn unlocked(st: &St, top: &Path, path: &str) -> anyhow::Result<PathBuf> {
+    let file = inside(top, path)?;
+    let folder = file.parent().unwrap_or(top);
+    anyhow::ensure!(!busy_in(st, folder), "something is working in this folder: edit once it's done");
+    Ok(file)
 }
 
 /// Where its paths start: the repository's root (its worktree's), or the folder outside git.
@@ -70,7 +76,9 @@ pub fn inside(dir: &Path, path: &str) -> anyhow::Result<PathBuf> {
     let plain = !path.is_empty() && !path.contains(':') && rel.components().all(|c| matches!(c, Component::Normal(_)));
     anyhow::ensure!(plain, "{path} isn't a path inside the folder");
     let full = dir.join(rel);
-    let there = full.ancestors().find(|a| a.exists()).unwrap_or(dir);
+    // The nearest part of it that's there, links not followed: a link to nowhere is found too (its
+    // target can't be resolved, so it's refused), not stepped over to its folder.
+    let there = full.ancestors().find(|a| std::fs::symlink_metadata(a).is_ok()).unwrap_or(dir);
     let (real, root) = (std::fs::canonicalize(there)?, std::fs::canonicalize(dir)?);
     anyhow::ensure!(real.starts_with(&root), "{path} leads out of the folder");
     Ok(full)
@@ -82,6 +90,7 @@ pub fn read_file(p: &Path) -> (Option<String>, String, Option<String>) {
     let why = |w: &str| (None, String::new(), Some(w.to_string()));
     match std::fs::metadata(p) {
         Err(_) => return why("not there"),
+        Ok(m) if !m.is_file() => return why("not a file"),
         Ok(m) if m.len() > MAX_EDIT => return why("too big to edit here"),
         Ok(_) => {}
     }
@@ -96,10 +105,19 @@ pub fn read_file(p: &Path) -> (Option<String>, String, Option<String>) {
 
 /// Writes `text` to `p`, unless what's there isn't what the user read (`was`: its hash then, empty
 /// for a file that wasn't there) and they didn't say to write over it (`force`). Its new hash.
+// Written in place (through a link, to the file it names; its permissions kept), not replaced as
+// kaptn's own state files are: it's the user's file.
 pub fn write_file(p: &Path, text: &str, was: &str, force: bool) -> anyhow::Result<String> {
-    let now = std::fs::read(p).map(|b| crate::agents::fnv(&b)).unwrap_or_default();
+    let now = match std::fs::read(p) {
+        Ok(b) => crate::agents::fnv(&b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => anyhow::bail!("it can't be read: {e}"),
+    };
     anyhow::ensure!(force || now == was, "changed on disk since it was opened");
-    crate::files::write_atomic(p, text.as_bytes())?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(p, text)?;
     Ok(crate::agents::fnv(text.as_bytes()))
 }
 
@@ -107,34 +125,39 @@ pub fn write_file(p: &Path, text: &str, was: &str, force: bool) -> anyhow::Resul
 /// there then.
 pub fn undo_file(top: &Path, base: &str, rel: &str) -> anyhow::Result<()> {
     let p = inside(top, rel)?;
-    let spec = format!("{base}:{}", rel.replace('\\', "/"));
-    let out = git(top).args(["show", &spec]).output()?;
-    if out.status.success() {
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        return Ok(crate::files::write_atomic(&p, &out.stdout)?);
+    anyhow::ensure!(crate::worktrees::commit_of(top, base).is_some(), "where it started is gone (git cleaned it up): nothing to undo to");
+    let literal = format!(":(literal){}", rel.replace('\\', "/"));
+    if run(git(top).args(["ls-tree", "-z", "--name-only", base, "--", &literal]))?.is_empty() {
+        // Not there when it started: it goes.
+        return match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
     }
-    match std::fs::remove_file(&p) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
+    // As git would check it out (links, line endings, filters, its mode); the index untouched.
+    run(git(top).args(["restore", "--source", base, "--worktree", "--", &literal])).map(drop)
 }
 
 /// One hunk of the agent's diff (`patch`: its file's header and the hunk, as git wrote them) taken
 /// back from the files.
-pub fn undo_hunk(top: &Path, patch: &str) -> anyhow::Result<()> {
+// ponytail: a hunk of a renamed file takes the rename back too; strip its rename lines if that's
+// unwanted.
+pub fn undo_hunk(top: &Path, rel: &str, patch: &str) -> anyhow::Result<()> {
+    inside(top, rel)?;
     let f = std::env::temp_dir().join(format!("kaptn-hunk-{}-{}.patch", std::process::id(), crate::lifecycle::secret()));
     std::fs::write(&f, patch)?;
-    let done = run(git(top).args(["apply", "-R", "--whitespace=nowarn"]).arg(&f));
+    // Only file `rel`, whatever else the patch names.
+    let only = format!("--include={}", rel.replace('\\', "/"));
+    let done = run(git(top).args(["apply", "-R", "--whitespace=nowarn", &only]).arg(&f));
     let _ = std::fs::remove_file(&f);
     done.map(drop).map_err(|e| anyhow::anyhow!("that change can't be taken back as it is now: {e}"))
 }
 
 /// The repository's files (tracked, and untracked ones it doesn't ignore), by their paths there.
 fn tracked(top: &Path) -> anyhow::Result<Vec<String>> {
-    let out = run(git(top).args(["-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard"]))?;
-    Ok(out.lines().map(String::from).collect())
+    let out = git(top).args(["ls-files", "-z", "-co", "--exclude-standard"]).output()?;
+    anyhow::ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(out.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()).take(MAX_FILES).map(|n| String::from_utf8_lossy(n).into_owned()).collect())
 }
 
 /// A folder outside git: its files, at most `MAX_FILES`, folders named like `.git` aside.
@@ -150,7 +173,8 @@ fn walk(top: &Path) -> Vec<String> {
                 _ => {}
             }
             if out.len() >= MAX_FILES {
-                return out;
+                dirs.clear();
+                break;
             }
         }
     }
@@ -158,11 +182,12 @@ fn walk(top: &Path) -> Vec<String> {
     out
 }
 
-/// Opens file `p` at `line` in Zed when it's installed, else in the system's app for it.
-fn open_in(p: &Path, line: u32) -> anyhow::Result<()> {
+/// Opens file `p` (`rel` in `top`) at `line` in Zed when it's installed, else as kaptn opens a
+/// pane's links: only kinds that can't run, the rest shown in its folder.
+fn open_in(top: &Path, p: &Path, rel: &str, line: u32) -> anyhow::Result<()> {
     match which::which("zed") {
         Ok(zed) => std::process::Command::new(zed).arg(format!("{}:{line}", p.display())).spawn().map(drop)?,
-        Err(_) => std::process::Command::new(crate::links::OPENER).arg(p).spawn().map(drop)?,
+        Err(_) => crate::links::open(top, rel)?,
     }
     Ok(())
 }
@@ -198,6 +223,14 @@ mod tests {
         let linked = true;
         if linked {
             assert!(inside(&dir, "link/x").is_err(), "a link out of the folder");
+        }
+        // A link to a file outside that isn't there (yet): writing it would create that file.
+        #[cfg(unix)]
+        let dangling = std::os::unix::fs::symlink(out.join("made.txt"), dir.join("dangling")).is_ok();
+        #[cfg(windows)]
+        let dangling = std::os::windows::fs::symlink_file(out.join("made.txt"), dir.join("dangling")).is_ok();
+        if dangling {
+            assert!(inside(&dir, "dangling").is_err(), "a link to nowhere outside");
         }
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&out);
@@ -251,13 +284,21 @@ mod tests {
         let a = &a[..a.find("\ndiff --git").map_or(a.len(), |i| i + 1)];
         let hunks: Vec<usize> = a.match_indices("\n@@").map(|(i, _)| i + 1).collect();
         assert_eq!(hunks.len(), 2, "{diff}");
-        undo_hunk(&repo, &a[..hunks[1]]).unwrap();
+        // A hunk names its file: one sent for another file's path is left alone.
+        let other = "diff --git a/new.txt b/new.txt\n--- a/new.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-old\n+new\n";
+        assert!(undo_hunk(&repo, "a.txt", other).is_ok() && repo.join("new.txt").exists(), "new.txt untouched");
+        undo_hunk(&repo, "a.txt", &a[..hunks[1]]).unwrap();
         let now = std::fs::read_to_string(repo.join("a.txt")).unwrap();
         assert!(!now.contains("2 changed") && now.contains("19 changed"), "only the first hunk undone: {now}");
         undo_file(&repo, &base, "a.txt").unwrap();
-        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), (1..=20).map(|n| format!("{n}\n")).collect::<String>());
+        // As git checks it out (with this machine's core.autocrlf, its line endings).
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap().replace("\r\n", "\n"), (1..=20).map(|n| format!("{n}\n")).collect::<String>());
         undo_file(&repo, &base, "new.txt").unwrap();
         assert!(!repo.join("new.txt").exists(), "an added file goes");
+        // Where it started gone (git cleaned it up): nothing is deleted on a guess.
+        std::fs::write(repo.join("kept.txt"), "kept\n").unwrap();
+        assert!(undo_file(&repo, "0123456789abcdef0123456789abcdef01234567", "kept.txt").is_err());
+        assert!(repo.join("kept.txt").exists(), "the file stays");
         let _ = std::fs::remove_dir_all(&repo);
     }
 }
