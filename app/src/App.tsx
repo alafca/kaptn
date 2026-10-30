@@ -356,6 +356,8 @@ export default function App() {
   };
   // Which Changes or Files panes hold edits not saved (closing one, its agent, its tab or its
   // workspace asks first).
+  // ponytail: an agent ending by itself (its /exit, a crash) takes them along unasked (the daemon
+  // drops its views); keep the views of an ended agent, with its folder, if that bites.
   const sideDirty = useRef(new Map<number, boolean>());
   // A view gone forgets its edits (its id may come back as a new pane's after a restart).
   useEffect(() => sideDirty.current.forEach((_, k) => !layout?.views?.[k] && sideDirty.current.delete(k)), [layout]);

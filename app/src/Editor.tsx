@@ -3,7 +3,7 @@
 // window's start nor the phone page. Its colours are kaptn's (main.css, .cm-*, .tok-*).
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
@@ -25,6 +25,9 @@ export type EditorProps = {
   /** The lines selected (1-based), for a comment on them. */
   onLines: (from: number, to: number) => void;
 };
+
+/** A change of the whole text from outside (the file read again, saved, reloaded): not the user's. */
+const loaded = Annotation.define<boolean>();
 
 /** Not to be typed into (still selectable, by keyboard too, for a comment): or to be. */
 const lockedTo = (readOnly: boolean): Extension => EditorState.readOnly.of(readOnly);
@@ -49,7 +52,7 @@ export function Editor(p: EditorProps) {
       EditorView.contentAttributes.of({ "aria-label": p.path }),
       keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (save(), true) }]),
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) change(u.state.doc.toString());
+        if (u.docChanged && !u.transactions.some((t) => t.annotation(loaded))) change(u.state.doc.toString());
         if (u.selectionSet) {
           const s = u.state.selection.main;
           lines(u.state.doc.lineAt(s.from).number, u.state.doc.lineAt(s.to).number);
@@ -76,7 +79,7 @@ export function Editor(p: EditorProps) {
   useEffect(() => void view.current?.dispatch({ effects: locked.current.reconfigure(lockedTo(p.readOnly)) }), [p.readOnly]);
   useEffect(() => {
     const v = view.current;
-    if (v && v.state.doc.toString() !== p.doc) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: p.doc } });
+    if (v && v.state.doc.toString() !== p.doc) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: p.doc }, annotations: [loaded.of(true), Transaction.addToHistory.of(false)] });
   }, [p.doc]);
 
   return <div ref={host} className="editor" />;

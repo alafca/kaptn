@@ -36,19 +36,43 @@ export function useComments(of: Of | undefined): [Comment[], (f: (cs: Comment[])
 /** Windows' line ends as the editor has them (it works in \n); a file written back keeps its own. */
 const lf = (s: string) => s.replace(/\r\n/g, "\n");
 
-/** `of`'s changes, read now and again every `EVERY_MS` (kept as they were when nothing changed);
- *  `reload` reads them at once. */
+/** What each pane's changes are, read for whichever Changes and Files panes show them: one read
+ *  every `EVERY_MS` while something works there, every `IDLE_MS` else. */
+type Poll = { data?: Changes; heard: Set<() => void>; timer?: number; report: (e: Error) => void };
+const polls = new Map<string, Poll>();
+const IDLE_MS = 5000;
+const same = (a: Changes | undefined, b: Changes) => a?.text === b.text && a.locked === b.locked && a.against === b.against;
+
+/** Reads `of`'s changes now (and, `again`, after a while again, as long as a pane shows them). */
+function poll(key: string, of: Of, again: boolean) {
+  const p = polls.get(key);
+  if (!p) return;
+  const next = () => again && polls.get(key) === p && (p.timer = window.setTimeout(() => poll(key, of, true), p.data?.locked ? EVERY_MS : IDLE_MS));
+  if (document.hidden) return void next();
+  void client.request({ t: "changes", of }).then(
+    (m) => (same(p.data, m) || ((p.data = m), p.heard.forEach((on) => on())), next()),
+    (e: Error) => (p.report(e), next()),
+  );
+}
+
+/** `of`'s changes (kept as they were when nothing changed); `reload` reads them at once. */
 export function useChanges(of: Of | undefined, report: (e: Error) => void): [Changes | undefined, () => void] {
-  const [data, setData] = useState<Changes>();
   const key = JSON.stringify(of ?? null);
-  const same = (a: Changes | undefined, b: Changes) => a?.text === b.text && a.locked === b.locked && a.against === b.against;
-  const read = () => void (of && !document.hidden && client.request({ t: "changes", of }).then((m) => setData((d) => (same(d, m) ? d : m)), report));
-  useEffect(() => {
-    read();
-    const t = setInterval(read, EVERY_MS);
-    return () => clearInterval(t);
-  }, [key]);
-  return [data, read];
+  const subscribe = (on: () => void) => {
+    if (!of) return () => {};
+    const p = polls.get(key) ?? { heard: new Set<() => void>(), report };
+    polls.set(key, p);
+    p.heard.add(on);
+    if (p.heard.size === 1) poll(key, of, true);
+    return () => {
+      p.heard.delete(on);
+      if (p.heard.size) return;
+      clearTimeout(p.timer);
+      polls.delete(key);
+    };
+  };
+  const data = useSyncExternalStore(useMemo(() => subscribe, [key]), () => polls.get(key)?.data);
+  return [data, () => of && poll(key, of, false)];
 }
 
 export function ChangesPane(p: SideProps) {
@@ -120,10 +144,17 @@ export function FileView({ side, of, file, changed = true, diff, locked, onComme
       <FileTools path={file.path} changed={changed} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
       {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
       {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
-      <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />
+      {shown(f.disk.why) ? (
+        <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => !locked && f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />
+      ) : (
+        <p className="side-none">{`${f.disk.why}: not shown here. Open it in Zed.`}</p>
+      )}
     </div>
   );
 }
+
+/** Whether a file read with `why` (why it isn't edited here) is shown: one deleted is (its diff). */
+const shown = (why?: string) => !why || why === "not there";
 
 /** File `file` as it is on disk (read again when its changes differ, unless the user is editing
  *  it) and as it was (`before`), the user's edits (kept by pane and file till saved or dropped),
@@ -135,7 +166,7 @@ function useFile(of: Of, file: FileDiff, side: SideProps) {
   const [draft, setDraft] = useState(() => drafts.get(key));
   const [conflict, setConflict] = useState(false);
   const read = () => client.request({ t: "fileread", of, path: file.path });
-  const reread = () => void read().then(setDisk, side.report);
+  const reread = () => void read().then(setDisk, (e: Error) => setDisk({ t: "file", path: file.path, hash: "", why: e.message }));
   const doc = lf(disk?.text ?? "");
   const dirty = draft !== undefined && draft !== doc;
   useEffect(() => void (dirty || reread()), [JSON.stringify(file.hunks)]);
@@ -144,7 +175,7 @@ function useFile(of: Of, file: FileDiff, side: SideProps) {
   const save = (force: boolean, then: () => void) => {
     const text = disk?.text?.includes("\r\n") ? (draft ?? doc).replace(/\n/g, "\r\n") : (draft ?? doc);
     void client.request({ t: "filewrite", of, path: file.path, text, was: disk?.hash ?? "", force }).then(
-      () => (forget(), then()),
+      (m) => (setDisk((d) => d && { ...d, text, hash: m.hash, why: undefined }), drafts.delete(key), setDraft(undefined), setConflict(false), then()),
       (e: Error) => (/changed on disk/.test(e.message) ? setConflict(true) : side.report(e)),
     );
   };
@@ -154,7 +185,7 @@ function useFile(of: Of, file: FileDiff, side: SideProps) {
     text: draft ?? doc,
     dirty,
     conflict,
-    edit: (t: string) => (drafts.set(key, t), setDraft(t)),
+    edit: (t: string) => (t === doc ? drafts.delete(key) : drafts.set(key, t), setDraft(t === doc ? undefined : t)),
     drop: forget,
     save,
     theirs: () => read().then((m) => lf(m.text ?? ""), (e: Error) => (side.report(e), undefined)),

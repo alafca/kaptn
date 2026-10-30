@@ -850,6 +850,16 @@ step("Changes: a comment goes to the agent; once it's done, an edit is saved and
   await t.key("Ctrl+S");
   for (let i = 0; i < 50 && !readFileSync(join(a.repo, "b.txt"), "utf8").includes("world"); i++) await sleep(200);
   assert.match(readFileSync(join(a.repo, "b.txt"), "utf8"), /world/, "saved");
+  // Saved: nothing left to save, the editor keeps what was saved; a second edit, saved, keeps both.
+  await t.until(`!${button("Save")} && (document.querySelector(".changes .cm-content")?.textContent ?? "").includes("world")`, "saved: no Save, the text kept");
+  await sleep(2500); // a read of its changes again (every 2 s) leaves it as it is
+  assert.ok(!(await t.js(`!!${button("Save")}`)) && (await t.js(`document.querySelector(".changes .cm-content").textContent`)).includes("world"), "still saved, still its text");
+  await t.js(`document.querySelector(".changes .cm-content").focus()`);
+  await t.key("Ctrl+End");
+  await t.type(" again");
+  await t.key("Ctrl+S");
+  for (let i = 0; i < 50 && !readFileSync(join(a.repo, "b.txt"), "utf8").includes("world again"); i++) await sleep(200);
+  assert.match(readFileSync(join(a.repo, "b.txt"), "utf8"), /world again/, "both edits saved");
   // Undone (asked first): the file it added is gone.
   await t.js(`${button("Undo file")}.click()`);
   await t.until(`(document.querySelector(".confirm .confirm-title")?.textContent ?? "").startsWith("Undo all of b.txt")`, "asked first");
