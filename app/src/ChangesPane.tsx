@@ -3,7 +3,7 @@
 // files_pane.rs). While something works there: read and comment only. What the user typed (edits
 // not saved, comments not sent) outlives the pane's being hidden (another tab) or its file's being
 // left for another.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { client } from "./client";
 import { hunkPatch, message, parseDiff, where, type Comment, type FileDiff } from "./diff";
 import { Editor } from "./Editor";
@@ -17,7 +17,21 @@ type Disk = Extract<Msg, { t: "file" }>;
 const EVERY_MS = 2000;
 /** Edits not saved, by pane and file; comments not sent, by pane: kept while the window is open. */
 const drafts = new Map<string, string>();
-export const notes = new Map<string, Comment[]>();
+const notes = new Map<string, Comment[]>();
+const heard = new Set<() => void>();
+const NONE: Comment[] = [];
+
+/** The comments not sent on what `of` names: one list, the Changes and the Files pane's alike (both
+ *  open at once see each other's at once). */
+export function useComments(of: Of | undefined): [Comment[], (f: (cs: Comment[]) => Comment[]) => void] {
+  const key = JSON.stringify(of ?? null);
+  const comments = useSyncExternalStore(
+    (on) => (heard.add(on), () => heard.delete(on)),
+    () => notes.get(key) ?? NONE,
+  );
+  const change = (f: (cs: Comment[]) => Comment[]) => (notes.set(key, f(notes.get(key) ?? NONE)), heard.forEach((on) => on()));
+  return [comments, change];
+}
 
 /** Windows' line ends as the editor has them (it works in \n); a file written back keeps its own. */
 const lf = (s: string) => s.replace(/\r\n/g, "\n");
@@ -41,9 +55,7 @@ export function ChangesPane(p: SideProps) {
   const [data, reload] = useChanges(p.of, p.report);
   const files = useMemo(() => parseDiff(data?.text ?? ""), [data?.text]);
   const [sel, setSel] = useState<string>();
-  const key = JSON.stringify(p.of ?? null);
-  const [comments, setComments] = useState<Comment[]>(() => notes.get(key) ?? []);
-  useEffect(() => void notes.set(key, comments), [comments]);
+  const [comments, setComments] = useComments(p.of);
   if (!p.of) return <p className="side-none">No run yet: start one in the flow pane.</p>;
   if (!data) return <p className="side-none">Reading…</p>;
   if (!data.git) return <p className="side-none">This folder isn't a git repository: there are no changes to show.</p>;
@@ -59,7 +71,7 @@ export function ChangesPane(p: SideProps) {
           <p className="side-none">No changes ({data.against}).</p>
         )}
       </div>
-      <Comments comments={comments} onChange={setComments} {...p} of={p.of} />
+      <Comments comments={comments} onChange={(cs) => setComments(() => cs)} {...p} of={p.of} />
     </div>
   );
 }
@@ -83,11 +95,12 @@ function FileList({ files, sel, onSel }: { files: FileDiff[]; sel?: string; onSe
   );
 }
 
-type FileViewProps = { side: SideProps; of: Of; file: FileDiff; diff: string; locked: boolean; onComment: (c: Comment) => void; reload: () => void };
+/** `changed`: whether it's one of the files changed (else the Files pane's: no undo). */
+type FileViewProps = { side: SideProps; of: Of; file: FileDiff; changed?: boolean; diff: string; locked: boolean; onComment: (c: Comment) => void; reload: () => void };
 
 /** One file: its diff, in an editor that's the file (editable once nothing works in its folder),
  *  with undo, a comment on the lines selected, saving, and opening it in Zed. */
-export function FileView({ side, of, file, diff, locked, onComment, reload }: FileViewProps) {
+export function FileView({ side, of, file, changed = true, diff, locked, onComment, reload }: FileViewProps) {
   const f = useFile(of, file, side);
   const [split, setSplit] = useState(false);
   const [lines, setLines] = useState<[number, number]>([1, 1]);
@@ -104,7 +117,7 @@ export function FileView({ side, of, file, diff, locked, onComment, reload }: Fi
   const open = () => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(side.report);
   return (
     <div className="change-file">
-      <FileTools path={file.path} changed={file.hunks.length > 0 || file.status !== "modified"} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
+      <FileTools path={file.path} changed={changed} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
       {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
       {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
       <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />

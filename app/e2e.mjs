@@ -877,6 +877,15 @@ step("Files: the agent's folder, its changes marked, a file opens in the editor 
   await t.js(`document.querySelector('.files-tree [data-file="b.txt"]').click()`);
   await t.until(`(document.querySelector(".files .cm-content")?.textContent ?? "").includes("hello") && !!document.querySelector(".files .cm-changedLine, .files .cm-insertedLine")`, "b.txt as its diff");
   await axe(t, "the files pane");
+  // Its Changes pane open too: a comment added in Files is one of the same list, there at once.
+  await openChanges(t, a.id);
+  await t.until(`!!document.querySelector(".changes:not(.files)")`, "its Changes pane");
+  await t.js(`[...document.querySelectorAll(".files button")].find((b) => b.textContent.trim().startsWith("Comment on")).click()`);
+  await t.until(`!!document.querySelector(".files .change-note textarea")`, "the comment box");
+  await t.js(`document.querySelector(".files .change-note textarea").focus()`);
+  await t.type("From the Files pane");
+  await t.js(`[...document.querySelectorAll(".files button")].find((b) => b.textContent.trim() === "Add comment").click()`);
+  await t.until(`(document.querySelector(".changes:not(.files) .change-comments")?.textContent ?? "").includes("From the Files pane")`, "the comment in the Changes pane too");
 });
 step("Changes: while its agent works, read and comment only", async (t) => {
   const a = await agentInRepo(t, "busy-repo", "fake: write c.txt x\nfake: stall");

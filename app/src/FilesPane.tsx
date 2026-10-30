@@ -1,19 +1,18 @@
 // An agent's (or a flow run's) folder, beside it: its files as a tree, those it changed marked (and
 // a filter to only those), a name to find one by; a file opens in its diff if it changed, else in
 // the editor (files_pane.rs). Editing as in the Changes pane: once nothing works in the folder.
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { client } from "./client";
-import { notes, useChanges, Comments, FileView } from "./ChangesPane";
-import { parseDiff, type Comment, type FileDiff } from "./diff";
-import type { Of } from "./protocol";
+import { useChanges, useComments, Comments, FileView } from "./ChangesPane";
+import { parseDiff, type FileDiff } from "./diff";
 import type { SideProps } from "./sideViews";
 import { arrowRows } from "./widgets";
 
 /** A folder of the tree: its folders and its files, by name. */
 type Dir = { dirs: Map<string, Dir>; files: string[] };
 
-/** The paths as a tree of folders (sorted: folders first, then files, each by name). */
+/** The paths as a tree of folders (each folder's, and its files, by name). */
 function treeOf(paths: string[]): Dir {
   const root: Dir = { dirs: new Map(), files: [] };
   for (const p of [...paths].sort()) {
@@ -28,24 +27,33 @@ function treeOf(paths: string[]): Dir {
 /** A file that didn't change, to open as one: no hunks. */
 const unchanged = (path: string): FileDiff => ({ path, status: "modified", binary: false, hunks: [], adds: 0, dels: 0 });
 
+/** Its files (listed again when its changes are), and those changed by path: a renamed one by its
+ *  old name too. */
+function useFiles(p: SideProps, text: string | undefined) {
+  const key = JSON.stringify(p.of ?? null);
+  const [files, setFiles] = useState<{ key: string; files: string[] }>();
+  useEffect(() => {
+    if (!p.of) return;
+    void client.request({ t: "files", of: p.of }).then((m) => setFiles({ key, files: m.files }), p.report);
+  }, [key, text]);
+  const changed = useMemo(() => new Map(parseDiff(text ?? "").flatMap((f) => [[f.path, f] as const, ...(f.from ? [[f.from, f] as const] : [])])), [text]);
+  // Not another run's (a late reply), with the files deleted (gone from the folder, still changes).
+  const all = useMemo(() => (files?.key === key ? [...new Set([...files.files, ...changed.keys()])] : undefined), [files, changed, key]);
+  return { all, changed };
+}
+
 export function FilesPane(p: SideProps) {
   const [data, reload] = useChanges(p.of, p.report);
-  const changes = useMemo(() => parseDiff(data?.text ?? ""), [data?.text]);
-  const [files, setFiles] = useState<string[]>();
+  const { all, changed } = useFiles(p, data?.text);
   const [find, setFind] = useState("");
+  const looking = useDeferredValue(find);
   const [only, setOnly] = useState(false);
   const [sel, setSel] = useState<string>();
-  const key = JSON.stringify(p.of ?? null);
-  const [comments, setComments] = useState<Comment[]>(() => notes.get(key) ?? []);
-  useEffect(() => void notes.set(key, comments), [comments]);
-  // Listed again when its changes do (a file added or gone).
-  useEffect(() => void (p.of && client.request({ t: "files", of: p.of }).then((m) => setFiles(m.files), p.report)), [key, data?.text]);
+  const [comments, setComments] = useComments(p.of);
+  useEffect(() => setSel(undefined), [JSON.stringify(p.of ?? null)]);
+  const tree = useMemo(() => treeOf((all ?? []).filter((f) => (!only || changed.has(f)) && f.toLowerCase().includes(looking.toLowerCase()))), [all, changed, only, looking]);
   if (!p.of) return <p className="side-none">No run yet: start one in the flow pane.</p>;
-  if (!files || !data) return <p className="side-none">Reading…</p>;
-  const changed = new Map(changes.map((f) => [f.path, f]));
-  // The files there are, and those it deleted (no longer there, still changes).
-  const all = [...new Set([...files, ...changed.keys()])];
-  const shown = all.filter((f) => (!only || changed.has(f)) && f.toLowerCase().includes(find.toLowerCase()));
+  if (!all || !data) return <p className="side-none">Reading…</p>;
   const file = sel === undefined ? undefined : (changed.get(sel) ?? unchanged(sel));
   return (
     <div className="changes files">
@@ -58,52 +66,52 @@ export function FilesPane(p: SideProps) {
               Changed
             </button>
           </div>
-          <Tree dir={treeOf(shown)} changed={changed} sel={sel} onSel={setSel} open={!!find || only} />
+          <Tree dir={tree} changed={changed} sel={sel} onSel={setSel} open={!!looking || only} />
         </div>
         {file ? (
-          <FileView key={file.path} side={p} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} reload={reload} />
+          <FileView key={file.path} side={p} of={p.of} file={file} changed={changed.has(file.path)} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} reload={reload} />
         ) : (
           <p className="side-none">Pick a file.</p>
         )}
       </div>
-      <Comments comments={comments} onChange={setComments} {...p} of={p.of as Of} />
+      <Comments comments={comments} onChange={(cs) => setComments(() => cs)} {...p} of={p.of} />
     </div>
   );
 }
 
 type TreeProps = { dir: Dir; changed: Map<string, FileDiff>; sel?: string; onSel: (path: string) => void; open: boolean };
 
-/** The tree: folders fold (all open while finding, or showing only what changed); arrows move
- *  between rows, Enter opens one. */
+/** The tree: folders start folded (all open while finding, or showing only what changed); arrows
+ *  move between rows, Enter opens one. */
 function Tree(t: TreeProps) {
-  const [shut, setShut] = useState(new Set<string>());
-  const toggle = (path: string) => setShut((s) => (s.delete(path) ? new Set(s) : new Set(s).add(path)));
+  const [opened, setOpened] = useState(new Set<string>());
+  const toggle = (path: string) => !t.open && setOpened((s) => (s.delete(path) ? new Set(s) : new Set(s).add(path)));
   return (
     <ul className="files-tree" aria-label="Files" onKeyDown={arrowRows("[data-row]")}>
-      <Level {...t} prefix="" depth={0} shut={t.open ? new Set() : shut} toggle={toggle} />
+      <Level {...t} prefix="" depth={0} isOpen={(path) => t.open || opened.has(path)} toggle={toggle} />
     </ul>
   );
 }
 
-type LevelProps = TreeProps & { prefix: string; depth: number; shut: Set<string>; toggle: (path: string) => void };
+type LevelProps = TreeProps & { prefix: string; depth: number; isOpen: (path: string) => boolean; toggle: (path: string) => void };
 
-/** One folder's rows: its folders (each with its own, unless shut), then its files. */
-function Level({ dir, prefix, depth, shut, toggle, ...t }: LevelProps) {
+/** One folder's rows: its folders (each with its own, when open), then its files. */
+function Level({ dir, prefix, depth, isOpen, toggle, ...t }: LevelProps) {
   const pad = { paddingLeft: `calc(${depth} * var(--sp-5) + var(--sp-3))` };
   return (
     <>
       {[...dir.dirs].map(([name, d]) => {
         const path = prefix + name;
-        const closed = shut.has(path);
+        const open = isOpen(path);
         return (
           <li key={path}>
-            <button data-row style={pad} aria-expanded={!closed} onClick={() => toggle(path)}>
-              {closed ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+            <button data-row style={pad} aria-expanded={open} onClick={() => toggle(path)}>
+              {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
               {name}
             </button>
-            {!closed && (
+            {open && (
               <ul>
-                <Level dir={d} prefix={path + "/"} depth={depth + 1} shut={shut} toggle={toggle} {...t} />
+                <Level dir={d} prefix={path + "/"} depth={depth + 1} isOpen={isOpen} toggle={toggle} {...t} />
               </ul>
             )}
           </li>
