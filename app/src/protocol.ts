@@ -294,7 +294,7 @@ export type Msg =
   /** A folder's files, by the repository's paths (the folder's outside git). */
   | { t: "files"; dir: string; files: string[] }
   /** A file to edit (its hash, for writing it back), or why it isn't edited here; after a write, its new hash. */
-  | { t: "file"; path: string; text?: string; hash: string; why?: string }
+  | { t: "file"; path: string; text?: string; hash: string; why?: string; before?: string }
   | { t: "agents"; agents: Agent[]; accounts: Account[] }
   | { t: "config"; account: string; files: ConfigFile[] }
   | { t: "settings"; settings: KaptnSettings }

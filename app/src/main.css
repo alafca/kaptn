@@ -1159,13 +1159,20 @@ label.set-row { cursor: pointer; }
 .editor .cm-editor { color: var(--text); background: var(--surface-sunken); font-size: var(--text-sm); }
 .editor .cm-scroller { font-family: var(--mono); }
 .editor .cm-gutters { color: var(--muted); background: var(--panel); border-right: 1px solid var(--border); }
-.editor .cm-activeLine, .editor .cm-activeLineGutter { background: var(--hover); }
+/* lines changed marked on their edge (a tint behind the code would take its colours below AA) */
+.editor .cm-activeLine { background: transparent; }
+.editor .cm-activeLineGutter { color: var(--text); background: transparent; }
 .editor .cm-cursor { border-left-color: var(--text); }
-.editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground { background: var(--selection, var(--hover)) !important; }
-.editor .cm-changedLine, .editor .cm-insertedLine { background: var(--success-subtle); }
-.editor .cm-deletedChunk, .editor .cm-deletedLine { background: var(--danger-subtle); }
-.editor .cm-changedText { background: var(--success-subtle); }
-.editor .cm-deletedText { background: var(--danger-subtle); }
+.editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground { background: var(--hover) !important; }
+.editor .cm-changedLine, .editor .cm-insertedLine { background: transparent; box-shadow: inset 3px 0 0 var(--success); }
+.editor .cm-deletedChunk, .editor .cm-deletedLine { background: transparent; box-shadow: inset 3px 0 0 var(--danger); }
+.editor .cm-changedText { background: transparent; text-decoration: underline var(--success); }
+.editor .cm-deletedText { background: transparent; text-decoration: line-through var(--danger); }
+.editor .cm-merge-a .cm-changedLine { box-shadow: inset 3px 0 0 var(--danger); }
+/* its search and its tooltips as the rest of kaptn */
+.editor .cm-panels { color: var(--text); background: var(--raised); border-color: var(--border); }
+.editor .cm-panel input, .editor .cm-panel button, .editor .cm-textfield, .editor .cm-button { color: var(--text); background: var(--panel); background-image: none; border: 1px solid var(--border-strong); border-radius: 0; font: inherit; }
+.editor .cm-tooltip { color: var(--text); background: var(--raised); border: 1px solid var(--border); }
 .editor .tok-keyword, .editor .tok-operatorKeyword, .editor .tok-modifier { color: var(--code-keyword); }
 .editor .tok-string, .editor .tok-string2 { color: var(--code-string); }
 .editor .tok-number, .editor .tok-bool, .editor .tok-atom, .editor .tok-literal { color: var(--code-number); }

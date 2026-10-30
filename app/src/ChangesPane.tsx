@@ -1,23 +1,34 @@
 // What an agent or a flow run changed, beside it: its files and their diffs (read again every few
 // seconds), comments for it, undo, and editing once nothing works in its folder (changes.rs,
-// files_pane.rs). While something works there: read and comment only.
+// files_pane.rs). While something works there: read and comment only. What the user typed (edits
+// not saved, comments not sent) outlives the pane's being hidden (another tab) or its file's being
+// left for another.
 import { useEffect, useMemo, useState } from "react";
 import { client } from "./client";
-import { hunkPatch, message, original, parseDiff, where, type Comment, type FileDiff } from "./diff";
+import { hunkPatch, message, parseDiff, where, type Comment, type FileDiff } from "./diff";
 import { Editor } from "./Editor";
+import { shortPath } from "./format";
 import type { Msg, Of } from "./protocol";
 import type { SideProps } from "./sideViews";
 
 type Changes = Extract<Msg, { t: "changes" }>;
-type Disk = { text?: string; hash: string; why?: string };
+type Disk = Extract<Msg, { t: "file" }>;
 /** How often what changed is read again, while the page shows. */
 const EVERY_MS = 2000;
+/** Edits not saved, by pane and file; comments not sent, by pane: kept while the window is open. */
+const drafts = new Map<string, string>();
+const notes = new Map<string, Comment[]>();
 
-/** `of`'s changes, read now and again every `EVERY_MS`; `reload` reads them at once. */
+/** Windows' line ends as the editor has them (it works in \n); a file written back keeps its own. */
+const lf = (s: string) => s.replace(/\r\n/g, "\n");
+
+/** `of`'s changes, read now and again every `EVERY_MS` (kept as they were when nothing changed);
+ *  `reload` reads them at once. */
 function useChanges(of: Of | undefined, report: (e: Error) => void): [Changes | undefined, () => void] {
   const [data, setData] = useState<Changes>();
   const key = JSON.stringify(of ?? null);
-  const read = () => void (of && !document.hidden && client.request({ t: "changes", of }).then(setData, report));
+  const same = (a: Changes | undefined, b: Changes) => a?.text === b.text && a.locked === b.locked && a.against === b.against;
+  const read = () => void (of && !document.hidden && client.request({ t: "changes", of }).then((m) => setData((d) => (same(d, m) ? d : m)), report));
   useEffect(() => {
     read();
     const t = setInterval(read, EVERY_MS);
@@ -30,7 +41,9 @@ export function ChangesPane(p: SideProps) {
   const [data, reload] = useChanges(p.of, p.report);
   const files = useMemo(() => parseDiff(data?.text ?? ""), [data?.text]);
   const [sel, setSel] = useState<string>();
-  const [comments, setComments] = useState<Comment[]>([]);
+  const key = JSON.stringify(p.of ?? null);
+  const [comments, setComments] = useState<Comment[]>(() => notes.get(key) ?? []);
+  useEffect(() => void notes.set(key, comments), [comments]);
   if (!p.of) return <p className="side-none">No run yet: start one in the flow pane.</p>;
   if (!data) return <p className="side-none">Reading…</p>;
   if (!data.git) return <p className="side-none">This folder isn't a git repository: there are no changes to show.</p>;
@@ -41,9 +54,9 @@ export function ChangesPane(p: SideProps) {
       <div className="changes-body">
         <FileList files={files} sel={file?.path} onSel={setSel} />
         {file ? (
-          <FileView key={file.path} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} onDirty={p.onDirty} report={p.report} reload={reload} />
+          <FileView key={file.path} side={p} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} reload={reload} />
         ) : (
-          <p className="side-none">{data.text ? "" : `No changes (${data.against}).`}</p>
+          <p className="side-none">No changes ({data.against}).</p>
         )}
       </div>
       <Comments comments={comments} onChange={setComments} {...p} of={p.of} />
@@ -59,7 +72,7 @@ function FileList({ files, sel, onSel }: { files: FileDiff[]; sel?: string; onSe
         <li key={f.path}>
           <button aria-current={f.path === sel} onClick={() => onSel(f.path)} title={f.path}>
             <span className={"change-mark " + f.status}>{f.status[0].toUpperCase()}</span>
-            <span className="change-path">{f.path}</span>
+            <span className="change-path">{shortPath(f.path)}</span>
             <span className="change-count">
               +{f.adds} −{f.dels}
             </span>
@@ -70,56 +83,81 @@ function FileList({ files, sel, onSel }: { files: FileDiff[]; sel?: string; onSe
   );
 }
 
-type FileViewProps = { of: Of; file: FileDiff; diff: string; locked: boolean; onComment: (c: Comment) => void; onDirty: (dirty: boolean) => void; report: (e: Error) => void; reload: () => void };
+type FileViewProps = { side: SideProps; of: Of; file: FileDiff; diff: string; locked: boolean; onComment: (c: Comment) => void; reload: () => void };
 
 /** One file: its diff, in an editor that's the file (editable once nothing works in its folder),
  *  with undo, a comment on the lines selected, saving, and opening it in Zed. */
-function FileView({ of, file, diff, locked, onComment, onDirty, report, reload }: FileViewProps) {
-  const { disk, setDisk, text, setText, dirty } = useFile(of, file, onDirty, report);
+function FileView({ side, of, file, diff, locked, onComment, reload }: FileViewProps) {
+  const f = useFile(of, file, side);
   const [split, setSplit] = useState(false);
   const [lines, setLines] = useState<[number, number]>([1, 1]);
-  const [conflict, setConflict] = useState<{ theirs?: string }>();
-  const [ask, setAsk] = useState<{ title: string; run: () => void }>();
+  const [theirs, setTheirs] = useState<string>();
   if (file.binary) return <p className="side-none">A binary file: not shown here.</p>;
-  if (!disk) return <p className="side-none">Reading…</p>;
-  const doc = disk.text ?? "";
-  const save = (force = false) =>
-    void client.request({ t: "filewrite", of, path: file.path, text: text ?? doc, was: disk.hash, force }).then(
-      (m) => (setDisk({ text: text ?? doc, hash: m.hash }), setText(undefined), setConflict(undefined), reload()),
-      (e: Error) => (/changed on disk/.test(e.message) ? setConflict({}) : report(e)),
-    );
+  if (!f.disk) return <p className="side-none">Reading…</p>;
   const undo = (hunk?: number) =>
-    setAsk({
-      title: `${hunk === undefined ? `Undo all of ${file.path}?` : `Undo this change to ${file.path}?`} It can't be taken back.`,
-      run: () => void client.request({ t: "undo", of, path: file.path, hunk: hunk === undefined ? undefined : hunkPatch(diff, file.path, hunk) }).then(() => (setText(undefined), reload()), report),
+    side.confirm({
+      title: hunk === undefined ? `Undo all of ${file.path}?` : `Undo ${hunkLines(file, hunk)} of ${file.path}?`,
+      body: `It goes back to how it was where the agent started${f.dirty ? ", and your edits not saved go too" : ""}. This can't be taken back.`,
+      action: "Undo",
+      run: () => void client.request({ t: "undo", of, path: file.path, hunk: hunk === undefined ? undefined : hunkPatch(diff, file.path, hunk) }).then(() => (f.drop(), reload()), side.report),
     });
-  const theirs = conflict?.theirs;
+  const open = () => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(side.report);
   return (
     <div className="change-file">
-      <FileTools path={file.path} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={dirty} why={disk.why} onUndo={() => undo()} onSave={() => save()} onOpen={() => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(report)} onComment={(note) => onComment(commentOn(file.path, text ?? doc, lines, note))} />
-      {conflict && <ConflictBar onSee={() => void client.request({ t: "fileread", of, path: file.path }).then((m) => setConflict({ theirs: m.text ?? "" }), report)} onReload={() => (setText(undefined), setConflict(undefined), void client.request({ t: "fileread", of, path: file.path }).then(setDisk, report))} onOverwrite={() => save(true)} />}
-      {ask && <AskBar title={ask.title} yes="Undo" onYes={() => (ask.run(), setAsk(undefined))} onNo={() => setAsk(undefined)} />}
-      {!locked && !disk.why && <Hunks file={file} onUndo={undo} />}
-      <Editor doc={doc} original={theirs ?? original(doc, file.hunks)} path={file.path} readOnly={locked || !!disk.why} split={split} onChange={setText} onSave={() => save()} onLines={(a, b) => setLines([a, b])} />
+      <FileTools path={file.path} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
+      {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
+      {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
+      <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />
     </div>
   );
 }
 
-/** File `file` as it is on disk (read again when the agent changed it, unless the user is editing
- *  it), and the user's edits (`text`; none: not edited); `dirty` is told to `onDirty`. */
-function useFile(of: Of, file: FileDiff, onDirty: (dirty: boolean) => void, report: (e: Error) => void) {
+/** File `file` as it is on disk (read again when its changes differ, unless the user is editing
+ *  it) and as it was (`before`), the user's edits (kept by pane and file till saved or dropped),
+ *  saving them (not over a version they didn't see, unless they say so), and whether they're
+ *  `dirty`. */
+function useFile(of: Of, file: FileDiff, side: SideProps) {
+  const key = JSON.stringify(of) + "\n" + file.path;
   const [disk, setDisk] = useState<Disk>();
-  const [text, setText] = useState<string>();
-  const changedKey = file.hunks.map((h) => h.header + h.lines.length).join("|");
-  const dirty = text !== undefined && text !== (disk?.text ?? "");
-  useEffect(() => void (dirty || client.request({ t: "fileread", of, path: file.path }).then(setDisk, report)), [changedKey]);
-  useEffect(() => void onDirty(dirty), [dirty]);
-  return { disk, setDisk, text, setText, dirty };
+  const [draft, setDraft] = useState(() => drafts.get(key));
+  const [conflict, setConflict] = useState(false);
+  const read = () => client.request({ t: "fileread", of, path: file.path });
+  const reread = () => void read().then(setDisk, side.report);
+  const doc = lf(disk?.text ?? "");
+  const dirty = draft !== undefined && draft !== doc;
+  useEffect(() => void (dirty || reread()), [JSON.stringify(file.hunks)]);
+  useEffect(() => void side.onDirty(dirty), [dirty]);
+  const forget = () => (drafts.delete(key), setDraft(undefined), setConflict(false), reread());
+  const save = (force: boolean, then: () => void) => {
+    const text = disk?.text?.includes("\r\n") ? (draft ?? doc).replace(/\n/g, "\r\n") : (draft ?? doc);
+    void client.request({ t: "filewrite", of, path: file.path, text, was: disk?.hash ?? "", force }).then(
+      () => (forget(), then()),
+      (e: Error) => (/changed on disk/.test(e.message) ? setConflict(true) : side.report(e)),
+    );
+  };
+  return {
+    disk,
+    before: disk?.before === undefined ? undefined : lf(disk.before),
+    text: draft ?? doc,
+    dirty,
+    conflict,
+    edit: (t: string) => (drafts.set(key, t), setDraft(t)),
+    drop: forget,
+    save,
+    theirs: () => read().then((m) => lf(m.text ?? ""), (e: Error) => (side.report(e), undefined)),
+  };
 }
 
 /** A comment on lines `from`..`to` of `path` (as `text` has them). */
 function commentOn(path: string, text: string, [from, to]: [number, number], note: string): Comment {
   return { path, line: { kind: "ctx", text: text.split("\n")[from - 1] ?? "", new: from }, end: to, text: note };
+}
+
+/** The lines hunk `i` of `file` is on now, as the user reads them ("lines 9–10"). */
+function hunkLines(file: FileDiff, i: number) {
+  const m = file.hunks[i].header.match(/\+(\d+)(?:,(\d+))?/);
+  const [from, n] = [+(m?.[1] ?? 0), +(m?.[2] ?? 1)];
+  return n <= 1 ? `line ${from}` : `lines ${from}–${from + n - 1}`;
 }
 
 type ToolsProps = { path: string; split: boolean; onSplit: (s: boolean) => void; lines: [number, number]; locked: boolean; dirty: boolean; why?: string; onUndo: () => void; onSave: () => void; onOpen: () => void; onComment: (note: string) => void };
@@ -130,7 +168,7 @@ function FileTools(t: ToolsProps) {
   const span = t.lines[0] === t.lines[1] ? `line ${t.lines[0]}` : `lines ${t.lines[0]}–${t.lines[1]}`;
   return (
     <div className="change-tools">
-      <b title={t.path}>{t.path}</b>
+      <b title={t.path}>{shortPath(t.path)}</b>
       {t.why && <span className="change-why">{t.why}</span>}
       <button className="btn" aria-pressed={t.split} onClick={() => t.onSplit(!t.split)}>
         Side by side
@@ -169,9 +207,9 @@ function Hunks({ file, onUndo }: { file: FileDiff; onUndo: (i: number) => void }
   if (file.hunks.length < 2) return null;
   return (
     <ul className="change-hunks" aria-label="Changes in this file">
-      {file.hunks.map((h, i) => (
+      {file.hunks.map((_, i) => (
         <li key={i}>
-          <span className="mono">{h.header.replace(/ @@.*/, " @@")}</span>
+          <span>{hunkLines(file, i)}</span>
           <button className="btn" onClick={() => onUndo(i)}>
             Undo…
           </button>
@@ -199,36 +237,23 @@ function ConflictBar({ onSee, onReload, onOverwrite }: { onSee: () => void; onRe
   );
 }
 
-/** A yes (`yes`: what it does) or no, asked first. */
-function AskBar({ title, yes, onYes, onNo }: { title: string; yes: string; onYes: () => void; onNo: () => void }) {
-  return (
-    <div className="change-bar" role="alertdialog" aria-label={title}>
-      <span>{title}</span>
-      <button className="btn danger" onClick={onYes}>
-        {yes}
-      </button>
-      <button className="btn" onClick={onNo} autoFocus>
-        Cancel
-      </button>
-    </div>
-  );
-}
-
 type CommentsProps = SideProps & { of: Of; comments: Comment[]; onChange: (c: Comment[]) => void };
 
 /** The comments so far, sent together: to the agent as one message, or (a flow) as a new run of it,
  *  once the one going ends. */
-function Comments({ of, comments, onChange, flow, report }: CommentsProps) {
-  const [confirm, setConfirm] = useState(false);
+function Comments({ of, comments, onChange, flow, report, confirm }: CommentsProps) {
   if (!comments.length) return null;
-  const sent = () => (onChange([]), setConfirm(false));
-  const send = async () => {
-    if ("pane" in of) return void client.request({ t: "send", id: of.pane, text: message(comments) }).then(sent, report);
+  const toFlow = async () => {
+    if ("pane" in of) return;
     const going = await client.request({ t: "flowruns" }).then((m) => m.runs.some((r) => r.id === of.run && !r.ended), report);
     if (going !== false) return going && report(new Error("The run is still going: send once it ends."));
     if (!flow?.file) return report(new Error("This flow pane has no flow to run again."));
-    void client.request({ t: "flowrun", flow: flow.file, from: flow.from, input: message(comments), cwd: of.cwd, follows: of.run }).then((r) => (flow.onRun(r.id), sent()), report);
+    void client.request({ t: "flowrun", flow: flow.file, from: flow.from, input: message(comments), cwd: of.cwd, follows: of.run }).then((r) => (flow.onRun(r.id), onChange([])), report);
   };
+  const send = () =>
+    "pane" in of
+      ? void client.request({ t: "send", id: of.pane, text: message(comments) }).then(() => onChange([]), report)
+      : confirm({ title: "Start a new run of the flow with these comments?", body: "It goes on from this run's result, and uses its agents' usage.", action: "Start the run", run: () => void toFlow() });
   return (
     <div className="change-comments">
       <ol aria-label="Your comments">
@@ -241,13 +266,9 @@ function Comments({ of, comments, onChange, flow, report }: CommentsProps) {
           </li>
         ))}
       </ol>
-      {confirm ? (
-        <AskBar title="Start a new run of the flow with these comments? It uses its agents' usage." yes="Start the run" onYes={() => void send()} onNo={() => setConfirm(false)} />
-      ) : (
-        <button className="btn primary" onClick={() => ("pane" in of ? void send() : setConfirm(true))}>
-          Send {comments.length === 1 ? "the comment" : `${comments.length} comments`}
-        </button>
-      )}
+      <button className="btn primary" onClick={send}>
+        Send {comments.length === 1 ? "the comment" : `${comments.length} comments`}
+      </button>
     </div>
   );
 }

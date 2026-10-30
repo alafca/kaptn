@@ -23,14 +23,17 @@ pub fn answer(st: &St, req: Req) -> anyhow::Result<Msg> {
             Ok(Msg::Files { dir: top.to_string_lossy().into_owned(), files })
         }
         Req::FileRead { of, path } => {
-            let (text, hash, why) = read_file(&inside(&top(&base(st, &of)?)?, &path)?);
-            Ok(Msg::File { path, text, hash, why })
+            let b = base(st, &of)?;
+            let top = top(&b)?;
+            let (text, hash, why) = read_file(&inside(&top, &path)?);
+            let before = crate::worktrees::is_repo(&top).then(|| crate::changes::base_commit(&b).ok().and_then(|c| as_it_was(&top, &c, &path))).flatten();
+            Ok(Msg::File { path, text, hash, why, before })
         }
         Req::FileWrite { of, path, text, was, force } => {
             let b = base(st, &of)?;
             let file = unlocked(st, &top(&b)?, &path)?;
             let hash = write_file(&file, &text, &was, force)?;
-            Ok(Msg::File { path, text: None, hash, why: None })
+            Ok(Msg::File { path, text: None, hash, why: None, before: None })
         }
         Req::Undo { of, path, hunk } => {
             let b = base(st, &of)?;
@@ -119,6 +122,17 @@ pub fn write_file(p: &Path, text: &str, was: &str, force: bool) -> anyhow::Resul
     }
     std::fs::write(p, text)?;
     Ok(crate::agents::fnv(text.as_bytes()))
+}
+
+/// File `rel` (the repository's path) as it was at commit `base`, as text (empty: not there then);
+/// none when it's binary or too big to show.
+pub fn as_it_was(top: &Path, base: &str, rel: &str) -> Option<String> {
+    let out = git(top).args(["show", &format!("{base}:{}", rel.replace('\\', "/"))]).output().ok()?;
+    if !out.status.success() {
+        return Some(String::new());
+    }
+    let binary = out.stdout.len() as u64 > MAX_EDIT || out.stdout[..out.stdout.len().min(8192)].contains(&0);
+    if binary { None } else { String::from_utf8(out.stdout).ok() }
 }
 
 /// File `rel` (the repository's path) as it was at commit `base`: brought back, or gone if it wasn't
@@ -287,6 +301,9 @@ mod tests {
         // A hunk names its file: one sent for another file's path is left alone.
         let other = "diff --git a/new.txt b/new.txt\n--- a/new.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-old\n+new\n";
         assert!(undo_hunk(&repo, "a.txt", other).is_ok() && repo.join("new.txt").exists(), "new.txt untouched");
+        // As it was where it started, beside it in the diff: a.txt's text then, nothing for new.txt.
+        assert_eq!(as_it_was(&repo, &base, "a.txt").map(|t| t.replace("\r\n", "\n")), Some((1..=20).map(|n| format!("{n}\n")).collect::<String>()));
+        assert_eq!(as_it_was(&repo, &base, "new.txt").as_deref(), Some(""), "not there then");
         undo_hunk(&repo, "a.txt", &a[..hunks[1]]).unwrap();
         let now = std::fs::read_to_string(repo.join("a.txt")).unwrap();
         assert!(!now.contains("2 changed") && now.contains("19 changed"), "only the first hunk undone: {now}");

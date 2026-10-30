@@ -74,25 +74,11 @@ pub fn start_snapshot(dir: &Path) -> Option<String> {
 
 /// `snapshot`, leaving out what `exclude` names (`:(top,exclude)…` pathspecs).
 fn snapshot_except(dir: &Path, parent: Option<&str>, message: &str, exclude: &[String]) -> anyhow::Result<String> {
-    let index = std::env::temp_dir().join(format!("kaptn-index-{}-{}", std::process::id(), crate::lifecycle::secret()));
-    let indexed = || {
-        let mut c = git(dir);
-        c.env("GIT_INDEX_FILE", &index);
-        c
-    };
     let parent = match parent {
         Some(p) => Some(p.to_string()),
         None => run(git(dir).args(["rev-parse", "--verify", "-q", "HEAD"])).ok(),
     };
-    let result = (|| {
-        let real = run(git(dir).args(["rev-parse", "--path-format=absolute", "--git-path", "index"]))?;
-        // No index yet (nothing ever added): it starts from the parent's files.
-        if std::fs::copy(&real, &index).is_err()
-            && let Some(p) = &parent
-        {
-            run(indexed().args(["read-tree", p]))?;
-        }
-        run(indexed().args(["add", "-A"]).args(pathspecs(exclude)))?;
+    with_files_now(dir, parent.as_deref(), exclude, |indexed| {
         let tree = run(indexed().args(["write-tree"]))?;
         let mut c = git(dir);
         c.args(["commit-tree", &tree, "-m", message]);
@@ -100,6 +86,29 @@ fn snapshot_except(dir: &Path, parent: Option<&str>, message: &str, exclude: &[S
             c.args(["-p", p]);
         }
         run(&mut c)
+    })
+}
+
+/// `f` with an index of `dir`'s own (a copy of the repository's, so git rehashes only the files
+/// that changed; with none yet, `parent`'s files) holding every file there now: untracked ones too,
+/// ignored ones not, nor what `exclude` names. `f` gets git with that index.
+fn with_files_now<T>(dir: &Path, parent: Option<&str>, exclude: &[String], f: impl FnOnce(&dyn Fn() -> Command) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let index = std::env::temp_dir().join(format!("kaptn-index-{}-{}", std::process::id(), crate::lifecycle::secret()));
+    let indexed = || {
+        let mut c = git(dir);
+        c.env("GIT_INDEX_FILE", &index);
+        c
+    };
+    let result = (|| {
+        let real = run(git(dir).args(["rev-parse", "--path-format=absolute", "--git-path", "index"]))?;
+        // No index yet (nothing ever added): it starts from the parent's files.
+        if std::fs::copy(&real, &index).is_err()
+            && let Some(p) = parent
+        {
+            run(indexed().args(["read-tree", p]))?;
+        }
+        run(indexed().args(["add", "-A"]).args(pathspecs(exclude)))?;
+        f(&indexed)
     })();
     let _ = std::fs::remove_file(&index);
     result
@@ -367,8 +376,7 @@ pub fn changes(dir: &Path, tree: Option<&Tree>) -> anyhow::Result<(String, Strin
         None => (run(git(dir).args(["rev-parse", "--verify", "HEAD"]))?, "what isn't committed yet".into()),
     };
     let exclude = tree.map(|t| untracked_copies(&t.repo)).unwrap_or_default();
-    let now = snapshot_except(dir, None, "kaptn: the changes to review", &exclude)?;
-    Ok((diff_between(dir, &base, &now)?, against))
+    Ok((diff_now(dir, &base, &exclude)?, against))
 }
 
 /// Where worktree `t` (checked out in `dir`) branched off its base branch: that commit, and the
@@ -381,13 +389,13 @@ pub fn branch_point(dir: &Path, t: &Tree) -> anyhow::Result<(String, String)> {
 /// What changed in `dir` since `start` (`start_snapshot`): its files now against then.
 pub fn changes_since(dir: &Path, start: &str) -> anyhow::Result<String> {
     anyhow::ensure!(commit_of(dir, start).is_some(), "where it started is gone (git cleaned it up): its changes can't be told apart any more");
-    let now = snapshot(dir, None, "kaptn: the changes to review")?;
-    diff_between(dir, start, &now)
+    diff_now(dir, start, &[])
 }
 
-/// git's diff from commit `a` to commit `b` (renames found), refused past `DIFF_MAX`.
-fn diff_between(dir: &Path, a: &str, b: &str) -> anyhow::Result<String> {
-    let text = run(git(dir).args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", a, b]))?;
+/// git's diff from commit `base` to `dir`'s files now (renames found; no commit written, as a
+/// Changes pane asks every few seconds), refused past `DIFF_MAX`.
+fn diff_now(dir: &Path, base: &str, exclude: &[String]) -> anyhow::Result<String> {
+    let text = with_files_now(dir, Some(base), exclude, |indexed| run(indexed().args(["-c", "core.quotePath=false", "diff", "--cached", "--no-color", "--no-ext-diff", "-M", base])))?;
     anyhow::ensure!(text.len() <= DIFF_MAX, "the changes are too big to show here ({} MB of diff)", text.len() >> 20);
     Ok(text)
 }

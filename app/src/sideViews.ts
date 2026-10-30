@@ -3,6 +3,7 @@
 // run as it changes). Closing that pane closes them (the daemon, layout.rs).
 import type { Layout } from "./layout";
 import type { Of } from "./protocol";
+import type { Confirmation } from "./widgets";
 
 export type SideKind = "changes" | "files";
 export type SideView = { kind: SideKind; pane: number };
@@ -23,6 +24,7 @@ export function sideOf(l: Layout, kind: SideKind, id: number): number | undefine
 }
 
 /** What a Changes or Files pane is given. `name`: its agent's (or flow pane's); `onDirty`: whether
- *  it holds edits not saved (closing it, or its agent, asks first); `flow`: a flow pane's flow, to
+ *  it holds edits not saved (closing it, or its agent, asks first); `confirm`: the window's ask
+ *  before something that can't be taken back; `flow`: a flow pane's flow, to
  *  run again with the user's comments (`onRun`: the new run, for the flow pane to show). */
-export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void; flow?: { file?: string; from?: string; onRun: (run: string) => void } };
+export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void; confirm: (c: Confirmation) => void; flow?: { file?: string; from?: string; onRun: (run: string) => void } };

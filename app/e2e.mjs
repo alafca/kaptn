@@ -795,6 +795,8 @@ async function agentInRepo(t, name, prompt) {
   writeFileSync(join(repo, "a.txt"), "one\n");
   git("add", "-A");
   git("commit", "-q", "-m", "init");
+  // A workspace of its own (the daemon places the agent there, not in the one shown).
+  await editLayout((layout) => layout.workspaces.push({ id: `w-${name}`, path: repo, tab: `t-${name}`, tabs: [{ id: `t-${name}`, root: null }] }));
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const env = { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: "", KAPTN_PANE_TOKEN: "" };
   const spawned = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--cwd", repo, "--prompt", prompt], { encoding: "utf8", env });
@@ -827,7 +829,7 @@ const button = (label) => `[...document.querySelectorAll(".changes button")].fin
 step("Changes: a comment goes to the agent; once it's done, an edit is saved and a file undone", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   const a = await agentInRepo(t, "chg-repo", "fake: write b.txt hello\nfake: answer ok");
-  a.wait();
+  assert.equal(a.wait().status, 0, "it finished");
   await openChanges(t, a.id);
   await t.until(`[...document.querySelectorAll(".change-files button")].some((b) => b.textContent.includes("b.txt"))`, "b.txt among its changes");
   await t.until(`!!document.querySelector(".changes .cm-content")`, "its diff, in the editor");
@@ -839,19 +841,20 @@ step("Changes: a comment goes to the agent; once it's done, an edit is saved and
   await t.js(`${button("Add comment")}.click()`);
   await t.js(`${button("Send the comment")}.click()`);
   await t.until(`(async () => (await ${c}.request({ t: "read", id: ${a.id}, lines: 80 })).text.includes("b.txt:1"))()`, "the comment in the agent's pane");
-  a.wait();
-  // Done: an edit, saved with Ctrl+S, is on disk.
+  // Done (its folder free again: the editor takes typing): an edit, saved with Ctrl+S, is on disk.
+  await t.until(`(async () => (await ${c}.request({ t: "list" })).panes.find((p) => p.id === ${a.id})?.state === "done")()`, "its second turn done", 60000);
+  await t.until(`document.querySelector(".changes .cm-content")?.getAttribute("aria-readonly") !== "true"`, "the editor editable");
   await t.js(`document.querySelector(".changes .cm-content").focus()`);
   await t.key("Ctrl+End");
   await t.type(" world");
   await t.key("Ctrl+S");
-  for (let i = 0; i < 50 && !readFileSync(join(a.repo, "b.txt"), "utf8").includes("world"); i++) await new Promise((r) => setTimeout(r, 200));
+  for (let i = 0; i < 50 && !readFileSync(join(a.repo, "b.txt"), "utf8").includes("world"); i++) await sleep(200);
   assert.match(readFileSync(join(a.repo, "b.txt"), "utf8"), /world/, "saved");
   // Undone (asked first): the file it added is gone.
   await t.js(`${button("Undo file")}.click()`);
-  await t.until(`!!${button("Undo")} && !!document.querySelector(".change-bar")`, "asked first");
-  await t.js(`[...document.querySelectorAll(".change-bar button")].find((b) => b.textContent === "Undo").click()`);
-  for (let i = 0; i < 50 && existsSync(join(a.repo, "b.txt")); i++) await new Promise((r) => setTimeout(r, 200));
+  await t.until(`(document.querySelector(".confirm .confirm-title")?.textContent ?? "").startsWith("Undo all of b.txt")`, "asked first");
+  await t.js(`[...document.querySelectorAll(".confirm button")].find((b) => b.textContent === "Undo").click()`);
+  for (let i = 0; i < 50 && existsSync(join(a.repo, "b.txt")); i++) await sleep(200);
   assert.ok(!existsSync(join(a.repo, "b.txt")), "undone");
   await axe(t, "the changes pane");
 });
@@ -859,7 +862,7 @@ step("Changes: while its agent works, read and comment only", async (t) => {
   const a = await agentInRepo(t, "busy-repo", "fake: write c.txt x\nfake: stall");
   await openChanges(t, a.id);
   await t.until(`(document.querySelector(".side-lock")?.textContent ?? "").includes("is working")`, "the line saying it works");
-  await t.until(`document.querySelector(".changes .cm-content")?.getAttribute("contenteditable") === "false"`, "the editor read-only");
+  await t.until(`document.querySelector(".changes .cm-content")?.getAttribute("aria-readonly") === "true"`, "the editor read-only");
   assert.ok(!(await t.js(`!!${button("Undo file")}`)), "no undo");
   assert.ok(await t.js(`!!${button("Comment on")}`), "comments still");
   await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "kill", id: ${a.id} }).then(() => 1))()`);

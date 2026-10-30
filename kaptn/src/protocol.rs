@@ -661,7 +661,9 @@ pub enum Msg {
     Files { dir: String, files: Vec<String> },
     /// A file read (its text, and its hash for writing it back), or why it isn't edited here; after
     /// a write, its new hash.
-    File { path: String, text: Option<String>, hash: String, why: Option<String> },
+    /// `before`: the file where its changes are told from (its Changes pane's diff beside it; empty:
+    /// not there then; none: outside git).
+    File { path: String, text: Option<String>, hash: String, why: Option<String>, before: Option<String> },
     Projects { projects: Vec<crate::projects::Project>, groups: crate::projects::Groups },
     Worktrees { worktrees: Vec<crate::worktrees::Leftover> },
     Ship(crate::ship::Status),

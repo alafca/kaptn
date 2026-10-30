@@ -1013,7 +1013,7 @@ export default function App() {
               const Side = v.kind === "changes" ? ChangesPane : FilesPane;
               return (
                 <Suspense fallback={<div className="fe-loading">Loading…</div>}>
-                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => void sideDirty.current.set(id, d)} flow={flowOf(v.pane)} />
+                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => void sideDirty.current.set(id, d)} confirm={(c) => setModal({ confirm: c })} flow={flowOf(v.pane)} />
                 </Suspense>
               );
             }

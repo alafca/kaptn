@@ -26,8 +26,8 @@ export type EditorProps = {
   onLines: (from: number, to: number) => void;
 };
 
-/** Not to be typed into (still selectable, for a comment): or to be. */
-const lockedTo = (readOnly: boolean): Extension => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+/** Not to be typed into (still selectable, by keyboard too, for a comment): or to be. */
+const lockedTo = (readOnly: boolean): Extension => EditorState.readOnly.of(readOnly);
 
 export function Editor(p: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -67,7 +67,8 @@ export function Editor(p: EditorProps) {
     view.current = made;
     void LanguageDescription.matchFilename(languages, p.path)
       ?.load()
-      .then((l) => made.dispatch({ effects: language.current.reconfigure(l) }));
+      .then((l) => made.dispatch({ effects: language.current.reconfigure(l) }))
+      .catch(() => {}); // plain text, then
     return () => (merge ? merge.destroy() : made.destroy());
     // The text and the lock follow below, without making it again.
   }, [p.path, p.split, diffed, p.original]);

@@ -1,6 +1,6 @@
 // usage: node app/src/diff.check.ts
 import assert from "node:assert";
-import { hunkPatch, message, original, parseDiff, where } from "./diff.ts";
+import { hunkPatch, message, parseDiff, where } from "./diff.ts";
 
 const text = `diff --git a/app/x.ts b/app/x.ts
 index 1111111..2222222 100644
@@ -68,13 +68,6 @@ assert.equal(
 // A comment on a range of lines (the Changes pane's): where it is reads start-end.
 assert.equal(where({ path: "src/a.ts", line: { kind: "ctx", text: "x", new: 3 }, end: 5, text: "" }), "src/a.ts:3-5");
 assert.equal(where({ path: "src/a.ts", line: { kind: "ctx", text: "x", new: 3 }, end: 3, text: "" }), "src/a.ts:3");
-
-// The file as it was, from it now and its diff (what a diff view shows beside it).
-const now = "keep\nnew line\nadded\ntail\n";
-const hunk = { header: "@@ -1,3 +1,4 @@", lines: x.hunks[0].lines.map((l) => ({ ...l, old: l.old && l.old - 9, new: l.new && l.new - 9 })) };
-assert.equal(original(now, [hunk]), "keep\nold line\ntail\n");
-assert.equal(original("hello\n", added.hunks), "", "an added file was nothing");
-assert.equal(original(now, []), now, "no hunks: as it is");
 
 // One hunk of a file, as `git apply` takes it: the file's header, then that hunk.
 const two = `diff --git a/a.txt b/a.txt
