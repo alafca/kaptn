@@ -30,8 +30,11 @@ import { Runs } from "./Runs";
 // Flows (and React Flow, a third of the code) load when one is first shown.
 const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowFactory })));
 const FlowPane = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPane })));
+const ChangesPane = lazy(() => import("./ChangesPane").then((m) => ({ default: m.ChangesPane })));
+const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 const FlowPicker = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPicker })));
 import { isDirty, sameFile, type FlowView } from "./flowModel";
+import { isSide, ofSide, sideOf, type SideKind } from "./sideViews";
 import { store, stored, useLatest, useStoredFlag } from "./util";
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
@@ -330,6 +333,23 @@ export default function App() {
   // A view's state goes into the same edit that places it (spawnPane's), not one of its own.
   const viewsMade = useRef(new Map<number, FlowView>());
   const setView = (id: number, v: FlowView) => update((l) => (l.views?.[id] ? { ...l, views: { ...l.views, [id]: v } } : l));
+  /** Panes with Changes and Files: an agent's, or a flow pane. */
+  const sideable = (id: number) => !!panes[id]?.agent || ref.current?.views?.[id]?.kind === "flow";
+  /** Pane `id`'s Changes or Files pane: the one there is, else a new one beside it (to its right). */
+  const openSide = async (kind: SideKind, id: number) => {
+    const there = sideOf(ref.current!, kind, id);
+    if (there !== undefined) return revealPane(there);
+    const m = await client.request({ t: "newview" }).catch(report);
+    if (!m) return;
+    setMain(null);
+    update((l) => placeNew({ ...mapTab(l, (t) => (leaves(t.root).includes(id) ? { ...t, focus: id } : t)), views: { ...l.views, [m.id]: { kind, pane: id } } }, m.id, "right"));
+  };
+  const sideOfFocused = (kind: SideKind) => {
+    const id = ref.current ? focused(ref.current) : undefined;
+    if (id !== undefined && sideable(id)) void openSide(kind, id);
+  };
+  // Which Changes or Files panes hold edits not saved (closing one, or its agent, asks first).
+  const sideDirty = useRef(new Map<number, boolean>());
   // Kept, not taken: an edit the daemon refuses (another came first) is made again, with it again.
   const withView = (l: Layout, id: number) => {
     const v = viewsMade.current.get(id);
@@ -422,7 +442,9 @@ export default function App() {
   const closePane = (id?: number) => {
     if (id === undefined) return;
     const view = ref.current?.views?.[id];
-    if (view && isDirty(view))
+    const unsaved = [id, ...Object.entries(ref.current?.views ?? {}).filter(([, v]) => isSide(v) && v.pane === id).map(([k]) => +k)].some((k) => sideDirty.current.get(k));
+    if (unsaved) return setModal({ confirm: { title: "Close with edits not saved?", body: "A Changes or Files pane here has edits that aren't saved. Closing loses them.", action: "Close", run: () => killPane(id) } });
+    if (view && view.kind === "flow" && isDirty(view))
       return setModal({ confirm: { title: "Close this flow pane?", body: "The flow in this pane has unsaved changes. Closing the pane loses them.", action: "Close", run: () => killPane(id) } });
     const branch = panes[id]?.worktree;
     if (branch) return closeWorktree(id, branch);
@@ -620,6 +642,7 @@ export default function App() {
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
         ...continueIn(id),
         { ...cmd.review, run: () => setModal({ review: id }) },
+        ...(sideable(id) ? [{ ...cmd.changes, run: () => void openSide("changes", id) }, { ...cmd.files, run: () => void openSide("files", id) }] : []),
         { label: "Reload", run: () => reloadPane(id) },
         ...shipItems(id),
         cmd.splitRight,
@@ -677,6 +700,8 @@ export default function App() {
       const id = ref.current ? focused(ref.current) : undefined;
       if (id !== undefined && !ref.current?.views?.[id]) setModal({ review: id });
     }),
+    changes: onStage(() => sideOfFocused("changes")),
+    files: onStage(() => sideOfFocused("files")),
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
     cycleWorkspace: onStage((d: number) => update((l) => cycleWorkspace(l, d))),
     pickWorkspace,
@@ -969,6 +994,14 @@ export default function App() {
           onRatio={(path, r, done) => update((l) => mapTab(l, (t) => ({ ...t, root: t.root && setRatio(t.root, path, r) })), done)}
           renderView={(id) => {
             const v = layout.views?.[id];
+            if (isSide(v)) {
+              const Side = v.kind === "changes" ? ChangesPane : FilesPane;
+              return (
+                <Suspense fallback={<div className="fe-loading">Loading…</div>}>
+                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => sideDirty.current.set(id, d)} />
+                </Suspense>
+              );
+            }
             return v ? (
               <Suspense fallback={<div className="fe-loading">Loading…</div>}>
                 <FlowPane view={v} onView={(nv) => setView(id, nv)} agents={agentInfo.agents} runs={runs} onPane={revealPane} onEdit={() => editFlow(id, v)} report={report} version={flowsSaved} focused={tab.focus === id && !modal && !menu} />

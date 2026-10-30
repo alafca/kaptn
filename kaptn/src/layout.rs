@@ -143,6 +143,19 @@ impl Layout {
         self.workspaces.iter().flat_map(|w| w.tabs.iter().flat_map(Tab::leaves)).collect()
     }
 
+    /// Pane (or view) `id` gone, and the views tied to it (its Changes and Files panes) with it.
+    /// Whether any of them was in a tab.
+    pub fn drop_with_tied(&mut self, id: u32) -> bool {
+        let gone: Vec<u32> = std::iter::once(id).chain(self.views.iter().filter(|(_, v)| tied(v) == Some(id)).filter_map(|(k, _)| k.parse().ok())).collect();
+        let had = self.panes().iter().any(|p| gone.contains(p));
+        self.retain(&|p| !gone.contains(&p));
+        for g in &gone[1..] {
+            self.views.remove(&g.to_string());
+            self.names.remove(&g.to_string());
+        }
+        had
+    }
+
     fn retain(&mut self, keep: &dyn Fn(u32) -> bool) {
         self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).for_each(|t| t.retain(keep));
     }
@@ -219,6 +232,9 @@ impl Layout {
         });
         // A view's id is a pane's now (a closed view's state outlived it): the pane's leaf it is.
         l.views.retain(|k, _| k.parse().is_ok_and(|v: u32| !alive.contains(&v)));
+        // A view tied to a pane (a Changes or Files pane) whose pane is gone goes with it.
+        let viewed: Vec<String> = l.views.keys().cloned().collect();
+        l.views.retain(|_, v| tied(v).is_none_or(|p| alive.contains(&p) || viewed.contains(&p.to_string())));
         let views: Vec<u32> = l.views.keys().filter_map(|k| k.parse().ok()).collect();
         let held: Vec<String> = l.workspaces.iter().flat_map(|w| &w.tabs).filter(|t| t.root.is_some()).map(|t| t.id.clone()).collect();
         l.retain(&|p| alive.contains(&p) || views.contains(&p));
@@ -352,6 +368,11 @@ impl Workspace {
     }
 }
 
+/// The pane a view is tied to (a Changes or Files pane's `pane`), if it's tied to one.
+fn tied(v: &serde_json::Value) -> Option<u32> {
+    v["pane"].as_u64().and_then(|p| u32::try_from(p).ok())
+}
+
 /// An id for a new view: the window that asked records what it shows (`views`) as it places it, in
 /// one edit of the layout, as it places the panes it starts.
 pub fn view_id(st: &St) -> u32 {
@@ -364,7 +385,7 @@ pub fn remove_view(st: &St, id: u32) -> bool {
     change(st, true, |l| {
         gone = l.views.remove(&id.to_string()).is_some();
         if gone {
-            l.retain(&|p| p != id);
+            l.drop_with_tied(id);
             l.names.remove(&id.to_string());
         }
         gone
@@ -382,8 +403,7 @@ pub fn max_view(st: &St) -> Option<u32> {
 /// still has it when the panes come back).
 pub fn drop_pane(st: &St, id: u32, keep: bool) {
     change(st, keep, |l| {
-        let had = l.panes().contains(&id);
-        l.retain(&|p| p != id);
+        let had = l.drop_with_tied(id);
         // Closed for good: the name the user gave it goes too (a later pane may get its id).
         had | (keep && l.names.remove(&id.to_string()).is_some())
     });
@@ -446,6 +466,26 @@ mod tests {
         v.views.insert("40".into(), serde_json::json!({"kind": "flow"}));
         let kept = Layout::fit(Some(v), &[2], &[]);
         assert_eq!((kept.panes(), kept.views.keys().cloned().collect::<Vec<_>>()), (vec![2, 9], vec!["9".to_string()]));
+    }
+
+    #[test]
+    fn a_side_view_goes_with_its_pane() {
+        let mut l = Layout::fit(None, &[], &[]);
+        l.place_new(5, None, false, None);
+        l.place_new(7, Some(5), false, None);
+        l.place_new(8, Some(5), false, None);
+        l.views.insert("7".into(), serde_json::json!({"kind": "changes", "pane": 5}));
+        l.views.insert("8".into(), serde_json::json!({"kind": "flow"}));
+        // Its pane alive: kept (after a restart too).
+        let mut kept = Layout::fit(Some(l.clone()), &[5], &[]).panes();
+        kept.sort_unstable();
+        assert_eq!(kept, vec![5, 7, 8]);
+        // Its pane gone (it ended while kaptn was down): the view goes, the flow pane stays.
+        let back = Layout::fit(Some(l.clone()), &[], &[]);
+        assert_eq!((back.panes(), back.views.keys().cloned().collect::<Vec<_>>()), (vec![8], vec!["8".to_string()]));
+        // Its pane closed: it goes along.
+        assert!(l.drop_with_tied(5));
+        assert_eq!((l.panes(), l.views.keys().cloned().collect::<Vec<_>>()), (vec![8], vec!["8".to_string()]));
     }
 
     #[test]

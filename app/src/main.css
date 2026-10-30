@@ -1120,3 +1120,5 @@ label.set-row { cursor: pointer; }
 .device-head { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); }
 .device-head .account-dir { flex: 1; }
 .vs-nav [data-reorder] > .vs-agent { cursor: grab; }
+/* a Changes or Files pane with nothing to show (no run yet) */
+.side-none { margin: 0; padding: var(--sp-6); color: var(--muted); }

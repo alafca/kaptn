@@ -24,6 +24,8 @@ export const K = {
   nextArea: "F6",
   prevArea: "Shift+F6",
   nextWs: "Ctrl+Alt+PageDown",
+  changes: "Ctrl+Shift+G",
+  files: "Ctrl+Shift+F",
   prevWs: "Ctrl+Alt+PageUp",
 } as const;
 
@@ -77,6 +79,9 @@ type CommandActions = {
   go: (to: Exclude<Main, null> | "runs") => void;
   /** The focused pane's changes, to review and comment on. */
   review: () => void;
+  /** Beside the focused agent (or flow) pane: what it changed, its files. */
+  changes: () => void;
+  files: () => void;
   cycleTab: (d: number) => void;
   nextTheme: () => void;
   /** The sidebar: its names, or only icons and dots. */
@@ -110,6 +115,8 @@ export function commands(a: CommandActions) {
     worktreePane: { label: "New pane in a worktree…", group: pane, run: a.worktreePane },
     renamePane: { label: "Rename pane", group: pane, run: a.renamePane },
     review: { label: "Review changes…", group: pane, run: a.review },
+    changes: { label: "Changes", group: pane, keys: K.changes, run: a.changes },
+    files: { label: "Files", group: pane, keys: K.files, run: a.files },
     closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },
     focusLeft: { label: "Focus pane left", group: pane, keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
     focusRight: { label: "Focus pane right", group: pane, keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },

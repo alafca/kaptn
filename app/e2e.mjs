@@ -762,6 +762,29 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
     throw new Error(`${e.message}: ${await t.js(cwds)}`);
   });
 });
+step("Changes and Files open beside an agent, once each, and close with it", async (t) => {
+  const c = `(await import("/src/client.ts")).client`;
+  const agent = await t.js(`(async () => { const ids = ${panes}; return (await ${c}.request({ t: "list" })).panes.find((p) => p.agent === "fake" && ids.includes(p.id))?.id; })()`);
+  assert.ok(agent, "the folder's agent pane");
+  const menu = (id) => t.js(`(() => { const e = document.querySelector('.stage [data-pane="${id}"]'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.x + 40, clientY: r.y + 60 })); })()`);
+  const pick = (label) => t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith(${JSON.stringify(label)})).click()`);
+  const titled = (start) => `[...document.querySelectorAll(".stage .leaf-title")].filter((e) => e.textContent.startsWith(${JSON.stringify(start)})).length`;
+  await menu(agent);
+  await t.until(`[...document.querySelectorAll(".menu button")].some((b) => b.textContent.startsWith("Changes"))`, "Changes on its menu");
+  await pick("Changes");
+  await t.until(`${titled("Changes · ")} === 1`, "a Changes pane beside it, named for it");
+  await menu(agent);
+  await t.until(`!!document.querySelector(".menu")`, "its menu again");
+  await pick("Files");
+  await t.until(`${titled("Files · ")} === 1`, "a Files pane too");
+  await menu(agent);
+  await t.until(`!!document.querySelector(".menu")`, "its menu once more");
+  await pick("Changes");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await t.js(titled("Changes · ")), 1, "opened again: the one there is, not a second");
+  await t.js(`(async () => ${c}.request({ t: "kill", id: ${agent} }).then(() => 1))()`);
+  await t.until(`${titled("Changes · ")} === 0 && ${titled("Files · ")} === 0`, "both gone with their agent");
+});
 step("sessions: a past conversation listed, found by its folder, continued in its folder's workspace, in a new tab", async (t) => {
   const dir = join(state, "folder-ws");
   // A conversation of the fake account's (its home), as Claude keeps one: its folder, what was typed.

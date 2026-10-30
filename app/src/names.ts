@@ -9,10 +9,16 @@ export const paneInfo = ({ title, cwd, state, resume_at, switch_to, agent, workt
 export type Panes = Record<number, PaneInfo>;
 export const BLANK: PaneInfo = { title: "pane", cwd: "", state: "idle" };
 
-export const paneName = (l: Layout | null, panes: Panes, id: number) => {
+export const paneName = (l: Layout | null, panes: Panes, id: number): string => {
   const view = l?.views?.[id];
-  return l?.names?.[id] || (view ? `Flow pane${view.file ? ` · ${view.file}` : ""}` : panes[id]?.title || "pane");
+  return l?.names?.[id] || (l && view ? viewName(l, panes, view) : panes[id]?.title || "pane");
 };
+
+/** A view's name: a flow pane's, by its flow; a Changes or Files pane's, by its agent's (or flow pane's). */
+function viewName(l: Layout, panes: Panes, v: NonNullable<Layout["views"]>[string]): string {
+  if (v.kind === "flow") return `Flow pane${v.file ? ` · ${v.file}` : ""}`;
+  return `${v.kind === "changes" ? "Changes" : "Files"} · ${paneName(l, panes, v.pane)}`;
+}
 
 export const tabName = (l: Layout, panes: Panes, t: Tab) => t.name || leaves(t.root).map((id) => paneName(l, panes, id)).join(" · ") || "empty";
 
