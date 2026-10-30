@@ -44,6 +44,8 @@ a u32 LE pane id, then the bytes.
 | `app/src-tauri/src/lib.rs` | Finds or starts the daemon (`kaptn ensure`) and hands its port and token to the page |
 | `app/src/client.ts` | The daemon connection (the window's, or the phone page's) |
 | `app/src/terminals.ts` | The window's terminals: one xterm per pane, reused across re-renders, over that connection |
+| `kaptn/src/changes.rs`, `files_pane.rs` | An agent's (or a flow run's) Changes and Files panes, daemon side: its diff against where it started (`worktrees::start_snapshot`, taken when an agent starts in a folder it shares, or a run's first run starts), its files read, written and undone, and the lock: nothing is written or undone while something works in that folder (`busy_in`), whatever the window allows |
+| `app/src/sideViews.ts`, `ChangesPane.tsx`, `FilesPane.tsx`, `Editor.tsx` | Those panes in the window: views tied to their agent's pane (they close with it), the diff and the files, comments sent to the agent (or a follow-up flow run), and a minimal CodeMirror editor, loaded only when one opens |
 | `app/src/useDaemon.ts` | What's running (panes, agents, accounts) and the events that change it |
 | `kaptn/src/layout.rs` | The layout, owned by the daemon: its shape, revisions, and the changes the daemon makes itself |
 | `app/src/useLayout.ts`, `layout.ts` | The window's side of the layout: edits as pure functions, sent with the revision they were made on |
