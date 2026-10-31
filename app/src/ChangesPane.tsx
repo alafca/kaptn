@@ -8,7 +8,7 @@ import { client } from "./client";
 import { hunkPatch, message, parseDiff, where, type Comment, type FileDiff } from "./diff";
 import { Editor } from "./Editor";
 import { shortPath } from "./format";
-import type { Msg, Of } from "./protocol";
+import type { Commit, Msg, Of } from "./protocol";
 import type { ShipProps, SideProps } from "./sideViews";
 
 type Changes = Extract<Msg, { t: "changes" }>;
@@ -75,12 +75,17 @@ export function useChanges(of: Of | undefined, report: (e: Error) => void): [Cha
   return [data, () => of && poll(key, of, false)];
 }
 
+/** A pane's `of` told against commit `since` (none: where it started); a run's as it is. */
+const against = (of: Of | undefined, since: string | undefined): Of | undefined => (of && "pane" in of && since ? { pane: of.pane, since } : of);
+
 export function ChangesPane(p: SideProps) {
-  const [data, reload] = useChanges(p.of, p.report);
+  const [since, setSince] = useState<string>();
+  const of = against(p.of, since);
+  const [data, reload] = useChanges(of, p.report);
   const files = useMemo(() => parseDiff(data?.text ?? ""), [data?.text]);
   const [sel, setSel] = useState<string>();
   const [comments, setComments] = useComments(p.of);
-  if (!p.of) return <p className="side-none">No run yet: start one in the flow pane.</p>;
+  if (!of) return <p className="side-none">No run yet: start one in the flow pane.</p>;
   if (!data) return <p className="side-none">Reading…</p>;
   if (!data.git) return <p className="side-none">This folder isn't a git repository: there are no changes to show.</p>;
   const file = files.find((f) => f.path === sel) ?? files[0];
@@ -88,16 +93,40 @@ export function ChangesPane(p: SideProps) {
     <div className="changes">
       {data.locked && <Locked {...p} />}
       {p.ship && <ShipBar {...p.ship} report={p.report} />}
+      {"pane" in of && <CompareWith pane={of.pane} since={since} onSince={setSince} report={p.report} />}
       <div className="changes-body">
         <FileList files={files} sel={file?.path} onSel={setSel} />
         {file ? (
-          <FileView key={file.path} side={p} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={commenting(p) ? (c) => setComments((cs) => [...cs, c]) : undefined} reload={reload} />
+          <FileView key={file.path} side={p} of={of} file={file} diff={data.text} locked={data.locked} onComment={commenting(p) ? (c) => setComments((cs) => [...cs, c]) : undefined} reload={reload} />
         ) : (
           <p className="side-none">No changes ({data.against}).</p>
         )}
       </div>
-      <Comments comments={comments} onChange={(cs) => setComments(() => cs)} {...p} of={p.of} />
+      <Comments comments={comments} onChange={(cs) => setComments(() => cs)} {...p} of={of} />
     </div>
+  );
+}
+
+/** What the changes are told against: where it started, or one of the folder's last commits (read
+ *  again each time the list is opened; the one picked stays, out of them or not). Nothing is undone
+ *  to a commit picked (a file git never had would just go). */
+function CompareWith({ pane, since, onSince, report }: { pane: number; since?: string; onSince: (since?: string) => void; report: (e: Error) => void }) {
+  const [commits, setCommits] = useState<Commit[]>([]);
+  const read = () => void client.request({ t: "commits", of: { pane } }).then((m) => setCommits(m.commits), report);
+  useEffect(read, []);
+  return (
+    <label className="change-against">
+      Compare with
+      <select value={since ?? ""} onFocus={read} onChange={(e) => onSince(e.target.value || undefined)}>
+        <option value="">Where it started</option>
+        {since && !commits.some((c) => c.hash === since) && <option value={since}>{since.slice(0, 7)}</option>}
+        {commits.map((c) => (
+          <option key={c.hash} value={c.hash}>
+            {`${c.hash.slice(0, 7)} ${c.subject} (${c.when})`}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -194,16 +223,16 @@ export function FileView({ side, of, file, changed = true, diff, locked, onComme
   const undo = (hunk?: number) =>
     side.confirm({
       title: hunk === undefined ? `Undo all of ${file.path}?` : `Undo ${hunkLines(file, hunk)} of ${file.path}?`,
-      body: `It goes back to how it was where the agent started${f.dirty ? ", and your edits not saved go too" : ""}. This can't be taken back.`,
+      body: `It goes back to how it was where it started${f.dirty ? ", and your edits not saved go too" : ""}. This can't be taken back.`,
       action: "Undo",
       run: () => void client.request({ t: "undo", of, path: file.path, hunk: hunk === undefined ? undefined : hunkPatch(diff, file.path, hunk) }).then(() => (f.drop(), reload()), side.report),
     });
   const open = () => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(side.report);
   return (
     <div className="change-file">
-      <FileTools path={file.path} changed={changed} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={onComment && ((note) => onComment(commentOn(file.path, f.text, lines, note)))} />
+      <FileTools path={file.path} changed={changed && !picked(of)} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={onComment && ((note) => onComment(commentOn(file.path, f.text, lines, note)))} />
       {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
-      {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
+      {!locked && !f.disk.why && <Hunks file={file} picked={picked(of)} onUndo={undo} />}
       {shown(f.disk.why) ? (
         <Editor doc={f.text} original={theirs ?? f.before} path={file.path} readOnly={locked || !!f.disk.why} split={split} onChange={f.edit} onSave={() => !locked && f.save(false, reload)} onLines={(a, b) => setLines([a, b])} />
       ) : (
@@ -213,6 +242,9 @@ export function FileView({ side, of, file, changed = true, diff, locked, onComme
   );
 }
 
+/** Whether `of` is told against a commit picked: nothing is undone to it. */
+const picked = (of: Of) => "since" in of && !!of.since;
+
 /** Whether a file read with `why` (why it isn't edited here) is shown: one deleted is (its diff). */
 const shown = (why?: string) => !why || why === "not there";
 
@@ -221,7 +253,9 @@ const shown = (why?: string) => !why || why === "not there";
  *  saving them (not over a version they didn't see, unless they say so), and whether they're
  *  `dirty`. */
 function useFile(of: Of, file: FileDiff, side: SideProps) {
-  const key = JSON.stringify(of) + "\n" + file.path;
+  // ponytail: while edits aren't saved, the file isn't read again, so its "before" stays the one of
+  // what it was compared with then; read `before` alone on its own if that confuses.
+  const key = JSON.stringify("pane" in of ? { pane: of.pane } : of) + "\n" + file.path; // whatever it's compared with
   const [disk, setDisk] = useState<Disk>();
   const [draft, setDraft] = useState(() => drafts.get(key));
   const [conflict, setConflict] = useState(false);
@@ -309,8 +343,8 @@ function FileTools(t: ToolsProps) {
 }
 
 /** Each change in a file (a hunk), to undo on its own. */
-function Hunks({ file, onUndo }: { file: FileDiff; onUndo: (i: number) => void }) {
-  if (file.hunks.length < 2) return null;
+function Hunks({ file, picked, onUndo }: { file: FileDiff; picked: boolean; onUndo: (i: number) => void }) {
+  if (picked || file.hunks.length < 2) return null; // nothing undone to a commit picked
   return (
     <ul className="change-hunks" aria-label="Changes in this file">
       {file.hunks.map((_, i) => (

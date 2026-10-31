@@ -38,8 +38,9 @@ export type Conversation = { agent: string; account: string; id: string; cwd: st
 /** A memory file an agent reads: `group` is whose ("folder", an account's id, an agent's id: every
  *  account of it). */
 export type MemoryFile = { path: string; name: string; about: string; group: string; text: string; exists: boolean };
-/** What a Changes or Files pane is tied to: an agent's pane, or a flow run in its folder. */
-export type Of = { pane: number } | { run: string; cwd: string };
+/** What a Changes or Files pane is tied to: a pane (`since`: told against that commit), or a flow run. */
+export type Of = { pane: number; since?: string } | { run: string; cwd: string };
+export type Commit = { hash: string; subject: string; when: string };
 /** A repository on GitHub or GitLab: "owner/repo" (GitLab's "group/subgroup/project"). */
 export type Repo = { kind: "github" | "gitlab"; repo: string };
 /** A folder you've worked in (Home's Recent, projects.rs). `updated`: unix ms (0: never). */
@@ -186,6 +187,7 @@ export type Req =
   | { t: "shells" }
   | { t: "repos"; paths: string[] }
   | { t: "changes"; of: Of }
+  | { t: "commits"; of: Of }
   | { t: "files"; of: Of }
   | { t: "fileread"; of: Of; path: string }
   | { t: "filewrite"; of: Of; path: string; text: string; was: string; force?: boolean }
@@ -291,6 +293,7 @@ export type Msg =
   /** What an agent or a flow run changed: the diff, against what, its folder, whether something
    *  works there now (`locked`: no editing or undoing), and whether it's a git repository. */
   | { t: "changes"; text: string; against: string; dir: string; locked: boolean; git: boolean }
+  | { t: "commits"; commits: Commit[] }
   /** A folder's files, by the repository's paths (the folder's outside git). */
   | { t: "files"; dir: string; files: string[] }
   /** A file to edit (its hash, for writing it back), or why it isn't edited here; after a write, its new hash. */
@@ -345,7 +348,7 @@ type Replies = {
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";
-  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells"; repos: "repos"; changes: "changes"; files: "files"; fileread: "file"; filewrite: "file"; undo: "ok"; openin: "ok";
+  sessiondelete: "ok"; trackers: "trackers"; trackeradd: "trackeraccount"; trackerremove: "ok"; trackerlink: "ok"; issues: "issues"; myissues: "myissues"; remotestatus: "remote"; remoteserve: "remote"; pairstart: "pairing"; deviceset: "ok"; deviceremove: "ok"; deviceme: "device"; pushkey: "pushkey"; pushset: "ok"; shells: "shells"; repos: "repos"; changes: "changes"; commits: "commits"; files: "files"; fileread: "file"; filewrite: "file"; undo: "ok"; openin: "ok";
 };
 export type Reply<R extends Req> = Extract<Msg, { t: Replies[R["t"]] }>;
 export type Event<T extends Msg["t"]> = Extract<Msg, { t: T }>;

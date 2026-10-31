@@ -147,8 +147,9 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Worktrees => return blocking(move || Msg::Worktrees { worktrees: crate::worktrees::ahead(left(&st2)) }),
         Req::Diff { of } => return diff(st, of, by),
         // The user's (a window's): not an agent's in a pane.
-        Req::Changes { .. } | Req::Files { .. } | Req::FileRead { .. } | Req::FileWrite { .. } | Req::Undo { .. } | Req::OpenIn { .. } if by.pane.is_some() => Msg::error("that's for the user, in the window"),
+        Req::Changes { .. } | Req::Commits { .. } | Req::Files { .. } | Req::FileRead { .. } | Req::FileWrite { .. } | Req::Undo { .. } | Req::OpenIn { .. } if by.pane.is_some() => Msg::error("that's for the user, in the window"),
         Req::Changes { of } => return blocking(move || crate::changes::changes(&st2, &of).unwrap_or_else(Msg::error)),
+        Req::Commits { of } => return blocking(move || crate::changes::commits(&st2, &of).unwrap_or_else(Msg::error)),
         req @ (Req::Files { .. } | Req::FileRead { .. } | Req::FileWrite { .. } | Req::Undo { .. } | Req::OpenIn { .. }) => return blocking(move || crate::files_pane::answer(&st2, req).unwrap_or_else(Msg::error)),
         Req::WorktreeEnd { of, merge } => return blocking(move || end_tree(&st2, by, &of, merge).map_or_else(Msg::error, |()| Msg::Ok)),
         Req::Commit { of, message } => return on_tree(st, by, of, move |t| crate::ship::commit(&t, &message).map(|()| Msg::Ok)),

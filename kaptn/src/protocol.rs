@@ -11,6 +11,8 @@ pub enum Req {
     Spawn(Box<SpawnReq>),
     /// What an agent (a pane) or a flow run changed, for its Changes pane (changes.rs).
     Changes { of: Of },
+    /// The last commits where `of` works, to compare its changes with one (changes.rs).
+    Commits { of: Of },
     /// Its folder's files (files_pane.rs): the repository's paths, or the folder's outside git.
     Files { of: Of },
     /// One of them, to edit.
@@ -474,11 +476,25 @@ pub(crate) fn default_rows() -> u16 {
     32
 }
 
-/// What a Changes or Files pane is tied to: an agent's pane, or a flow run (in its folder).
+/// A commit, as a Changes pane offers it to compare with.
+#[derive(Serialize, Debug)]
+pub struct Commit {
+    pub hash: String,
+    pub subject: String,
+    /// How long ago, as git says it ("2 hours ago").
+    pub when: String,
+}
+
+/// What a Changes or Files pane is tied to: a program's pane (`since`: its changes told against
+/// that commit, not where it started), or a flow run (in its folder).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum Of {
-    Pane { pane: u32 },
+    Pane {
+        pane: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
     Run { run: String, cwd: String },
 }
 
@@ -659,6 +675,8 @@ pub enum Msg {
     Changes { text: String, against: String, dir: String, locked: bool, git: bool },
     /// A folder's files (`Req::Files`), from `dir`.
     Files { dir: String, files: Vec<String> },
+    /// The last commits (`Req::Commits`), newest first.
+    Commits { commits: Vec<Commit> },
     /// A file read (its text, and its hash for writing it back), or why it isn't edited here; after
     /// a write, its new hash.
     /// `before`: the file where its changes are told from (its Changes pane's diff beside it; empty:

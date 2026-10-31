@@ -392,6 +392,12 @@ pub fn changes_since(dir: &Path, start: &str) -> anyhow::Result<String> {
     diff_now(dir, start, &[])
 }
 
+/// What changed in `dir` since commit `base` (one there is), what worktree `tree` was given
+/// (`untracked_copies`) left out.
+pub fn diff_since(dir: &Path, base: &str, tree: Option<&Tree>) -> anyhow::Result<String> {
+    diff_now(dir, base, &tree.map(|t| untracked_copies(&t.repo)).unwrap_or_default())
+}
+
 /// git's diff from commit `base` to `dir`'s files now (renames found; no commit written, as a
 /// Changes pane asks every few seconds), refused past `DIFF_MAX`.
 fn diff_now(dir: &Path, base: &str, exclude: &[String]) -> anyhow::Result<String> {

@@ -187,6 +187,15 @@ if (process.env.KAPTN_STATE_DIR) {
   assert.equal(changed.t, "changes", JSON.stringify(changed));
   assert.ok(changed.text.includes("b/b.txt") && !changed.text.includes("a.txt"), changed.text);
   assert.deepEqual([changed.locked, changed.git], [false, true]);
+  // Against a commit picked instead (the folder's last ones, offered): the user's edit counts too.
+  const { commits } = await ask({ t: "commits", of: { pane: +wrote } });
+  assert.deepEqual(commits.map((c) => c.subject), ["init"], JSON.stringify(commits));
+  const since = await ask({ t: "changes", of: { pane: +wrote, since: commits[0].hash } });
+  assert.ok(since.text.includes("b/b.txt") && since.text.includes("a.txt") && since.against === `since commit ${commits[0].hash.slice(0, 7)}`, JSON.stringify(since));
+  assert.match((await ask({ t: "changes", of: { pane: +wrote, since: "--output=x" } })).error ?? "", /not a commit/);
+  // Nothing undone to a commit picked (a file git never had would just go), and one not there is said.
+  assert.match((await ask({ t: "undo", of: { pane: +wrote, since: commits[0].hash }, path: "b.txt" })).error ?? "", /where it started/);
+  assert.match((await ask({ t: "changes", of: { pane: +wrote, since: "0123456789abcdef0123456789abcdef01234567" } })).against, /isn't in this folder's repository/);
   const stalls = cli("spawn", "--agent", "fake", "--cwd", shared, "--prompt", "fake: stall").stdout.trim();
   for (let i = 0; i < 100 && !(await ask({ t: "changes", of: { pane: +wrote } })).locked; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await ask({ t: "changes", of: { pane: +wrote } })).locked, true, "another agent works in that folder");

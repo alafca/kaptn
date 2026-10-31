@@ -40,6 +40,8 @@ pub fn answer(st: &St, req: Req) -> anyhow::Result<Msg> {
             let top = top(&b)?;
             unlocked(st, &top, &path)?;
             anyhow::ensure!(crate::worktrees::is_repo(&top), "undoing needs a git repository");
+            // To a commit picked, a file git never had would just go: undo is to where it started.
+            anyhow::ensure!(!b.since, "undo goes back to where it started: compare with that to undo");
             match hunk {
                 Some(patch) => undo_hunk(&top, &path, &patch)?,
                 None => undo_file(&top, &crate::changes::base_commit(&b)?, &path)?,

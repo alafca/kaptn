@@ -1134,6 +1134,8 @@ label.set-row { cursor: pointer; }
 .change-ship .btn { padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); }
 .change-ship-form { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-3); }
 .change-file { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.change-against { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--text-xs); }
+.change-against select { flex: 1; min-width: 0; }
 .change-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
 .change-tools > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .change-tools .btn { padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); }

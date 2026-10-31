@@ -833,6 +833,19 @@ step("Changes: a comment goes to the agent; once it's done, an edit is saved and
   await openChanges(t, a.id);
   await t.until(`[...document.querySelectorAll(".change-files button")].some((b) => b.textContent.includes("b.txt"))`, "b.txt among its changes");
   await t.until(`!!document.querySelector(".changes .cm-content")`, "its diff, in the editor");
+  // Compared with a commit instead: its work, committed, is no change since that commit.
+  const git = (...x) => execFileSync("git", ["-c", "user.email=k@k", "-c", "user.name=k", ...x], { cwd: join(state, "chg-repo") });
+  git("add", "-A");
+  git("commit", "-qm", "the work");
+  const pick = `document.querySelector(".change-against select")`;
+  const choose = (i) => t.js(`(() => { const s = ${pick}; s.value = s.options[${i}].value; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  // Opening the list reads it again (a focus; dispatched, as the window may not have the system's).
+  await t.until(`(${pick}.dispatchEvent(new FocusEvent("focusin", { bubbles: true })), ${pick}.options[1]?.text.includes("the work"))`, "its commits, offered");
+  await choose(1);
+  await t.until(`(document.querySelector(".changes .side-none")?.textContent ?? "").startsWith("No changes (since ")`, "nothing since that commit");
+  await choose(0);
+  await t.until(`[...document.querySelectorAll(".change-files button")].some((b) => b.textContent.includes("b.txt"))`, "where it started again: b.txt");
+  await t.until(`!!document.querySelector(".changes .cm-content") && !!${button("Comment on line 1")}`, "its diff, in the editor again");
   // A comment on line 1, sent: the agent gets where it is.
   await t.js(`${button("Comment on line 1")}.click()`);
   await t.until(`!!document.querySelector(".change-note textarea")`, "the comment box");
