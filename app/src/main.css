@@ -1124,7 +1124,7 @@ label.set-row { cursor: pointer; }
 .side-none { margin: 0; padding: var(--sp-6); color: var(--muted); }
 /* Changes and Files panes: a lock line, the files changed beside one file's diff (an editor), the
    comments for the agent below */
-.changes { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.changes { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .side-lock { margin: 0; padding: var(--sp-3) var(--sp-5); color: var(--state-needs); border-bottom: 1px solid var(--border); background: var(--raised); }
 .changes-body { flex: 1; min-height: 0; display: flex; }
 .change-files { flex: none; width: clamp(160px, 28%, 280px); margin: 0; padding: 0; list-style: none; overflow-y: auto; border-right: 1px solid var(--border); }
