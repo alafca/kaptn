@@ -293,25 +293,17 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .leaf-ci.failing { color: var(--danger); }
 .leaf-switch { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; color: var(--warning); font-size: var(--text-xs); border-radius: var(--radius-sm); padding: 0 var(--sp-2); }
 .leaf-switch:hover { color: var(--text); background: var(--hover); }
-/* review: a pane's changes, line by line */
+/* review: what a worktree left behind holds, line by line */
 .rv-body { padding: 0; font-family: var(--mono); }
 .rv-path { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rv-hunk + .rv-hunk { margin-top: var(--sp-4); }
 .rv-head { padding: var(--sp-2) var(--sp-4); color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--border); font-size: var(--text-xs); }
-.rv-line { display: flex; width: 100%; text-align: left; font: var(--text-xs)/1.5 var(--mono); white-space: pre; }
-.rv-line:hover, .rv-line:focus-visible { background: var(--hover); }
+.rv-line { display: flex; font: var(--text-xs)/1.5 var(--mono); white-space: pre; }
 .rv-line.add { background: var(--success-subtle); }
 .rv-line.del { background: var(--danger-subtle); }
 .rv-num { flex: none; width: 4em; padding-right: var(--sp-3); text-align: right; color: var(--muted); user-select: none; }
 .rv-text { flex: 1; min-width: 0; overflow-x: auto; padding-left: var(--sp-3); }
-.rv-comment { display: flex; gap: var(--sp-4); align-items: baseline; margin: var(--sp-2) var(--sp-4); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--accent); background: var(--panel); white-space: pre-wrap; }
-.rv-comment span { flex: 1; }
-.rv-box { margin: var(--sp-2) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
-.rv-box-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
 .rv-more { margin: var(--sp-4); }
-.rv-ship { margin-bottom: var(--sp-5); padding-bottom: var(--sp-5); border-bottom: 1px solid var(--border); }
-.rv-ship-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.rv-ship .rv-box { margin: var(--sp-3) 0 0; }
 .leaf-head { display: flex; gap: var(--sp-4); align-items: center; padding: var(--sp-1) var(--sp-4); font: var(--text-xs) var(--mono); border-bottom: 1px solid var(--border); flex: none; }
 .leaf.focused .leaf-head { color: var(--text); background: var(--accent-subtle); }
 .leaf-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -1137,6 +1129,10 @@ label.set-row { cursor: pointer; }
 .change-mark.modified, .change-mark.renamed { color: var(--state-needs); }
 .change-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .change-count { flex: none; color: var(--muted); font: var(--text-xs)/1 var(--mono); }
+.change-ship { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+.change-ship > .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.change-ship .btn { padding: var(--sp-2) var(--sp-4); font-size: var(--text-xs); }
+.change-ship-form { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-3); }
 .change-file { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .change-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
 .change-tools > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

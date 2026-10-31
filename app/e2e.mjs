@@ -1245,34 +1245,34 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   const tree = join(state, `wt-repo-${branch.slice("kaptn/".length)}`);
   assert.equal(readFileSync(join(tree, ".env"), "utf8"), "KEY=1\n", ".env copied in");
   writeFileSync(join(tree, "work.txt"), "the pane's work\n"); // left uncommitted: committed when merged
-  // Its changes reviewed (from its branch, in its header): a comment on a line goes to the pane.
+  // Its changes (from its branch, in its header): its Changes pane beside it; a comment on a line goes to the pane.
   await t.click(".leaf-branch");
-  await t.until(`[...document.querySelectorAll(".review .vs-account .rv-path")].some((e) => e.textContent === "work.txt")`, "its changes: the new file");
-  await axe(t, "review");
-  await t.js(`[...document.querySelectorAll(".review .vs-account")].find((e) => e.textContent.includes("work.txt")).click()`);
-  await t.until(`!!document.querySelector(".review .rv-line.add")`, "its lines");
-  await t.click(".review .rv-line.add");
-  await t.until(`document.activeElement?.matches(".rv-box textarea")`, "a comment, under the line");
+  const work = `[...document.querySelectorAll(".change-files button")].find((b) => b.textContent.includes("work.txt"))`;
+  await t.until(`!!${work}`, "its changes: the new file");
+  await axe(t, "changes");
+  await t.js(`${work}.click()`);
+  await t.until(`!!document.querySelector(".changes .cm-content")`, "its diff, in the editor");
+  await t.js(`${button("Comment on line 1")}.click()`);
+  await t.until(`!!document.querySelector(".change-note textarea")`, "the comment box");
+  await t.js(`document.querySelector(".change-note textarea").focus()`);
   await t.type("E2E-REVIEW: say more");
-  await t.key("Ctrl+Enter");
-  await t.until(`document.querySelector(".review .rv-comment span")?.textContent === "E2E-REVIEW: say more"`, "the comment, kept");
-  await t.click(".review .settings-foot .btn.primary"); // Send
-  await t.until(`!document.querySelector(".review") && (document.querySelector(".status")?.textContent ?? "").startsWith("Sent 1 comment")`, "sent");
-  const paneId = await t.js(`+document.querySelector(".stage [data-pane]").dataset.pane`);
+  await t.js(`${button("Add comment")}.click()`);
+  await t.until(`!!${button("Send the comment")}`, "the comment, kept");
+  await t.js(`${button("Send the comment")}.click()`);
+  const paneId = await t.js(`+document.querySelector(".leaf-branch").closest("[data-pane]").dataset.pane`);
   await t.until(`(async () => { const r = await ${c}.request({ t: "read", id: ${paneId}, lines: 80 }); return r.text.includes("E2E-REVIEW: say more") && r.text.includes("work.txt:1"); })()`, "the pane got it, where it is");
-  // Committed from the review, as the user; pushing with no remote says what to do.
-  await t.click(".leaf-branch");
-  await t.until(`!!document.querySelector(".review .rv-ship")`, "the branch's actions");
-  await t.js(`[...document.querySelectorAll(".rv-ship .btn")].find((b) => b.textContent === "Commit…").click()`);
-  await t.until(`document.activeElement?.matches(".rv-ship textarea")`, "the commit message box");
+  // Committed from its Changes pane, as the user; pushing with no remote says what to do.
+  await t.until(`!!document.querySelector(".change-ship")`, "the branch's actions");
+  await t.js(`${button("Commit…")}.click()`);
+  await t.until(`document.activeElement?.matches(".change-ship textarea")`, "the commit message box");
   await t.type("E2E commit");
   await t.key("Ctrl+Enter");
   await t.until(`(document.querySelector(".status")?.textContent ?? "").startsWith("Committed on ${branch}")`, "committed");
   assert.equal(execFileSync("git", ["log", "-1", "--format=%s %an", branch], { cwd: repo, encoding: "utf8" }).trim(), "E2E commit e2e");
-  await t.js(`[...document.querySelectorAll(".rv-ship .btn")].find((b) => b.textContent === "Push").click()`);
+  await t.js(`${button("Push")}.click()`);
   await t.until(`(document.querySelector(".status")?.textContent ?? "").includes("no remote called origin")`, "no remote: said plainly");
-  await t.key("Escape");
-  await t.until(`!document.querySelector(".review")`, "the review closed");
+  await t.js(`document.querySelector(".changes").closest("[data-pane]").querySelector('.leaf-head .x[aria-label="Close"]').click()`);
+  await t.until(`!document.querySelector(".changes")`, "its Changes pane closed");
   // Reload: a new pane in its place, on the same worktree.
   const was = (await t.js(panes))[0];
   await t.click(`.stage [data-pane] .leaf-head .x[aria-label="Reload"]`);

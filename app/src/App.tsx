@@ -47,8 +47,8 @@ type Modal =
   | { title: string; items: Item[]; start?: number; filter?: boolean }
   | { commands: true }
   | { settings: true; section?: Section }
-  /** A pane's changes, or (a path) those of a worktree left behind; `ship`: with that form open. */
-  | { review: number | string; ship?: "commit" | "pr" }
+  /** The changes of a worktree left behind (its folder; its pane is gone). */
+  | { review: string }
   | { flows: (id: number) => void }
   | { confirm: Confirmation }
   | null;
@@ -333,8 +333,8 @@ export default function App() {
   // A view's state goes into the same edit that places it (spawnPane's), not one of its own.
   const viewsMade = useRef(new Map<number, FlowView>());
   const setView = (id: number, v: FlowView) => update((l) => (l.views?.[id] ? { ...l, views: { ...l.views, [id]: v } } : l));
-  /** Panes with Changes and Files: an agent's, or a flow pane. */
-  const sideable = (id: number) => !!panes[id]?.agent || ref.current?.views?.[id]?.kind === "flow";
+  /** Panes with Changes and Files: a program's (an agent's, a shell's), or a flow pane. */
+  const sideable = (id: number) => !!panes[id] || ref.current?.views?.[id]?.kind === "flow";
   /** Pane `id`'s Changes or Files pane: the one there is, else a new one beside it (to its right). */
   const openSide = async (kind: SideKind, id: number) => {
     const there = sideOf(ref.current!, kind, id);
@@ -505,7 +505,7 @@ export default function App() {
   const switchTarget = (id: number) => agentInfo.accounts.find((a) => a.id === panes[id]?.switch_to);
   const [ships, refreshShip] = useShips(Object.entries(panes).flatMap(([id, p]) => (p.worktree ? [+id] : [])));
   const openUrl = (url: string) => void client.request({ t: "openlink", target: url }).catch(report);
-  /** Pushes a worktree pane's branch (from its menu or its review); how it is on GitHub, read again. */
+  /** Pushes a worktree pane's branch (from its menu or its Changes pane); how it is on GitHub, read again. */
   const push = (id: number, branch: string) => client.request({ t: "push", pane: id }).then(() => (setStatus(`Pushed ${branch}`, "note"), refreshShip(id)));
   /** A worktree pane's way out to GitHub: commit, push, a pull request (ship.rs). */
   const shipItems = (id: number | undefined): { label: string; run: () => void }[] => {
@@ -513,18 +513,21 @@ export default function App() {
     if (id === undefined || !branch) return [];
     const pr = ships[id]?.pr;
     return [
-      { label: "Commit…", run: () => setModal({ review: id, ship: "commit" }) },
+      { label: "Commit…", run: () => openShip(id, "commit") },
       { label: "Push", run: () => void push(id, branch).catch(report) },
-      pr ? { label: "View pull request", run: () => openUrl(pr) } : { label: "Open pull request…", run: () => setModal({ review: id, ship: "pr" }) },
+      pr ? { label: "View pull request", run: () => openUrl(pr) } : { label: "Open pull request…", run: () => openShip(id, "pr") },
     ];
   };
-  /** A pane's changes (a worktree pane's with its way out to GitHub), or those of a worktree left
-   *  behind (by its folder). */
-  const review = (r: number | string, form?: "commit" | "pr") => {
-    if (typeof r === "string") return <Review path={r} name={basename(r)} agent={false} openUrl={openUrl} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
-    const { agent, worktree: branch } = panes[r] ?? {};
-    const shipping = branch ? { ship: ships[r], refresh: () => refreshShip(r), push: () => push(r, branch) } : undefined;
-    return <Review pane={r} name={paneName(layout, panes, r)} agent={!!agent} branch={branch} form={form} shipping={shipping} openUrl={openUrl} onClose={closeModal} note={(text) => setStatus(text, "note")} report={report} />;
+  /** Each worktree pane's commit or pull request form open in its Changes pane (kept here: the
+   *  pane's menu opens one, and it outlives the Changes pane's being hidden). */
+  const [shipForms, setShipForms] = useState<Record<number, "commit" | "pr" | undefined>>({});
+  const shipForm = (id: number) => (form?: "commit" | "pr") => setShipForms((f) => ({ ...f, [id]: form }));
+  const openShip = (id: number, form: "commit" | "pr") => (shipForm(id)(form), void openSide("changes", id));
+  /** A worktree pane's way out to GitHub, for its Changes pane. */
+  const shipOf = (id: number) => {
+    const branch = panes[id]?.worktree;
+    if (!branch) return undefined;
+    return { pane: id, branch, form: shipForms[id], onForm: shipForm(id), ship: ships[id], refresh: () => refreshShip(id), push: () => push(id, branch), openUrl, note: (text: string) => setStatus(text, "note") };
   };
   const switchAccount = (id: number) => void client.request({ t: "switchaccount", id, account: panes[id]!.switch_to! }).catch(report);
   /** That offer, for the pane's menu and the palette (its header has a button). */
@@ -658,7 +661,6 @@ export default function App() {
         { ...cmd.renamePane, run: () => setRenaming({ kind: "pane", id: String(id) }) },
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
         ...continueIn(id),
-        { ...cmd.review, run: () => setModal({ review: id }) },
         ...(sideable(id) ? [{ ...cmd.changes, run: () => void openSide("changes", id) }, { ...cmd.files, run: () => void openSide("files", id) }] : []),
         { label: "Reload", run: () => reloadPane(id) },
         ...shipItems(id),
@@ -713,10 +715,6 @@ export default function App() {
     gotoWorkspace,
     settings: (section) => setModal({ settings: true, section }),
     go,
-    review: onStage(() => {
-      const id = ref.current ? focused(ref.current) : undefined;
-      if (id !== undefined && !ref.current?.views?.[id]) setModal({ review: id });
-    }),
     changes: () => sideOfFocused("changes"),
     files: () => sideOfFocused("files"),
     cycleTab: onStage((d: number) => update((l) => cycleTab(l, d))),
@@ -822,7 +820,7 @@ export default function App() {
         </Suspense>
       );
     }
-    if ("review" in modal) return review(modal.review, modal.ship);
+    if ("review" in modal) return <Review path={modal.review} name={basename(modal.review)} onClose={closeModal} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
@@ -996,7 +994,7 @@ export default function App() {
           onSwitch={switchAccount}
           branch={(id) => panes[id]?.worktree}
           issue={(id) => panes[id]?.issue}
-          onReview={(id) => setModal({ review: id })}
+          onChanges={(id) => void openSide("changes", id)}
           ci={(id) => ships[id]?.ci}
           onOpen={openUrl}
           renaming={renaming?.kind === "pane" ? +renaming.id : undefined}
@@ -1015,7 +1013,7 @@ export default function App() {
               const Side = v.kind === "changes" ? ChangesPane : FilesPane;
               return (
                 <Suspense fallback={<div className="fe-loading">Loading…</div>}>
-                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => void sideDirty.current.set(id, d)} confirm={(c) => setModal({ confirm: c })} flow={flowOf(v.pane)} />
+                  <Side of={ofSide(layout, v)} name={paneName(layout, panes, v.pane)} report={report} onDirty={(d) => void sideDirty.current.set(id, d)} confirm={(c) => setModal({ confirm: c })} flow={flowOf(v.pane)} agent={!!panes[v.pane]?.agent} ship={shipOf(v.pane)} />
                 </Suspense>
               );
             }

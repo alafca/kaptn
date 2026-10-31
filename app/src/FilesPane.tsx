@@ -4,7 +4,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { client } from "./client";
-import { useChanges, useComments, Comments, FileView } from "./ChangesPane";
+import { commenting, Locked, useChanges, useComments, Comments, FileView } from "./ChangesPane";
 import { parseDiff, type FileDiff } from "./diff";
 import type { SideProps } from "./sideViews";
 import { arrowRows } from "./widgets";
@@ -57,7 +57,7 @@ export function FilesPane(p: SideProps) {
   const file = sel === undefined ? undefined : (changed.get(sel) ?? unchanged(sel));
   return (
     <div className="changes files">
-      {data.locked && <p className="side-lock">{p.name} is working: comment now, edit once it's done.</p>}
+      {data.locked && <Locked {...p} />}
       <div className="changes-body">
         <div className="files-side">
           <div className="files-find">
@@ -69,7 +69,7 @@ export function FilesPane(p: SideProps) {
           <Tree dir={tree} changed={changed} sel={sel} onSel={setSel} open={!!looking || only} />
         </div>
         {file ? (
-          <FileView key={file.path} side={p} of={p.of} file={file} changed={changed.has(file.path)} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} reload={reload} />
+          <FileView key={file.path} side={p} of={p.of} file={file} changed={changed.has(file.path)} diff={data.text} locked={data.locked} onComment={commenting(p) ? (c) => setComments((cs) => [...cs, c]) : undefined} reload={reload} />
         ) : (
           <p className="side-none">Pick a file.</p>
         )}

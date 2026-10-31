@@ -1,6 +1,6 @@
-// What an agent or a flow run changed, beside it: its files and their diffs (read again every few
-// seconds), comments for it, undo, and editing once nothing works in its folder (changes.rs,
-// files_pane.rs). While something works there: read and comment only. What the user typed (edits
+// What an agent, a shell or a flow run changed, beside it: its files and their diffs (read again
+// every few seconds), comments for it (not a shell's), undo, editing once nothing works in its
+// folder (changes.rs, files_pane.rs), and a worktree pane's commit, push and pull request (ship.rs). While something works there: read and comment only. What the user typed (edits
 // not saved, comments not sent) outlives the pane's being hidden (another tab) or its file's being
 // left for another.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -9,7 +9,7 @@ import { hunkPatch, message, parseDiff, where, type Comment, type FileDiff } fro
 import { Editor } from "./Editor";
 import { shortPath } from "./format";
 import type { Msg, Of } from "./protocol";
-import type { SideProps } from "./sideViews";
+import type { ShipProps, SideProps } from "./sideViews";
 
 type Changes = Extract<Msg, { t: "changes" }>;
 type Disk = Extract<Msg, { t: "file" }>;
@@ -86,16 +86,75 @@ export function ChangesPane(p: SideProps) {
   const file = files.find((f) => f.path === sel) ?? files[0];
   return (
     <div className="changes">
-      {data.locked && <p className="side-lock">{p.name} is working: comment now, edit once it's done.</p>}
+      {data.locked && <Locked {...p} />}
+      {p.ship && <ShipBar {...p.ship} report={p.report} />}
       <div className="changes-body">
         <FileList files={files} sel={file?.path} onSel={setSel} />
         {file ? (
-          <FileView key={file.path} side={p} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={(c) => setComments((cs) => [...cs, c])} reload={reload} />
+          <FileView key={file.path} side={p} of={p.of} file={file} diff={data.text} locked={data.locked} onComment={commenting(p) ? (c) => setComments((cs) => [...cs, c]) : undefined} reload={reload} />
         ) : (
           <p className="side-none">No changes ({data.against}).</p>
         )}
       </div>
       <Comments comments={comments} onChange={(cs) => setComments(() => cs)} {...p} of={p.of} />
+    </div>
+  );
+}
+
+/** Whether comments go anywhere: to an agent, or a flow's next run (a shell would run them). */
+export const commenting = (p: SideProps) => !!p.agent || !!p.flow;
+
+/** Said while something works in the folder: what the user may do meanwhile. */
+export const Locked = (p: SideProps) => <p className="side-lock">Something is working in this folder: {commenting(p) ? "comment now, edit" : "edit"} once it's done.</p>;
+
+/** A worktree pane's branch out to GitHub: Commit… (stages everything), Push, Open PR… (or View PR,
+ *  once there is one). Commit and Open PR open their form here. */
+function ShipBar({ pane, branch, form, onForm: setForm, ship, refresh, push, openUrl, note, report }: ShipProps & { report: (e: Error) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState({ message: "", title: "", body: "" });
+  const act = (req: Promise<unknown>, done: () => void = () => {}) => {
+    setBusy(true);
+    req.then(() => (setForm(undefined), done()), report).finally(() => setBusy(false));
+  };
+  const commit = () => act(client.request({ t: "commit", pane, message: text.message }), () => (setText((t) => ({ ...t, message: "" })), note(`Committed on ${branch}`)));
+  const open = () => act(client.request({ t: "prcreate", pane, title: text.title, body: text.body }), () => (refresh(), note(`Opened a pull request of ${branch}`)));
+  const field = (k: keyof typeof text) => ({ value: text[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText((t) => ({ ...t, [k]: e.target.value })) });
+  const ctrlEnter = (go: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.ctrlKey && (e.preventDefault(), go());
+  return (
+    <div className="change-ship">
+      <span className="mono">{branch}</span>
+      <button className="btn" disabled={busy} aria-expanded={form === "commit"} onClick={() => setForm(form === "commit" ? undefined : "commit")}>
+        Commit…
+      </button>
+      <button className="btn" disabled={busy} onClick={() => act(push())}>
+        Push
+      </button>
+      {ship?.pr ? (
+        <button className="btn" onClick={() => openUrl(ship.pr!)}>
+          View PR
+        </button>
+      ) : (
+        <button className="btn" disabled={busy} aria-expanded={form === "pr"} onClick={() => setForm(form === "pr" ? undefined : "pr")}>
+          Open PR…
+        </button>
+      )}
+      {form === "commit" && (
+        <div className="change-ship-form">
+          <textarea autoFocus rows={3} aria-label="Commit message" placeholder="Commit message" {...field("message")} onKeyDown={ctrlEnter(commit)} />
+          <button className="btn primary" disabled={busy || !text.message.trim()} onClick={commit}>
+            Commit all changes
+          </button>
+        </div>
+      )}
+      {form === "pr" && !ship?.pr && (
+        <div className="change-ship-form">
+          <input autoFocus aria-label="Pull request title" placeholder="Title (empty: from the commits)" {...field("title")} />
+          <textarea rows={3} aria-label="Pull request description" placeholder="Description (with a title)" disabled={!text.title.trim()} {...field("body")} onKeyDown={ctrlEnter(open)} />
+          <button className="btn primary" disabled={busy} onClick={open}>
+            Open pull request
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -119,8 +178,9 @@ function FileList({ files, sel, onSel }: { files: FileDiff[]; sel?: string; onSe
   );
 }
 
-/** `changed`: whether it's one of the files changed (else the Files pane's: no undo). */
-type FileViewProps = { side: SideProps; of: Of; file: FileDiff; changed?: boolean; diff: string; locked: boolean; onComment: (c: Comment) => void; reload: () => void };
+/** `changed`: whether it's one of the files changed (else the Files pane's: no undo); `onComment`:
+ *  none where comments go nowhere (a shell's pane). */
+type FileViewProps = { side: SideProps; of: Of; file: FileDiff; changed?: boolean; diff: string; locked: boolean; onComment?: (c: Comment) => void; reload: () => void };
 
 /** One file: its diff, in an editor that's the file (editable once nothing works in its folder),
  *  with undo, a comment on the lines selected, saving, and opening it in Zed. */
@@ -141,7 +201,7 @@ export function FileView({ side, of, file, changed = true, diff, locked, onComme
   const open = () => void client.request({ t: "openin", of, path: file.path, line: lines[0] }).catch(side.report);
   return (
     <div className="change-file">
-      <FileTools path={file.path} changed={changed} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={(note) => onComment(commentOn(file.path, f.text, lines, note))} />
+      <FileTools path={file.path} changed={changed} split={split} onSplit={setSplit} lines={lines} locked={locked} dirty={f.dirty} why={f.disk.why} onUndo={() => undo()} onSave={() => f.save(false, reload)} onOpen={open} onComment={onComment && ((note) => onComment(commentOn(file.path, f.text, lines, note)))} />
       {f.conflict && <ConflictBar onSee={() => void f.theirs().then(setTheirs)} onReload={() => (setTheirs(undefined), f.drop())} onOverwrite={() => (setTheirs(undefined), f.save(true, reload))} />}
       {!locked && !f.disk.why && <Hunks file={file} onUndo={undo} />}
       {shown(f.disk.why) ? (
@@ -204,7 +264,7 @@ function hunkLines(file: FileDiff, i: number) {
   return n <= 1 ? `line ${from}` : `lines ${from}–${from + n - 1}`;
 }
 
-type ToolsProps = { path: string; changed: boolean; split: boolean; onSplit: (s: boolean) => void; lines: [number, number]; locked: boolean; dirty: boolean; why?: string; onUndo: () => void; onSave: () => void; onOpen: () => void; onComment: (note: string) => void };
+type ToolsProps = { path: string; changed: boolean; split: boolean; onSplit: (s: boolean) => void; lines: [number, number]; locked: boolean; dirty: boolean; why?: string; onUndo: () => void; onSave: () => void; onOpen: () => void; onComment?: (note: string) => void };
 
 /** A file's tools: its name, one column or two, a comment on the lines selected, undo, open, save. */
 function FileTools(t: ToolsProps) {
@@ -217,9 +277,11 @@ function FileTools(t: ToolsProps) {
       <button className="btn" aria-pressed={t.split} onClick={() => t.onSplit(!t.split)}>
         Side by side
       </button>
-      <button className="btn" onClick={() => setNote("")}>
-        Comment on {span}
-      </button>
+      {t.onComment && (
+        <button className="btn" onClick={() => setNote("")}>
+          Comment on {span}
+        </button>
+      )}
       {!t.locked && t.changed && (
         <button className="btn" onClick={t.onUndo}>
           Undo file…
@@ -234,7 +296,7 @@ function FileTools(t: ToolsProps) {
         </button>
       )}
       {note !== undefined && (
-        <form className="change-note" onSubmit={(e) => (e.preventDefault(), note.trim() && t.onComment(note), setNote(undefined))}>
+        <form className="change-note" onSubmit={(e) => (e.preventDefault(), note.trim() && t.onComment?.(note), setNote(undefined))}>
           <textarea aria-label={`Comment on ${span}`} autoFocus value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn primary">Add comment</button>
           <button className="btn" type="button" onClick={() => setNote(undefined)}>

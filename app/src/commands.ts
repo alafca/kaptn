@@ -77,9 +77,7 @@ type CommandActions = {
   settings: (section?: "accounts") => void;
   /** A main view; "runs": Flows, on its Runs tab. */
   go: (to: Exclude<Main, null> | "runs") => void;
-  /** The focused pane's changes, to review and comment on. */
-  review: () => void;
-  /** Beside the focused agent (or flow) pane: what it changed, its files. */
+  /** Beside the focused pane (an agent's, a shell's, a flow pane): what it changed, its files. */
   changes: () => void;
   files: () => void;
   cycleTab: (d: number) => void;
@@ -114,7 +112,6 @@ export function commands(a: CommandActions) {
     splitDown: { label: "Split down", group: pane, keys: K.down, run: () => a.split("down") },
     worktreePane: { label: "New pane in a worktree…", group: pane, run: a.worktreePane },
     renamePane: { label: "Rename pane", group: pane, run: a.renamePane },
-    review: { label: "Review changes…", group: pane, run: a.review },
     changes: { label: "Changes", group: pane, keys: K.changes, run: a.changes },
     files: { label: "Files", group: pane, keys: K.files, run: a.files },
     closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },

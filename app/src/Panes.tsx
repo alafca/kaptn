@@ -115,8 +115,8 @@ type SplitProps = {
   branch: (id: number) => string | undefined;
   /** The issue its worktree was started for, if one. */
   issue: (id: number) => IssueRef | undefined;
-  /** Opens what the pane changed, to review. */
-  onReview: (id: number) => void;
+  /** Opens the pane's Changes pane (its branch, clicked). */
+  onChanges: (id: number) => void;
   /** The latest CI run on its worktree's branch, once pushed; `onOpen` opens its page. */
   ci: (id: number) => Ship["ci"] | undefined;
   onOpen: (url: string) => void;
@@ -227,7 +227,7 @@ export function HelperPane({ id, name, state, onHide, onClose }: { id: number; n
 }
 
 /** A leaf's header: its name (renamed in place), close; a pane's state, resume time and reload too. */
-function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, issue, onReview, ci, onOpen, renaming, onRename, onStartRename, onReload, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
+function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch, issue, onChanges, ci, onOpen, renaming, onRename, onStartRename, onReload, onClose, onDragStart, onHeadMenu }: SplitProps & { id: number; pane: boolean; onHeadMenu?: (e: React.MouseEvent) => void }) {
   return (
     <div
       className="leaf-head"
@@ -241,7 +241,7 @@ function LeafHead({ id, pane, name, state, resumeAt, switchTo, onSwitch, branch,
       {renaming === id ? <Rename value={name(id)} onDone={onRename} /> : <span className="leaf-title">{name(id)}</span>}
       {pane && <IssueBadge issue={issue(id)} onOpen={onOpen} />}
       {pane && branch(id) && (
-        <button className="leaf-branch" tabIndex={-1} title="The branch of this pane's worktree. Click to review the changes." onMouseDown={(e) => e.stopPropagation()} onClick={() => onReview(id)}>
+        <button className="leaf-branch" tabIndex={-1} title="The branch of this pane's worktree. Click to see its changes." onMouseDown={(e) => e.stopPropagation()} onClick={() => onChanges(id)}>
           <GitBranch size={11} aria-hidden /> {branch(id)}
         </button>
       )}

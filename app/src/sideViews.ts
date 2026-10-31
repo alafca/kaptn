@@ -1,8 +1,8 @@
-// The Changes and Files panes: views of the window's own (as the flow pane is), each tied to an
-// agent's pane or a flow pane (`pane`); what they're about is followed from there (a flow pane's
+// The Changes and Files panes: views of the window's own (as the flow pane is), each tied to a
+// program's pane (an agent's, a shell's) or a flow pane (`pane`); what they're about is followed from there (a flow pane's
 // run as it changes). Closing that pane closes them (the daemon, layout.rs).
 import type { Layout } from "./layout";
-import type { Of } from "./protocol";
+import type { Of, Ship } from "./protocol";
 import type { Confirmation } from "./widgets";
 
 export type SideKind = "changes" | "files";
@@ -23,8 +23,14 @@ export function sideOf(l: Layout, kind: SideKind, id: number): number | undefine
   return found && +found[0];
 }
 
-/** What a Changes or Files pane is given. `name`: its agent's (or flow pane's); `onDirty`: whether
+/** What a Changes or Files pane is given. `name`: its pane's (an agent's, a shell's, a flow pane's); `onDirty`: whether
  *  it holds edits not saved (closing it, or its agent, asks first); `confirm`: the window's ask
  *  before something that can't be taken back; `flow`: a flow pane's flow, to
- *  run again with the user's comments (`onRun`: the new run, for the flow pane to show). */
-export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void; confirm: (c: Confirmation) => void; flow?: { file?: string; from?: string; onRun: (run: string) => void } };
+ *  run again with the user's comments (`onRun`: the new run, for the flow pane to show).
+ *  `agent`: an agent runs in the pane (comments go only to one: a shell would run them); `ship`: a
+ *  worktree pane's way out to GitHub. */
+export type SideProps = { of?: Of; name: string; report: (e: Error) => void; onDirty: (dirty: boolean) => void; confirm: (c: Confirmation) => void; flow?: { file?: string; from?: string; onRun: (run: string) => void }; agent?: boolean; ship?: ShipProps };
+
+/** A worktree pane's branch out to GitHub: how it is there (`refresh`: read it again), Push (it says
+ *  it pushed); `form`: the one open (the window's, so the pane's menu can open it), `onForm` sets it. */
+export type ShipProps = { pane: number; branch: string; form?: "commit" | "pr"; onForm: (form?: "commit" | "pr") => void; ship?: Ship; refresh: () => void; push: () => Promise<unknown>; openUrl: (url: string) => void; note: (text: string) => void };
