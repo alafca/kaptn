@@ -3,3 +3,4 @@ node_modules/
 dist/
 app/src-tauri/binaries/
 eval/results/
+.dev/

@@ -1,0 +1,42 @@
+# Every check but the end-to-end UI test (node check.mjs) on each push to main and each pull request.
+# Windows only: it's where kaptn is used and tested; the release workflow builds the other two.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/test"
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      # The window's crate wants its page built (tauri.conf.json's frontendDist); clippy only needs it there.
+      - run: mkdir app/dist
+      - run: node check.mjs
