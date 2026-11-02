@@ -107,14 +107,22 @@ pub fn changes(st: &St, of: &Of) -> anyhow::Result<Msg> {
 /// it's in (that agent could write there too), but the home folder (where an agent with no folder
 /// of its own starts: not every project under it); or a flow run working there (its nodes'
 /// worktrees are inside its folder). Then nothing there is edited or undone but by it.
+/// Paths compared as they really are: one folder can be named two ways (a short `RUNNER~1` and
+/// its long name, as git gives it; a link), and a lock missed is a write over an agent's work.
 pub fn busy_in(st: &St, dir: &Path) -> bool {
-    let home = dirs::home_dir().unwrap_or_default();
+    let dir = &real(dir);
+    let home = real(&dirs::home_dir().unwrap_or_default());
     let near = |d: &Path| crate::sessions::within(d, dir) || (crate::sessions::within(dir, d) && !crate::sessions::same_dir(d, &home));
     let agents = st.all_panes().into_iter().any(|p| {
-        p.agent.is_some() && p.state() == PaneState::Working && near(&folder(&p))
+        p.agent.is_some() && p.state() == PaneState::Working && near(&real(&folder(&p)))
     });
     let near = |d: &Path| crate::sessions::within(d, dir) || crate::sessions::within(dir, d);
-    agents || st.runs.lock().unwrap().values().any(|r| crate::runner::working(r) && near(&r.cwd))
+    agents || st.runs.lock().unwrap().values().any(|r| crate::runner::working(r) && near(&real(&r.cwd)))
+}
+
+/// `p` canonical (links and short names resolved), or as given if it isn't there.
+fn real(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 #[cfg(test)]
