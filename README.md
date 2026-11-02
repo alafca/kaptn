@@ -6,7 +6,7 @@ at once: a worktree per task, a review step, accounts, orchestration, and a phon
 
 kaptn never reads or copies the agents' credentials: each agent signs in itself.
 
-![kaptn: two terminals and the Changes pane showing what changed in the folder since they started](docs/screenshot.png)
+![Claude Code, Codex and opencode working side by side in kaptn: two need you (a folder to trust), then all three work and finish](docs/agents.gif)
 
 > Status: early, and used daily by one person. Windows is where it's used and tested; the macOS and
 > Linux builds are untested.
@@ -35,6 +35,8 @@ kaptn never reads or copies the agents' credentials: each agent signs in itself.
   from Codex". See [skill/SKILL.md](skill/SKILL.md).
 - **Phone remote.** Pair a phone through [Tailscale](https://tailscale.com) to follow and answer
   your agents, with push notifications.
+
+![Reviewing Claude Code's change in its Changes pane: a comment on a line goes back to it, the folder is locked while it works, and the diff updates with its fix](docs/review.gif)
 
 ## Install
 
