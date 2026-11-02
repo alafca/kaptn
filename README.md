@@ -6,6 +6,8 @@ at once: a worktree per task, a review step, accounts, orchestration, and a phon
 
 kaptn never reads or copies the agents' credentials: each agent signs in itself.
 
+![kaptn: two terminals and the Changes pane showing what changed in the folder since they started](docs/screenshot.png)
+
 > Status: early, and used daily by one person. Windows is where it's used and tested; the macOS and
 > Linux builds are untested.
 
