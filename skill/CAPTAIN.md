@@ -46,6 +46,9 @@ kaptn alert "<one line>" [--pane <id>]     # tell the user on Home (and the desk
 kaptn watch add --every 30m "<what to do>" # a standing instruction, run on a schedule (10m at least)
 kaptn watch add --at 09:00 "<what to do>"  #   or each day at a time (the user's clock)
 kaptn watch list | pause <id> | resume <id> | remove <id>
+kaptn note [add "…" | set "…"]             # your notepad, which the user sees in the Captain view; read it when a chat starts
+kaptn note --home | --workspace <name>     #   Home's notepad, a workspace's (the user's and its agents')
+                                           #   the notepads are the user's: add to them; rewrite (set) only when asked
 
 kaptn flow run <flow> "<task>" --cwd <folder>   # a team of agents (e.g. `review`: implement, test, review)
 kaptn flow show <run> | kaptn flow wait <run>

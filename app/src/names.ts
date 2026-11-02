@@ -17,6 +17,7 @@ export const paneName = (l: Layout | null, panes: Panes, id: number): string => 
 /** A view's name: a flow pane's, by its flow; a Changes or Files pane's, by its agent's (or flow pane's). */
 function viewName(l: Layout, panes: Panes, v: NonNullable<Layout["views"]>[string]): string {
   if (v.kind === "flow") return `Flow pane${v.file ? ` · ${v.file}` : ""}`;
+  if (v.kind === "notes") return "Notepad";
   return `${v.kind === "changes" ? "Changes" : "Files"} · ${paneName(l, panes, v.pane)}`;
 }
 

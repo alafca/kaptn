@@ -49,10 +49,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// One of kaptn's own JSON lists changed by `f` and written back (a missing one starts empty; one
-/// that doesn't parse is set aside, `read_state`), one change at a time under `lock`. The list as
-/// written, and what `f` said. An Err, with nothing written, when it can't be read or written.
-pub fn change_list<T: serde::Serialize + serde::de::DeserializeOwned, R>(path: &Path, lock: &std::sync::Mutex<()>, f: impl FnOnce(&mut Vec<T>) -> R) -> anyhow::Result<(Vec<T>, R)> {
+/// One of kaptn's own JSON files (a list, a map) changed by `f` and written back (a missing one starts
+/// empty; one that doesn't parse is set aside, `read_state`), one change at a time under `lock`.
+/// What was written, and what `f` said. An Err, with nothing written, when it can't be read or written.
+pub fn change_list<T: serde::Serialize + serde::de::DeserializeOwned + Default, R>(path: &Path, lock: &std::sync::Mutex<()>, f: impl FnOnce(&mut T) -> R) -> anyhow::Result<(T, R)> {
     let _one = lock.lock().unwrap();
     let mut all = read_state(path)?.unwrap_or_default();
     let said = f(&mut all);

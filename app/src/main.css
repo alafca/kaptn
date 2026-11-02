@@ -1188,3 +1188,14 @@ label.set-row { cursor: pointer; }
 .files-tree button:hover { background: var(--hover); }
 .files-tree button[aria-current="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
 .files-tree button[aria-expanded] { color: var(--muted); }
+
+/* a notepad (Notepad.tsx): a plain text box that fills what holds it, and who else reads it under it */
+.notepad { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.notepad textarea { flex: 1; width: 100%; min-height: 8em; resize: none; border: 0; background: transparent; color: var(--text); padding: var(--sp-4) var(--sp-5); font: inherit; line-height: 1.5; outline: none; }
+.notepad-hint { margin: 0; padding: var(--sp-2) var(--sp-5); border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-xs); }
+.home-notes { display: flex; flex-direction: column; }
+.notepad textarea:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+.cap-notes { flex: 1; min-height: 0; display: flex; max-width: 900px; width: 100%; margin: 0 auto; padding: var(--sp-6) var(--sp-7); }
+.cap-notes .notepad { border: 1px solid var(--border); background: var(--panel); }
+.tab-new.has-notes { color: var(--accent); }
+.cap-notes[hidden], .cap-body[hidden] { display: none; }

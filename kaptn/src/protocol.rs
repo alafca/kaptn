@@ -196,6 +196,18 @@ pub enum Req {
         #[serde(default)]
         remove: bool,
     },
+    /// The notepads (notes.rs); one (`note`: "home", "captain", a workspace; none: the caller's),
+    /// set or added to (a line under it). `pane`: the caller's pane, when the request isn't signed
+    /// as one (`KAPTN_PANE_ID`).
+    Notes,
+    Note { note: Option<String>, pane: Option<u32> },
+    NoteSet {
+        note: Option<String>,
+        pane: Option<u32>,
+        text: String,
+        #[serde(default)]
+        add: bool,
+    },
     /// The window's clock: minutes east of UTC (a watch's `at` is the user's time).
     Offset { offset: i32 },
     /// Thread `thread`'s Captain asks again before requests of kind `kind`.
@@ -701,6 +713,8 @@ pub enum Msg {
     CaptainAllowed { thread: u64, allowed: std::collections::BTreeSet<crate::captain::Kind> },
     Alerts { alerts: Vec<crate::alerts::Alert> },
     Watches { watches: Vec<crate::watches::Watch> },
+    /// Every notepad: the reply to `notes`, and an event as one changes.
+    Notes { notes: crate::notes::Notes },
     /// The paths of a `LinkPaths` that are there.
     Found { paths: Vec<String> },
     /// `free`: other names are taken too (Claude's full model names).

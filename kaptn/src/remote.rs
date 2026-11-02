@@ -180,8 +180,8 @@ fn by_token(dir: &std::path::Path, token: &str) -> Option<Device> {
 pub fn may(p: &Perms, req: &Req) -> bool {
     use Req::*;
     match req {
-        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe | Offset { .. } | Models { .. } | PushKey | PushSet { .. } => true,
-        Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | CaptainRevoke { .. } | AlertClear { .. } | Seen { .. } => p.answer,
+        List | Layout | Agents | Read { .. } | Usage { .. } | Alerts | Watches | Notes | CaptainThreads | CaptainThread { .. } | MyIssues | Projects | Settings | Ship { .. } | Finished | Worktrees | FlowRuns | DeviceMe | Offset { .. } | Models { .. } | PushKey | PushSet { .. } => true,
+        Approve { .. } | CaptainSend { .. } | CaptainStop { .. } | CaptainRevoke { .. } | AlertClear { .. } | NoteSet { .. } | Seen { .. } => p.answer,
         // An agent, not a shell or a command of its own (that's typing), nor a sign-in.
         Spawn(s) if s.login || s.tracker.is_some() => false,
         Spawn(s) if s.agent.is_some() && s.cmd.is_none() => p.drive || p.typing,

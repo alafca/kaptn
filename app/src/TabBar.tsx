@@ -4,7 +4,7 @@ import { K } from "./commands";
 import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
-import { GripVertical, Plus, X } from "lucide-react";
+import { GripVertical, NotebookPen, Plus, X } from "lucide-react";
 import { Dot, PaletteHint, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -22,9 +22,12 @@ type Props = {
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, t: Tab) => void;
   onClose: (id: string) => void;
   onNew: () => void;
+  /** The workspace's notepad, in a pop-up; `hasNotes`: it says something. */
+  onNotes: () => void;
+  hasNotes: boolean;
 };
 
-export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew }: Props) {
+export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew, onNotes, hasNotes }: Props) {
   const drag = useReorder("x", onReorder);
   // The active tab in sight, also once tabs scroll.
   useEffect(() => {
@@ -77,6 +80,9 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
         <Plus size={15} aria-hidden />
       </button>
       <div className="grow" />
+      <button className={"tab-new" + (hasNotes ? " has-notes" : "")} aria-label={hasNotes ? "Workspace notepad (has notes)" : "Workspace notepad"} title={`This workspace's notepad${hasNotes ? ", with notes in it" : ""} (its agents can read and edit it too)`} onClick={onNotes}>
+        <NotebookPen size={15} aria-hidden />
+      </button>
       <PaletteHint />
     </div>
   );

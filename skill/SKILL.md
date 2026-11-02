@@ -1,6 +1,6 @@
 ---
 name: kaptn
-description: Run other coding agents (Claude Code, Codex, opencode) or shells side by side in kaptn panes, hand them work, wait for them and read their answers. Use when the user asks to get a second opinion, a review, or parallel work from another agent ("review this with codex", "ask opencode", "split this between agents"), or to run something in another pane.
+description: Run other coding agents (Claude Code, Codex, opencode) or shells side by side in kaptn panes, hand them work, wait for them and read their answers. Use when the user asks to get a second opinion, a review, or parallel work from another agent ("review this with codex", "ask opencode", "split this between agents"), or to run something in another pane. Also for the user's notepad in kaptn (their workspace's notes and to-dos: "check my notes", "add this to the notepad").
 ---
 
 # kaptn: other agents in other panes
@@ -42,7 +42,13 @@ kaptn home issues [--mine] [--label x] [--search "…"] [--folder <dir>]
                                                   # a repo's open issues (GitHub, GitLab)
 kaptn home issue [<number>] [--folder <dir>]      # an issue with its comments; no number: the one your pane was started for
 kaptn home my-issues                              # issues assigned to the user, every account's, with their workspace folder
+kaptn note                                        # your workspace's notepad, which the user keeps and sees in kaptn
+kaptn note add "…" | set "…"                      #   a line added at its end | all of it replaced (set, no text: stdin)
+         [--home | --workspace <name>]            #   Home's notepad, or another workspace's
 ```
+
+The notepad is the user's: read it when they point you to it, add to it when they ask (or to leave
+them a short note of something they must not miss), and don't rewrite what they wrote unless asked.
 
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a
 team for you: `kaptn flow run review "<task>" --set check="<the repo's test command>"` implements,

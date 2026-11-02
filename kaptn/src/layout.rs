@@ -273,13 +273,20 @@ fn store(cur: &Current) {
     }
 }
 
+/// Each workspace's id and folder (`notes::follow` tells those closed and opened by them).
+fn folders(l: &Layout) -> Vec<(String, String)> {
+    l.workspaces.iter().map(|w| (w.id.clone(), w.path.clone())).collect()
+}
+
 /// Changes the layout; if `f` changed anything, a new revision goes to every window, and to disk
 /// when `keep`.
 fn change(st: &St, keep: bool, f: impl FnOnce(&mut Layout) -> bool) {
     let mut cur = st.layout.lock().unwrap();
+    let before = folders(&cur.layout);
     if !f(&mut cur.layout) {
         return;
     }
+    crate::notes::follow(st, &before, &cur.layout.workspaces);
     cur.rev += 1;
     if keep {
         store(&cur);
@@ -295,6 +302,7 @@ pub fn set(st: &St, layout: Layout, rev: u64, from: u64) -> Msg {
     if rev != cur.rev {
         return Msg::Layout { layout: cur.layout.clone(), rev: cur.rev };
     }
+    crate::notes::follow(st, &folders(&cur.layout), &layout.workspaces);
     (cur.layout, cur.rev) = (layout, rev + 1);
     store(&cur);
     st.emit(from, &Msg::Layout { layout: cur.layout.clone(), rev: cur.rev });

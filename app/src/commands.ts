@@ -69,6 +69,9 @@ type CommandActions = {
   renameTab: () => void;
   renamePane: () => void;
   changeFolder: () => void;
+  /** The active workspace's notepad: in a pop-up, in a pane. */
+  notes: () => void;
+  notesPane: () => void;
   closeWorkspace: () => void;
   gotoWorkspace: (i: number) => void;
   /** Next (1) or previous (-1) workspace in the list. */
@@ -131,6 +134,8 @@ export function commands(a: CommandActions) {
     newWorkspace: { label: "New workspace…", group: ws, keys: K.workspace, run: a.newWorkspace },
     renameWorkspace: { label: "Rename workspace", group: ws, run: a.renameWorkspace },
     changeFolder: { label: "Change workspace folder", group: ws, run: a.changeFolder },
+    notes: { label: "Workspace notepad", group: ws, run: a.notes },
+    notesPane: { label: "Workspace notepad in a pane", group: ws, run: a.notesPane },
     nextWs: { label: "Next workspace", group: ws, keys: K.nextWs, run: () => a.cycleWorkspace(1) },
     prevWs: { label: "Previous workspace", group: ws, keys: K.prevWs, run: () => a.cycleWorkspace(-1) },
     closeWorkspace: { label: "Close workspace", group: ws, run: a.closeWorkspace },

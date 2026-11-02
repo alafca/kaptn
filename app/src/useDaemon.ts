@@ -46,6 +46,8 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
   /** Home's alerts and the Captain's watches, as the daemon says they change. */
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [watches, setWatches] = useState<Watch[]>([]);
+  /** The notepads (Home's, the Captain's, each workspace's by id), as the daemon says they change. */
+  const [notes, setNotes] = useState<Record<string, string> | null>(null);
   /** Waiters for pane exits (sign-in panes in settings). */
   const exitWaiters = useRef(new Map<number, (ok: boolean) => void>());
 
@@ -74,6 +76,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       finished: (m) => setFinished(m.worktrees),
       alerts: (m) => setAlerts(m.alerts),
       watches: (m) => setWatches(m.watches),
+      notes: (m) => setNotes(m.notes),
       // kaptn archived a worktree whose pull request was merged (or another window did): said quietly.
       archived: (m) => setStatus(archivedNote(m), "note"),
       // What the window sends a pane without waiting (keys, a resize) can find it already ended: its
@@ -97,6 +100,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
       client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), fail);
       client.request({ t: "alerts" }).then((m) => setAlerts(m.alerts), fail);
       client.request({ t: "watches" }).then((m) => setWatches(m.watches), fail);
+      client.request({ t: "notes" }).then((m) => setNotes(m.notes), fail);
       sayClock();
       try {
         const [lm, pm] = await Promise.all([client.request({ t: "layout" }), client.request({ t: "list" })]);
@@ -115,5 +119,5 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     return () => clearInterval(clock);
   }, [replace, onState, onCaptain, setStatus]);
 
-  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches };
+  return { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches, notes };
 }

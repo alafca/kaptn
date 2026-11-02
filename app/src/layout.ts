@@ -8,7 +8,7 @@ export type Workspace = { id: string; name?: string; path: string; tabs: Tab[]; 
 /** `names`: user-given pane names by pane id. `views`: leaves that are the window's own views (the
  *  flow pane, an agent's Changes and Files panes) rather than panes, by id, with what each shows. `factory`: the flow being made in
  *  the flow factory. */
-export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string>; views?: Record<string, import("./flowModel").FlowView | import("./sideViews").SideView>; factory?: import("./flowModel").FlowView };
+export type Layout = { workspaces: Workspace[]; workspace: string; names?: Record<string, string>; views?: Record<string, import("./flowModel").FlowView | import("./sideViews").SideView | import("./sideViews").NotesView>; factory?: import("./flowModel").FlowView };
 
 /** Last path segment, for either slash style. */
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;

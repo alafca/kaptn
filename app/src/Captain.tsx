@@ -1,6 +1,7 @@
 // The Captain view: the chats with the Captain (an agent that runs kaptn for you, captain.rs), listed
 // on the left (pinned, then recent; the list can be hidden), the open one beside it with the message
-// box under it. Home has a card of the current chat; sending there opens this view.
+// box under it. Home has a card of the current chat; sending there opens this view. A second tab
+// holds the Captain's notepad.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Anchor, ArrowDown, ChevronRight, CircleAlert, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search } from "lucide-react";
 import { client } from "./client";
@@ -12,6 +13,7 @@ import { arrowRows, Box, Dot, NeedsAccount, Page, Rename, rowKeys, STATE_LABEL, 
 import { ago, dateTime, plural, time } from "./format";
 import { basename } from "./layout";
 import { useLatest } from "./util";
+import { Notepad } from "./Notepad";
 
 type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   /** None at all (a first run): the view leads to setting one up (`onSetUp`). */
@@ -39,7 +41,14 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   onPane: (id: number) => void;
   /** An agent a chat started, shown beside the chat (the window's; they're in no workspace). */
   helper?: React.ReactNode;
+  /** The notepads (null: not read yet): the Captain's is "captain". */
+  notes: Record<string, string> | null;
 };
+
+const TABS = [
+  ["chats", "Chats"],
+  ["notes", "Notepad"],
+] as const;
 
 /** What a chat in the list can have done to it, all from its menu (right-click, the menu key):
  *  renamed (in place), pinned or unpinned, deleted (asked first). */
@@ -48,6 +57,7 @@ type ThreadTools = { rename: (t: Listed) => void; remove: (t: Listed) => void; m
 export function Captain(p: Props) {
   const [known] = useKnown(p.report);
   const [renaming, setRenaming] = useState<number | null>(null);
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("chats");
   const t = p.threads.find((x) => x.id === p.thread);
   // The open chat's events, read back once (they then come as they happen).
   useEffect(() => {
@@ -90,8 +100,24 @@ export function Captain(p: Props) {
   };
   const newChat = () => (p.setThread(null), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
   return (
-    <Page title="Captain" className="captain">
-      <div className="cap-body">
+    <Page
+      title="Captain"
+      className="captain"
+      actions={
+        <div className="page-tabs" role="tablist" aria-label="Captain">
+          {TABS.map(([k, name]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {/* Both kept: a message half typed in the chat stays while the notepad is shown. */}
+      <div className="cap-notes" hidden={tab !== "notes"}>
+        {tab === "notes" && <Notepad note="captain" notes={p.notes} label="The Captain's notepad" hint="The Captain reads and edits it too (kaptn note), in every chat." report={p.report} autoFocus />}
+      </div>
+      <div className="cap-body" hidden={tab !== "chats"}>
         {p.listOpen && <ChatList panes={p.panes} threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onNew={newChat} onHide={p.toggleList} />}
         <Chat key={p.thread ?? "new"} {...p} t={t} known={known} />
         {p.helper}

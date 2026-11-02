@@ -365,11 +365,18 @@ step("a full-screen program's paths (Claude Code's, on its alternate screen) are
   await say(["?1049l"], "");
   await t.until(`(async () => ${term}.buffer.active.type === "normal")()`, "back to its screen");
 });
-step("split right and down make three panes", async (t) => {
-  for (const chord of ["Ctrl+Shift+D", "Ctrl+Shift+E"]) {
+const pickLabel = (text) => `[...document.querySelectorAll(".palette li[role=option]")].find((l) => l.querySelector(".label")?.textContent === ${JSON.stringify(text)})`;
+step("split right and down make three panes: the picker recommends the shell picked before (first), Terminal… marks it", async (t) => {
+  for (const [i, chord] of ["Ctrl+Shift+D", "Ctrl+Shift+E"].entries()) {
     await t.key(chord);
     await t.until(`!!document.querySelector(".palette")`, "the picker");
-    await t.key("1");
+    assert.match(await t.js(`document.querySelector(".palette li .hint").textContent`), /^Recommended: /);
+    assert.match(await t.js(`document.querySelector(".palette li .label").textContent`), /PowerShell/);
+    if (i) {
+      await t.key("1"); // the recommended one
+      continue;
+    }
+    await t.js(`${pickLabel("Terminal…")}.click()`);
     await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
     // The one last used in this workspace (the first step's) first, marked.
     assert.match(await t.js(`document.querySelector(".palette li .hint").textContent`), /^★ Last used here/);
@@ -404,9 +411,7 @@ step("closing the focused pane collapses the split", async (t) => {
 step("a new tab opens, and tabs reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1");
-  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
-  await t.key("1"); // the default shell
+  await t.key("1"); // the recommended: the shell picked before
   await t.until(`document.querySelectorAll(".tab").length === 2`, "two tabs");
   const labels = () => t.js(`[...document.querySelectorAll(".tab-label")].map((e) => e.textContent)`);
   const before = await labels();
@@ -415,9 +420,7 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   // A third, closed with a middle click.
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1");
-  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
-  await t.key("1"); // the default shell
+  await t.key("1"); // the recommended: the shell picked before
   await t.until(`document.querySelectorAll(".tab").length === 3`, "three tabs");
   await t.click(".tab:nth-child(3)", "middle");
   await t.until(`document.querySelectorAll(".tab").length === 2`, "the middle-clicked tab closed");
@@ -427,9 +430,7 @@ step("right-click anywhere on an empty tab offers New pane", async (t) => {
   // An empty tab: a new tab whose only pane is then closed.
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1");
-  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
-  await t.key("1"); // the default shell
+  await t.key("1"); // the recommended: the shell picked before
   await t.until(`document.querySelectorAll(".tab").length === 3`, "a third tab");
   await t.until(`${panes}.length === 1`, "its pane");
   await t.key("Ctrl+Shift+W");
@@ -725,7 +726,8 @@ step("usage opens from a terminal as a view: Escape leaves it be, its workspace'
 step("a second workspace appears and workspaces reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+N");
   await t.until(`!!document.querySelector(".palette")`, "the new-workspace picker");
-  await t.click(".palette li"); // Terminal…
+  assert.equal(await t.js(`document.querySelector(".palette li .label").textContent`), "Open recent…");
+  await t.js(`${pickLabel("Terminal…")}.click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
   await t.click(".palette li");
   await t.until(`document.querySelectorAll(".workspace").length === 2`, "two workspaces");
@@ -749,11 +751,13 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.until(`!!document.querySelector(".empty")`, "the folder's empty tab");
   await t.click(".empty");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("Fake"))?.click()`);
+  await t.js(`[...document.querySelectorAll(".palette li[role=option]")].find((e) => e.textContent.includes("Fake"))?.click()`);
   await t.until(`${panes}.length === 1`, "the agent's pane");
   await t.key("Ctrl+Shift+D");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1");
+  // Here, the agent just picked in this folder is the one recommended.
+  assert.match(await t.js(`document.querySelector(".palette li").textContent`), /Fake · e2e.*Recommended: last used in this folder/);
+  await t.js(`${pickLabel("Terminal…")}.click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
   await t.key("1"); // the default shell
   await t.until(`${panes}.length === 2`, "the shell beside it");
@@ -761,6 +765,18 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.until(`${cwds}.then((s) => s === ${JSON.stringify((dir + "|" + dir).toLowerCase())})`, "both in the folder").catch(async (e) => {
     throw new Error(`${e.message}: ${await t.js(cwds)}`);
   });
+});
+step("Open recent (the new-workspace picker) lists the folders worked in; one picked goes to its workspace", async (t) => {
+  await t.key("Ctrl+Shift+1");
+  await t.key("Ctrl+Shift+N");
+  await t.until(`!!${pickLabel("Open recent…")}`, "the new-workspace picker");
+  await t.js(`${pickLabel("Open recent…")}.click()`);
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Open recent"`, "the recent folders");
+  await t.until(`!!${pickLabel("folder-ws")}`, "the folder's workspace among them");
+  assert.match(await t.js(`${pickLabel("folder-ws")}.querySelector(".hint").textContent`), /· open$/);
+  await t.js(`${pickLabel("folder-ws")}.click()`);
+  await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws")`, "its workspace shown");
+  assert.equal(await t.js(`document.querySelectorAll(".workspace").length`), 3, "no workspace added");
 });
 step("Changes and Files open beside an agent, once each, and close with it", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
@@ -1252,7 +1268,7 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.type("New pane in a worktree");
   await t.key("Enter");
   await t.until(`document.querySelector(".palette-title")?.textContent === "New pane in a worktree"`, "what, in the worktree");
-  await t.key("2"); // the fake agent (comments are sent to an agent, not a shell)
+  await t.js(`[...document.querySelectorAll(".palette li[role=option]")].find((e) => e.textContent.includes("Fake")).click()`); // the fake agent (comments are sent to an agent, not a shell)
   await t.until(`(document.querySelector(".leaf-branch")?.textContent.trim() ?? "").startsWith("kaptn/fake-")`, "its branch, in its header");
   const branch = await t.js(`document.querySelector(".leaf-branch").textContent.trim()`);
   const tree = join(state, `wt-repo-${branch.slice("kaptn/".length)}`);
@@ -1412,7 +1428,7 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   // Started on #7: an agent in a worktree of its own, the issue in its header and in its task.
   await t.js(`[...document.querySelectorAll(".issues .box-line .btn")].find((b) => b.textContent === "Start").click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "#7 · Which agent?"`, "which agent");
-  await t.js(`[...document.querySelectorAll(".palette li")].find((e) => e.textContent.includes("Fake")).click()`);
+  await t.js(`[...document.querySelectorAll(".palette li[role=option]")].find((e) => e.textContent.includes("Fake")).click()`);
   await t.until(`document.querySelector(".stage .leaf-issue")?.textContent.trim() === "#7"`, "the issue, in its header");
   await t.until(`document.querySelector(".workspace.active")?.dataset.path === ${JSON.stringify(repo)}`, "in the folder's workspace");
   const c = `(await import("/src/client.ts")).client`;
@@ -1521,9 +1537,48 @@ step("a pane closed from outside the window (`kaptn pane close`, the Captain) ta
 });
 step("right-click on a workspace offers rename, change folder, open in the file manager and close", async (t) => {
   await t.click(".workspace", "right");
-  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder", "Open in File Explorer", "Close workspace"]);
+  assert.deepEqual(await t.js(`[...document.querySelectorAll(".menu li")].map((e) => e.textContent)`), ["Rename workspace", "Change workspace folder", "Workspace notepad", "Workspace notepad in a pane", "Open in File Explorer", "Close workspace"]);
   await t.key("Escape");
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
+});
+
+step("notepads: a workspace's in a pop-up, then in a pane, with what an agent adds (`kaptn note`); Home's on Home; the Captain's a tab of its view", async (t) => {
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const c = `(await import("/src/client.ts")).client`;
+  const ws = await t.js(`(async () => (await ${c}.request({ t: "layout" })).layout.workspace)()`);
+  const noteIs = (key, text) => `(async () => ((await ${c}.request({ t: "notes" })).notes[${JSON.stringify(key)}] ?? "") === ${JSON.stringify(text)})()`;
+  await t.click('.tabs button[aria-label^="Workspace notepad"]');
+  await t.until(focusIn(".notes-sheet textarea"), "the notepad pop-up, its text box focused");
+  await t.type("buy milk");
+  await t.until(noteIs(ws, "buy milk"), "saved as typed");
+  // An agent in this workspace adds a line (its pane's workspace's notepad is its default).
+  const [pane] = await t.js(panes);
+  const added = spawnSync(exe, ["note", "add", "from", "an", "agent"], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: String(pane) } });
+  assert.equal(added.status, 0, added.stderr);
+  await t.until(`document.querySelector(".notes-sheet textarea").value === "buy milk\\nfrom an agent"`, "the agent's line shown");
+  await t.js(`[...document.querySelectorAll(".notes-sheet button")].find((b) => b.textContent === "Open in a pane").click()`);
+  await t.until(`!document.querySelector(".notes-sheet") && [...document.querySelectorAll(".stage .notepad textarea")].some((e) => e.value.startsWith("buy milk"))`, "the notepad in a pane");
+  assert.ok(await t.js(`!!document.querySelector(".tabs .has-notes")`), "the tab bar's notepad button marked");
+  const shown = spawnSync(exe, ["note", "--workspace", ws], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  assert.equal(shown.stdout.trim(), "buy milk\nfrom an agent", shown.stderr);
+  // Home's is on Home (and no branches box there now).
+  await t.key("Ctrl+Shift+H");
+  await t.until(`!!document.querySelector(".home .notepad textarea")`, "Home's notepad");
+  assert.ok(!(await t.js(`!!document.querySelector(".home .box[aria-label='Branches in flight']")`)), "no branches box on Home");
+  await daemon({ t: "noteset", note: "home", text: "for home" });
+  await t.until(`document.querySelector(".home .notepad textarea").value === "for home"`, "Home's note, set elsewhere, shown");
+  // The Captain's: a tab of its view.
+  await t.key("Ctrl+Shift+K");
+  await t.until(`!!document.querySelector(".captain [role=tab]")`, "the Captain's tabs");
+  await t.js(`[...document.querySelectorAll(".captain [role=tab]")].find((b) => b.textContent === "Notepad").click()`);
+  await t.until(focusIn(".cap-notes textarea"), "the Captain's notepad");
+  await t.type("ask about deploys");
+  await t.until(noteIs("captain", "ask about deploys"), "the Captain's note saved");
+  await axe(t, "the Captain's notepad");
+  await t.js(`[...document.querySelectorAll(".captain [role=tab]")].find((b) => b.textContent === "Chats").click()`);
+  await t.until(`!!document.querySelector(".captain .composer")`, "back to the chats");
+  await t.js(`document.querySelector(".sidebar .workspace").click()`);
+  await t.until(`!document.querySelector(".captain") && !!document.querySelector(".stage")`, "back to a workspace");
 });
 
 // ---- run ----
@@ -1559,7 +1614,7 @@ step("the sidebar collapses to icons and initials, its button and Ctrl+Shift+B, 
   await t.until(`!document.querySelector(".sidebar.narrow") && document.querySelector(".sidebar .workspace-name")?.offsetWidth > 0`, "the names back");
 });
 step("Terminal… lists the terminals installed here; one picked runs in the new pane", async (t) => {
-  const label = (text) => `[...document.querySelectorAll(".palette li")].find((l) => l.querySelector(".label")?.textContent === ${JSON.stringify(text)})`;
+  const label = (text) => `[...document.querySelectorAll(".palette li[role=option]")].find((l) => l.querySelector(".label")?.textContent === ${JSON.stringify(text)})`;
   await t.key("Ctrl+Shift+T");
   await t.until(`!!${label("Terminal…")}`, "the picker, with Terminal…");
   await t.js(`${label("Terminal…")}.click()`);

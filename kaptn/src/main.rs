@@ -14,6 +14,7 @@ mod layout;
 mod lifecycle;
 mod links;
 mod memory;
+mod notes;
 mod pane;
 mod projects;
 mod prompt;
@@ -108,13 +109,14 @@ fn main() -> anyhow::Result<()> {
         Some("plan") => std::process::exit(cli::plan(&rest())),
         Some("alert") => std::process::exit(cli::alert(&rest())),
         Some("watch") => std::process::exit(cli::watch(&rest())),
+        Some("note") => std::process::exit(cli::note(&rest())),
         Some("--version" | "version") => {
             println!("kaptn {BUILD}");
             Ok(())
         }
         None => lifecycle::open_window(),
         _ => {
-            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn home … (kaptn home help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
+            eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn home … (kaptn home help) | kaptn note … (kaptn note help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
     }

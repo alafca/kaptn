@@ -1,5 +1,5 @@
 // Home: triage first. A greeting with how things stand, then boxes: what needs you, what's running,
-// the branches in flight, conversations to continue, your recent folders; the Captain's current chat
+// conversations to continue, Home's notepad, your recent folders; the Captain's current chat
 // at the bottom, with a message box that opens the Captain view. Arrows move through the rows;
 // Enter acts.
 import { useEffect, useMemo, useState } from "react";
@@ -12,6 +12,7 @@ import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read,
 import type { MenuItem } from "./widgets";
 import { arrowRows, Box, Dot, NeedsAccount, Page, Rows, SIDE_ROWS, type Row } from "./widgets";
 import { YourIssues } from "./Issues";
+import { Notepad } from "./Notepad";
 import { useLatest } from "./util";
 import { ago, lasted, needsYou, plural, prName, shortBranch, shortPath } from "./format";
 
@@ -59,6 +60,8 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   onStartIssue: (cwd: string, issue: Issue) => void;
   /** A pop-up is over Home: what it reads from servers waits. */
   covered: boolean;
+  /** The notepads (null: not read yet): Home's is "home". */
+  notes: Record<string, string> | null;
 };
 
 /** What Home reads once for its sections: the worktrees left behind, the projects and groups; and
@@ -85,8 +88,10 @@ export function Home(p: Props) {
         <Alerts {...p} />
         <div className="home-grid">
           <Rows title="Running now" rows={running} limit={SIDE_ROWS} empty="Nothing running." />
-          <Rows title="Branches in flight" rows={branchRows({ ...p, ...s })} limit={SIDE_ROWS} empty="No branches in flight. A pane opened in a new worktree shows its branch here." />
           <Continue onResume={p.onResume} report={p.report} />
+          <Box title="Notepad" className="home-notes">
+            <Notepad note="home" notes={p.notes} label="Home's notepad" hint="The Captain and your agents can read and edit it too (kaptn note --home)." report={p.report} />
+          </Box>
         </div>
         <YourIssues covered={p.covered} onStart={p.onStartIssue} openUrl={p.openUrl} />
         <Folders {...p} {...s} />
@@ -307,29 +312,6 @@ function runningRows({ panes, name, where, agents, runs, onPane, onRuns, now }: 
     rows.push({ key: `r${r.id}`, state: "working", text: `Flow ${r.flow}`, meta: `step ${Math.min(done + 1, r.nodes.length)} of ${r.nodes.length}`, go: onRuns });
   }
   return rows;
-}
-
-const CI_NAME = { pending: "CI running", passing: "CI passed", failing: "CI failed" } as const;
-
-/** The branches being worked on: each worktree pane's (its pull request and CI, when GitHub has
- *  them). Those left behind are under Needs you. */
-function branchRows({ panes, name, ships, onPane, openUrl }: Props & Shared): Row[] {
-  return Object.entries(panes).flatMap(([id, x]) => {
-    if (!x.worktree) return [];
-    const ship = ships[+id];
-    const pr = ship?.pr;
-    return [
-      {
-        key: `b${id}`,
-        state: x.state === "idle" ? undefined : x.state,
-        text: x.worktree,
-        mono: true,
-        meta: [name(+id), pr ? `pull request ${ship.pr_state ?? "open"}` : "", ship?.ci ? CI_NAME[ship.ci.state] : ""].filter(Boolean).join(" · "),
-        go: () => onPane(+id),
-        actions: pr ? [{ label: "View PR", run: () => openUrl(pr) }] : undefined,
-      },
-    ];
-  });
 }
 
 /** The last few conversations of every account, to continue (as the Conversations view does). */

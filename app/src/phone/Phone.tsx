@@ -77,6 +77,7 @@ function Paired() {
     ) : view.k === "captain" ? (
       <div className={"phone-captain" + (chats ? " list" : "")}>
         <Captain
+          notes={d.notes}
           panes={d.panes}
           agents={d.agentInfo.agents}
           accounts={d.agentInfo.accounts}

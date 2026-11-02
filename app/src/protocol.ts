@@ -212,6 +212,9 @@ export type Req =
   | { t: "watches" }
   | { t: "watchadd"; text: string; every?: number; at?: number }
   | { t: "watchset"; id: number; paused?: boolean; remove?: boolean }
+  /** The notepads (notes.rs); one set: "home", "captain", or a workspace's id. */
+  | { t: "notes" }
+  | { t: "noteset"; note: string; text: string; add?: boolean }
   /** The window's clock: minutes east of UTC (a watch's time of day is the user's). */
   | { t: "offset"; offset: number }
   | { t: "captainrevoke"; thread: number; kind: string }
@@ -319,6 +322,9 @@ export type Msg =
   | { t: "captainallowed"; thread: number; allowed: string[] }
   | { t: "alerts"; alerts: Alert[] }
   | { t: "watches"; watches: Watch[] }
+  /** Every notepad, by key: the reply to `notes`, and an event as one changes. */
+  | { t: "notes"; notes: Record<string, string> }
+  | { t: "note"; key: string; name: string; text: string }
   | { t: "memory"; files: MemoryFile[] }
   | { t: "diff"; text: string; against: string }
   | { t: "found"; paths: string[] }
@@ -344,7 +350,7 @@ type Replies = {
   list: "panes"; spawn: "spawned"; send: "ok"; read: "text"; wait: "waited"; result: "result"; attach: "ok";
   input: "ok"; resize: "ok"; kill: "ok"; layout: "layout"; setlayout: "laid" | "layout"; agents: "agents"; addaccount: "account";
   removeaccount: "agents"; reorder: "agents"; seen: "ok"; usage: "usage"; sessions: "sessions"; projects: "projects"; projectssave: "projects";
-  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchadd: "watches"; watchset: "ok"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
+  captainsend: "thread"; captainstop: "ok"; captainthreads: "captainthreads"; captainthread: "captainlog"; captainedit: "thread"; captaindelete: "ok"; approve: "ok"; captainrevoke: "ok"; alerts: "alerts"; alertclear: "ok"; watches: "watches"; watchadd: "watches"; watchset: "ok"; notes: "notes"; noteset: "note"; offset: "ok"; memory: "memory"; memorysave: "ok"; worktreeend: "ok"; worktrees: "worktrees"; commit: "ok"; push: "ok"; prcreate: "text"; ship: "ship"; finished: "finished"; archive: "archived"; archives: "archives"; restore: "spawned"; archivedremove: "ok"; prkeep: "ok"; switchaccount: "ok"; reload: "ok"; diff: "diff"; config: "config"; setconfig: "config"; openconfig: "ok"; openfolder: "ok"; openlink: "ok"; linkpaths: "found";
   settings: "settings"; setsetting: "settings"; flowruns: "runs"; flowdecide: "ok"; flowstop: "ok"; flowbudget: "ok"; flowmerge: "ok"; rolesave: "roles";
   flowrun: "run"; flowfiles: "flowfiles"; flowget: "flowsource"; flowcheck: "checked"; flowsave: "flowsaved"; flowrename: "ok"; flowdelete: "ok"; newview: "viewed";
   models: "models"; roles: "roles";

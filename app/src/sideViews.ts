@@ -8,6 +8,18 @@ import type { Confirmation } from "./widgets";
 export type SideKind = "changes" | "files";
 export type SideView = { kind: SideKind; pane: number };
 
+/** A workspace's notepad in a pane (`ws`: the workspace's id; Notepad.tsx). */
+export type NotesView = { kind: "notes"; ws: string };
+
+/** A view with nothing of its own to lose on closing (no unsaved flow): a Changes, Files or notepad pane. */
+export const isPlain = (v: { kind: string } | undefined): v is SideView | NotesView => isSide(v) || v?.kind === "notes";
+
+/** Workspace `ws`'s notepad pane, if there's one. */
+export function notesOf(l: Layout, ws: string): number | undefined {
+  const found = Object.entries(l.views ?? {}).find(([, v]) => v.kind === "notes" && v.ws === ws);
+  return found && +found[0];
+}
+
 export const isSide = (v: { kind: string } | undefined): v is SideView => v?.kind === "changes" || v?.kind === "files";
 
 /** What side view `v` is about now: its agent's pane, or its flow pane's run (none yet: undefined). */

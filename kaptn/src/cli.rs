@@ -693,6 +693,66 @@ pub fn alert(args: &[String]) -> i32 {
     }
 }
 
+/// `kaptn note …`: a notepad the user also sees: this pane's workspace's (the Captain: its own), or
+/// the one named.
+#[derive(Parser)]
+#[command(name = "kaptn note", disable_version_flag = true)]
+struct NoteCli {
+    /// Home's notepad.
+    #[arg(long, global = true, conflicts_with = "workspace")]
+    home: bool,
+    /// A workspace's notepad, by its name or folder.
+    #[arg(long, global = true)]
+    workspace: Option<String>,
+    /// None: prints it.
+    #[command(subcommand)]
+    cmd: Option<NoteCmd>,
+}
+
+#[derive(Subcommand)]
+enum NoteCmd {
+    /// Replaces what it says (no text: what comes on stdin).
+    Set {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        text: Vec<String>,
+    },
+    /// Adds a line at its end.
+    Add {
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        text: Vec<String>,
+    },
+}
+
+pub fn note(args: &[String]) -> i32 {
+    let n = match NoteCli::try_parse_from(std::iter::once("kaptn note".to_string()).chain(args.iter().cloned())) {
+        Ok(n) => n,
+        Err(e) => return (e.print().ok(), i32::from(e.use_stderr())).1,
+    };
+    let which = if n.home { Some("home".to_string()) } else { n.workspace };
+    let pane = std::env::var("KAPTN_PANE_ID").ok().and_then(|s| s.parse::<u32>().ok());
+    let (text, add) = match n.cmd {
+        None => (None, false),
+        Some(NoteCmd::Set { text }) if text.is_empty() => match std::io::read_to_string(std::io::stdin()) {
+            Ok(text) => (Some(text), false),
+            Err(e) => return (eprintln!("kaptn note: {e}"), 1).1,
+        },
+        Some(NoteCmd::Set { text }) => (Some(text.join(" ")), false),
+        Some(NoteCmd::Add { text }) => (Some(text.join(" ")), true),
+    };
+    // An empty `set` (stdin with nothing on it, an empty variable) would wipe the user's notes.
+    if text.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return (eprintln!("kaptn note: nothing to write"), 1).1;
+    }
+    let req = match text {
+        None => json!({"t": "note", "note": which, "pane": pane}),
+        Some(text) => json!({"t": "noteset", "note": which, "pane": pane, "text": text, "add": add}),
+    };
+    match ask(req) {
+        Ok(r) => (println!("{}", r["text"].as_str().unwrap_or_default()), 0).1,
+        Err(e) => (eprintln!("kaptn note: {e}"), 1).1,
+    }
+}
+
 /// `kaptn watch …`: standing instructions the Captain runs on a schedule (watches.rs).
 #[derive(Parser)]
 #[command(name = "kaptn watch", disable_version_flag = true)]

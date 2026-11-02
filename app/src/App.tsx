@@ -13,7 +13,8 @@ import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips,
 import { Settings, type Section, type Signable } from "./Settings";
 import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
-import { archivedNote, isHome, needsYou as waiting } from "./format";
+import { ago, archivedNote, isHome, needsYou as waiting, shortPath } from "./format";
+import { recent, recommend, remember, same, type Picked } from "./picks";
 import { Captain } from "./Captain";
 import { helping, stateOf, useSeen, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
@@ -27,6 +28,7 @@ import { Conversations } from "./Sessions";
 import { Issues } from "./Issues";
 import { Review } from "./Review";
 import { Runs } from "./Runs";
+import { Notepad, NotesSheet, WS_HINT } from "./Notepad";
 // Flows (and React Flow, a third of the code) load when one is first shown.
 const FlowFactory = lazy(() => import("./FlowEditor").then((m) => ({ default: m.FlowFactory })));
 const FlowPane = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPane })));
@@ -34,8 +36,18 @@ const ChangesPane = lazy(() => import("./ChangesPane").then((m) => ({ default: m
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 const FlowPicker = lazy(() => import("./FlowPane").then((m) => ({ default: m.FlowPicker })));
 import { isDirty, sameFile, type FlowView } from "./flowModel";
-import { isSide, ofSide, sideOf, type SideKind } from "./sideViews";
+import { isPlain, isSide, notesOf, ofSide, sideOf, type SideKind } from "./sideViews";
 import { store, stored, useLatest, useStoredFlag } from "./util";
+
+/** The new-pane picker's picks (picks.ts), newest first. */
+function storedPicks(): Picked[] {
+  try {
+    const list: unknown = JSON.parse(stored("picks", "[]"));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
 
 /** One picker row: the shell, or an agent with one of its accounts (none = the agent's default config).
  *  A conversation resumed: its folder and id. */
@@ -51,6 +63,8 @@ type Modal =
   | { review: string }
   | { flows: (id: number) => void }
   | { confirm: Confirmation }
+  /** A workspace's notepad (its id). */
+  | { notes: string }
   | null;
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Renaming = { kind: "ws" | "tab" | "pane"; id: string } | null;
@@ -145,7 +159,7 @@ const at = (e: React.MouseEvent | React.KeyboardEvent) => {
 
 /** The keyboard to a pane: its terminal, or what a view draws there (a flow pane's graph). */
 function focusKeys(id: number) {
-  if (!terminals.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex]`)?.focus();
+  if (!terminals.focus(id)) document.querySelector<HTMLElement>(`[data-pane="${id}"] .view-body > [tabindex], [data-pane="${id}"] .view-body textarea`)?.focus();
 }
 
 /** Once the layout first comes: Home, if no workspace has a pane. */
@@ -212,7 +226,7 @@ export default function App() {
     if (settings?.notifications) void mayNotify().then((ok) => ok && sendNotification({ title: "The Captain asks", body: String(e.what) }));
     if (settings?.sound) chime();
   });
-  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches } = useDaemon(replace, onState, onCaptain);
+  const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches, notes } = useDaemon(replace, onState, onCaptain);
   // A new alert while you're not on Home: a notification (those there when the window opened aren't new).
   const alerted = useRef<number | null>(null);
   useEffect(() => {
@@ -261,13 +275,20 @@ export default function App() {
 
   // ---- panes ----
 
-  /** New pane picker: the shell, then each agent that has an account (set up in settings).
-   *  An agent with several accounts asks a second time: which account. Enter repeats the last pick at each step. */
+  /** New pane picker: the one it recommends for the folder and the last few picked (a terminal, an
+   *  agent with its account: picks.ts), then the shell, then each agent that has an account (set up
+   *  in settings). An agent with several accounts asks a second time: which account. Enter takes
+   *  the recommended one (none yet: the first row). */
   const pickAgent = (title: string, then: (id: number) => void, o: Opts = {}) => {
     const { agents, accounts } = agentInfo;
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const worktree = !!o.worktree || o.issue !== undefined;
-    const items: Item[] = [
+    // Those that can still start: an account not removed since; no terminal for an issue.
+    const picks = storedPicks().filter((p) => (p.cmd ? o.issue === undefined : accounts.some((x) => x.id === p.account)));
+    const rec = recommend(picks, o.cwd ?? activeWs(ref.current!).path);
+    const shown = (p: Picked) => (p.cmd ? p.name : `${p.name} · ${accounts.find((x) => x.id === p.account)?.name}`);
+    const again = (p: Picked) => runAgent({ label: p.name, agent: p.agent, account: p.account, cmd: p.cmd, ...o }, then);
+    const rest: Item[] = [
       ...(o.issue !== undefined ? [] : [{ label: "Terminal…", hint: "PowerShell, cmd… (those installed here)", run: () => pickTerminal(then, worktree) }]),
       ...(worktree ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
@@ -281,9 +302,15 @@ export default function App() {
       // No agent set up yet: where to (with some, Settings has them).
       ...(ready.length ? [] : [{ label: "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) }]),
     ];
-    // The last pick again (a terminal's: Terminal…).
-    const last = stored("agent", "");
-    setModal({ title, items, start: Math.max(0, items.findIndex((i) => i.label === last || (i.label === "Terminal…" && last.startsWith("terminal:")))) });
+    // No picks yet: no recommendation, nor recent ones.
+    if (!rec) return setModal({ title, items: rest, start: 0 });
+    const top: Item[] = [
+      { label: shown(rec.pick), hint: `Recommended: ${rec.why}`, group: "Recommended", run: () => again(rec.pick) },
+      ...recent(picks, 4)
+        .filter((p) => !same(p, rec.pick))
+        .map((p) => ({ label: shown(p), hint: p.cmd ? p.cmd.join(" ") : "Agent", group: "Recent", run: () => again(p) })),
+    ];
+    setModal({ title, items: [...top, ...rest.map((i) => ({ ...i, group: "Everything" }))], start: 0 });
   };
   /** The terminals installed here (the daemon looks), to run one in the new pane: the one last used
    *  in this workspace first, marked. */
@@ -295,7 +322,7 @@ export default function App() {
       const items = sorted.map((s) => ({
         label: s.name,
         hint: (s.name === last ? "★ Last used here · " : "") + s.cmd.join(" "),
-        run: () => (store(key, s.name), runAgent({ label: `terminal:${s.name}`, cmd: s.cmd, worktree }, then)),
+        run: () => (store(key, s.name), runAgent({ label: s.name, cmd: s.cmd, worktree }, then)),
       }));
       setModal({ title: "Which terminal?", items, start: 0 });
     }, report);
@@ -315,16 +342,16 @@ export default function App() {
     });
   };
   const runAgent = async (c: Choice, then: (id: number) => void) => {
-    store("agent", c.label);
     const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
     const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cmd: c.cmd, terminal: !!c.cmd, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
+    // A pick of the user's that started (not a conversation continued, nor an issue's agent), for the picker.
+    if (!c.session && c.issue === undefined) store("picks", JSON.stringify(remember(storedPicks(), { name: c.label, agent: c.agent, account: c.account, cmd: c.cmd, cwd })));
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
   };
   /** A flow pane, running `state`'s flow: the daemon hands out its id, the window places it. */
   const newView = async (state: FlowView, then: (id: number) => void) => {
-    store("agent", "Flow pane");
     const m = await client.request({ t: "newview" }).catch(report);
     if (!m) return;
     viewsMade.current.set(m.id, state);
@@ -349,6 +376,21 @@ export default function App() {
   const flowOf = (id: number) => {
     const fv = ref.current?.views?.[id];
     return fv?.kind === "flow" ? { file: fv.file, from: fv.from, onRun: (run: string) => setView(id, { ...fv, run }) } : undefined;
+  };
+  /** Workspace `ws`'s notepad in a pane: the one there is, else a new one, right of the focused pane
+   *  (an empty tab: in it). */
+  const notesPane = async (ws: string) => {
+    const there = notesOf(ref.current!, ws);
+    if (there !== undefined) return revealPane(there);
+    const m = await client.request({ t: "newview" }).catch(report);
+    if (!m) return;
+    setMain(null);
+    update((l) => {
+      // Asked again in the edit: another came first (a key held down), or the workspace closed meanwhile.
+      if (notesOf(l, ws) !== undefined || !l.workspaces.some((w) => w.id === ws)) return l;
+      const at: Layout = { ...l, workspace: ws, views: { ...l.views, [m.id]: { kind: "notes", ws } } };
+      return placeNew(at, m.id, activeTab(activeWs(at)).root ? "right" : "here");
+    });
   };
   const sideOfFocused = (kind: SideKind) => {
     const id = ref.current ? focused(ref.current) : undefined;
@@ -459,7 +501,7 @@ export default function App() {
   const closePane = (id?: number) => id !== undefined && guardUnsaved([id], () => closeChecked(id));
   const closeChecked = (id: number) => {
     const view = ref.current?.views?.[id];
-    if (isSide(view)) return killPane(id);
+    if (isPlain(view)) return killPane(id);
     if (view && isDirty(view))
       return setModal({ confirm: { title: "Close this flow pane?", body: "The flow in this pane has unsaved changes. Closing the pane loses them.", action: "Close", run: () => killPane(id) } });
     const branch = panes[id]?.worktree;
@@ -601,10 +643,18 @@ export default function App() {
     update((l) => ({ ...l, workspaces: [...l.workspaces, w], workspace: w.id }));
     then(w.id);
   };
+  /** The folders worked in (Home's Recent folders), newest first: one picked opens its workspace,
+   *  else a new one on it. */
+  const pickRecent = () =>
+    void client.request({ t: "projects" }).then(({ projects }) => {
+      const items = projects.map((p) => ({ label: basename(p.path), hint: [shortPath(p.path), wsAt(p.path) >= 0 ? "open" : p.updated ? ago(p.updated) : ""].filter(Boolean).join(" · "), run: () => openProject(p.path) }));
+      setModal({ title: "Open recent", items, filter: true });
+    }, report);
   const startWorkspace = () =>
     setModal({
       title: "New workspace",
       items: [
+        { label: "Open recent…", hint: "A folder you've worked in", run: pickRecent },
         {
           label: "Terminal…",
           hint: "In your home folder",
@@ -653,7 +703,8 @@ export default function App() {
   const reloadPane = (id: number) => void client.request({ t: "reload", id }).catch(report);
   const paneMenu = (e: React.MouseEvent | React.KeyboardEvent, id: number) => {
     focusPane(id); // splits act on the focused pane
-    if (isSide(ref.current?.views?.[id])) return setMenu({ ...at(e), items: [cmd.splitRight, cmd.splitDown, { ...cmd.closePane, danger: true, run: () => closePane(id) }] });
+    const v = ref.current?.views?.[id];
+    if (isPlain(v)) return setMenu({ ...at(e), items: [cmd.splitRight, cmd.splitDown, { ...cmd.closePane, danger: true, run: () => closePane(id) }] });
     const custom = !!ref.current?.names?.[id];
     setMenu({
       ...at(e),
@@ -686,6 +737,8 @@ export default function App() {
       items: [
         { ...cmd.renameWorkspace, run: () => setRenaming({ kind: "ws", id: w.id }) },
         { ...cmd.changeFolder, run: () => changeFolder(w) },
+        { ...cmd.notes, run: () => setModal({ notes: w.id }) },
+        { ...cmd.notesPane, run: () => void notesPane(w.id) },
         { label: MAC ? "Open in Finder" : "Open in File Explorer", run: () => void client.request({ t: "openfolder", path: w.path }).catch(report) },
         { ...cmd.closeWorkspace, danger: true, run: () => closeWorkspace(w.id) },
       ],
@@ -711,6 +764,8 @@ export default function App() {
       if (id !== undefined) setRenaming({ kind: "pane", id: String(id) });
     }),
     changeFolder: () => changeFolder(activeWs(ref.current!)),
+    notes: () => setModal({ notes: activeWs(ref.current!).id }),
+    notesPane: () => void notesPane(activeWs(ref.current!).id),
     closeWorkspace: () => closeWorkspace(activeWs(ref.current!).id),
     gotoWorkspace,
     settings: (section) => setModal({ settings: true, section }),
@@ -820,6 +875,11 @@ export default function App() {
         </Suspense>
       );
     }
+    if ("notes" in modal) {
+      const w = layout.workspaces.find((x) => x.id === modal.notes);
+      if (!w) return null;
+      return <NotesSheet name={wsName(w)} note={w.id} notes={notes} report={report} onPane={() => (closeModal(), void notesPane(w.id))} onClose={closeModal} />;
+    }
     if ("review" in modal) return <Review path={modal.review} name={basename(modal.review)} onClose={closeModal} />;
     if ("confirm" in modal) {
       const c = modal.confirm;
@@ -844,6 +904,8 @@ export default function App() {
         onMenu={tabMenu}
         onClose={(id) => closeTab(id)}
         onNew={() => spawnPane("tab")}
+        onNotes={cmd.notes.run}
+        hasNotes={!!notes?.[ws.id]}
       />
       {renderStage(tab)}
     </>
@@ -875,6 +937,7 @@ export default function App() {
     log: captainLog,
     allowed: captainAllowed,
     setLog: setCaptainLog,
+    notes,
     threads,
     loadThreads,
     thread: captainThread,
@@ -1017,6 +1080,7 @@ export default function App() {
                 </Suspense>
               );
             }
+            if (v?.kind === "notes") return <Notepad note={v.ws} notes={notes} label="Workspace notepad" hint={WS_HINT} report={report} />;
             return v ? (
               <Suspense fallback={<div className="fe-loading">Loading…</div>}>
                 <FlowPane view={v} onView={(nv) => setView(id, nv)} agents={agentInfo.agents} runs={runs} onPane={revealPane} onEdit={() => editFlow(id, v)} report={report} version={flowsSaved} focused={tab.focus === id && !modal && !menu} />
