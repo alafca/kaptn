@@ -6,7 +6,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client, MAC } from "./client";
 import { terminals } from "./terminals";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, sameDir, within, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
@@ -15,6 +15,7 @@ import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Is
 import { Home, unsaved } from "./Home";
 import { ago, archivedNote, isHome, needsYou as waiting, shortPath } from "./format";
 import { recent, recommend, remember, same, type Picked } from "./picks";
+import { point, pointEnds, selecting } from "./nav";
 import { Captain } from "./Captain";
 import { helping, stateOf, useSeen, type ThreadState } from "./chat";
 import { Sidebar } from "./Sidebar";
@@ -780,6 +781,9 @@ export default function App() {
     // Shown on the Captain view, so the change is seen.
     toggleCaptainList: () => (go("captain"), toggleCaptainList()),
     moveFocus: onStage(moveFocus),
+    // After the palette (when that's where it's run from) gives the keyboard back.
+    point: (axis, d) => setTimeout(() => point(axis, d), 0),
+    cyclePane: onStage((d: number) => update((l) => cyclePane(l, d))),
     movePane: onStage(movePane),
     cycleArea,
   });
@@ -790,13 +794,24 @@ export default function App() {
   const emptyTabEnter = (e: KeyboardEvent) => !elsewhere && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
     // Something open on top has the keyboard: a pop-up, a menu (the designer's own too), a rename.
-    if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop")) return;
+    if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop") || selecting(e)) return;
+    if (pointEnds(e)) return pointed();
     const act = all.find((c) => c.keys && chordMatches(c.keys, e))?.run ?? (emptyTabEnter(e) ? () => spawnPane("here") : undefined);
     if (!act) return;
     e.preventDefault();
     e.stopPropagation(); // keep the chord away from the terminal
     act();
   });
+  /** Enter or Escape on the keyboard pointer: Enter lets the row act (it goes there); both then give
+   *  the keyboard to what's shown: the focused pane (none: an empty tab, where Enter opens one), or
+   *  the view's first control. */
+  const pointed = () =>
+    setTimeout(() => {
+      const id = ref.current ? focused(ref.current) : undefined;
+      if (!document.querySelector(".stage")) return document.querySelector<HTMLElement>(AREAS[3][1])?.focus();
+      if (id !== undefined) focusKeys(id);
+      else (document.activeElement as HTMLElement | null)?.blur();
+    }, 0);
   useEffect(() => {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

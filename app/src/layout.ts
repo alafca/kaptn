@@ -193,6 +193,13 @@ export const cycleTab = (l: Layout, d: number) =>
     return { ...w, tab: w.tabs[(i + d + w.tabs.length) % w.tabs.length].id };
   });
 
+/** The next (1) or previous (-1) pane of the active tab focused, round (in reading order). */
+export const cyclePane = (l: Layout, d: number) =>
+  mapTab(l, (t) => {
+    const ids = leaves(t.root);
+    return ids.length ? { ...t, focus: ids[(ids.indexOf(t.focus ?? ids[0]) + d + ids.length) % ids.length] } : t;
+  });
+
 /** The next (1) or previous (-1) workspace, round. */
 export function cycleWorkspace(l: Layout, d: number): Layout {
   const i = l.workspaces.findIndex((w) => w.id === activeWs(l).id);

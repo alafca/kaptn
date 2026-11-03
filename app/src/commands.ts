@@ -90,6 +90,10 @@ type CommandActions = {
   /** The Captain view's list of chats: shown, or the chat the full width. */
   toggleCaptainList: () => void;
   moveFocus: (dx: number, dy: number) => void;
+  /** The keyboard pointer (nav.ts): through the sidebar ("y") or the tabs ("x"); Enter goes there. */
+  point: (axis: "x" | "y", d: number) => void;
+  /** The next (1) or previous (-1) pane of the tab, in reading order. */
+  cyclePane: (d: number) => void;
   /** Swaps the focused pane with its neighbour that way. */
   movePane: (dx: number, dy: number) => void;
   /** Sidebar → tabs → panes, and round (F6, as in a browser). */
@@ -111,6 +115,8 @@ export function commands(a: CommandActions) {
     flows: { label: "Flows", group: go, run: () => a.go("flows") },
     runs: { label: "Flow runs", group: go, run: () => a.go("runs") },
     pickWorkspace: { label: "Go to workspace…", group: go, run: a.pickWorkspace },
+    pointUp: { label: "Point up the sidebar (Enter goes there)", group: go, keys: "Shift+ArrowUp", run: () => a.point("y", -1) },
+    pointDown: { label: "Point down the sidebar (Enter goes there)", group: go, keys: "Shift+ArrowDown", run: () => a.point("y", 1) },
     splitRight: { label: "Split right", group: pane, keys: K.right, run: () => a.split("right") },
     splitDown: { label: "Split down", group: pane, keys: K.down, run: () => a.split("down") },
     worktreePane: { label: "New pane in a worktree…", group: pane, run: a.worktreePane },
@@ -118,6 +124,8 @@ export function commands(a: CommandActions) {
     changes: { label: "Changes", group: pane, keys: K.changes, run: a.changes },
     files: { label: "Files", group: pane, keys: K.files, run: a.files },
     closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },
+    prevPane: { label: "Focus the previous pane", group: pane, keys: "Shift+Alt+ArrowLeft", run: () => a.cyclePane(-1) },
+    nextPane: { label: "Focus the next pane", group: pane, keys: "Shift+Alt+ArrowRight", run: () => a.cyclePane(1) },
     focusLeft: { label: "Focus pane left", group: pane, keys: "Ctrl+Shift+ArrowLeft", run: () => a.moveFocus(-1, 0) },
     focusRight: { label: "Focus pane right", group: pane, keys: "Ctrl+Shift+ArrowRight", run: () => a.moveFocus(1, 0) },
     focusUp: { label: "Focus pane up", group: pane, keys: "Ctrl+Shift+ArrowUp", run: () => a.moveFocus(0, -1) },
@@ -131,6 +139,8 @@ export function commands(a: CommandActions) {
     nextTab: { label: "Next tab", group: tab, keys: K.nextTab, run: () => a.cycleTab(1) },
     prevTab: { label: "Previous tab", group: tab, keys: K.prevTab, run: () => a.cycleTab(-1) },
     closeTab: { label: "Close tab", group: tab, run: a.closeTab },
+    pointLeft: { label: "Point to the tab on the left (Enter goes there)", group: tab, keys: "Shift+ArrowLeft", run: () => a.point("x", -1) },
+    pointRight: { label: "Point to the tab on the right (Enter goes there)", group: tab, keys: "Shift+ArrowRight", run: () => a.point("x", 1) },
     newWorkspace: { label: "New workspace…", group: ws, keys: K.workspace, run: a.newWorkspace },
     renameWorkspace: { label: "Rename workspace", group: ws, run: a.renameWorkspace },
     changeFolder: { label: "Change workspace folder", group: ws, run: a.changeFolder },

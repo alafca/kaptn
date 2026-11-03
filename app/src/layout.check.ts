@@ -1,7 +1,7 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
 import { isHome, shortPath } from "./format.ts";
-import { basename, sameDir, within, cycleTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, unplaced, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
+import { activeTab, basename, sameDir, within, cyclePane, cycleTab, focused, mapTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, unplaced, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -60,6 +60,12 @@ const two = { ...one, workspaces: [...one.workspaces, { id: "v", path: "", tab: 
 assert.equal(cycleWorkspace(two, 1).workspace, "v");
 assert.equal(cycleWorkspace(two, -1).workspace, "v", "round");
 assert.equal(cycleTab(placeNew(one, 2, "tab"), 1).workspaces[0].tab, "t1", "round, from the new tab");
+{
+  const three = placeNew(placeNew(one, 2, "right"), 3, "down");
+  const ids = leaves(activeTab(three.workspaces[0]).root);
+  const last = mapTab(three, (t) => ({ ...t, focus: ids[2] }));
+  assert.deepEqual([focused(cyclePane(last, 1)), focused(cyclePane(last, -1))], [ids[0], ids[1]], "the next pane round, the one before");
+}
 assert.deepEqual(namePane(namePane(one, "1", "build"), "1").names, {}, "an empty name gives the automatic one back");
 {
   // "here" fills an empty tab, and never drops the panes of one that has some (the user moved on
