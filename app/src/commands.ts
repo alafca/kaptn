@@ -52,7 +52,8 @@ function codeOf(key: string) {
 export function chordMatches(keys: string, e: KeyboardEvent) {
   const parts = keys.split("+");
   const key = parts.pop()!;
-  const mods = e.ctrlKey === parts.includes("Ctrl") && e.shiftKey === parts.includes("Shift") && e.altKey === parts.includes("Alt");
+  // No chord uses Meta: Cmd+Shift+arrows stay macOS's own (select to a line's or the text's end).
+  const mods = e.ctrlKey === parts.includes("Ctrl") && e.shiftKey === parts.includes("Shift") && e.altKey === parts.includes("Alt") && !e.metaKey;
   return mods && e.code === codeOf(key);
 }
 

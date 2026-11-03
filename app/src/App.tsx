@@ -173,13 +173,14 @@ function useStartHome(layout: Layout | null, home: () => void) {
   }, [layout, home]);
 }
 
+/** A main view's first control (the designer itself). */
+const PAGE_STOP = ".page-body .factory, .page-body input, .page-body button, .page-body textarea";
 /** F6's areas, in order: where each one puts the keyboard (the stage: the focused pane). */
 const AREAS: [string, string][] = [
   [".sidebar", ".sidebar .workspace.active, .sidebar .action.on"],
   [".tabs", ".tabs .tab.active .tab-label"],
   [".stage", ""],
-  // A main view (the first control in its body; the designer itself).
-  [".page", ".page-body .factory, .page-body input, .page-body button, .page-body textarea"],
+  [".page", PAGE_STOP],
 ];
 
 /** The focused pane gets the keyboard (unless a pop-up has it), and looking at it while it's done
@@ -195,10 +196,12 @@ function useFocusedPane(tab: Tab | null, panes: Panes, popup: boolean) {
   }, [id, state]);
   useEffect(() => {
     if (popup || id === undefined) return;
-    // A workspace or tab walked to with the keyboard keeps it (the mouse's clicks don't show focus).
-    const a = document.activeElement;
-    if (a?.closest(".sidebar, .tabs") && a.matches(":focus-visible")) return;
-    setTimeout(() => focusKeys(id), 0);
+    // A workspace or tab walked to with the keyboard keeps it (the mouse's clicks don't show focus),
+    // as when the pointer, run from the palette, gets there just before.
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (!(a?.closest(".sidebar, .tabs") && a.matches(":focus-visible"))) focusKeys(id);
+    }, 0);
   }, [tab?.id, id, popup]);
 }
 
@@ -587,11 +590,19 @@ export default function App() {
     const to = nearestPane(src, dx, dy);
     if (src !== undefined && to !== undefined) dropPane(src, to, "center");
   };
+  /** The keyboard to what's shown: the focused pane (none: nowhere, so Enter opens one in an empty
+   *  tab), or a main view's first control. */
+  const focusShown = () => {
+    if (!document.querySelector(".stage")) return document.querySelector<HTMLElement>(PAGE_STOP)?.focus();
+    const id = ref.current ? focused(ref.current) : undefined;
+    if (id !== undefined) focusKeys(id);
+    else (document.activeElement as HTMLElement | null)?.blur();
+  };
   const cycleArea = (d: number) => {
     const here = AREAS.filter(([a]) => document.querySelector(a)); // the stage, or the factory instead
     const at = here.findIndex(([a]) => document.activeElement?.closest(a));
     const [area, stop] = here[((at < 0 ? here.length - 1 : at) + d + here.length) % here.length]; // nowhere in particular: as in the last
-    if (area === ".stage") return ref.current && focused(ref.current) !== undefined && focusKeys(focused(ref.current)!);
+    if (area === ".stage") return focusShown();
     document.querySelector<HTMLElement>(stop)?.focus();
   };
   const dropPane = (src: number, target: number, zone: Zone) =>
@@ -783,7 +794,8 @@ export default function App() {
     moveFocus: onStage(moveFocus),
     // After the palette (when that's where it's run from) gives the keyboard back.
     point: (axis, d) => setTimeout(() => point(axis, d), 0),
-    cyclePane: onStage((d: number) => update((l) => cyclePane(l, d))),
+    // The keyboard goes with it, from a row too (the pointer's, F6's), which would keep it.
+    cyclePane: onStage((d: number) => (update((l) => cyclePane(l, d)), setTimeout(focusShown, 0))),
     movePane: onStage(movePane),
     cycleArea,
   });
@@ -793,25 +805,16 @@ export default function App() {
   // Enter on an empty tab opens the picker, when nothing else has the keyboard (a row, a button).
   const emptyTabEnter = (e: KeyboardEvent) => !elsewhere && e.key === "Enter" && (e.target === document.body || !!(e.target as HTMLElement).closest?.(".stage")) && !!ref.current && !activeTab(activeWs(ref.current)).root;
   const onKey = useLatest((e: KeyboardEvent) => {
-    // Something open on top has the keyboard: a pop-up, a menu (the designer's own too), a rename.
+    // Something open on top has the keyboard (a pop-up, a menu, the designer's own too, a rename), or
+    // a text field keeps its Shift+arrows.
     if (modal || renaming || document.querySelector("dialog[open], .menu-backdrop") || selecting(e)) return;
-    if (pointEnds(e)) return pointed();
+    if (pointEnds(e, focusShown)) return;
     const act = all.find((c) => c.keys && chordMatches(c.keys, e))?.run ?? (emptyTabEnter(e) ? () => spawnPane("here") : undefined);
     if (!act) return;
     e.preventDefault();
     e.stopPropagation(); // keep the chord away from the terminal
     act();
   });
-  /** Enter or Escape on the keyboard pointer: Enter lets the row act (it goes there); both then give
-   *  the keyboard to what's shown: the focused pane (none: an empty tab, where Enter opens one), or
-   *  the view's first control. */
-  const pointed = () =>
-    setTimeout(() => {
-      const id = ref.current ? focused(ref.current) : undefined;
-      if (!document.querySelector(".stage")) return document.querySelector<HTMLElement>(AREAS[3][1])?.focus();
-      if (id !== undefined) focusKeys(id);
-      else (document.activeElement as HTMLElement | null)?.blur();
-    }, 0);
   useEffect(() => {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

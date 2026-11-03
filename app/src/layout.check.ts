@@ -63,8 +63,9 @@ assert.equal(cycleTab(placeNew(one, 2, "tab"), 1).workspaces[0].tab, "t1", "roun
 {
   const three = placeNew(placeNew(one, 2, "right"), 3, "down");
   const ids = leaves(activeTab(three.workspaces[0]).root);
-  const last = mapTab(three, (t) => ({ ...t, focus: ids[2] }));
-  assert.deepEqual([focused(cyclePane(last, 1)), focused(cyclePane(last, -1))], [ids[0], ids[1]], "the next pane round, the one before");
+  const at = (i: number) => mapTab(three, (t) => ({ ...t, focus: ids[i] }));
+  assert.deepEqual([focused(cyclePane(at(2), 1)), focused(cyclePane(at(2), -1))], [ids[0], ids[1]], "the next pane round, the one before");
+  assert.equal(focused(cyclePane(at(0), -1)), ids[2], "back from the first: round to the last");
 }
 assert.deepEqual(namePane(namePane(one, "1", "build"), "1").names, {}, "an empty name gives the automatic one back");
 {

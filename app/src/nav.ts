@@ -12,6 +12,10 @@ const EDITABLE = "textarea:not(.xterm-helper-textarea), [contenteditable=true], 
 const LINE = "input:not([type=checkbox], [type=radio]), select";
 
 let pointed: HTMLElement | null = null;
+/** Where the keyboard was before pointing: Escape gives it back. */
+let origin: HTMLElement | null = null;
+// Leaving the pointer any other way (a click, Tab, F6) ends it.
+document.addEventListener("focusin", (e) => e.target !== pointed && (pointed = null));
 
 /** The pointer moved by `d` along `axis`: from the row it's on, else from the current one. */
 export function point(axis: keyof typeof ROWS, d: number) {
@@ -19,15 +23,23 @@ export function point(axis: keyof typeof ROWS, d: number) {
   if (!rows.length) return;
   const on = rows.indexOf(document.activeElement as HTMLElement);
   const from = on >= 0 ? on : rows.findIndex((r) => r.matches("[aria-current=true], [aria-selected=true]"));
+  if (!pointed) origin = document.activeElement as HTMLElement | null;
   pointed = rows[Math.min(rows.length - 1, Math.max(0, from + d))];
   pointed.focus();
 }
 
-/** Enter or Escape while the keyboard is still on the pointer: it ends (the row acts on Enter). */
-export function pointEnds(e: KeyboardEvent) {
-  const ends = !!pointed && pointed === document.activeElement && (e.key === "Enter" || e.key === "Escape");
-  if (ends) pointed = null;
-  return ends;
+/** Enter or Escape while the keyboard is still on the pointer: it ends. Escape gives the keyboard
+ *  back where it was; Enter lets the row act (it goes there), then `shown` gives it to what's shown,
+ *  unless that took it already (a view's own first field). */
+export function pointEnds(e: KeyboardEvent, shown: () => void) {
+  if (!pointed || pointed !== document.activeElement || (e.key !== "Enter" && e.key !== "Escape")) return false;
+  pointed = null;
+  if (e.key === "Escape" && origin?.isConnected && origin !== document.body) return (origin.focus(), true);
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (!a || a === document.body || a.closest(".sidebar, .tabs, .page-tabs")) shown();
+  }, 0);
+  return true;
 }
 
 /** Shift+arrows a text field may have: not with Ctrl or Meta; with Alt only on macOS. */

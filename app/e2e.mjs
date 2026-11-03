@@ -197,6 +197,8 @@ async function editLayout(f) {
 
 // ---- the checks ----
 const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +e.dataset.pane)`;
+/** Where the keyboard is: "sidebar", "tabs", "stage" or "none". */
+const where = `document.activeElement?.closest(".sidebar") ? "sidebar" : document.activeElement?.closest(".tabs") ? "tabs" : document.activeElement?.closest(".stage") ? "stage" : "none"`;
 const steps = [];
 const step = (name, fn) => steps.push([name, fn]);
 
@@ -1586,7 +1588,6 @@ step("notepads: a workspace's in a pop-up, then in a pane, with what an agent ad
 
 // ---- run ----
 step("F6 walks the keyboard through the sidebar, the tabs and the panes; a row reached so keeps it", async (t) => {
-  const where = `document.activeElement?.closest(".sidebar") ? "sidebar" : document.activeElement?.closest(".tabs") ? "tabs" : document.activeElement?.closest(".stage") ? "stage" : "none"`;
   await t.key("F6");
   assert.equal(await t.js(where), "sidebar");
   await t.key("Enter"); // the workspace it's on: the keyboard stays on its row
@@ -1601,49 +1602,63 @@ step("F6 walks the keyboard through the sidebar, the tabs and the panes; a row r
   await t.key("F6");
   await t.until(`(${where}) === "stage"`, "back in the pane");
 });
-step("Shift+arrows point at a workspace or a tab (Enter goes there, back in its pane; Escape stays); Shift+Alt+arrows walk the panes", async (t) => {
-  const where = `document.activeElement?.closest(".sidebar") ? "sidebar" : document.activeElement?.closest(".tabs") ? "tabs" : document.activeElement?.closest(".stage") ? "stage" : "none"`;
+step("Shift+arrows point at a workspace or a tab (Enter goes there, back in its pane; Escape goes back); Shift+Alt+arrows walk the panes", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   const now = `(async () => { const l = (await ${c}.request({ t: "layout" })).layout; const w = l.workspaces.find((w) => w.id === l.workspace); return { ws: l.workspaces.indexOf(w), tab: w.tab, focus: w.tabs.find((t) => t.id === w.tab).focus }; })()`;
-  // Workspace 1, two panes in its tab, then a second tab.
+  const keysIn = `document.activeElement?.closest("[data-pane]")?.dataset.pane`;
+  // Workspace 1, a new tab, two panes in it.
   await t.key("Ctrl+Shift+1");
   await t.click(".stage .leaf-body");
   await t.until(`(${where}) === "stage"`, "the first workspace's pane");
-  for (const [chord, count] of [["Ctrl+Shift+D", `${panes}.length`], ["Ctrl+Shift+T", `document.querySelectorAll(".tab").length`]]) {
+  for (const [chord, count] of [["Ctrl+Shift+T", `document.querySelectorAll(".tab").length`], ["Ctrl+Shift+D", `${panes}.length`]]) {
     const n = await t.js(count);
     await t.key(chord);
     await t.until(`!!document.querySelector(".palette")`, "the picker");
     await t.key("1"); // the recommended one
     await t.until(`${count} > ${n}`, "the new pane");
   }
-  await t.until(`(${where}) === "stage"`, "the new tab's pane");
+  await t.until(`(${where}) === "stage"`, "the new pane's keyboard");
+  const tab = (await t.js(now)).tab;
+  // Shift+Alt+arrows: the next pane takes the keyboard at once, from a pointed row too.
+  const first = (await t.js(now)).focus;
+  await t.key("Shift+Alt+ArrowRight");
+  await t.until(`${now}.then((n) => n.focus !== ${first} && String(n.focus) === ${keysIn})`, "the next pane focused, with the keyboard");
+  await t.key("Shift+ArrowDown");
+  assert.equal(await t.js(where), "sidebar");
+  await t.key("Shift+Alt+ArrowLeft");
+  await t.until(`${now}.then((n) => n.focus === ${first} && String(n.focus) === ${keysIn})`, "from the pointer: back to the first pane, with the keyboard");
   // Down the sidebar: only the pointer moves; Enter goes there, and the keyboard to its pane.
   await t.key("Shift+ArrowDown");
   assert.equal(await t.js(where), "sidebar");
   assert.equal((await t.js(now)).ws, 0, "pointing doesn't switch");
-  assert.ok(await t.js(`document.activeElement.matches(".workspace") && document.activeElement === document.querySelectorAll(".sidebar .workspace")[1]`), "the pointer on workspace 2");
+  assert.ok(await t.js(`document.activeElement === document.querySelectorAll(".sidebar .workspace")[1]`), "the pointer on workspace 2");
   await t.key("Enter");
   await t.until(`${now}.then((n) => n.ws === 1)`, "workspace 2 shown");
   await t.until(`(${where}) === "stage"`, "the keyboard in its pane");
   await t.key("Ctrl+Shift+1");
-  await t.until(`(${where}) === "stage"`, "back in workspace 1");
-  // Left along the tabs: Escape leaves the pointer where it was; Enter goes there.
-  const before = await t.js(now);
+  await t.until(`${now}.then((n) => n.ws === 0 && n.tab === ${JSON.stringify(tab)})`, "back in workspace 1, its new tab");
+  await t.until(`(${where}) === "stage"`, "the keyboard in its pane");
+  // Left along the tabs: Escape gives the keyboard back where it was; Enter goes there.
   await t.key("Shift+ArrowLeft");
   assert.equal(await t.js(where), "tabs");
   await t.key("Escape");
-  await t.until(`(${where}) === "stage"`, "Escape: back in the pane");
-  assert.equal((await t.js(now)).tab, before.tab, "Escape went nowhere");
+  await t.until(`(${where}) === "stage" && ${keysIn} === String(${first})`, "Escape: back in the same pane");
+  assert.equal((await t.js(now)).tab, tab, "Escape went nowhere");
   await t.key("Shift+ArrowLeft");
   await t.key("Enter");
-  await t.until(`${now}.then((n) => n.tab !== ${JSON.stringify(before.tab)})`, "the tab on the left shown");
+  await t.until(`${now}.then((n) => n.tab !== ${JSON.stringify(tab)})`, "the tab on the left shown");
   await t.until(`(${where}) === "stage"`, "the keyboard in its pane");
-  // Shift+Alt+arrows: the next pane takes the keyboard at once.
-  const first = (await t.js(now)).focus;
-  await t.key("Shift+Alt+ArrowRight");
-  await t.until(`${now}.then((n) => n.focus !== ${first})`, "the next pane focused");
-  await t.key("Shift+Alt+ArrowLeft");
-  await t.until(`${now}.then((n) => n.focus === ${first})`, "back to the first pane");
+  // From the palette too: the pointer stays on the row once the palette has closed.
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  await t.type("Point down the sidebar");
+  await t.until(`document.querySelector(".palette li[role=option].sel")?.textContent.includes("Point down the sidebar")`, "the command listed");
+  await t.key("Enter");
+  await t.until(`!document.querySelector(".palette") && (${where}) === "sidebar"`, "the pointer from the palette");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await t.js(where), "sidebar", "the pane didn't take the keyboard back");
+  await t.key("Escape");
+  await t.until(`(${where}) === "stage"`, "Escape: back in the pane");
 });
 step("the palette says when nothing matches", async (t) => {
   await t.key("Ctrl+Shift+P");
