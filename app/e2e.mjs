@@ -1069,6 +1069,18 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   assert.equal(await t.js(`!${open}`), true, "no card for it");
   await t.js(`${line}.querySelector(".stop-allowing").click()`);
   await t.until(`!document.querySelector(".chat .stop-allowing")`, "no longer allowed");
+  // Claude's own check refusing a command doesn't cost the chat its reply.
+  await say("fake: denied", "after the refusal");
+  await t.until(`[...document.querySelectorAll(".captain .msg-captain .md strong")].pop()?.textContent === "after the refusal"`, "the reply after a refusal");
+  // Stopped with a message still waiting: the chat says it wasn't read, the next message carries it.
+  await say("fake: sleep 60000");
+  await t.until(`!!document.querySelector(".captain .composer-stop")`, "working");
+  await say("the waiting message");
+  await t.until(`[...document.querySelectorAll(".captain .msg-user")].pop()?.textContent === "the waiting message"`, "the message sent");
+  await t.js(`document.querySelector(".captain .composer-stop").click()`);
+  await t.until(`document.querySelector(".captain")?.textContent.includes("You were stopped before these reached you")`, "what it didn't read shown");
+  await say("after the stop");
+  await t.until(`[...document.querySelectorAll(".captain .msg-captain .md strong")].pop()?.textContent.startsWith("[kaptn] You were stopped")`, "the next message carries it");
   // An `@` mention, picked from the list: the Captain gets what it stands for, the chat what was typed.
   await t.js(`document.querySelector(".captain .composer textarea").focus()`);
   await t.type("@folder-w");

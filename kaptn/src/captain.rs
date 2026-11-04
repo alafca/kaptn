@@ -566,7 +566,7 @@ fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
 }
 
 /// Stops thread `id`'s agent (the next message resumes its conversation); what it waited on the
-/// user for is refused, and what was waiting to go to it is dropped.
+/// user for is refused, and what was waiting to go to it is kept for the next message to carry.
 pub fn stop(st: &St, id: u64) {
     st.captain.approvals.lock().unwrap().retain(|_, w| w.thread != id);
     // Its helpers still at work stop with it (closed); those done stay, with what they found.
@@ -578,7 +578,16 @@ pub fn stop(st: &St, id: u64) {
     let Some(mut r) = st.captain.running.lock().unwrap().remove(&id) else { return };
     r.proc.end();
     log(st, id, json!({"type": "kaptn_stopped"}));
+    if let Some(text) = undelivered(&r.pending) {
+        log(st, id, json!({"type": "kaptn_news", "text": text, "sent": false}));
+    }
     tell_threads(st);
+}
+
+/// What was waiting for the turn a stop ended, as news (`missed`): the chat shows it wasn't read, and
+/// the user's next message carries it, rather than it going on by itself.
+fn undelivered(pending: &[String]) -> Option<String> {
+    (!pending.is_empty()).then(|| format!("[kaptn] You were stopped before these reached you; the user's next message says whether they still stand:\n\n{}", pending.join("\n\n")))
 }
 
 /// Every second: a thread idle for IDLE stops going, and its process (a stream's) ends; the next
@@ -1055,7 +1064,9 @@ const SAID_NO: &str = "the user said no";
 /// Marks the tool results that are the user's no (`denied`): the chat shows them as an answer, not
 /// as a step that failed.
 fn mark_denied(event: &mut Value) {
-    let Some(blocks) = event["message"]["content"].as_array_mut() else { return };
+    // Not `event["message"]["content"]`: it panics when `message` is text (Claude's `permission_denied`),
+    // which would end the thread's reader, and adds a message to an event with none.
+    let Some(blocks) = event.get_mut("message").and_then(|m| m.get_mut("content")).and_then(Value::as_array_mut) else { return };
     for b in blocks.iter_mut().filter(|b| b["type"] == "tool_result" && b["is_error"] == true && b["content"].to_string().contains(SAID_NO)) {
         b["denied"] = json!(true);
     }
@@ -1190,6 +1201,26 @@ mod tests {
         mark_denied(&mut failed);
         assert_eq!(no["message"]["content"][0]["denied"], true);
         assert!(failed["message"]["content"][0].get("denied").is_none());
+    }
+
+    #[test]
+    fn an_event_whose_message_is_text_is_left_as_it_is() {
+        // Claude's own permission check says this: reading it must not end the thread's reader.
+        let denied = json!({"type": "system", "subtype": "permission_denied", "message": "A variable in this command can't be checked before it runs"});
+        let mut event = denied.clone();
+        mark_denied(&mut event);
+        assert_eq!(event, denied);
+        // Nor does an event with no message get one.
+        let mut result = json!({"type": "result"});
+        mark_denied(&mut result);
+        assert_eq!(result, json!({"type": "result"}));
+    }
+
+    #[test]
+    fn what_a_stop_left_unread_is_kept() {
+        assert_eq!(undelivered(&[]), None);
+        let kept = undelivered(&["so?".into(), "what about Azahar".into()]).unwrap();
+        assert!(kept.starts_with("[kaptn] ") && kept.ends_with("so?\n\nwhat about Azahar"));
     }
 
     #[test]

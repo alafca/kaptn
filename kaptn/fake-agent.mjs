@@ -28,7 +28,8 @@
 // With --headless it's kaptn's Captain instead (captain.rs): messages come in on stdin as JSON lines,
 // its events go out as Claude's stream-json. A message line `fake: run <kaptn args…>` runs that
 // `kaptn` command as a tool; it answers "done: " and the message's first other line (`fake: markdown`:
-// a reply in rich Markdown instead, as chatbots write them).
+// a reply in rich Markdown instead, as chatbots write them; `fake: denied`: says Claude's own permission
+// check refused a command; `fake: sleep <ms>`: its turn takes this long).
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -185,6 +186,9 @@ async function headless() {
       buf = buf.slice(nl + 1);
       const asked = text.split("</kaptn-now>").pop().trim();
       say({ type: "system", subtype: "init", session_id: "fake-captain" });
+      if (/^fake: denied$/m.test(asked)) say({ type: "system", subtype: "permission_denied", tool_name: "Bash", message: "A variable in this command can't be checked before it runs", session_id: "fake-captain" });
+      const nap = asked.match(/^fake: sleep (\d+)$/m);
+      if (nap) await sleep(+nap[1]);
       for (const line of asked.split(/\r?\n/)) {
         const run = line.match(/^fake: run (.+)$/)?.[1];
         if (!run) continue;

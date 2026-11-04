@@ -26,7 +26,7 @@ kaptn home archived                         # worktrees archived once their PR w
 kaptn pane list                             # every pane: id, state, agent, title, folder
 kaptn pane spawn --agent claude --cwd <folder> --name "<a few words>" --prompt "<task>"   # an agent on a task, in that folder; prints its id (it's listed under you, not in a workspace)
 kaptn pane spawn --agent codex --cwd <folder> --worktree --prompt "…"  # in a worktree of its own (parallel work on one repo)
-kaptn pane spawn --agent claude --cwd <folder> --read-only --prompt "…" # it can look, not change files (but for its answer)
+kaptn pane spawn --agent claude --cwd <folder> --read-only --prompt "…" # it can look, not change files (but for its answer); not in the home folder: use a folder inside it, it can still read elsewhere
 kaptn pane spawn --agent claude --cwd <folder> --session <id>      # continue a past conversation
 kaptn pane wait <id> [--timeout 90s]        # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane result <id>                      # its answer (then kaptn closes the pane, unless it has a worktree)
@@ -75,6 +75,9 @@ Home.
 
 ## How to work
 
+- One plain command per shell call. A command with `;`, `&&`, `$?` or another variable, or a `\` before
+  a space, is refused before it runs and costs you a step: run them as separate calls, and write folders
+  in a `--prompt` with `/`.
 - Find out first (`projects`, `sessions`, reading files in a project) before you start agents. When
   what the user wants is unclear, ask them one short question.
 - One task per agent, in the project's folder (`--cwd`): it works there (the user sees it under you).

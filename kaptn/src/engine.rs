@@ -811,9 +811,19 @@ fn read_only_answers(s: &SpawnReq) -> anyhow::Result<PathBuf> {
     let a = agents::agent(a).ok_or_else(|| anyhow::anyhow!("unknown agent {a}"))?;
     let ro = a.read_only.as_ref().ok_or_else(|| anyhow::anyhow!("{} can't be made read-only", a.name))?;
     anyhow::ensure!(!s.worktree, "a read-only agent needs no worktree");
-    let dir = if ro.results_outside { crate::state_dir().join("out") } else { start_of(s).join(".kaptn").join("out") };
+    let dir = answers_of(ro.results_outside, &start_of(s), &crate::state_dir())?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// That folder, for an agent starting in `start`. Rules that close all of `start` close kaptn's own
+/// `out` too when it's inside (the home folder, say), and the agent couldn't write its answer.
+fn answers_of(outside: bool, start: &Path, state: &Path) -> anyhow::Result<PathBuf> {
+    if !outside {
+        return Ok(start.join(".kaptn").join("out"));
+    }
+    anyhow::ensure!(!crate::sessions::within(state, start), "a read-only agent in {} couldn't write its answer: kaptn keeps its files inside that folder. Start it in a folder further in (it can still read elsewhere)", start.display());
+    Ok(state.join("out"))
 }
 
 /// The folder a pane starts in: the one asked for, else home.
@@ -1187,6 +1197,16 @@ fn place(st: &St, p: &Pane, s: &SpawnReq, from: u64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_only_agent_starts_where_it_can_write_its_answer() {
+        use super::answers_of;
+        use std::path::Path;
+        let (home, docs, state) = (Path::new("/home/me"), Path::new("/home/me/docs"), Path::new("/home/me/.local/kaptn"));
+        assert_eq!(answers_of(true, docs, state).unwrap(), state.join("out"));
+        assert!(answers_of(true, home, state).is_err(), "its rules close the folder kaptn's files are in");
+        assert_eq!(answers_of(false, home, state).unwrap(), home.join(".kaptn").join("out"));
+    }
+
     #[test]
     fn a_helper_is_named_for_its_task() {
         assert_eq!(super::task_name("  List my open ClickUp tasks\nmore detail"), "List my open ClickUp tasks");
