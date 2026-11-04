@@ -368,14 +368,14 @@ step("a full-screen program's paths (Claude Code's, on its alternate screen) are
   await t.until(`(async () => ${term}.buffer.active.type === "normal")()`, "back to its screen");
 });
 const pickLabel = (text) => `[...document.querySelectorAll(".palette li[role=option]")].find((l) => l.querySelector(".label")?.textContent === ${JSON.stringify(text)})`;
-step("split right and down make three panes: the picker recommends the shell picked before (first), Terminal… marks it", async (t) => {
+step("split right and down make three panes: the picker's Recent has the shell picked before (first), Terminal… marks it", async (t) => {
   for (const [i, chord] of ["Ctrl+Shift+D", "Ctrl+Shift+E"].entries()) {
     await t.key(chord);
     await t.until(`!!document.querySelector(".palette")`, "the picker");
-    assert.match(await t.js(`document.querySelector(".palette li .hint").textContent`), /^Recommended: /);
+    assert.equal(await t.js(`document.querySelector(".palette [role=group]").getAttribute("aria-label")`), "Recent");
     assert.match(await t.js(`document.querySelector(".palette li .label").textContent`), /PowerShell/);
     if (i) {
-      await t.key("1"); // the recommended one
+      await t.key("1"); // the last picked
       continue;
     }
     await t.js(`${pickLabel("Terminal…")}.click()`);
@@ -413,7 +413,7 @@ step("closing the focused pane collapses the split", async (t) => {
 step("a new tab opens, and tabs reorder by dragging", async (t) => {
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1"); // the recommended: the shell picked before
+  await t.key("1"); // the last picked: the shell
   await t.until(`document.querySelectorAll(".tab").length === 2`, "two tabs");
   const labels = () => t.js(`[...document.querySelectorAll(".tab-label")].map((e) => e.textContent)`);
   const before = await labels();
@@ -422,7 +422,7 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   // A third, closed with a middle click.
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1"); // the recommended: the shell picked before
+  await t.key("1"); // the last picked: the shell
   await t.until(`document.querySelectorAll(".tab").length === 3`, "three tabs");
   await t.click(".tab:nth-child(3)", "middle");
   await t.until(`document.querySelectorAll(".tab").length === 2`, "the middle-clicked tab closed");
@@ -432,7 +432,7 @@ step("right-click anywhere on an empty tab offers New pane", async (t) => {
   // An empty tab: a new tab whose only pane is then closed.
   await t.key("Ctrl+Shift+T");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  await t.key("1"); // the recommended: the shell picked before
+  await t.key("1"); // the last picked: the shell
   await t.until(`document.querySelectorAll(".tab").length === 3`, "a third tab");
   await t.until(`${panes}.length === 1`, "its pane");
   await t.key("Ctrl+Shift+W");
@@ -753,12 +753,14 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.until(`!!document.querySelector(".empty")`, "the folder's empty tab");
   await t.click(".empty");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
+  // Recent is this workspace's: what the others picked isn't here.
+  assert.ok(await t.js(`!document.querySelector(".palette [role=group]")`), "nothing picked here yet: no Recent");
   await t.js(`[...document.querySelectorAll(".palette li[role=option]")].find((e) => e.textContent.includes("Fake"))?.click()`);
   await t.until(`${panes}.length === 1`, "the agent's pane");
   await t.key("Ctrl+Shift+D");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  // Here, the agent just picked in this folder is the one recommended.
-  assert.match(await t.js(`document.querySelector(".palette li").textContent`), /Fake · e2e.*Recommended: last used in this folder/);
+  // The agent just picked here comes first, alone in Recent.
+  assert.deepEqual(await t.js(`[...document.querySelector(".palette [role=group]").querySelectorAll(".label")].map((l) => l.textContent)`), ["Fake · e2e"]);
   await t.js(`${pickLabel("Terminal…")}.click()`);
   await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
   await t.key("1"); // the default shell
@@ -1614,7 +1616,7 @@ step("Shift+arrows point at a workspace or a tab (Enter goes there, back in its 
     const n = await t.js(count);
     await t.key(chord);
     await t.until(`!!document.querySelector(".palette")`, "the picker");
-    await t.key("1"); // the recommended one
+    await t.key("1"); // the last picked
     await t.until(`${count} > ${n}`, "the new pane");
   }
   await t.until(`(${where}) === "stage"`, "the new pane's keyboard");

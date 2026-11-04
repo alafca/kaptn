@@ -14,7 +14,7 @@ import { Settings, type Section, type Signable } from "./Settings";
 import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
 import { ago, archivedNote, isHome, needsYou as waiting, shortPath } from "./format";
-import { recent, recommend, remember, same, type Picked } from "./picks";
+import { remember, type Picked } from "./picks";
 import { point, pointEnds, selecting } from "./nav";
 import { Captain } from "./Captain";
 import { helping, stateOf, useSeen, type ThreadState } from "./chat";
@@ -40,10 +40,10 @@ import { isDirty, sameFile, type FlowView } from "./flowModel";
 import { isPlain, isSide, notesOf, ofSide, sideOf, type SideKind } from "./sideViews";
 import { store, stored, useLatest, useStoredFlag } from "./util";
 
-/** The new-pane picker's picks (picks.ts), newest first. */
-function storedPicks(): Picked[] {
+/** What the new-pane picker remembers of a workspace (picks.ts), newest first. */
+function storedPicks(ws: string): Picked[] {
   try {
-    const list: unknown = JSON.parse(stored("picks", "[]"));
+    const list: unknown = JSON.parse(stored(`picks:${ws}`, "[]"));
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
@@ -279,17 +279,17 @@ export default function App() {
 
   // ---- panes ----
 
-  /** New pane picker: the one it recommends for the folder and the last few picked (a terminal, an
-   *  agent with its account: picks.ts), then the shell, then each agent that has an account (set up
-   *  in settings). An agent with several accounts asks a second time: which account. Enter takes
-   *  the recommended one (none yet: the first row). */
+  /** New pane picker: the last few picked in this workspace (a terminal, an agent with its account:
+   *  picks.ts), then the shell, then each agent that has an account (set up in settings). An agent
+   *  with several accounts asks a second time: which account. Enter takes the first row. */
   const pickAgent = (title: string, then: (id: number) => void, o: Opts = {}) => {
     const { agents, accounts } = agentInfo;
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const worktree = !!o.worktree || o.issue !== undefined;
     // Those that can still start: an account not removed since; no terminal for an issue.
-    const picks = storedPicks().filter((p) => (p.cmd ? o.issue === undefined : accounts.some((x) => x.id === p.account)));
-    const rec = recommend(picks, o.cwd ?? activeWs(ref.current!).path);
+    // The workspace it's for: the one on its folder (an issue's; none open there: nothing picked there).
+    const ws = o.cwd === undefined ? activeWs(ref.current!) : ref.current!.workspaces[wsAt(o.cwd)];
+    const picks = (ws ? storedPicks(ws.id) : []).filter((p) => (p.cmd ? o.issue === undefined : accounts.some((x) => x.id === p.account)));
     const shown = (p: Picked) => (p.cmd ? p.name : `${p.name} · ${accounts.find((x) => x.id === p.account)?.name}`);
     const again = (p: Picked) => runAgent({ label: p.name, agent: p.agent, account: p.account, cmd: p.cmd, ...o }, then);
     const rest: Item[] = [
@@ -306,14 +306,9 @@ export default function App() {
       // No agent set up yet: where to (with some, Settings has them).
       ...(ready.length ? [] : [{ label: "Set up an agent account", hint: "Settings", run: () => setModal({ settings: true, section: "accounts" }) }]),
     ];
-    // No picks yet: no recommendation, nor recent ones.
-    if (!rec) return setModal({ title, items: rest, start: 0 });
-    const top: Item[] = [
-      { label: shown(rec.pick), hint: `Recommended: ${rec.why}`, group: "Recommended", run: () => again(rec.pick) },
-      ...recent(picks, 4)
-        .filter((p) => !same(p, rec.pick))
-        .map((p) => ({ label: shown(p), hint: p.cmd ? p.cmd.join(" ") : "Agent", group: "Recent", run: () => again(p) })),
-    ];
+    // Nothing picked here yet: just the list.
+    if (!picks.length) return setModal({ title, items: rest, start: 0 });
+    const top: Item[] = picks.slice(0, 4).map((p) => ({ label: shown(p), hint: p.cmd ? p.cmd.join(" ") : "Agent", group: "Recent", run: () => again(p) }));
     setModal({ title, items: [...top, ...rest.map((i) => ({ ...i, group: "Everything" }))], start: 0 });
   };
   /** The terminals installed here (the daemon looks), to run one in the new pane: the one last used
@@ -346,11 +341,13 @@ export default function App() {
     });
   };
   const runAgent = async (c: Choice, then: (id: number) => void) => {
-    const cwd = c.cwd ?? (ref.current ? activeWs(ref.current).path : "");
+    const ws = activeWs(ref.current!);
+    const cwd = c.cwd ?? ws.path;
     const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cmd: c.cmd, terminal: !!c.cmd, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
-    // A pick of the user's that started (not a conversation continued, nor an issue's agent), for the picker.
-    if (!c.session && c.issue === undefined) store("picks", JSON.stringify(remember(storedPicks(), { name: c.label, agent: c.agent, account: c.account, cmd: c.cmd, cwd })));
+    // A pick of the user's that started (not a conversation continued, nor an issue's agent), for the
+    // picker in the workspace it was made in (the user may have moved on meanwhile).
+    if (!c.session && c.issue === undefined) store(`picks:${ws.id}`, JSON.stringify(remember(storedPicks(ws.id), { name: c.label, agent: c.agent, account: c.account, cmd: c.cmd })));
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
   };
