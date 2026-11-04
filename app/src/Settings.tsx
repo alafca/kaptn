@@ -8,6 +8,7 @@ import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { Box, Choice, Commit, Group, grouped, Keys, SetRow, Sheet, Toggle, type Item } from "./widgets";
 import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSettings, type TrackerAccount } from "./protocol";
 import { count, shortPath } from "./format";
+import { pointInPopup } from "./nav";
 import { RemoteAccess } from "./Remote";
 
 // "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
@@ -75,6 +76,8 @@ export function Settings(props: {
   // Escape closes from anywhere but a field that uses it itself (data-own-escape).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Shift+← → point at a section (not while a sign-in's terminal has the keyboard).
+      if (!loginRef.current && pointInPopup(e)) return;
       if (e.key !== "Escape" || (e.target as HTMLElement).closest?.("[data-own-escape]")) return;
       if (loginRef.current) endLogin();
       else close();

@@ -68,7 +68,7 @@ fn reveal(path: &Path) -> anyhow::Result<()> {
 /// column after it (`:12:3`, `(12,3)`) dropped. Separators as the OS writes them.
 fn resolve(cwd: &Path, text: &str) -> Option<PathBuf> {
     let text = match text.strip_prefix("file://") {
-        Some(uri) => decode(uri.strip_prefix('/').filter(|_| cfg!(windows)).unwrap_or(uri))?,
+        Some(uri) => crate::pane::percent_decode(uri.strip_prefix('/').filter(|_| cfg!(windows)).unwrap_or(uri))?,
         None => text.to_string(),
     };
     [text.as_str(), without_line(&text)].into_iter().find_map(|t| {
@@ -93,20 +93,6 @@ fn without_line(t: &str) -> &str {
         }
     }
     t
-}
-
-/// A URI's %XX escapes decoded (None: not UTF-8 after all).
-fn decode(s: &str) -> Option<String> {
-    let mut out = Vec::with_capacity(s.len());
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        match (b[i], s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(v)) => (out.push(v), i += 3).1,
-            (c, _) => (out.push(c), i += 1).1,
-        };
-    }
-    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]

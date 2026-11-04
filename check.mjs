@@ -3,7 +3,7 @@
 //   node check.mjs --e2e   …plus the end-to-end UI test (starts an isolated app; a few minutes)
 // Builds go to target/test, so a running kaptn (daemon or app) never blocks them.
 import { execSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,14 +18,7 @@ const steps = [
   ["rust tests", "cargo test -q -p kaptn", root],
   ["types", "npx tsc --noEmit -p .", join(root, "app")],
   ["ui lint", "npx eslint .", join(root, "app")],
-  ["layout check", "node src/layout.check.ts", join(root, "app")],
-  ["flow model check", "node src/flowModel.check.ts", join(root, "app")],
-  ["diff check", "node src/diff.check.ts", join(root, "app")],
-  ["links check", "node src/links.check.ts", join(root, "app")],
-  ["picks check", "node src/picks.check.ts", join(root, "app")],
-  ["phone screen check", "node src/phone/screen.check.ts", join(root, "app")],
-  ["theme contrast", "node src/themes.check.ts", join(root, "app")],
-  ["style tokens", "node src/styles.check.ts", join(root, "app")],
+  ...globSync("src/**/*.check.ts", { cwd: join(root, "app") }).map((f) => [f, `node ${f}`, join(root, "app")]),
   ["build", "cargo build -q --workspace --bin kaptn", root],
   ["daemon smoke", "node kaptn/smoke.mjs", root, { KAPTN_STATE_DIR: smokeState }],
   ["flows (fake agents)", "node kaptn/flows.mjs", root, { KAPTN_STATE_DIR: flowsState, KAPTN_LIMIT_MARGIN_SECS: "1" }],

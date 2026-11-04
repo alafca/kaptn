@@ -143,7 +143,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::Notes => Msg::Notes { notes: crate::notes::list() },
         Req::Note { note, pane } => crate::notes::read(st, note.as_deref(), pane, &by).map_or_else(Msg::error, |text| Msg::Text { text }),
         Req::NoteSet { note, pane, text, add } => return blocking(move || crate::notes::write(&st2, note.as_deref(), pane, &by, &text, add).map_or_else(Msg::error, |text| Msg::Text { text })),
-        Req::Offset { offset } => (st.offset.store(offset, Ordering::Relaxed), Msg::Ok).1,
+        Req::Offset { offset } => (crate::watches::set_offset(st, offset), Msg::Ok).1,
         Req::CaptainRevoke { thread, kind } => (crate::captain::revoke(st, thread, kind), Msg::Ok).1,
         Req::ProjectsSave { groups } => return blocking(move || crate::projects::save(&groups).map_or_else(Msg::error, |()| projects_msg(&st2))),
         Req::Sessions => return blocking(move || sessions_msg(&st2)),

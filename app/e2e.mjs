@@ -753,7 +753,7 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.until(`!!document.querySelector(".empty")`, "the folder's empty tab");
   await t.click(".empty");
   await t.until(`!!document.querySelector(".palette")`, "the picker");
-  // Recent is this workspace's: what the others picked isn't here.
+  // Recent is this folder's: what the others picked isn't here.
   assert.ok(await t.js(`!document.querySelector(".palette [role=group]")`), "nothing picked here yet: no Recent");
   await t.js(`[...document.querySelectorAll(".palette li[role=option]")].find((e) => e.textContent.includes("Fake"))?.click()`);
   await t.until(`${panes}.length === 1`, "the agent's pane");
@@ -765,6 +765,28 @@ step("a workspace made on a folder: an agent opened in its middle, then a shell 
   await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
   await t.key("1"); // the default shell
   await t.until(`${panes}.length === 2`, "the shell beside it");
+  // Recent follows the folder: another workspace on it (as one closed and opened again is) has both
+  // picks, and the terminal's star names the one last picked.
+  const recent = `[...document.querySelector(".palette [role=group]").querySelectorAll(".label")].map((l) => l.textContent)`;
+  await editLayout((layout) => layout.workspaces.push({ id: "w-folder-2", path: dir, tab: "t-folder-2", tabs: [{ id: "t-folder-2", root: null }] }));
+  await t.until(`document.querySelectorAll(".workspace").length === 4`, "another workspace on the folder");
+  await t.js(`document.querySelectorAll(".workspace")[3].click()`);
+  await t.until(`!!document.querySelector(".empty")`, "its empty tab");
+  await t.click(".empty");
+  await t.until(`!!document.querySelector(".palette [role=group]")`, "Recent there");
+  const labels = await t.js(recent);
+  assert.equal(labels.length, 2, "the shell and the agent");
+  assert.equal(labels[1], "Fake · e2e", "the terminal, picked last, comes first");
+  await t.js(`${pickLabel("Terminal…")}.click()`);
+  await t.until(`document.querySelector(".palette-title")?.textContent === "Which terminal?"`, "which terminal");
+  assert.match(await t.js(`document.querySelector(".palette li .hint").textContent`), /^★ Last used here/);
+  await t.key("Escape");
+  await t.click(".workspace[data-e2e=folder]");
+  await t.until(`${panes}.length === 2`, "back on the folder's workspace");
+  await editLayout((layout) => {
+    layout.workspaces = layout.workspaces.filter((w) => w.id !== "w-folder-2");
+  });
+  await t.until(`document.querySelectorAll(".workspace").length === 3`, "the other one gone");
   const cwds = `(async () => { const ids = ${panes}; return (await ${c}.request({ t: "list" })).panes.filter((p) => ids.includes(p.id)).map((p) => p.cwd.toLowerCase()).join("|"); })()`;
   await t.until(`${cwds}.then((s) => s === ${JSON.stringify((dir + "|" + dir).toLowerCase())})`, "both in the folder").catch(async (e) => {
     throw new Error(`${e.message}: ${await t.js(cwds)}`);
@@ -1661,6 +1683,53 @@ step("Shift+arrows point at a workspace or a tab (Enter goes there, back in its 
   assert.equal(await t.js(where), "sidebar", "the pane didn't take the keyboard back");
   await t.key("Escape");
   await t.until(`(${where}) === "stage"`, "Escape: back in the pane");
+  // Any command that moves the keyboard, from the palette: it stays where the command put it.
+  await t.key("Ctrl+Shift+P");
+  await t.until(`!!document.querySelector(".palette")`, "the palette");
+  await t.type("Focus the next area");
+  await t.until(`document.querySelector(".palette li[role=option].sel")?.textContent.includes("Focus the next area")`, "the command listed");
+  await t.key("Enter");
+  await t.until(`!document.querySelector(".palette") && (${where}) === "sidebar"`, "the next area from the palette");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await t.js(where), "sidebar", "the pane didn't take the keyboard back from F6");
+  await t.click(".stage .leaf-body");
+  await t.until(`(${where}) === "stage"`, "back in the pane");
+});
+step("Shift+arrows point at Settings' sections and on into Conversations' folders", async (t) => {
+  const active = `document.activeElement?.textContent`;
+  // Settings: only the pointer moves; Escape gives the keyboard back, and Settings stays; Enter goes there.
+  await t.key("Ctrl+Shift+,");
+  await t.until(`document.activeElement?.closest(".settings-tabs")?.isConnected`, "Settings' first section");
+  const section = `document.querySelector(".settings-tabs .active").textContent`;
+  const first = await t.js(section);
+  await t.key("Shift+ArrowRight");
+  const second = await t.js(active);
+  assert.notEqual(second, first, "the pointer on the next section");
+  assert.equal(await t.js(section), first, "pointing doesn't switch");
+  await t.key("Escape");
+  await t.until(`${active} === ${JSON.stringify(first)}`, "Escape: the keyboard back");
+  assert.ok(await t.js(`!!document.querySelector(".settings-tabs")`), "Settings still open");
+  await t.key("Shift+ArrowRight");
+  await t.key("Enter");
+  await t.until(`${section} === ${JSON.stringify(second)}`, "Enter: that section");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".settings-tabs")`, "Escape: Settings closed");
+  // Conversations: from the search box, down the folders; Enter narrows to it, the keyboard in the search.
+  await t.key("Ctrl+Shift+O");
+  await t.until(`document.activeElement?.matches(".sessions input[type=search]")`, "the search box");
+  await t.key("Shift+ArrowDown");
+  assert.ok(await t.js(`document.activeElement === document.querySelectorAll(".vs-nav .nav-item")[1]`), "the pointer on the first folder");
+  assert.ok(await t.js(`document.querySelector(".vs-nav .nav-item").getAttribute("aria-current") === "true"`), "pointing doesn't narrow");
+  await t.key("Enter");
+  await t.until(`document.querySelectorAll(".vs-nav .nav-item")[1].getAttribute("aria-current") === "true" && document.activeElement?.matches(".sessions input[type=search]")`, "the folder, the keyboard in the search");
+  // Up past the list's top: the sidebar.
+  await t.key("Shift+ArrowUp");
+  await t.key("Shift+ArrowUp");
+  assert.ok(await t.js(`!!document.activeElement?.closest(".sidebar")`), "on up into the sidebar");
+  await t.key("Escape");
+  await t.until(`document.activeElement?.matches(".sessions input[type=search]")`, "Escape: back in the search");
+  await t.key("Ctrl+Shift+1");
+  await t.until(`!document.querySelector(".sessions")`, "back in a workspace");
 });
 step("the palette says when nothing matches", async (t) => {
   await t.key("Ctrl+Shift+P");

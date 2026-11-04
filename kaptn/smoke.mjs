@@ -271,6 +271,10 @@ if (process.env.KAPTN_STATE_DIR) {
   // The layout as saved: what a restart brings back. A pane closed takes the name it was given along.
   const saved = JSON.parse(readFileSync(join(process.env.KAPTN_STATE_DIR, "layout.json"), "utf8"));
   assert(!(String(gone) in (saved.names ?? {})), `a closed pane's name is forgotten: ${JSON.stringify(saved.names)}`);
+  // The user's clock is kept for after the restart (daily watches, no window open yet).
+  b.send({ t: "offset", offset: 120, rid: 39 });
+  await b.until(() => b.msgs.find((m) => m.rid === 39));
+  assert.equal(JSON.parse(readFileSync(join(process.env.KAPTN_STATE_DIR, "clock.json"), "utf8")), 120);
   b.ws.close();
   process.kill(info.pid); // as abrupt as a reboot: nothing gets to save on the way out
   await new Promise((r) => setTimeout(r, 1000));

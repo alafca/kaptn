@@ -448,15 +448,7 @@ fn started(dir: &Path) -> Option<String> {
 fn chrono_id() -> String {
     let secs = now_ms() / 1000;
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
-    // Civil date from days since 1970 (Howard Hinnant's algorithm), UTC.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (y, m, d) = crate::resume::civil(days);
     format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
@@ -1235,11 +1227,11 @@ pub fn input_for(flow: &Flow, typed: &str, file: Option<&str>, cwd: &Path) -> an
 /// The files `git status` says are changed in `cwd` (none if it isn't a repo), each with a hash of
 /// its contents ("path\thash"): an edit to a file that was already changed shows too.
 fn changed_files(cwd: &Path) -> Vec<String> {
-    let out = std::process::Command::new("git").args(["status", "--porcelain", "--untracked-files=all"]).current_dir(cwd).output();
+    let out = crate::worktrees::as_user(cwd).args(["status", "--porcelain", "--untracked-files=all"]).output();
     let paths: Vec<String> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.get(3..).unwrap_or_default().trim_matches('"').to_string()).collect()).unwrap_or_default();
     paths.into_iter().map(|p| {
-        let hash = std::fs::read(cwd.join(&p)).map_or(0, |b| b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ *x as u64).wrapping_mul(0x100_0000_01b3)));
-        format!("{p}\t{hash:016x}")
+        let hash = std::fs::read(cwd.join(&p)).map_or("0".repeat(16), |b| crate::agents::fnv(&b));
+        format!("{p}\t{hash}")
     }).collect()
 }
 

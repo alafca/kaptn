@@ -18,6 +18,19 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// The date (year, month, day) `days` days after 1970-01-01, without a date crate: Howard Hinnant's
+/// civil-from-days.
+pub fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
 /// When `pane` (an agent that just finished) can continue, if it stopped on a usage limit.
 /// Only the agent's own reported numbers count: guessing from screen text misfires on ordinary
 /// replies (e.g. "add rate limiting") and on old messages still on screen.

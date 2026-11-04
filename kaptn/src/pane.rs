@@ -891,7 +891,7 @@ fn drive_path(p: &str) -> Option<String> {
 }
 
 /// `%20` → space, etc. None on a malformed escape or invalid UTF-8.
-fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut it = s.bytes();
     while let Some(b) = it.next() {

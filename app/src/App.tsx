@@ -6,7 +6,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client, MAC } from "./client";
 import { terminals } from "./terminals";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, norm, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
@@ -40,10 +40,10 @@ import { isDirty, sameFile, type FlowView } from "./flowModel";
 import { isPlain, isSide, notesOf, ofSide, sideOf, type SideKind } from "./sideViews";
 import { store, stored, useLatest, useStoredFlag } from "./util";
 
-/** What the new-pane picker remembers of a workspace (picks.ts), newest first. */
-function storedPicks(ws: string): Picked[] {
+/** What the new-pane picker remembers of a place (picks.ts), newest first. */
+function storedPicks(place: string): Picked[] {
   try {
-    const list: unknown = JSON.parse(stored(`picks:${ws}`, "[]"));
+    const list: unknown = JSON.parse(stored(`picks:${norm(place)}`, "[]"));
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
@@ -173,8 +173,8 @@ function useStartHome(layout: Layout | null, home: () => void) {
   }, [layout, home]);
 }
 
-/** A main view's first control (the designer itself). */
-const PAGE_STOP = ".page-body .factory, .page-body input, .page-body button, .page-body textarea";
+/** A main view's first control (the designer itself), past its own list (the pointer's). */
+const PAGE_STOP = ".page-body .factory, .page-body input, .page-body button:not(.vs-nav *), .page-body textarea";
 /** F6's areas, in order: where each one puts the keyboard (the stage: the focused pane). */
 const AREAS: [string, string][] = [
   [".sidebar", ".sidebar .workspace.active, .sidebar .action.on"],
@@ -279,7 +279,15 @@ export default function App() {
 
   // ---- panes ----
 
-  /** New pane picker: the last few picked in this workspace (a terminal, an agent with its account:
+  /** Where picks are remembered: the workspace (a `cd` moves its folder, not its picks) and its folder
+   *  (they outlive a workspace closed and opened again); or a folder asked for (`cwd`). */
+  const pickPlaces = (cwd?: string) => {
+    const w = activeWs(ref.current!);
+    return cwd ? [cwd] : [w.id, w.path].filter(Boolean);
+  };
+  /** The picks of the first of `places` that has any. */
+  const picksAt = (places: string[]) => places.map(storedPicks).find((l) => l.length) ?? [];
+  /** New pane picker: the last few picked in this folder (a terminal, an agent with its account:
    *  picks.ts), then the shell, then each agent that has an account (set up in settings). An agent
    *  with several accounts asks a second time: which account. Enter takes the first row. */
   const pickAgent = (title: string, then: (id: number) => void, o: Opts = {}) => {
@@ -287,9 +295,7 @@ export default function App() {
     const ready = agents.filter((a) => accounts.some((x) => x.agent === a.id));
     const worktree = !!o.worktree || o.issue !== undefined;
     // Those that can still start: an account not removed since; no terminal for an issue.
-    // The workspace it's for: the one on its folder (an issue's; none open there: nothing picked there).
-    const ws = o.cwd === undefined ? activeWs(ref.current!) : ref.current!.workspaces[wsAt(o.cwd)];
-    const picks = (ws ? storedPicks(ws.id) : []).filter((p) => (p.cmd ? o.issue === undefined : accounts.some((x) => x.id === p.account)));
+    const picks = picksAt(pickPlaces(o.cwd)).filter((p) => (p.cmd ? o.issue === undefined : accounts.some((x) => x.id === p.account)));
     const shown = (p: Picked) => (p.cmd ? p.name : `${p.name} · ${accounts.find((x) => x.id === p.account)?.name}`);
     const again = (p: Picked) => runAgent({ label: p.name, agent: p.agent, account: p.account, cmd: p.cmd, ...o }, then);
     const rest: Item[] = [
@@ -311,17 +317,16 @@ export default function App() {
     const top: Item[] = picks.slice(0, 4).map((p) => ({ label: shown(p), hint: p.cmd ? p.cmd.join(" ") : "Agent", group: "Recent", run: () => again(p) }));
     setModal({ title, items: [...top, ...rest.map((i) => ({ ...i, group: "Everything" }))], start: 0 });
   };
-  /** The terminals installed here (the daemon looks), to run one in the new pane: the one last used
-   *  in this workspace first, marked. */
+  /** The terminals installed here (the daemon looks), to run one in the new pane: the one last picked
+   *  in this folder first, marked. */
   const pickTerminal = (then: (id: number) => void, worktree: boolean) =>
     void client.request({ t: "shells" }).then(({ shells }) => {
-      const key = `terminal:${activeWs(ref.current!).id}`;
-      const last = stored(key, "");
+      const last = picksAt(pickPlaces()).find((p) => p.cmd)?.name;
       const sorted = [...shells].sort((a, b) => +(b.name === last) - +(a.name === last));
       const items = sorted.map((s) => ({
         label: s.name,
         hint: (s.name === last ? "★ Last used here · " : "") + s.cmd.join(" "),
-        run: () => (store(key, s.name), runAgent({ label: s.name, cmd: s.cmd, worktree }, then)),
+        run: () => runAgent({ label: s.name, cmd: s.cmd, worktree }, then),
       }));
       setModal({ title: "Which terminal?", items, start: 0 });
     }, report);
@@ -341,13 +346,13 @@ export default function App() {
     });
   };
   const runAgent = async (c: Choice, then: (id: number) => void) => {
-    const ws = activeWs(ref.current!);
-    const cwd = c.cwd ?? ws.path;
+    const cwd = c.cwd ?? activeWs(ref.current!).path;
+    // Now: the user may move on while it starts.
+    const places = pickPlaces(c.cwd);
     const m = await client.request({ t: "spawn", agent: c.agent, account: c.account, cwd: cwd || undefined, session: c.session, worktree: c.worktree, issue: c.issue, cmd: c.cmd, terminal: !!c.cmd, cols: 80, rows: 24 }).catch(report);
     if (!m) return;
-    // A pick of the user's that started (not a conversation continued, nor an issue's agent), for the
-    // picker in the workspace it was made in (the user may have moved on meanwhile).
-    if (!c.session && c.issue === undefined) store(`picks:${ws.id}`, JSON.stringify(remember(storedPicks(ws.id), { name: c.label, agent: c.agent, account: c.account, cmd: c.cmd })));
+    // A pick of the user's that started (not a conversation continued, nor an issue's agent), for the picker.
+    if (!c.session && c.issue === undefined) for (const p of places) store(`picks:${norm(p)}`, JSON.stringify(remember(storedPicks(p), { name: c.label, agent: c.agent, account: c.account, cmd: c.cmd })));
     setPanes((p) => ({ ...p, [m.id]: paneInfo(m) }));
     then(m.id);
   };
@@ -789,8 +794,7 @@ export default function App() {
     // Shown on the Captain view, so the change is seen.
     toggleCaptainList: () => (go("captain"), toggleCaptainList()),
     moveFocus: onStage(moveFocus),
-    // After the palette (when that's where it's run from) gives the keyboard back.
-    point: (axis, d) => setTimeout(() => point(axis, d), 0),
+    point,
     // The keyboard goes with it, from a row too (the pointer's, F6's), which would keep it.
     cyclePane: onStage((d: number) => (update((l) => cyclePane(l, d)), setTimeout(focusShown, 0))),
     movePane: onStage(movePane),
@@ -900,7 +904,7 @@ export default function App() {
       const c = modal.confirm;
       return <Confirm key={modalKey} title={c.title} body={c.body} confirm={c.action} onConfirm={c.run} onClose={closeModal} />;
     }
-    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...[...continueIn(focused(layout)), ...shipItems(focused(layout))].map((c) => ({ ...c, group: "Pane" })), ...listed]} onClose={closeModal} />;
+    if ("commands" in modal) return <Palette key={modalKey} title="Commands" filter items={[...[...continueIn(focused(layout)), ...shipItems(focused(layout))].map((c) => ({ ...c, group: "Pane" })), ...listed.map((c) => ({ ...c, run: () => void setTimeout(c.run, 0) }))]} onClose={closeModal} />; // a command runs once the palette has given the keyboard back: it may move it
     return <Palette key={modalKey} title={modal.title} start={modal.start} filter={modal.filter} items={modal.items} onClose={closeModal} />;
   };
 

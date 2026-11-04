@@ -1,10 +1,11 @@
 // The keyboard pointer (Shift+arrows): Up and Down walk the sidebar's rows (Home, the Captain, the
-// workspaces, the views under them), Left and Right the tabs (a workspace's; a view's own, as
-// Flows' and the Captain's). Only the pointer moves (the row takes the keyboard, its focus ring
-// shows where); Enter goes there, Escape goes back.
+// workspaces, the views under them) and on into a view's own list (Conversations' folders, Memory's
+// files), Left and Right the tabs (a workspace's; a view's own, as Flows' and the Captain's;
+// Settings' sections). Only the pointer moves (the row takes the keyboard, its focus ring shows
+// where); Enter goes there, Escape goes back.
 import { MAC } from "./client";
 
-const ROWS = { y: ".sidebar .action, .sidebar .workspace", x: ".tabs .tab-label, .page-tabs [role=tab]" };
+const ROWS = { y: ".sidebar .action, .sidebar .workspace, .page .vs-nav .nav-item", x: ".tabs .tab-label, .page-tabs [role=tab], .settings-tabs [role=tab]:not(:disabled)" };
 /** Where Shift+arrows are the field's own: they select text (a terminal's own field isn't one), or
  *  move a flow's selected steps. */
 const EDITABLE = "textarea:not(.xterm-helper-textarea), [contenteditable=true], .react-flow__node, .react-flow__nodesselection-rect";
@@ -17,12 +18,14 @@ let origin: HTMLElement | null = null;
 // Leaving the pointer any other way (a click, Tab, F6) ends it.
 document.addEventListener("focusin", (e) => e.target !== pointed && (pointed = null));
 
-/** The pointer moved by `d` along `axis`: from the row it's on, else from the current one. */
+/** The pointer moved by `d` along `axis`, among the rows of the pop-up that's open if one is: from
+ *  the row it's on, else from the current one (a view's own over the sidebar's). */
 export function point(axis: keyof typeof ROWS, d: number) {
-  const rows = [...document.querySelectorAll<HTMLElement>(ROWS[axis])];
+  const rows = [...(document.querySelector("dialog[open]") ?? document).querySelectorAll<HTMLElement>(ROWS[axis])];
   if (!rows.length) return;
   const on = rows.indexOf(document.activeElement as HTMLElement);
-  const from = on >= 0 ? on : rows.findIndex((r) => r.matches("[aria-current=true], [aria-selected=true]"));
+  const current = rows.filter((r) => r.matches("[aria-current=true], [aria-selected=true]")).pop();
+  const from = on >= 0 ? on : current ? rows.indexOf(current) : -1;
   if (!pointed) origin = document.activeElement as HTMLElement | null;
   pointed = rows[Math.min(rows.length - 1, Math.max(0, from + d))];
   pointed.focus();
@@ -37,8 +40,21 @@ export function pointEnds(e: KeyboardEvent, shown: () => void) {
   if (e.key === "Escape" && origin?.isConnected && origin !== document.body) return (origin.focus(), true);
   setTimeout(() => {
     const a = document.activeElement;
-    if (!a || a === document.body || a.closest(".sidebar, .tabs, .page-tabs")) shown();
+    if (!a || a === document.body || a.closest(".sidebar, .tabs, .page-tabs, .vs-nav")) shown();
   }, 0);
+  return true;
+}
+
+/** The pointer in a pop-up that keeps kaptn's keys away (Settings): whether it took the key. Enter
+ *  stays the row's own (it goes there, the keyboard staying on it). */
+export function pointInPopup(e: KeyboardEvent) {
+  const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  const plainShift = e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (d && plainShift && !selecting(e)) point("x", d);
+  else if (!pointEnds(e, () => {})) return false;
+  else if (e.key === "Enter") return true;
+  e.preventDefault();
+  e.stopPropagation();
   return true;
 }
 

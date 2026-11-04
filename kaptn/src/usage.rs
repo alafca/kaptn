@@ -396,19 +396,9 @@ fn local_day(unix: i64, offset: i32) -> String {
     chrono_day(SystemTime::UNIX_EPOCH + Duration::from_secs((unix + offset as i64 * 60).max(0) as u64))
 }
 
-/// "YYYY-MM-DD" for a time (UTC), without a date crate.
+/// "YYYY-MM-DD" for a time (UTC).
 fn chrono_day(t: SystemTime) -> String {
-    let days = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() / 86400;
-    // Civil-from-days (Howard Hinnant's algorithm).
-    let z = days as i64 + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
+    let (y, m, d) = crate::resume::civil((t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() / 86400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
@@ -416,7 +406,7 @@ fn chrono_day(t: SystemTime) -> String {
 fn parse_unix(ts: &str) -> Option<i64> {
     let (y, m, d) = (ts.get(0..4)?.parse::<i64>().ok()?, ts.get(5..7)?.parse::<i64>().ok()?, ts.get(8..10)?.parse::<i64>().ok()?);
     let (hh, mm, ss) = (ts.get(11..13)?.parse::<i64>().ok()?, ts.get(14..16)?.parse::<i64>().ok()?, ts.get(17..19)?.parse::<i64>().ok()?);
-    // Days-from-civil (inverse of the above).
+    // Days-from-civil (inverse of `resume::civil`).
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;

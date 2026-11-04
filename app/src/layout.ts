@@ -14,7 +14,7 @@ export type Layout = { workspaces: Workspace[]; workspace: string; names?: Recor
 export const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** Folders compare as the OS does (case and a trailing slash aside), as the daemon's do. */
-const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+export const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
 export const sameDir = (a: string, b: string) => norm(a) === norm(b);
 /** `path` is `root` or a folder inside it (as `sameDir` compares). */
 export const within = (path: string, root: string) => sameDir(path, root) || norm(path).startsWith(norm(root) + "\\");

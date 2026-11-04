@@ -32,14 +32,31 @@ pub struct Watch {
 /// ponytail: no watch runs more often than this, so watches can't burn the Captain's usage.
 pub const MIN_EVERY: u32 = 10;
 
-/// The user's clock before a window has said it (`St::offset`): daily watches wait for it.
-// ponytail: not kept across restarts; a daemon with no window open runs only the --every ones.
+/// The user's clock before any window has ever said it (`St::offset`): daily watches wait for it.
 pub const UNKNOWN_OFFSET: i32 = i32::MIN;
 
 static CHANGING: Mutex<()> = Mutex::new(());
 
 fn file() -> PathBuf {
     crate::state_dir().join("watches.json")
+}
+
+fn clock_file() -> PathBuf {
+    crate::state_dir().join("clock.json")
+}
+
+/// The user's clock as a window last said it, so daily watches run after a restart with no window
+/// open.
+// ponytail: across a summer-time change it's an hour off until a window opens.
+pub fn saved_offset() -> i32 {
+    crate::files::read_json(&clock_file()).unwrap_or(UNKNOWN_OFFSET)
+}
+
+/// A window says the user's clock (`offset` minutes east of UTC).
+pub fn set_offset(st: &St, offset: i32) {
+    if st.offset.swap(offset, Ordering::Relaxed) != offset {
+        crate::files::write_json(&clock_file(), &offset, "the user's clock");
+    }
 }
 
 pub fn list() -> Vec<Watch> {
