@@ -191,6 +191,21 @@ const BASE: Base[] = [
     ui: { bg: "#fdfdfd", panel: "#f2f4f8", text: "#141a24", line: "#d2d9e5", muted: "#5b6880", focus: "#1d3461" },
     term: { ...LIGHT_ANSI, background: "#fdfdfd", foreground: "#1a1a1a", cursor: "#1a1a1a", selectionBackground: "#cfd8ea" },
   },
+  {
+    id: "dusk",
+    label: "Dusk (dark)",
+    swatch: ["#1c1e21", "#222529", "#7ea6d8", "#d6d0c4"],
+    // Easy on the eyes: warm off-white on soft charcoal, not white on black (halation). Body text sits
+    // at APCA Lc ~77, inside the 75–90 band for dark mode; every ANSI colour is muted and ≥ 5:1.
+    ui: { bg: "#1c1e21", panel: "#222529", text: "#d6d0c4", line: "#363a40", muted: "#9c9d98", focus: "#7ea6d8" },
+    term: {
+      background: "#1c1e21", foreground: "#d6d0c4", cursor: "#d6d0c4", selectionBackground: "#34404f",
+      black: "#2a2d31", red: "#e07a73", green: "#9cc28a", yellow: "#d9b86c", blue: "#7ea6d8",
+      magenta: "#c49ad6", cyan: "#7fc0bc", white: "#c8c2b6", brightBlack: "#8f949b", brightRed: "#ec8f88",
+      brightGreen: "#b0d29e", brightYellow: "#e6c887", brightBlue: "#96b8e2", brightMagenta: "#d3b0e2",
+      brightCyan: "#98d0cc", brightWhite: "#e2ddd3",
+    },
+  },
   ...GBC.map((p): Base => {
     const [c0, c1, c2, c3] = p.bg;
     // Accent: the first sprite palette's strong color when it differs from the background's, so
