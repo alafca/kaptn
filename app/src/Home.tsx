@@ -93,9 +93,9 @@ export function Home(p: Props) {
             <Notepad note="home" notes={p.notes} label="Home's notepad" hint="The Captain and your agents can read and edit it too (kaptn note --home)." report={p.report} />
           </Box>
         </div>
-        <YourIssues covered={p.covered} onStart={p.onStartIssue} openUrl={p.openUrl} />
+        {__KAPTN_DEV__ && <YourIssues covered={p.covered} onStart={p.onStartIssue} openUrl={p.openUrl} />}
         <Folders {...p} {...s} />
-        <Watches {...p} />
+        {__KAPTN_DEV__ && <Watches {...p} />}
       </div>
       <CaptainCard {...p} {...s} />
     </Page>
@@ -226,6 +226,7 @@ function NoChat({ agents, accounts, onSetUp }: Pick<Props, "agents" | "accounts"
 function useLeftovers(panes: Panes, setFinished: (f: Finished[]) => void, report: (e: Error) => void) {
   const [trees, setTrees] = useState<Leftover[]>([]);
   const load = () => {
+    if (!__KAPTN_DEV__) return; // worktrees are the dev edition's
     client.request({ t: "worktrees" }).then((m) => setTrees(m.worktrees), report);
     client.request({ t: "finished" }).then((m) => setFinished(m.worktrees), report);
   };

@@ -502,7 +502,8 @@ fn mentions(st: &St, text: &str) -> Option<String> {
     for p in &projects {
         let name = Path::new(&p.path).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let groups = if p.groups.is_empty() { String::new() } else { format!(" (group {})", p.groups.join(", ")) };
-        for m in issue_mentions(text, &name, &p.path) {
+        // Issues are the dev edition's.
+        for m in issue_mentions(text, &name, &p.path).into_iter().filter(|_| crate::DEV) {
             if !known.contains(&m) {
                 known.push(m);
             }
@@ -846,7 +847,7 @@ fn command(st: &St, t: &Thread, token: &str) -> anyhow::Result<Command> {
     let config = account_dir.clone().unwrap_or_else(|| crate::agents::expand(&agent.default_dir));
     let home = dir();
     std::fs::create_dir_all(&home)?;
-    crate::files::write_atomic(&home.join(&h.instructions), include_str!("../../skill/CAPTAIN.md").as_bytes())?;
+    crate::files::write_atomic(&home.join(&h.instructions), crate::edition(include_str!("../../skill/CAPTAIN.md")).as_bytes())?;
     let settings = h.settings.as_ref().map(|(file, _)| home.join(file)).unwrap_or_default();
     if let Some((_, text)) = &h.settings {
         crate::files::write_atomic(&settings, text.replace("{state}", &crate::agents::root_glob(&crate::state_dir())).as_bytes())?;

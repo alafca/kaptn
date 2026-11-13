@@ -1,14 +1,17 @@
 // Every check, in one command. Run before committing.
 //   node check.mjs         lint, types, unit tests, daemon smoke test
 //   node check.mjs --e2e   …plus the end-to-end UI test (starts an isolated app; a few minutes)
-// Builds go to target/test, so a running kaptn (daemon or app) never blocks them.
+// Builds go to target/test, so a running kaptn (daemon or app) never blocks them. Everything runs as the
+// dev edition (KAPTN_DEV_EDITION: every feature, so every test); lint, unit tests and types also run
+// as the public one.
 import { execSync } from "node:child_process";
 import { globSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL(".", import.meta.url).pathname.replace(/^\/(\w:)/, "$1");
-const env = { ...process.env, CARGO_TARGET_DIR: join(root, "target", "test") };
+const env = { ...process.env, CARGO_TARGET_DIR: join(root, "target", "test"), KAPTN_DEV_EDITION: "1" };
+const pub = { KAPTN_DEV_EDITION: "" };
 const smokeState = mkdtempSync(join(tmpdir(), "kaptn-smoke-"));
 const flowsState = mkdtempSync(join(tmpdir(), "kaptn-flows-state-"));
 const steps = [
@@ -17,6 +20,9 @@ const steps = [
   ["rust lint", "cargo clippy -q --workspace --all-targets -- -D warnings", root],
   ["rust tests", "cargo test -q -p kaptn", root],
   ["types", "npx tsc --noEmit -p .", join(root, "app")],
+  ["rust lint (public)", "cargo clippy -q -p kaptn --all-targets -- -D warnings", root, pub],
+  ["rust tests (public)", "cargo test -q -p kaptn", root, pub],
+  ["window build (public)", `npx vite build --outDir "${join(root, "target", "test", "public-window")}" --emptyOutDir`, join(root, "app"), pub],
   ["ui lint", "npx eslint .", join(root, "app")],
   ...globSync("src/**/*.check.ts", { cwd: join(root, "app") }).map((f) => [f, `node ${f}`, join(root, "app")]),
   ["build", "cargo build -q --workspace --bin kaptn", root],

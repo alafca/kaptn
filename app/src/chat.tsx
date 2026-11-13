@@ -226,7 +226,7 @@ function useMentions({ panes, agents, known }: MentionSource, text: string, setT
   /** Where the `@` was whose list Escape closed. */
   const [closed, setClosed] = useState(-1);
   const t = typing(text, caret);
-  const issues = useMyIssues(!!t);
+  const issues = useMyIssues(!!t && __KAPTN_DEV__);
   const all: Mention[] = [
     ...(known?.groups.groups ?? []).map((g) => ({ token: g.name, label: g.name, hint: "group" })),
     ...(known?.projects ?? []).map((pr) => ({ token: basename(pr.path), label: basename(pr.path), hint: shortPath(pr.path) })),

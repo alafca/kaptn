@@ -10,14 +10,17 @@ import { captainPick, type Account, type Agent, type CaptainPick, type KaptnSett
 import { count, shortPath } from "./format";
 import { pointInPopup } from "./nav";
 import { RemoteAccess } from "./Remote";
+import { AgentSettings } from "./AgentSettings";
 
-// "Agent options" (AgentSettings.tsx) is hidden for now: not polished, and not a priority.
-const SECTIONS = ["general", "theme", "accounts", "trackers", "remote", "shortcuts"] as const;
-export type Section = (typeof SECTIONS)[number];
+const ALL_SECTIONS = ["general", "theme", "accounts", "agents", "trackers", "remote", "shortcuts"] as const;
+export type Section = (typeof ALL_SECTIONS)[number];
+/** Agent options, issue trackers and remote access are the dev edition's. */
+const SECTIONS = ALL_SECTIONS.filter((s) => __KAPTN_DEV__ || !["agents", "trackers", "remote"].includes(s));
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
   accounts: "Accounts",
+  agents: "Agent options",
   trackers: "Issue trackers",
   remote: "Remote access",
   shortcuts: "Keyboard shortcuts",
@@ -27,10 +30,10 @@ const SECTION_NAME: Record<Section, string> = {
 const TEXT_SIZES = [85, 90, 95, 100, 110, 120];
 
 /** kaptn's own themes, then the Game Boy Color's palettes. */
-const THEME_GROUPS: [string, typeof THEMES][] = [
+const THEME_GROUPS = ([
   ["kaptn", THEMES.filter((t) => !t.id.startsWith("gbc-"))],
   ["Retro palettes", THEMES.filter((t) => t.id.startsWith("gbc-"))],
-];
+] as [string, typeof THEMES][]).filter(([, themes]) => themes.length);
 
 /** An account that signs in: an agent's, or an issue tracker's. */
 export type Signable = Account | TrackerAccount;
@@ -177,6 +180,8 @@ export function Settings(props: {
               {section === "accounts" && (
                 <Accounts agents={props.agents} accounts={props.accounts} addAccount={props.addAccount} removeAccount={props.removeAccount} onLogin={beginLogin} />
               )}
+
+              {section === "agents" && <AgentSettings agents={props.agents} accounts={props.accounts} onSetUp={() => setSection("accounts")} />}
 
               {section === "trackers" && <Trackers sel={tracker} setSel={setTracker} onLogin={beginLogin} />}
 

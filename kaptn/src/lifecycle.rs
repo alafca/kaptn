@@ -278,9 +278,12 @@ pub async fn daemon() -> anyhow::Result<()> {
     layout::persist(&st);
     write_atomic(&info_path(), &serde_json::to_vec(&info)?)?;
     eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
-    let s = st.clone();
-    std::thread::spawn(move || crate::archive::watch(s));
-    crate::remote::apply(&st);
+    // Archiving worktrees and remote access are the dev edition's.
+    if crate::DEV {
+        let s = st.clone();
+        std::thread::spawn(move || crate::archive::watch(s));
+        crate::remote::apply(&st);
+    }
     let ticking = st.clone();
     tokio::spawn(async move {
         loop {

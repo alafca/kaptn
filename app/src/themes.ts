@@ -240,7 +240,9 @@ const BASE: Base[] = [
   }),
 ];
 
-export const THEMES: Theme[] = BASE.map(finish);
+/** The Game Boy Color's palettes are the dev edition's (outside Vite, as the checks run: all of them). */
+const gbc = typeof __KAPTN_DEV__ === "undefined" || __KAPTN_DEV__;
+export const THEMES: Theme[] = BASE.filter((t) => gbc || !t.id.startsWith("gbc-")).map(finish);
 
 export const themeById = (id: string) => THEMES.find((t) => t.id === id) ?? THEMES[0];
 

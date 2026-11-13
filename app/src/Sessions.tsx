@@ -74,8 +74,9 @@ export function Conversations(p: Props) {
   const [sel, setSel] = useState(0);
   const [archived, setArchived] = useState<Archived[] | null>(null);
   useEffect(() => void client.request({ t: "sessions" }).then((m) => setAll(m.sessions), p.report), []);
-  // Read again each time they're opened: kaptn may have archived one since.
-  const loadArchived = () => void client.request({ t: "archives" }).then((m) => setArchived(m.archived), p.report);
+  // Read again each time they're opened: kaptn may have archived one since. Worktrees are the dev
+  // edition's.
+  const loadArchived = () => void (__KAPTN_DEV__ && client.request({ t: "archives" }).then((m) => setArchived(m.archived), p.report));
   useEffect(loadArchived, []);
   const unarchive = (a: Archived) => void client.request({ t: "archivedremove", at: a.at }).then(() => setArchived((l) => l?.filter((x) => x.at !== a.at) ?? null), p.report);
 
@@ -191,11 +192,13 @@ function FolderNav({ all, folder, setFolder, archivedOpen, setArchivedOpen, arch
           <span className="nav-sub">{shortPath(f.cwd)}</span>
         </button>
       ))}
-      <button className={"nav-item arch-nav" + (archivedOpen ? " on" : "")} aria-current={archivedOpen} onClick={() => setArchivedOpen(true)}>
-        <span className="nav-name">Archived worktrees</span>
-        <span className="nav-count">{archived?.length}</span>
-        <span className="nav-sub">Archived once their pull request was done</span>
-      </button>
+      {__KAPTN_DEV__ && (
+        <button className={"nav-item arch-nav" + (archivedOpen ? " on" : "")} aria-current={archivedOpen} onClick={() => setArchivedOpen(true)}>
+          <span className="nav-name">Archived worktrees</span>
+          <span className="nav-count">{archived?.length}</span>
+          <span className="nav-sub">Archived once their pull request was done</span>
+        </button>
+      )}
     </nav>
   );
 }

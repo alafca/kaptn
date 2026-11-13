@@ -57,6 +57,9 @@ export function chordMatches(keys: string, e: KeyboardEvent) {
   return mods && e.code === codeOf(key);
 }
 
+/** A command of the dev edition only: in the public one, neither listed nor on a key. */
+const dev = (c: Command): Command => (__KAPTN_DEV__ ? c : { ...c, keys: undefined, hidden: true });
+
 /** What the keyboard can do, given the actions. */
 type CommandActions = {
   palette: () => void;
@@ -109,21 +112,20 @@ export function commands(a: CommandActions) {
     home: { label: "Home", group: go, keys: K.home, run: () => a.go("home") },
     captain: { label: "Captain", group: go, keys: K.captain, run: () => a.go("captain") },
     conversations: { label: "Conversations", group: go, keys: K.conversations, run: () => a.go("conversations") },
-    issues: { label: "Issues", group: go, run: () => a.go("issues") },
-    // hidden for now (only its shortcut opens it), as in the sidebar
-    memory: { label: "Memory", group: go, keys: K.memory, run: () => a.go("memory"), hidden: true },
+    issues: dev({ label: "Issues", group: go, run: () => a.go("issues") }),
+    memory: dev({ label: "Memory", group: go, keys: K.memory, run: () => a.go("memory") }),
     usage: { label: "Usage", group: go, keys: K.usage, run: () => a.go("usage") },
-    flows: { label: "Flows", group: go, run: () => a.go("flows") },
-    runs: { label: "Flow runs", group: go, run: () => a.go("runs") },
+    flows: dev({ label: "Flows", group: go, run: () => a.go("flows") }),
+    runs: dev({ label: "Flow runs", group: go, run: () => a.go("runs") }),
     pickWorkspace: { label: "Go to workspace…", group: go, run: a.pickWorkspace },
     pointUp: { label: "Point up the sidebar (Enter goes there)", group: go, keys: "Shift+ArrowUp", run: () => a.point("y", -1) },
     pointDown: { label: "Point down the sidebar (Enter goes there)", group: go, keys: "Shift+ArrowDown", run: () => a.point("y", 1) },
     splitRight: { label: "Split right", group: pane, keys: K.right, run: () => a.split("right") },
     splitDown: { label: "Split down", group: pane, keys: K.down, run: () => a.split("down") },
-    worktreePane: { label: "New pane in a worktree…", group: pane, run: a.worktreePane },
+    worktreePane: dev({ label: "New pane in a worktree…", group: pane, run: a.worktreePane }),
     renamePane: { label: "Rename pane", group: pane, run: a.renamePane },
-    changes: { label: "Changes", group: pane, keys: K.changes, run: a.changes },
-    files: { label: "Files", group: pane, keys: K.files, run: a.files },
+    changes: dev({ label: "Changes", group: pane, keys: K.changes, run: a.changes }),
+    files: dev({ label: "Files", group: pane, keys: K.files, run: a.files }),
     closePane: { label: "Close pane", group: pane, keys: K.close, run: a.closePane },
     prevPane: { label: "Focus the previous pane", group: pane, keys: "Shift+Alt+ArrowLeft", run: () => a.cyclePane(-1) },
     nextPane: { label: "Focus the next pane", group: pane, keys: "Shift+Alt+ArrowRight", run: () => a.cyclePane(1) },

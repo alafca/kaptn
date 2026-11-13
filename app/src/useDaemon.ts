@@ -96,7 +96,7 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
     client.onOpen = async () => {
       client.request({ t: "agents" }).then((am) => setAgentInfo({ agents: am.agents, accounts: am.accounts }), fail);
       client.request({ t: "settings" }).then((sm) => setSettings(sm.settings), fail);
-      client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
+      if (__KAPTN_DEV__) client.request({ t: "flowruns" }).then((rm) => setRuns((rs) => ({ ...rs, ...Object.fromEntries(rm.runs.map((r) => [r.id, r])) })), fail);
       client.request({ t: "captainthreads" }).then((m) => setThreads(m.threads), fail);
       client.request({ t: "alerts" }).then((m) => setAlerts(m.alerts), fail);
       client.request({ t: "watches" }).then((m) => setWatches(m.watches), fail);

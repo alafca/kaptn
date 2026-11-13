@@ -1228,8 +1228,8 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
 });
 step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
-  // Hidden for now: not in the sidebar; its shortcut opens it.
-  assert.ok(!(await t.js(`[...document.querySelectorAll(".sidebar .action")].some((e) => e.textContent.trim() === "Memory")`)), "Memory isn't in the sidebar");
+  // The dev edition's (the one tested): in the sidebar, and on its shortcut.
+  assert.ok(await t.js(`[...document.querySelectorAll(".sidebar .action")].some((e) => e.textContent.trim() === "Memory")`), "Memory in the sidebar");
   await t.key("Ctrl+Shift+M");
   const nav = `[...document.querySelectorAll(".memory .nav-head")].map((e) => e.textContent).join("|")`;
   await t.until(`${nav} === "This folder folder-ws|Fake e2e"`, "the folder's group, then the account's");

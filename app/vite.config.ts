@@ -7,6 +7,9 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // The dev edition (KAPTN_DEV_EDITION set when it's built): the unpolished features too. The public
+  // one leaves them out (their code is dropped from the bundle as unreachable).
+  define: { __KAPTN_DEV__: JSON.stringify(!!process.env.KAPTN_DEV_EDITION) },
   // The window loads from disk, not a network: one ~800 kB chunk (xterm, React) costs a few ms of
   // parsing. The orchestrator loads apart (App.tsx).
   build: { chunkSizeWarningLimit: 1000 },

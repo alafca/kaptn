@@ -16,11 +16,15 @@ kaptn pane list                                   # every pane: id, state, agent
 kaptn pane spawn --agent codex --prompt "…"       # a new agent pane with a task; prints its id
          [--account work] [--cwd <folder>]        #   account by name (default: the agent's only one)
          [--name reviewer] [--tab]                #   its name in the window; a tab of its own
+<!-- dev -->
          [--worktree]                             #   its own worktree beside the repo (branch kaptn/<agent>-<id>):
                                                   #   it edits apart from you; the user merges it when closing the pane
+<!-- /dev -->
          [--read-only]                            #   it can't change files, but for its answer (reviews, research)
          [--session <id>]                         #   continues a past conversation (kaptn home sessions)
+<!-- dev -->
          [--issue <number>]                       #   works on that issue of the folder's repo, in a worktree of its own
+<!-- /dev -->
 kaptn pane spawn                                  # a shell pane
 kaptn pane wait <id> [--timeout 20m]              # until it finished (exit 0), needs the user (2), timed out (3), closed (4)
 kaptn pane wait <id> <id>… [--any]                # several: a line per pane; --any: just the first to end
@@ -29,19 +33,23 @@ kaptn pane send <id> "…"                          # a follow-up message (Enter
 kaptn pane read <id> [--lines 80]                 # its screen as text, when you need to see what it's doing
 kaptn pane wait <id> --text "…"                   # (shells) until that text shows after what you last sent
 kaptn pane close <id>
+<!-- dev -->
 kaptn pane diff <id>                              # what it changed (its worktree, or its folder's uncommitted changes)
 kaptn pane commit <id> -m "…" | push <id>         # a worktree pane: commit all it changed, as the user; push its branch
 kaptn pane pr <id> [--title "…" --body "…"]       # a pull request of its pushed branch (gh); prints its address
+<!-- /dev -->
 kaptn pane accounts                               # which accounts each agent has
 kaptn pane usage                                  # each account's limits, before you start a big job
 kaptn home projects [--group <name>]              # the user's projects: folder, last active, agents, panes, branch, groups
 kaptn home workspaces | open <folder>             # workspaces; the one for a folder (made if there's none)
 kaptn home sessions [--folder <dir>]              # past conversations, to continue one with --session
+<!-- dev -->
 kaptn home archived                               # worktrees archived once their PR was merged (the user restores them)
 kaptn home issues [--mine] [--label x] [--search "…"] [--folder <dir>]
                                                   # a repo's open issues (GitHub, GitLab)
 kaptn home issue [<number>] [--folder <dir>]      # an issue with its comments; no number: the one your pane was started for
 kaptn home my-issues                              # issues assigned to the user, every account's, with their workspace folder
+<!-- /dev -->
 kaptn note                                        # your workspace's notepad, which the user keeps and sees in kaptn
 kaptn note add "…" | set "…"                      #   a line added at its end | all of it replaced (set, no text: stdin)
          [--home | --workspace <name>]            #   Home's notepad, or another workspace's
@@ -50,6 +58,7 @@ kaptn note add "…" | set "…"                      #   a line added at its en
 The notepad is the user's: read it when they point you to it, add to it when they ask (or to leave
 them a short note of something they must not miss), and don't rewrite what they wrote unless asked.
 
+<!-- dev -->
 For a change that warrants a second look (risky, broad, easy to get subtly wrong), a flow runs a
 team for you: `kaptn flow run review "<task>" --set check="<the repo's test command>"` implements,
 runs the tests while Codex and Claude review, fixes what they found and checks again
@@ -59,6 +68,7 @@ times the time and usage. Then
 docs/FLOWS.md in kaptn's repo; `kaptn flow check <file>` says whether it's fine). Checkpoints are the
 user's to answer, not yours.
 
+<!-- /dev -->
 Add `--json` to any command for the daemon's reply as JSON. When `wait` says `needs`, it also says
 what for when the agent told kaptn ("permission to use Bash").
 

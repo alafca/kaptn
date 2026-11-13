@@ -300,7 +300,7 @@ export default function App() {
     const again = (p: Picked) => runAgent({ label: p.name, agent: p.agent, account: p.account, cmd: p.cmd, ...o }, then);
     const rest: Item[] = [
       ...(o.issue !== undefined ? [] : [{ label: "Terminal…", hint: "PowerShell, cmd… (those installed here)", run: () => pickTerminal(then, worktree) }]),
-      ...(worktree ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
+      ...(worktree || !__KAPTN_DEV__ ? [] : [{ label: "Flow pane", hint: "A team of agents on one task", run: () => setModal({ flows: then }) }]),
       ...ready.map((a) => {
         const mine = accounts.filter((x) => x.agent === a.id);
         return {
@@ -726,7 +726,7 @@ export default function App() {
         { ...cmd.renamePane, run: () => setRenaming({ kind: "pane", id: String(id) }) },
         ...(custom ? [{ label: "Clear pane name", run: () => applyRename({ kind: "pane", id: String(id) }, "") }] : []),
         ...continueIn(id),
-        ...(sideable(id) ? [{ ...cmd.changes, run: () => void openSide("changes", id) }, { ...cmd.files, run: () => void openSide("files", id) }] : []),
+        ...(sideable(id) && __KAPTN_DEV__ ? [{ ...cmd.changes, run: () => void openSide("changes", id) }, { ...cmd.files, run: () => void openSide("files", id) }] : []),
         { label: "Reload", run: () => reloadPane(id) },
         ...shipItems(id),
         cmd.splitRight,

@@ -115,8 +115,32 @@ fn send(st: &St, by: Caller, p: &Arc<Pane>, text: &str, enter: bool) -> Msg {
 /// How many levels of helpers: the user's agent starts helpers, which can start their own, no deeper.
 const MAX_DEPTH: usize = 2;
 
+/// What a request belongs to, when that's the dev edition's alone (`crate::DEV`).
+pub(crate) fn dev_only(req: &Req) -> Option<&'static str> {
+    Some(match req {
+        Req::Spawn(s) if s.worktree => "a worktree pane",
+        Req::Spawn(s) if s.issue.is_some() => "working on an issue",
+        Req::Changes { .. } | Req::Commits { .. } | Req::Diff { .. } => "a pane's changes",
+        Req::Files { .. } | Req::FileRead { .. } | Req::FileWrite { .. } | Req::Undo { .. } | Req::OpenIn { .. } => "the files pane",
+        Req::Trackers { .. } | Req::TrackerAdd { .. } | Req::TrackerRemove { .. } | Req::TrackerLink { .. } | Req::Issues { .. } | Req::MyIssues | Req::Issue { .. } => "issues",
+        Req::RemoteStatus | Req::RemoteServe { .. } | Req::PairStart { .. } | Req::DeviceSet { .. } | Req::DeviceRemove { .. } | Req::DeviceMe | Req::PushKey | Req::PushSet { .. } => "remote access",
+        Req::WorktreeEnd { .. } | Req::Worktrees | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } | Req::Ship { .. } => "worktrees",
+        Req::Finished | Req::Archive { .. } | Req::Archives | Req::Restore { .. } | Req::ArchivedRemove { .. } | Req::PrKeep { .. } => "worktrees",
+        Req::Memory { .. } | Req::MemorySave { .. } => "memory",
+        Req::Config { .. } | Req::SetConfig { .. } | Req::OpenConfig { .. } => "agent options",
+        Req::WatchAdd { .. } | Req::WatchSet { .. } => "watches",
+        Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowBudget { .. } => "flows",
+        Req::FlowFiles { .. } | Req::FlowGet { .. } | Req::FlowCheck { .. } | Req::FlowSave { .. } | Req::FlowRename { .. } | Req::FlowDelete { .. } => "flows",
+        Req::FlowMerge { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. } => "flows",
+        _ => return None,
+    })
+}
+
 /// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
 pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
+    if let Some(what) = dev_only(&req).filter(|_| !crate::DEV) {
+        return Answer::Now(Msg::error(format!("{what} is in kaptn's dev edition, not this one")));
+    }
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
     Answer::Now(match req {
@@ -551,7 +575,9 @@ fn waited(p: &Pane, now: crate::pane::Status, text: Option<&str>) -> Option<Wait
 pub fn tick(st: &Arc<St>) {
     crate::switch::tick(st);
     crate::captain::tick(st);
-    crate::watches::tick(st);
+    if crate::DEV {
+        crate::watches::tick(st);
+    }
     let panes = st.all_panes();
     panes.iter().for_each(|p| p.tick());
     crate::wake::deliver(st);

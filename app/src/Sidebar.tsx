@@ -8,7 +8,7 @@ import { lasted } from "./format";
 import { activeWs, leaves, worst, type Layout, type Workspace } from "./layout";
 import { paneName, wsName, type Panes } from "./names";
 import type { Repo } from "./protocol";
-import { Anchor, BarChart3, ChevronRight, CircleDot, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
+import { Anchor, BarChart3, Brain, ChevronRight, CircleDot, History, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon, Workflow } from "lucide-react";
 import { Box, Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
@@ -54,12 +54,17 @@ function summary(states: (string | undefined)[]) {
 /** A pane's line under its workspace: its agent, and how long it's been working. */
 const paneMeta = (x: Panes[number] | undefined) => [x?.agent ?? "shell", x?.state === "working" && x.since && lasted(x.since)].filter(Boolean).join(" · ");
 
-/** The views under the workspaces: each row's icon, name and what it's for. Memory is hidden for
- *  now (not convincing yet, not a priority): only its shortcut opens it. */
+/** The views under the workspaces: each row's icon, name and what it's for. Issues, flows and
+ *  memory are the dev edition's. */
 const VIEWS = [
   ["conversations", History, "Conversations", `Past conversations from every account. Open one to continue it (${K.conversations})`],
-  ["issues", CircleDot, "Issues", "Your repositories' open issues (GitHub, GitLab): start an agent on one"],
-  ["flows", Workflow, "Flows", "Make flows (teams of agents), run them, and follow their runs"],
+  ...(__KAPTN_DEV__
+    ? ([
+        ["issues", CircleDot, "Issues", "Your repositories' open issues (GitHub, GitLab): start an agent on one"],
+        ["flows", Workflow, "Flows", "Make flows (teams of agents), run them, and follow their runs"],
+        ["memory", Brain, "Memory", `What agents read as standing instructions and notes (${K.memory})`],
+      ] as const)
+    : []),
   ["usage", BarChart3, "Usage", `Tokens and limits per account (${K.usage})`],
 ] as const;
 

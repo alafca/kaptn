@@ -59,10 +59,40 @@ const BUILD: &str = match option_env!("KAPTN_BUILD") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// `KAPTN_STATE_DIR` runs a separate daemon with its own state (tests, a second setup). A development
-/// window sets `KAPTN_DEV`: its daemon and state (`kaptn-dev`) stay apart from the installed kaptn's.
+/// The dev edition (built with `KAPTN_DEV_EDITION` set): everything, the unpolished features too
+/// (flows, issues, changes and files, watches, remote access, worktree panes, memory, agent options).
+/// The public one refuses their requests (`engine::dev_only`) and runs none of their background work.
+const DEV: bool = match option_env!("KAPTN_DEV_EDITION") {
+    Some(v) => !v.is_empty(),
+    None => false,
+};
+
+/// `text` (an agent's instructions) for this edition: the public one drops each block from a line
+/// `<!-- dev -->` to a line `<!-- /dev -->`; the dev one keeps them, the marker lines aside.
+fn edition(text: &str) -> String {
+    let mut dev = false;
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        match line.trim() {
+            "<!-- dev -->" => dev = true,
+            "<!-- /dev -->" => dev = false,
+            _ if DEV || !dev => out.push_str(line),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `KAPTN_STATE_DIR` runs a separate daemon with its own state (tests, a second setup). Each edition
+/// has its own (`kaptn`, `kaptn-dev`), and a development window, `KAPTN_DEV`, one apart from both.
 fn state_dir() -> PathBuf {
-    let name = if std::env::var_os("KAPTN_DEV").is_some() { "kaptn-dev" } else { "kaptn" };
+    let name = if std::env::var_os("KAPTN_DEV").is_some() {
+        "kaptn-local"
+    } else if DEV {
+        "kaptn-dev"
+    } else {
+        "kaptn"
+    };
     std::env::var_os("KAPTN_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().expect("no local data dir").join(name))
 }
 
@@ -119,5 +149,27 @@ fn main() -> anyhow::Result<()> {
             eprintln!("usage: kaptn (opens the window) | kaptn pane … (kaptn pane help) | kaptn flow … (kaptn flow help) | kaptn home … (kaptn home help) | kaptn note … (kaptn note help) | kaptn daemon | kaptn ensure | kaptn restart | kaptn notify <working|needs|done|idle>");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_edition_keeps_its_own_instructions() {
+        let text = "both\n<!-- dev -->\ndev only\n<!-- /dev -->\nboth again\n";
+        let want = if super::DEV { "both\ndev only\nboth again\n" } else { "both\nboth again\n" };
+        assert_eq!(super::edition(text), want);
+        // The shipped ones close every block they open.
+        for md in [include_str!("../../skill/CAPTAIN.md"), include_str!("../../skill/SKILL.md")] {
+            assert_eq!(md.matches("<!-- dev -->").count(), md.matches("<!-- /dev -->").count());
+        }
+    }
+
+    #[test]
+    fn the_public_edition_refuses_what_is_the_devs() {
+        let req: crate::protocol::Req = serde_json::from_value(serde_json::json!({"t": "flowruns"})).unwrap();
+        assert!(super::engine::dev_only(&req).is_some());
+        let req: crate::protocol::Req = serde_json::from_value(serde_json::json!({"t": "list"})).unwrap();
+        assert!(super::engine::dev_only(&req).is_none());
     }
 }

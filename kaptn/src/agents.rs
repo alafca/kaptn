@@ -445,8 +445,10 @@ pub fn account_env(agent: &Agent, account_dir: Option<PathBuf>) -> Vec<(String, 
 }
 
 /// What to run for `agent` with `account` (None = the agent's default config): command line and extra env.
-/// The kaptn skill: how an agent drives other panes (`kaptn pane …`).
-const SKILL: &str = include_str!("../../skill/SKILL.md");
+/// The kaptn skill: how an agent drives other panes (`kaptn pane …`), for this edition.
+fn skill_text() -> String {
+    crate::edition(include_str!("../../skill/SKILL.md"))
+}
 
 /// Puts the kaptn skill in the agent's skills folder (`<skills_dir>/kaptn/SKILL.md`), or brings the
 /// copy kaptn installed up to date. One the user edited stays as it is: `.installed` beside it holds
@@ -454,8 +456,8 @@ const SKILL: &str = include_str!("../../skill/SKILL.md");
 pub fn install_skill(agent: &str, config: &Path) {
     let Some(dir) = agent_skills_dir(agent, config) else { return };
     let (file, record) = (dir.join("kaptn").join("SKILL.md"), dir.join("kaptn").join(".installed"));
-    let current = std::fs::read(&file).ok();
-    if current.as_deref() == Some(SKILL.as_bytes()) {
+    let (skill, current) = (skill_text(), std::fs::read(&file).ok());
+    if current.as_deref() == Some(skill.as_bytes()) {
         return;
     }
     // No record yet: a copy from before records were kept, kaptn's own.
@@ -466,7 +468,7 @@ pub fn install_skill(agent: &str, config: &Path) {
     if !ours {
         return eprintln!("not updating {}: it was edited", file.display());
     }
-    let written = crate::files::write_atomic(&file, SKILL.as_bytes()).and_then(|_| crate::files::write_atomic(&record, fnv(SKILL.as_bytes()).as_bytes()));
+    let written = crate::files::write_atomic(&file, skill.as_bytes()).and_then(|_| crate::files::write_atomic(&record, fnv(skill.as_bytes()).as_bytes()));
     if let Err(e) = written {
         eprintln!("installing the kaptn skill in {}: {e}", file.display());
     }
@@ -571,11 +573,11 @@ mod tests {
         let cfg = std::env::temp_dir().join(format!("kaptn-skill-{}", std::process::id()));
         let skill = cfg.join("skills/kaptn/SKILL.md");
         install_skill("claude", &cfg);
-        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL, "skill in the account's skills dir");
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), skill_text(), "skill in the account's skills dir");
         std::fs::write(&skill, "an older kaptn's").unwrap();
         std::fs::write(cfg.join("skills/kaptn/.installed"), fnv(b"an older kaptn's")).unwrap();
         install_skill("claude", &cfg);
-        assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL, "kaptn's own copy is brought up to date");
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), skill_text(), "kaptn's own copy is brought up to date");
         std::fs::write(&skill, "my edits").unwrap();
         install_skill("claude", &cfg);
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), "my edits", "the user's edits stay");
