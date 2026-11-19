@@ -156,7 +156,7 @@ export function commands(a: CommandActions) {
     accounts: { label: "Agent accounts", group: app, run: () => a.settings("accounts") },
     nextTheme: { label: "Next theme", group: app, keys: K.theme, run: a.nextTheme },
     sidebar: { label: "Collapse or expand the sidebar", group: app, keys: K.sidebar, run: a.toggleSidebar },
-    captainList: { label: "Show or hide the Captain's chat list", group: app, keys: K.captainList, run: a.toggleCaptainList },
+    captainList: { label: "The Captain's chats", group: app, keys: K.captainList, run: a.toggleCaptainList },
     nextArea: { label: "Focus the next area (sidebar, tabs, panes)", group: app, keys: K.nextArea, run: () => a.cycleArea(1) },
     prevArea: { label: "Focus the previous area", group: app, keys: K.prevArea, run: () => a.cycleArea(-1) },
     palette: { label: "Command palette", group: app, keys: K.palette, run: a.palette, hidden: true },

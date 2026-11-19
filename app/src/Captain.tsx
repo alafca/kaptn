@@ -1,18 +1,18 @@
-// The Captain view: the chats with the Captain (an agent that runs kaptn for you, captain.rs), listed
-// on the left (pinned, then recent; the list can be hidden), the open one beside it with the message
-// box under it. Home has a card of the current chat; sending there opens this view. A second tab
-// holds the Captain's notepad.
+// The Captain view: the open chat with the Captain (an agent that runs kaptn for you, captain.rs),
+// its message box under it; the chats (pinned, then recent) in a menu from its title; beside it, when
+// opened, its crew: what waits for you, the agents it started and every step it took. Home has a card
+// of the current chat; sending there opens this view. A second tab holds the Captain's notepad.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Anchor, ArrowDown, ChevronRight, CircleAlert, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search } from "lucide-react";
+import { Anchor, ArrowDown, ChevronDown, ChevronRight, CircleAlert, Plus, RotateCcw, Search, Users, X } from "lucide-react";
 import { client } from "./client";
 import { K } from "./commands";
 import { Copy, Markdown } from "./md";
 import type { Account, CaptainEvent, Event, Listed } from "./protocol";
-import { approve, Ask, chatActions, Composer, firstLine, fold, helping, lastReply, read, saidIn, StateChip, stateOf, StopAllowing, turns, useKnown, type Acts, type ComposerProps, type Item, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
+import { approve, Ask, chatActions, Composer, firstLine, fold, helping, lastReply, pendingAsks, read, saidIn, StateChip, stateOf, StopAllowing, turns, useKnown, type Acts, type ComposerProps, type Item, type HelperItem, type Known, type Seen, type Shown, type ThreadState, type Tool, type Turn } from "./chat";
 import { arrowRows, Box, Dot, NeedsAccount, Page, Rename, rowKeys, STATE_LABEL, type Confirmation, type MenuItem } from "./widgets";
 import { ago, dateTime, plural, time } from "./format";
 import { basename } from "./layout";
-import { useLatest } from "./util";
+import { useLatest, useStoredFlag } from "./util";
 import { Notepad } from "./Notepad";
 
 type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
@@ -34,13 +34,16 @@ type Props = Pick<ComposerProps, "panes" | "agents" | "settings" | "report"> & {
   openUrl: (url: string) => void;
   menu: (e: React.MouseEvent | React.KeyboardEvent, items: MenuItem[]) => void;
   confirm: (c: Confirmation) => void;
-  /** The list of chats shown (the window remembers it); hidden, the chat takes the full width. */
+  /** The menu of chats open (from the chat's title, or its shortcut). */
   listOpen: boolean;
   toggleList: () => void;
+  closeList: () => void;
   /** Goes to a pane (an agent the Captain started). */
   onPane: (id: number) => void;
-  /** An agent a chat started, shown beside the chat (the window's; they're in no workspace). */
+  /** An agent a chat started, shown beside the chat (the window's; they're in no workspace), in the
+   *  crew's place; `hideHelper` puts the crew back. */
   helper?: React.ReactNode;
+  hideHelper?: () => void;
   /** The notepads (null: not read yet): the Captain's is "captain". */
   notes: Record<string, string> | null;
 };
@@ -98,7 +101,13 @@ export function Captain(p: Props) {
     if (v?.trim()) edit(id, { title: v });
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`.cap-thread[data-thread="${id}"]`)?.focus());
   };
-  const newChat = () => (p.setThread(null), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
+  // A chat picked from the menu, or a new one: the menu closes, the keyboard goes to its box.
+  const pick = (id: number | null) => (p.closeList(), p.setThread(id), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
+  const [crewOpen, toggleCrew] = useStoredFlag("captain-crew", "open");
+  // The menu is the chats tab's (opened on the notepad, it shows them); it's gone with the view.
+  useEffect(() => void (p.listOpen && setTab("chats")), [p.listOpen]);
+  const close = useLatest(p.closeList);
+  useEffect(() => () => close(), []);
   return (
     <Page
       title="Captain"
@@ -118,9 +127,15 @@ export function Captain(p: Props) {
         {tab === "notes" && <Notepad note="captain" notes={p.notes} label="The Captain's notepad" hint="The Captain reads and edits it too (kaptn note), in every chat." report={p.report} autoFocus />}
       </div>
       <div className="cap-body" hidden={tab !== "chats"}>
-        {p.listOpen && <ChatList panes={p.panes} threads={p.threads} current={p.thread} open={p.setThread} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onNew={newChat} onHide={p.toggleList} />}
-        <Chat key={p.thread ?? "new"} {...p} t={t} known={known} />
-        {p.helper}
+        <Chat
+          key={p.thread ?? "new"}
+          {...p}
+          t={t}
+          known={known}
+          onNew={() => pick(null)}
+          crew={{ open: crewOpen, toggle: toggleCrew }}
+          list={p.listOpen && <ChatList panes={p.panes} threads={p.threads} current={p.thread} open={pick} seen={p.seen} renaming={renaming} onRenamed={renamed} tools={tools} onHide={p.closeList} />}
+        />
       </div>
     </Page>
   );
@@ -128,14 +143,38 @@ export function Captain(p: Props) {
 
 // ---- the list ----
 
-type ListProps = { panes: Props["panes"]; threads: Listed[]; current: number | null; open: (id: number) => void; seen: Seen; renaming: number | null; onRenamed: (id: number, v: string | null) => void; tools: ThreadTools; onNew: () => void; onHide: () => void };
+type ListProps = { panes: Props["panes"]; threads: Listed[]; current: number | null; open: (id: number) => void; seen: Seen; renaming: number | null; onRenamed: (id: number, v: string | null) => void; tools: ThreadTools; onHide: () => void };
 
-/** The chats: a search over them, New chat, the pinned ones, then the rest, the newest first. Arrows
- *  move through them, Enter opens one, F2 renames it, Delete deletes it (asked first); a right-click
- *  or the menu key has all of that. */
-function ChatList({ panes, threads, current, open, seen, renaming, onRenamed, tools, onNew, onHide }: ListProps) {
+/** What a click or the keyboard may move to without closing the menu of chats: the menu, its
+ *  button, and what it opens (a row's menu, the question before a delete; those keep their own
+ *  mousedown, but not their backdrops). */
+const KEEPS_LIST = ".cap-list, .cap-fold, .menu, .menu-backdrop, dialog";
+
+/** The menu of chats, under the open one's title: a search over them, the pinned ones, then the
+ *  rest, the newest first. Arrows move through them, Enter opens one, F2 renames it, Delete deletes
+ *  it (asked first); a right-click or the menu key has all of that. Escape, a click elsewhere or
+ *  the keyboard leaving it closes it. */
+function ChatList({ panes, threads, current, open, seen, renaming, onRenamed, tools, onHide }: ListProps) {
   const [q, setQ] = useState("");
   const shown = threads.filter((t) => t.title.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.active - a.active);
+  const hide = useLatest(onHide);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // After the message box's own autoFocus, which would take it otherwise; not on a touch screen
+    // (the phone's chats screen), where it would bring up the keyboard.
+    if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => search.current?.focus());
+    const away = (e: MouseEvent) => !(e.target as Element).closest?.(KEEPS_LIST) && hide();
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, []);
+  const onEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape" || (e.target as HTMLElement).closest(".rename")) return;
+    e.preventDefault();
+    onHide();
+    document.querySelector<HTMLElement>(".cap-fold")?.focus();
+  };
+  // Tabbed out of: closed (a click out is the mousedown's).
+  const onBlur = (e: React.FocusEvent) => (e.relatedTarget as Element | null)?.closest(KEEPS_LIST) === null && onHide();
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const t = threads.find((x) => String(x.id) === (e.target as HTMLElement).dataset.thread);
     if (!t || arrowRows(".cap-thread")(e)) return;
@@ -150,19 +189,11 @@ function ChatList({ panes, threads, current, open, seen, renaming, onRenamed, to
   const pinned = shown.filter((t) => t.pinned);
   const recent = shown.filter((t) => !t.pinned);
   return (
-    <nav className="cap-list" aria-label="Captain chats">
-      <div className="cap-list-top">
-        <label className="cap-search">
-          <Search size={13} aria-hidden />
-          <input type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
-        <button className="icon-btn cap-fold" aria-label="Hide the chat list" aria-expanded title={`Hide the chat list (${K.captainList})`} onClick={onHide}>
-          <PanelLeftClose size={16} aria-hidden />
-        </button>
-      </div>
-      <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
-        <Plus size={13} aria-hidden /> New chat
-      </button>
+    <nav id="cap-list" className="cap-list" aria-label="Captain chats" onKeyDown={onEscape} onBlur={onBlur}>
+      <label className="cap-search">
+        <Search size={13} aria-hidden />
+        <input ref={search} type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
+      </label>
       <div className="cap-threads" onKeyDown={onKey}>
         {pinned.length > 0 && <h2 className="cap-group">Pinned</h2>}
         {pinned.map(row)}
@@ -199,7 +230,24 @@ function ThreadRow({ t, on, tab, state, open, renaming, onRenamed, tools }: { t:
 
 // ---- the open chat ----
 
-type ChatProps = Props & { t?: Listed; known: Known | null };
+/** The crew panel: open (remembered by the window), and how to open or close it. */
+type CrewToggle = { open: boolean; toggle: () => void };
+type ChatProps = Props & { t?: Listed; known: Known | null; onNew: () => void; crew: CrewToggle; list: React.ReactNode };
+
+/** What waits for you in a chat, the agents it started, and its steps: the crew panel's, counted on
+ *  its button. */
+function crewOf(items: Item[]) {
+  const started = items.filter((it): it is HelperItem => it.kind === "helper");
+  const steps = items.filter((it): it is Tool => it.kind === "tool");
+  return { asks: pendingAsks(items), started, steps };
+}
+type CrewData = ReturnType<typeof crewOf>;
+
+/** What the Captain asks, that it's working, or its last finished reply. */
+const announce = (t: Listed | undefined, busy: boolean, ts: Turn[]) => {
+  const asking = t?.asks[t.asks.length - 1];
+  return asking ? `The Captain asks: ${asking.what}?` : busy ? "The Captain is working" : lastReply(ts, busy);
+};
 
 function Chat(p: ChatProps) {
   const events = useMemo(() => (p.thread === null ? [] : (p.log[p.thread] ?? [])), [p.log, p.thread]);
@@ -219,49 +267,140 @@ function Chat(p: ChatProps) {
     }),
     [allowed, p.thread],
   );
-  const asking = p.t?.asks[p.t.asks.length - 1];
+  const crew = useMemo(() => crewOf(items), [items]);
+  const agents = p.thread === null ? undefined : { panes: p.panes, thread: p.thread };
+  const { shown, onCrew } = crewShown(p);
   return (
-    <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
-      <ChatHead t={p.t} state={state} listOpen={p.listOpen} onShow={p.toggleList} />
-      {/* What the Captain asks, that it's working, or its last finished reply, read out as it changes
-          (not every re-render of the log); a chat opened isn't announced. */}
-      <p className="sr-only" aria-live="polite">
-        {asking ? `The Captain asks: ${asking.what}?` : busy ? "The Captain is working" : lastReply(ts, busy)}
-      </p>
-      {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} agents={{ panes: p.panes, thread: p.thread! }} />}
-      <div className="cap-dock">
-        <Composer key={p.thread ?? "new"} {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} draft={p.thread} autoFocus />
-      </div>
-    </section>
+    <>
+      <section className="cap-chat chat" aria-label={p.t?.title ?? "New chat"}>
+        <ChatHead t={p.t} state={state} list={p.list} listOpen={p.listOpen} onList={p.toggleList} onNew={p.onNew} crew={agents && <CrewButton crew={crew} agents={agents} shown={shown} onClick={onCrew} />} />
+        {/* Read out as it changes (not every re-render of the log); a chat opened isn't announced. */}
+        <p className="sr-only" aria-live="polite">
+          {announce(p.t, busy, ts)}
+        </p>
+        {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} agents={agents!} />}
+        <div className="cap-dock">
+          <Composer key={p.thread ?? "new"} {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} draft={p.thread} autoFocus />
+        </div>
+      </section>
+      {p.helper || (shown && agents && <Crew crew={crew} acts={acts} agents={agents} onClose={p.crew.toggle} />)}
+    </>
   );
 }
 
-/** The chat's title and state; with the list hidden, the way back to it. */
-function ChatHead({ t, state, listOpen, onShow }: { t?: Listed; state: ThreadState; listOpen: boolean; onShow: () => void }) {
+/** The crew shown (an agent's terminal may be in its place), and its button: with the terminal
+ *  shown, the button puts the crew back. */
+const crewShown = (p: ChatProps) => ({
+  shown: p.crew.open && !p.helper,
+  onCrew: () => (p.helper ? (p.hideHelper?.(), !p.crew.open && p.crew.toggle()) : p.crew.toggle()),
+});
+
+/** A pane of this chat's still open (pane ids start again after a restart: another may have it now). */
+const paneOf = (agents: AgentsOf, pane: number) => (agents.panes[pane]?.thread === agents.thread ? agents.panes[pane] : undefined);
+const running = (agents: AgentsOf, pane: number) => ["working", "needs"].includes(paneOf(agents, pane)?.state ?? "");
+
+/** The chat's title, a menu of the chats (its button), its state; the crew's button and New chat. */
+function ChatHead({ t, state, list, listOpen, onList, onNew, crew }: { t?: Listed; state: ThreadState; list: React.ReactNode; listOpen: boolean; onList: () => void; onNew: () => void; crew: React.ReactNode }) {
+  const title = t?.title ?? "New chat";
   return (
     <header className="cap-chat-head">
-      {!listOpen && (
-        <button className="icon-btn cap-fold" aria-label="Show the chat list" aria-expanded={false} title={`Show the chat list (${K.captainList})`} onClick={onShow}>
-          <PanelLeftOpen size={16} aria-hidden />
-        </button>
-      )}
-      <h2 className="cap-chat-title" title={t?.title}>
-        {t?.title ?? "New chat"}
-      </h2>
+      <div className="cap-pick">
+        <h2 className="cap-chat-title">
+          <button className="cap-fold" aria-expanded={listOpen} aria-controls="cap-list" title={`${title}\nThe chats (${K.captainList})`} onClick={onList}>
+            <span className="cap-chat-name">{title}</span>
+            <ChevronDown size={14} aria-hidden />
+          </button>
+        </h2>
+        {list}
+      </div>
       <StateChip state={state} />
+      <span className="cap-head-acts">
+        {crew}
+        <button className="btn cap-new" onClick={onNew} title="Start a new chat with the Captain">
+          <Plus size={13} aria-hidden /> New chat
+        </button>
+      </span>
     </header>
   );
 }
 
-/** The Captain's mark beside its turns (who's speaking, said once a turn), and on an empty chat. */
-function Mark({ said = true }: { said?: boolean }) {
+/** The crew's button: how many of its agents work, how many questions wait (amber then). */
+function CrewButton({ crew, agents, shown, onClick }: { crew: CrewData; agents: AgentsOf; shown: boolean; onClick: () => void }) {
+  const working = crew.started.filter((h) => running(agents, h.pane)).length;
+  const waiting = crew.asks.length;
   return (
-    <span className="cap-mark">
-      <Anchor size={13} aria-hidden />
-      {said && <span className="sr-only">The Captain:</span>}
-    </span>
+    <button className={"cap-crew-btn" + (waiting ? " needs" : "")} aria-expanded={shown} aria-controls={shown ? "cap-crew" : undefined} title={shown ? "Hide the crew" : "What waits for you, the agents it started and every step it took"} onClick={onClick}>
+      <Users size={13} aria-hidden /> Crew
+      {working > 0 && <span className="cap-crew-n">{working} working</span>}
+      {waiting > 0 && <span className="cap-crew-n needs">{waiting} waiting</span>}
+    </button>
   );
 }
+
+const toCrewButton = () => requestAnimationFrame(() => document.querySelector<HTMLElement>(".cap-crew-btn")?.focus());
+
+/** Beside the chat: what waits for you (answered here or in the chat, both go), the agents it
+ *  started, and every step it took, each opened for its output. */
+function Crew({ crew, acts, agents, onClose }: { crew: CrewData; acts: Acts; agents: AgentsOf; onClose: () => void }) {
+  const { asks, started, steps } = crew;
+  // A question answered here goes, and the keyboard with it: to the next one, else to the button.
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    const next = document.querySelector<HTMLElement>(".cap-crew .cap-ask button");
+    if (next) next.focus();
+    else toCrewButton();
+  }, [asks.length]);
+  return (
+    <aside id="cap-crew" className="cap-crew" aria-label="Crew">
+      <header className="cap-crew-head">
+        <h2>Crew</h2>
+        <button className="icon-btn" aria-label="Hide the crew" onClick={() => (onClose(), toCrewButton())}>
+          <X size={14} aria-hidden />
+        </button>
+      </header>
+      <div className="cap-crew-body">
+        {asks.length > 0 && (
+          <section>
+            <h3 className="needs">Waiting for you · {asks.length}</h3>
+            {asks.map((a) => (
+              <Ask key={a.id} item={a} acts={acts} />
+            ))}
+          </section>
+        )}
+        <section>
+          <h3>Agents · {started.length}</h3>
+          {started.length ? <Agents started={started} agents={agents} open={acts.goPane} /> : <p className="cap-none">None started in this chat.</p>}
+        </section>
+        <section>
+          <h3>What it did · {plural(steps.length, "step")}</h3>
+          {steps.length ? (
+            <ol className="cap-crew-steps">
+              {steps.map((s) => (
+                <li key={s.id} className={stepState(s)}>
+                  <details>
+                    <summary>
+                      <code>{s.what}</code>
+                      <span className="cap-crew-out">{STEP_STATE[stepState(s)] ?? firstLine(s.result)}</span>
+                    </summary>
+                    <StepOut s={s} />
+                  </details>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="cap-none">None yet.</p>
+          )}
+        </section>
+      </div>
+    </aside>
+  );
+}
+
+/** A step that failed, or that the user said no to (an answer, not a failure); else "". */
+const stepState = (s: Tool) => (s.error ? "failed" : s.denied ? "denied" : "");
+const STEP_STATE: Record<string, string | undefined> = { failed: "failed", denied: "denied by you" };
+/** What a step printed, once it's done. */
+const StepOut = ({ s }: { s: Tool }) => (s.result === undefined ? null : <pre tabIndex={0}>{s.result || "(nothing)"}</pre>);
 
 /** A chat with nothing in it yet: what the Captain does, and a few things to ask it about the user's
  *  own recent projects (a click puts one in the box). */
@@ -272,7 +411,9 @@ function Start({ known, accounts, agents, onSetUp, onExample }: { known: Known |
   return (
     <div className="cap-start">
       <div className="cap-col">
-        <Mark said={false} />
+        <span className="cap-mark">
+          <Anchor size={13} aria-hidden />
+        </span>
         <h2 className="cap-start-title">What should the crew work on?</h2>
         <p className="cap-start-line">The Captain runs kaptn for you: it looks into your projects, gets agents working in panes, and asks before anything risky.</p>
         {agents.length > 0 && !accounts.length && <NeedsAccount who="It" className="cap-start-line" onSetUp={onSetUp} />}
@@ -353,8 +494,8 @@ function parts(items: Shown[]): Part[] {
 /** When something was said, as the chat shows it (the full date on hover). */
 const When = ({ at }: { at?: number }) => (at ? <time className="msg-time" dateTime={new Date(at).toISOString()} title={dateTime(at)}>{time(at)}</time> : null);
 
-/** A turn: your message (on the right), then the Captain's (on the left, by its mark): its steps in
- *  one line, its replies, cards and notes; when it's over, when, Copy and Retry under them. */
+/** A turn: your message (on the right), then the Captain's (on the left, under its name): its steps in
+ *  one line beside its name, its replies, cards and notes; when it's over, when, Copy and Retry under them. */
 const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry, agents }: { turn: Turn; acts: Acts; going: boolean; latest: boolean; onRetry: (text: string) => void; agents?: AgentsOf }) {
   const steps = turn.captain.flatMap((it) => (it.kind === "steps" ? it.steps : []));
   const started = turn.captain.flatMap((it) => (it.kind === "helper" ? [it] : []));
@@ -377,9 +518,11 @@ const TurnView = memo(function TurnView({ turn, acts, going, latest, onRetry, ag
       )}
       {(steps.length > 0 || ps.length > 0 || going) && (
         <div className="cap-turn">
-          <Mark />
-          <div className="cap-lane">
+          <div className="cap-who">
+            <span className="cap-name">Captain</span>
             {steps.length > 0 && <Steps steps={steps} />}
+          </div>
+          <div className="cap-lane">
             {ps.map((part, i) => (
               <Fragment key={i}>{part.box ? <Reply items={part.items} acts={acts} /> : <Line item={part.item} acts={acts} />}</Fragment>
             ))}
@@ -406,8 +549,7 @@ function Agents({ started, agents, open }: { started: Extract<Item, { kind: "hel
   return (
     <ul className="msg-agents" aria-label="Agents the Captain started">
       {started.map(({ pane, name }) => {
-        // this chat's: pane ids start again after a restart, and another pane may have it now
-        const info = agents.panes[pane]?.thread === agents.thread ? agents.panes[pane] : undefined;
+        const info = paneOf(agents, pane);
         const state = !info || info.state === "idle" ? "done" : info.state;
         return (
           <li key={pane}>
@@ -494,9 +636,9 @@ function Steps({ steps }: { steps: Tool[] }) {
       </summary>
       <div className="cap-tools">
         {steps.map((s) => (
-          <div key={s.id} className={"cap-tool" + (s.error ? " failed" : s.denied ? " denied" : "")}>
+          <div key={s.id} className={("cap-tool " + stepState(s)).trim()}>
             <code>{s.what}</code>
-            {s.result !== undefined && <pre tabIndex={0}>{s.result || "(nothing)"}</pre>}
+            <StepOut s={s} />
           </div>
         ))}
       </div>

@@ -98,6 +98,8 @@ function Paired() {
           confirm={setConfirm}
           listOpen={chats}
           toggleList={() => setChats(!chats)}
+          // its chats are a screen of their own: only a chat picked (or Back) leaves it
+          closeList={quiet}
           onPane={toPane}
         />
       </div>

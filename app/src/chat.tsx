@@ -32,6 +32,7 @@ export type Item =
   | { kind: "helper"; pane: number; name: string };
 export type Tool = Extract<Item, { kind: "tool" }>;
 export type AskItem = Extract<Item, { kind: "ask" }>;
+export type HelperItem = Extract<Item, { kind: "helper" }>;
 
 /** A tool step in a line: a command as it was run, anything else as its name. */
 const toolLine = (name: string, input: Record<string, unknown>) => (typeof input?.command === "string" ? input.command : `${name} ${Object.values(input ?? {}).filter((v) => typeof v === "string").join(" ")}`.trim());
@@ -90,8 +91,9 @@ export function read(events: CaptainEvent[]) {
   return items;
 }
 
-/** The newest request of the chat's that waits for the user. */
-export const pendingAsk = (items: Item[]) => items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone).pop();
+/** The chat's requests that wait for the user; the newest of them. */
+export const pendingAsks = (items: Item[]) => items.filter((it): it is AskItem => it.kind === "ask" && it.allow === undefined && !it.gone);
+export const pendingAsk = (items: Item[]) => pendingAsks(items).pop();
 
 /** Items as shown: a turn's tool steps folded into one group. */
 export type Shown = Item | { kind: "steps"; steps: Tool[] };

@@ -1118,8 +1118,19 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   // answer, its pane closes and it reads done (no link).
   await say("fake: run plan start-the-helper", "fake: run pane spawn --agent fake --name e2e-helper --prompt hello");
   await t.until(`${plan}?.textContent.includes("- start-the-helper")`, "the plan");
-  await t.js(`[...${plan}.querySelectorAll("button")].find((b) => b.textContent === "Allow").click()`);
-  await t.until(`[...document.querySelectorAll(".captain .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
+  // The crew, beside the chat: its button says something waits; there it's answered too, and goes
+  // from both; then the agent it started and every step are listed there.
+  await t.until(`/1 waiting/.test(document.querySelector(".cap-crew-btn.needs")?.textContent ?? "")`, "the crew's button: one waiting");
+  await t.click(".cap-crew-btn");
+  await t.until(`!!document.querySelector(".cap-crew .cap-ask.plan")`, "the plan in the crew");
+  assert.equal(await t.js(`localStorage.getItem("captain-crew")`), "open", "the crew open, remembered");
+  await axe(t, "the Captain's crew");
+  await t.js(`[...document.querySelectorAll(".cap-crew .cap-ask.plan button")].find((b) => b.textContent === "Allow").click()`);
+  await t.until(`!document.querySelector(".cap-crew .cap-ask") && !document.querySelector(".cap-ask.plan:not(.answered)")`, "allowed there, gone from both");
+  await t.until(`[...document.querySelectorAll(".captain .cap-chat .msg-agent-name")].some((e) => e.textContent === "e2e-helper")`, "the agent it started, by name");
+  await t.until(`[...document.querySelectorAll(".cap-crew .msg-agent-name")].some((e) => e.textContent === "e2e-helper") && [...document.querySelectorAll(".cap-crew-steps code")].some((e) => e.textContent.includes("pane spawn"))`, "the crew: the agent and its steps");
+  await t.click(".cap-crew-head button[aria-label='Hide the crew']");
+  await t.until(`!document.querySelector(".cap-crew") && localStorage.getItem("captain-crew") === ""`, "the crew hidden");
   const helper = Number(await t.js(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.find((p) => p.thread !== undefined)?.id))()`));
   assert.ok(helper > 0, "the window knows which chat started it");
   // The Captain's, not a workspace's: listed under the Captain, its card opening it beside the chat.
@@ -1132,6 +1143,15 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`!!document.querySelector(".captain .cap-helper .xterm")`, "beside the chat, its terminal");
   await t.click(".cap-helper button[aria-label=Hide]");
   await t.until(`!document.querySelector(".cap-helper")`, "hidden again (it goes on)");
+  // With the crew open, the agent's terminal takes its place; the crew's button puts it back.
+  await t.click(".cap-crew-btn");
+  await t.until(`!!document.querySelector(".cap-crew")`, "the crew open");
+  await t.js(`[...document.querySelectorAll(".captain .cap-chat .msg-agent")].find((e) => e.textContent.includes("e2e-helper")).click()`);
+  await t.until(`!!document.querySelector(".captain .cap-helper .xterm") && !document.querySelector(".cap-crew") && document.querySelector(".cap-crew-btn")?.getAttribute("aria-expanded") === "false"`, "its terminal in the crew's place");
+  await t.click(".cap-crew-btn");
+  await t.until(`!document.querySelector(".cap-helper") && !!document.querySelector(".cap-crew")`, "the crew back, the terminal hidden");
+  await t.click(".cap-crew-head button[aria-label='Hide the crew']");
+  await t.until(`!document.querySelector(".cap-crew") && document.activeElement?.matches(".cap-crew-btn")`, "the crew hidden, the keyboard on its button");
   await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "list" }).then((m) => m.panes.some((p) => p.id === ${helper} && p.state === "done")))()`, "the agent done");
   await say(`fake: run pane result ${helper}`);
   await t.until(`[...document.querySelectorAll(".captain .msg-agent")].some((e) => e.disabled && e.textContent.includes("e2e-helper") && e.textContent.includes("done"))`, "closed: done");
@@ -1222,14 +1242,22 @@ step("what's typed to the Captain and not sent stays through another view; an ag
 step("the Captain's chats: a new one started, renamed, pinned, found, walked with arrows, deleted", async (t) => {
   const rows = `[...document.querySelectorAll(".cap-thread")]`;
   const titles = `${rows}.map((e) => e.querySelector(".cap-thread-title").textContent)`;
-  await t.key("Ctrl+Shift+K");
-  await t.until(`!!document.querySelector(".captain .cap-thread")`, "the Captain view, its chats listed");
+  // The chats are a menu from the title; its shortcut from another view opens the Captain view
+  // with it open, the keyboard in its search.
+  await t.key("Ctrl+Shift+U");
+  await t.until(`!document.querySelector(".captain")`, "another view");
+  await t.key("Ctrl+Shift+J");
+  await t.until(`!!document.querySelector(".captain .cap-list .cap-thread") && document.activeElement?.matches(".cap-search input")`, "the Captain view, the chats, the keyboard in their search");
+  await t.key("Escape");
+  await t.until(`!document.querySelector(".cap-list") && document.activeElement?.matches(".cap-fold")`, "closed by Escape, the keyboard back on its button");
   await t.click(".cap-new");
   await t.until(`!!document.querySelector(".cap-start") && document.activeElement === document.querySelector(".captain .composer textarea")`, "a new chat, the keyboard in its box");
   await axe(t, "a new Captain chat");
   await t.type("second chat");
   await t.key("Enter");
-  await t.until(`${rows}.length === 2 && document.querySelector(".cap-thread.on .cap-thread-title")?.textContent === "second chat"`, "the new chat listed and open");
+  await t.until(`document.querySelector(".cap-chat-title")?.textContent === "second chat"`, "the new chat open");
+  await t.key("Ctrl+Shift+J");
+  await t.until(`${rows}.length === 2 && document.querySelector(".cap-thread.on .cap-thread-title")?.textContent === "second chat"`, "listed");
   await t.js(`document.querySelector(".cap-thread.on").focus()`);
   await t.key("F2");
   await t.until(`!!document.querySelector(".cap-thread .rename")`, "renaming in place");
@@ -1256,13 +1284,21 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
   await t.until(`!!document.querySelector(".confirm .btn.danger")`, "asked first");
   await t.click(".confirm .btn.danger");
   await t.until(`${titles}.join() === "hello captain" && !!document.querySelector(".cap-start")`, "deleted, a new chat in its place");
-  // The list hides (Ctrl+Shift+J, remembered), New chat with it; the button in the chat's head
-  // brings it back.
-  await t.key("Ctrl+Shift+J");
-  await t.until(`!document.querySelector(".cap-list") && !document.querySelector(".cap-new")`, "the list hidden, New chat with it");
-  assert.equal(await t.js(`localStorage.getItem("captain-list")`), "hidden", "remembered");
+  // A click elsewhere closes it; one picked there opens it, and closes it.
+  await t.click(".captain .composer textarea");
+  await t.until(`!document.querySelector(".cap-list")`, "closed by a click elsewhere");
   await t.click(".cap-chat-head .cap-fold");
-  await t.until(`!!document.querySelector(".cap-list .cap-new")`, "the list back");
+  await t.until(`!!document.querySelector(".cap-thread")`, "open again, from the title");
+  await t.click(".cap-thread");
+  await t.until(`!document.querySelector(".cap-list") && document.querySelector(".cap-chat-title")?.textContent === "hello captain"`, "picked: open, the menu closed");
+  // Left open with the view, it's closed when you come back.
+  await t.key("Ctrl+Shift+J");
+  await t.until(`!!document.querySelector(".cap-list")`, "open");
+  await t.key("Ctrl+Shift+U");
+  await t.until(`!document.querySelector(".captain")`, "another view");
+  await t.key("Ctrl+Shift+K");
+  await t.until(`!!document.querySelector(".captain .cap-chat-head")`, "back");
+  assert.ok(!(await t.js(`!!document.querySelector(".cap-list")`)), "the menu closed");
 });
 devStep("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");

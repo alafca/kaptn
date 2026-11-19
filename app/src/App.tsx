@@ -1,5 +1,5 @@
 // The window: wires the daemon, the layout and the keyboard to the sidebar, tabs and panes.
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -258,7 +258,10 @@ export default function App() {
   const [theme, setTheme] = useState(stored("theme", "dark"));
   const [textSize, setTextSize] = useState(stored("text-size", "100"));
   const [narrow, toggleSidebar] = useStoredFlag("sidebar", "narrow");
-  const [captainListHidden, toggleCaptainList] = useStoredFlag("captain-list", "hidden");
+  // The Captain's menu of chats, open (its shortcut opens the view too).
+  const [captainListOpen, setCaptainListOpen] = useState(false);
+  const toggleCaptainList = () => setCaptainListOpen((o) => !o);
+  const closeCaptainList = useCallback(() => setCaptainListOpen(false), []);
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
   // draft is the layout's). kaptn starts on Home when no workspace has a pane.
   const [main, setMain] = useState<Main>(null);
@@ -799,8 +802,8 @@ export default function App() {
     pickWorkspace,
     nextTheme,
     toggleSidebar,
-    // Shown on the Captain view, so the change is seen.
-    toggleCaptainList: () => (go("captain"), toggleCaptainList()),
+    // From another view: the Captain view, its menu of chats open.
+    toggleCaptainList: () => (main === "captain" ? toggleCaptainList() : (go("captain"), setCaptainListOpen(true))),
     moveFocus: onStage(moveFocus),
     point,
     // The keyboard goes with it, from a row too (the pointer's, F6's), which would keep it.
@@ -1014,7 +1017,7 @@ export default function App() {
   const hideHelper = () => (setCaptainPane(null), requestAnimationFrame(() => document.querySelector<HTMLElement>(".captain .composer textarea")?.focus()));
   const renderHelper = (id = helperShown()) =>
     id !== null && <HelperPane key={id} id={id} name={paneName(layout, panes, id)} state={panes[id].state} onHide={hideHelper} onClose={() => askClose([id], "Close this agent?", "Close", () => (killPane(id), hideHelper()))} />;
-  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={!captainListHidden} toggleList={cmd.captainList.run} onPane={revealPane} helper={renderHelper()} />;
+  const renderCaptain = () => <Captain {...captainProps} seen={seen} markSeen={markSeen} confirm={(c) => setModal({ confirm: c })} listOpen={captainListOpen} toggleList={toggleCaptainList} closeList={closeCaptainList} hideHelper={hideHelper} onPane={revealPane} helper={renderHelper()} />;
 
   const renderFactory = () => (
     <Suspense fallback={<div className="fe-loading">Loading…</div>}>

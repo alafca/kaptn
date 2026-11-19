@@ -735,27 +735,29 @@ label.set-row { cursor: pointer; }
 .project-path, .project-meta, .project-opens { color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-path { font-family: var(--mono); }
 
-/* The Captain view: the chats on the left (they can be hidden), the open one beside them. It comes in
-   with a short fade (from Home's card, with the message just sent). */
+/* The Captain view: the open chat, its chats in a menu from its title, its crew beside it when
+   opened. It comes in with a short fade (from Home's card, with the message just sent). */
 .captain { animation: enter 200ms cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
 .cap-body { flex: 1; min-height: 0; display: flex; }
 .cap-new { flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); white-space: nowrap; }
-.cap-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--muted); border-radius: var(--radius); }
-.cap-fold:hover { color: var(--text); background: var(--hover); }
+/* the chat's title, the button to its menu of chats */
+.cap-fold { display: inline-flex; align-items: center; gap: var(--sp-3); max-width: 100%; min-height: 32px; padding: 0 var(--sp-4); border-radius: var(--radius); background: var(--hover); color: var(--text); font: inherit; }
+.cap-fold:hover, .cap-fold[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.cap-fold svg { flex: none; color: var(--muted); }
+.cap-chat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* the chats: a search and hide, New chat, then the rows (a mark, the title, how long ago) */
-.cap-list { flex: none; width: clamp(168px, 22vw, 280px); display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--panel); }
-.cap-list-top { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) 0; }
-.cap-list > .cap-new { align-self: center; margin: var(--sp-4) 0 var(--sp-2); }
-.cap-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 1px solid var(--border-strong); background: var(--surface-sunken); color: var(--muted); }
+/* the menu of chats, under the title: a search, then the rows (a mark, the title, how long ago) */
+.cap-pick { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
+.cap-list { position: absolute; top: calc(100% + var(--sp-2)); left: 0; z-index: var(--z-pop); width: min(340px, 80vw); max-height: min(60vh, 520px); display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--shadow-pop); overflow: hidden; font-weight: 400; font-size: var(--text-sm); }
+.cap-search { flex: none; margin: var(--sp-4) var(--sp-5); min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); border: 1px solid var(--border-strong); background: var(--surface-sunken); color: var(--muted); }
 .cap-search:focus-within { border-color: var(--accent); }
 /* the box around it shows the focus */
 .cap-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: var(--sp-3) 0; outline: none; }
 .cap-threads { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
 /* a group of chats (Pinned, Today…): a strip, as a box's */
 .cap-group { flex: none; }
-.cap-thread { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: var(--box-row); padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+.cap-thread { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-width: 0; min-height: var(--box-row); padding: 0 var(--sp-5); color: var(--muted); cursor: pointer; }
 .cap-thread:hover { background: var(--hover); color: var(--text); }
 .cap-thread.on { background: var(--accent-subtle); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .cap-thread-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -763,13 +765,37 @@ label.set-row { cursor: pointer; }
 .cap-none { margin: 0; padding: var(--sp-4); color: var(--muted); }
 
 /* The open chat: its head, then the messages, a quarter wider than the box under them (--column):
-   the Captain's from the left behind its mark, yours out to the right, so the two don't line up. */
+   the Captain's from the left under its name, plain text, yours out to the right. */
 .cap-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* an agent a chat started, beside the chat (it's in no workspace) */
 .cap-helper { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg); }
 .cap-helper .leaf-head { cursor: default; }
-.cap-chat-head { flex: none; display: flex; align-items: center; gap: var(--sp-4); min-height: 44px; padding: var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--border); background: var(--raised); }
-.cap-chat-title { flex: 0 1 auto; margin: 0; min-width: 0; font: 600 var(--text-md)/1.3 var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-chat-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-5); min-height: 52px; padding: var(--sp-3) var(--sp-6); }
+.cap-chat-title { margin: 0; min-width: 0; display: flex; font: 500 var(--text-md)/1.3 var(--ui); }
+.cap-head-acts { margin-left: auto; flex: none; display: flex; align-items: center; gap: var(--sp-4); }
+/* the crew's button: what's working, and amber when something waits for you */
+.cap-crew-btn { display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 30px; padding: 0 var(--sp-5); border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text); font-size: var(--text-sm); white-space: nowrap; }
+.cap-crew-btn:hover, .cap-crew-btn[aria-expanded="true"] { background: var(--hover); }
+.cap-crew-btn.needs { border-color: var(--state-needs); background: var(--warning-subtle); }
+.cap-crew-n { color: var(--state-working); font-size: var(--text-xs); }
+.cap-crew-n.needs { color: var(--state-needs); }
+/* the crew, beside the chat: what waits for you, the agents, the steps */
+.cap-crew { flex: 0 1 clamp(300px, 30vw, 440px); min-width: 240px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
+.cap-crew-head { flex: none; display: flex; align-items: center; min-height: 52px; padding: 0 var(--sp-5) 0 var(--sp-6); border-bottom: 1px solid var(--border); }
+.cap-crew-head h2 { margin: 0; flex: 1; font: 600 var(--text-lg)/1 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
+.cap-crew-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-7); padding: var(--sp-6); }
+.cap-crew-body section { display: flex; flex-direction: column; gap: var(--sp-4); }
+.cap-crew-body h3 { margin: 0; color: var(--muted); font: 600 var(--text-sm)/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase; }
+.cap-crew-body h3.needs { color: var(--state-needs); }
+.cap-crew-body .cap-none { padding: 0; font-size: var(--text-sm); }
+.cap-crew-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); }
+.cap-crew-steps summary { display: flex; align-items: baseline; gap: var(--sp-4); min-height: 26px; padding: var(--sp-1) var(--sp-3); margin-inline: calc(-1 * var(--sp-3)); border-radius: var(--radius-sm); cursor: pointer; list-style: none; }
+.cap-crew-steps summary::-webkit-details-marker { display: none; }
+.cap-crew-steps summary:hover { background: var(--hover); }
+.cap-crew-steps code { min-width: 0; flex: 1; font: var(--text-xs)/1.5 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-crew-out { flex: 0 1 40%; min-width: 0; color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.cap-crew-steps .failed .cap-crew-out { color: var(--danger); }
+.cap-crew-steps pre { margin-bottom: var(--sp-4); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cap-state { flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--muted); font-size: var(--text-xs); }
 .cap-state.needs { color: var(--state-needs); }
 .cap-state.working { color: var(--state-working); }
@@ -793,12 +819,11 @@ label.set-row { cursor: pointer; }
 .cap-example:last-child { border-bottom: 0; }
 .cap-example:hover { background: var(--hover); }
 
-/* the message box (Home's card and the Captain view): square, as the chat's boxes; it grows with
-   its text up to a limit */
+/* the message box (Home's card and the Captain view): it grows with its text up to a limit */
 .composer { position: relative; border: 1px solid var(--border-strong); background: var(--surface-sunken); padding: var(--sp-4) var(--sp-5); transition: border-color var(--dur-fast); }
 .composer:focus-within { border-color: var(--accent); }
-/* the Captain view's: a floating box, as Home's */
-.cap-dock .composer { background: var(--panel); box-shadow: var(--shadow-modal), inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent); }
+/* the Captain view's: a quiet rounded box on the panel's colour */
+.cap-dock .composer { background: var(--panel); border-radius: var(--radius-lg); }
 /* the field inside draws no ring of its own: the box shows it, as the app's fields do (border and ring) */
 .composer:has(:focus-visible), .cap-search:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .composer textarea { display: block; width: 100%; min-height: 40px; max-height: 240px; resize: none; field-sizing: content; border: 0; background: transparent; color: var(--text); font: inherit; line-height: 1.5; outline: none; padding: var(--sp-1) 0; }
@@ -824,17 +849,22 @@ label.set-row { cursor: pointer; }
 .mention-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-hint { flex: none; margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
 
-/* Messages. A turn: yours (right, the accent tint, at most 70% of the width), then the Captain's:
-   its mark, and a lane at most --column wide (its steps line, its replies in a panel box,
-   cards and notes, then when, Copy and Retry). Both boxes square, one padding. Approval cards are
-   the only boxes with a strong edge; news and notes are quiet lines. */
+/* Messages. A turn: yours (right, a soft rounded bubble, at most 70% of the width), then the
+   Captain's: its name with its steps line beside it, and a lane at most --column wide (its replies
+   as plain text, cards and notes, then when, Copy and Retry). Approval cards are the only boxes
+   with a strong edge; news and notes are quiet lines. */
 .turn { display: flex; flex-direction: column; gap: var(--sp-5); }
 .msg-you { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-4); }
-.msg-user { min-width: 0; max-width: 70%; white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--sp-4) var(--sp-5); font-size: var(--text-md); line-height: 1.55; background: var(--accent-subtle); border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); }
-.cap-turn { display: flex; align-items: flex-start; gap: var(--sp-5); max-width: var(--column); }
-.cap-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--accent); background: var(--raised); border: 1px solid var(--border); }
-.cap-lane { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-.msg-captain { min-width: 0; padding: var(--sp-4) var(--sp-5); font-size: var(--text-md); line-height: 1.55; background: var(--panel); border: 1px solid var(--border); }
+.msg-user { min-width: 0; max-width: 70%; white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--sp-4) var(--sp-5); font-size: var(--text-md); line-height: 1.55; background: color-mix(in srgb, var(--text) 8%, var(--bg)); border-radius: var(--radius-lg); }
+/* the Captain's turn: its name, its steps in a line beside it, then what it said as plain text */
+.cap-turn { display: flex; flex-direction: column; gap: var(--sp-3); max-width: var(--column); }
+.cap-who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); min-width: 0; }
+.cap-who .msg-steps { flex: 0 1 auto; min-width: 0; }
+.cap-who .msg-steps[open] { flex-basis: 100%; }
+.cap-name { flex: none; color: var(--accent); font-weight: 600; font-size: var(--text-sm); }
+.cap-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--accent); background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); }
+.cap-lane { position: relative; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-5); }
+.msg-captain { min-width: 0; font-size: var(--text-md); line-height: 1.65; }
 /* when, Copy and Retry: under the latest reply; under the others while pointed at or focused (still
    reachable from the keyboard: focusing one shows them), in the gap under their turn, so nothing
    jumps. */
@@ -848,9 +878,9 @@ label.set-row { cursor: pointer; }
 .msg-act:hover { color: var(--text); background: var(--hover); }
 /* the agents the Captain started in a turn: a line each (its mark, its name, how it is now); a click
    goes to its pane, while it's open */
-.msg-agents { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid var(--border); background: var(--panel); }
+.msg-agents { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); overflow: hidden; }
 .msg-agents li + li { border-top: 1px solid var(--border); }
-.msg-agent { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 32px; padding: 0 var(--sp-5); text-align: left; color: var(--text); font-size: var(--text-sm); transition: background-color var(--dur-fast); }
+.msg-agent { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 40px; padding: 0 var(--sp-5); text-align: left; color: var(--text); font-size: var(--text-sm); transition: background-color var(--dur-fast); }
 .msg-agent:hover:not(:disabled) { background: var(--hover); }
 .msg-agent:disabled { cursor: default; color: var(--muted); }
 .msg-agent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -859,7 +889,7 @@ label.set-row { cursor: pointer; }
 .msg-agent.needs .msg-agent-state { color: var(--state-needs); }
 .msg-note { display: flex; flex-wrap: wrap; align-items: center; min-height: 24px; color: var(--muted); font-size: var(--text-xs); }
 .stop-allowing { margin-left: var(--sp-2); font-size: var(--text-xs); }
-.msg-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--danger); background: var(--danger-subtle); }
+.msg-error { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--danger); border-radius: var(--radius-lg); background: var(--danger-subtle); }
 .msg-error svg { flex: none; margin-top: var(--sp-1); color: var(--danger); }
 /* a turn's steps: one line (how many, the latest); opened, each command and what it printed */
 .msg-steps { min-width: 0; }
@@ -877,8 +907,8 @@ label.set-row { cursor: pointer; }
 .cap-tool { font-size: var(--text-xs); }
 .cap-tool code { font-family: var(--mono); overflow-wrap: anywhere; }
 .cap-tool.failed code { color: var(--danger); }
-.cap-tool pre { margin: var(--sp-2) 0 0; max-height: 240px; overflow: auto; padding: var(--sp-3) var(--sp-4); font: var(--text-xs)/1.45 var(--mono); color: var(--muted); background: var(--surface-sunken); border: 1px solid var(--border); }
-.cap-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border: 2px solid var(--state-needs); background: var(--warning-subtle); }
+.cap-tool pre, .cap-crew-steps pre { margin: var(--sp-2) 0 0; max-height: 240px; overflow: auto; padding: var(--sp-3) var(--sp-4); font: var(--text-xs)/1.45 var(--mono); color: var(--muted); background: var(--surface-sunken); border: 1px solid var(--border); }
+.cap-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-5) var(--sp-5); border: 1px solid var(--state-needs); border-radius: var(--radius-lg); background: var(--warning-subtle); }
 .cap-ask-what { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .cap-ask-btns { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .cap-ask .muted { color: var(--muted); font-size: var(--text-xs); }

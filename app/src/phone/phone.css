@@ -31,15 +31,18 @@ button, a, [data-row] { touch-action: manipulation; }
 .phone-nav-icon { position: relative; display: inline-flex; }
 .phone-nav-count { position: absolute; top: calc(-1 * var(--sp-2)); left: calc(100% - var(--sp-2)); min-width: 16px; padding: var(--sp-1) var(--sp-2); font: 600 var(--text-xs)/1 var(--mono); color: var(--bg); background: var(--state-needs); text-align: center; }
 .phone-nav button[aria-current="page"] { color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
-/* the Captain's own view, at the phone's width: its list or one chat */
+/* the Captain's own view, at the phone's width: its chats, or one chat (Back goes between them).
+   The window's menu of chats fills the screen here, under New chat; no crew beside the chat (its
+   questions are in the chat too). */
 .phone-captain { height: 100%; display: flex; }
 .phone-captain > * { flex: 1; min-width: 0; }
-.phone-captain .page-head { display: none; }
-.phone-captain .cap-list { width: 100%; border-right: 0; background: var(--bg); }
-/* the window's show/hide of the list: here Back is that */
-.phone-captain .cap-fold { display: none; }
-.phone-captain .cap-list > .cap-new { align-self: stretch; justify-content: center; min-height: 44px; margin: var(--sp-4) var(--sp-5) var(--sp-2); }
-.phone-captain.list .cap-chat { display: none; }
+.phone-captain .page-head, .phone-captain .cap-crew-btn, .phone-captain .cap-crew { display: none; }
+.phone-captain.list .cap-chat > :not(.cap-chat-head), .phone-captain.list .cap-chat-title, .phone-captain.list .cap-chat-head .cap-state { display: none; }
+.phone-captain.list .cap-chat-head { flex: 1; min-height: 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 0; }
+.phone-captain.list .cap-head-acts { order: -1; margin: var(--sp-4) var(--sp-5) 0; }
+.phone-captain.list .cap-new { flex: 1; justify-content: center; min-height: 44px; }
+.phone-captain.list .cap-pick { flex: 1; min-height: 0; flex-direction: column; }
+.phone-captain .cap-list { position: static; flex: 1; width: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: var(--bg); }
 /* a pane's name in the head, for kaptn's */
 .phone-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-4); }
 .phone-title b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); }
