@@ -5,7 +5,7 @@ import { useReorder } from "./drag";
 import { leaves, worst, type Layout, type Tab, type Workspace } from "./layout";
 import { tabName, type Panes } from "./names";
 import { GripVertical, NotebookPen, Plus, X } from "lucide-react";
-import { Dot, PaletteHint, Rename, rowKeys } from "./widgets";
+import { Dot, Rename, rowKeys } from "./widgets";
 
 type Props = {
   layout: Layout;
@@ -83,7 +83,6 @@ export function TabBar({ layout, ws, active, panes, renaming, onRename, onStartR
       <button className={"tab-new" + (hasNotes ? " has-notes" : "")} aria-label={hasNotes ? "Workspace notepad (has notes)" : "Workspace notepad"} title={`This workspace's notepad${hasNotes ? ", with notes in it" : ""} (its agents can read and edit it too)`} onClick={onNotes}>
         <NotebookPen size={15} aria-hidden />
       </button>
-      <PaletteHint />
     </div>
   );
 }

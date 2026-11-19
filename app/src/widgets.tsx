@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
-import { GROUPS, K } from "./commands";
+import { GROUPS } from "./commands";
 import { useLatest } from "./util";
 import { useReorder } from "./drag";
 import { move } from "./layout";
@@ -22,24 +22,13 @@ export function grouped<I extends { group?: string }>(items: I[]) {
   return out;
 }
 
-/** The one hint that leads to everything else: the palette. */
-export function PaletteHint() {
-  return (
-    <span className="hints">
-      Commands <Keys k={K.palette} />
-    </span>
-  );
-}
-
 /** A main view's head (Home's, Conversations', Flows'…): its title (a string: the view's heading),
- *  what's beside it, and the palette's hint at the end. */
+ *  and what's beside it. */
 export function PageHead({ title, children }: { title: React.ReactNode; children?: React.ReactNode }) {
   return (
     <header className="page-head">
       {typeof title === "string" ? <h1 className="page-title">{title}</h1> : <div className="page-title">{title}</div>}
       {children}
-      <span className="grow" />
-      <PaletteHint />
     </header>
   );
 }
