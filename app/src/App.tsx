@@ -11,7 +11,7 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section, type Signable } from "./Settings";
-import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, RunInfo, Target } from "./protocol";
+import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, Project, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
 import { ago, archivedNote, isHome, needsYou as waiting, shortPath } from "./format";
 import { remember, type Picked } from "./picks";
@@ -251,6 +251,8 @@ export default function App() {
   const [modal, setModalState] = useState<Modal>(null);
   // Bumped per modal, so a list that replaces another starts fresh (no leftover filter text or selection).
   const [modalKey, setModalKey] = useState(0);
+  /** Open recent's last list, to show at once. */
+  const recent = useRef<Project[] | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [renaming, setRenaming] = useState<Renaming>(null);
   const [theme, setTheme] = useState(stored("theme", "dark"));
@@ -659,11 +661,17 @@ export default function App() {
   };
   /** The folders worked in (Home's Recent folders), newest first: one picked opens its workspace,
    *  else a new one on it. */
-  const pickRecent = () =>
+  const pickRecent = () => {
+    const modal = (projects: Project[]) => ({ title: "Open recent", filter: true, items: projects.map((p) => ({ label: basename(p.path), hint: [shortPath(p.path), wsAt(p.path) >= 0 ? "open" : p.updated ? ago(p.updated) : ""].filter(Boolean).join(" · "), run: () => openProject(p.path) })) });
+    // Shown at once from the last list, then the daemon's fresh one in its place (what's typed kept).
+    const shown = recent.current && modal(recent.current);
+    if (shown) setModal(shown);
     void client.request({ t: "projects" }).then(({ projects }) => {
-      const items = projects.map((p) => ({ label: basename(p.path), hint: [shortPath(p.path), wsAt(p.path) >= 0 ? "open" : p.updated ? ago(p.updated) : ""].filter(Boolean).join(" · "), run: () => openProject(p.path) }));
-      setModal({ title: "Open recent", items, filter: true });
+      recent.current = projects;
+      if (!shown) setModal(modal(projects));
+      else setModalState((m) => (m === shown ? modal(projects) : m));
     }, report);
+  };
   const startWorkspace = () =>
     setModal({
       title: "New workspace",

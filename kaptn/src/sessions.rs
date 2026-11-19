@@ -165,8 +165,29 @@ fn heads(files: Vec<PathBuf>, head: fn(&Path) -> Option<(String, String, String)
     let mut dated: Vec<(i64, PathBuf)> = files.into_iter().filter_map(|p| Some((ms(p.metadata().ok()?.modified().ok()?), p))).collect();
     dated.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     dated.truncate(NEWEST);
-    let found = dated.into_iter().filter_map(|(updated, p)| head(&p).map(|(id, cwd, title)| Found { id, cwd, title, updated }));
+    let found = dated.into_iter().filter_map(|(updated, p)| remembered(&p, head).map(|(id, cwd, title)| Found { id, cwd, title, updated }));
     found.filter(|f| !f.title.starts_with(crate::prompt::HANDED)).collect()
+}
+
+/// `head` of `path`, read once: a conversation's id, folder and first message never change once
+/// they're written (a file not yet one is read again next time). Home, Open recent and Conversations
+/// ask for these on every open, and reading ~400 heads of up to HEAD_BYTES each took half a second.
+// ponytail: grows by one small entry per conversation ever listed; cleared past 20000.
+fn remembered(path: &Path, head: fn(&Path) -> Option<(String, String, String)>) -> Option<(String, String, String)> {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    type Heads = HashMap<PathBuf, (String, String, String)>;
+    static KNOWN: LazyLock<Mutex<Heads>> = LazyLock::new(Mutex::default);
+    if let Some(h) = KNOWN.lock().unwrap().get(path) {
+        return Some(h.clone());
+    }
+    let h = head(path)?;
+    let mut known = KNOWN.lock().unwrap();
+    if known.len() > 20_000 {
+        known.clear();
+    }
+    known.insert(path.to_path_buf(), h.clone());
+    Some(h)
 }
 
 /// The first HEAD lines of a JSONL file, parsed (lines that aren't JSON skipped).
@@ -425,6 +446,13 @@ mod tests {
         let found = browse(Store::ClaudeTranscripts, &dir);
         assert_eq!(found.len(), 1, "a transcript with nothing typed, a scripted one, or a helper's isn't listed");
         assert_eq!((found[0].id.as_str(), found[0].cwd.as_str(), found[0].title.as_str()), ("s1", "C:\\work\\x", "Fix the login bug"));
+        // Read once: a head already found isn't read again; a file that wasn't one yet is.
+        std::fs::write(project.join("s1.jsonl"), line(serde_json::json!({"type": "user", "cwd": "C:\\other", "message": {"content": "Changed"}}))).unwrap();
+        std::fs::write(project.join("empty.jsonl"), line(serde_json::json!({"type": "user", "cwd": "C:\\work\\x", "message": {"content": "Now typed"}}))).unwrap();
+        let mut titles: Vec<_> = browse(Store::ClaudeTranscripts, &dir).into_iter().map(|f| f.title).collect();
+        titles.sort();
+        assert_eq!(titles, ["Fix the login bug", "Now typed"]);
+        std::fs::remove_file(project.join("empty.jsonl")).unwrap();
 
         let day = dir.join("sessions/2026/10/19");
         std::fs::create_dir_all(&day).unwrap();
