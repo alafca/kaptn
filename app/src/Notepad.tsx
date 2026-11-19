@@ -3,6 +3,7 @@
 // here, unless a save of the user's is still to go or on its way (that save comes after, and wins).
 import { useEffect, useId, useRef, useState } from "react";
 import { client } from "./client";
+import { fresh, going, landed, news } from "./noteSync";
 import { useLatest } from "./util";
 import { Keys, Sheet, useEscape } from "./widgets";
 
@@ -27,10 +28,9 @@ const RETRY = 3000;
 export function Notepad({ note, notes, hint, report, label, autoFocus }: Props) {
   const text = notes && (notes[note] ?? "");
   const [draft, setDraft] = useState(text ?? "");
-  const sent = useRef(text ?? "");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** Saves on their way: what comes meanwhile may be from before them, so it waits (`latest`). */
-  const flying = useRef(0);
+  /** What this box sent, and what was on its way (noteSync.ts). */
+  const sent = useRef(fresh(text));
   const latest = useRef(text);
   latest.current = text;
   const hintId = useId();
@@ -40,21 +40,19 @@ export function Notepad({ note, notes, hint, report, label, autoFocus }: Props) 
   };
   const save = (t: string) => {
     timer.current = undefined;
-    sent.current = t;
-    flying.current++;
+    sent.current = going(sent.current, t, latest.current);
     client
       .request({ t: "noteset", note, text: t })
       // Not saved (the daemon away, restarting): tried again, unless the user typed on meanwhile.
       .catch((e: Error) => (report(e), !timer.current && later(t, RETRY)))
-      .finally(() => --flying.current || take(latest.current));
+      .finally(() => {
+        sent.current = { ...sent.current, flying: sent.current.flying - 1 };
+        // An agent's text that came while it was on its way (never the text from before it).
+        if (landed(sent.current, latest.current, !!timer.current)) setDraft(latest.current);
+      });
   };
-  /** Another writer's text (an agent's, another window's): shown, unless a save of the user's is to go. */
-  const take = (t: string | null) => {
-    if (t === null || t === sent.current || timer.current || flying.current) return;
-    sent.current = t;
-    setDraft(t);
-  };
-  useEffect(() => take(text), [text]);
+  // Another writer's text (an agent's, another window's), never this box's own coming back.
+  useEffect(() => void (news(sent.current, text, !!timer.current) && setDraft(text)), [text]);
   // Leaving with a save still to go: it goes now.
   const flush = useLatest(() => {
     if (!timer.current) return;
