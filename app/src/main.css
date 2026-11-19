@@ -118,6 +118,10 @@ kbd {
 }
 :where(input, select, textarea):focus { border-color: var(--accent); }
 :where(input, select, textarea):disabled { color: var(--text-disabled); border-color: var(--border); }
+/* a dropdown's list of options: the theme's own colours (WebView2 draws it white, the options in the
+   theme's text colour: light grey on white in the dark themes) */
+:where(select) option { background-color: var(--panel); color: var(--text); }
+:where(select) option:disabled { color: var(--text-disabled); }
 :where(select) {
   appearance: none;
   padding-right: var(--sp-7);
