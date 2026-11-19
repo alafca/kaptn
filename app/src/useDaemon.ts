@@ -16,6 +16,9 @@ type AgentInfo = { agents: Agent[]; accounts: Account[] };
 /** Its arguments must be stable (they're registered once). `onState`: a pane's state changed (working, needs, done…). */
 export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (id: number, state: PaneState) => void, onCaptain: (thread: number, event: CaptainEvent) => void) {
   const [panes, setPanes] = useState<Panes>({});
+  /** The panes as of the last render, for the events registered once (an exit names its pane). */
+  const panesNow = useRef(panes);
+  panesNow.current = panes;
   const [agentInfo, setAgentInfo] = useState<AgentInfo>({ agents: [], accounts: [] });
   const [status, setShown] = useState<Status>(null);
   const setStatus = useCallback((text: string | null, kind: StatusKind = "error", undo?: () => void) => setShown(text === null ? null : { text, kind, undo }), []);
@@ -60,6 +63,9 @@ export function useDaemon(replace: (l: Layout, rev: number) => void, onState: (i
         exitWaiters.current.delete(m.id);
         waiter?.(m.ok);
         client.onExited(m.id);
+        // An agent that ended by itself (not closed): said, rather than its pane just being gone.
+        const p = panesNow.current[m.id];
+        if (!m.closed && p?.agent) setStatus(`${p.title || p.agent} (pane ${m.id}) ended on its own${m.ok ? "" : " with an error"}. Its conversation is in Conversations, to continue.`);
         // Gone from what's running (Home's sections list every pane).
         setPanes(({ [m.id]: _, ...rest }) => rest);
       },

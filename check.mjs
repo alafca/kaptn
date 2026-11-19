@@ -1,6 +1,6 @@
 // Every check, in one command. Run before committing.
 //   node check.mjs         lint, types, unit tests, daemon smoke test
-//   node check.mjs --e2e   …plus the end-to-end UI test (starts an isolated app; a few minutes)
+//   node check.mjs --e2e   …plus the end-to-end UI test, in each edition (starts an isolated app; a few minutes)
 // Builds go to target/test, so a running kaptn (daemon or app) never blocks them. Everything runs as the
 // dev edition (KAPTN_DEV_EDITION: every feature, so every test); lint, unit tests and types also run
 // as the public one.
@@ -29,7 +29,7 @@ const steps = [
   ["daemon smoke", "node kaptn/smoke.mjs", root, { KAPTN_STATE_DIR: smokeState }],
   ["flows (fake agents)", "node kaptn/flows.mjs", root, { KAPTN_STATE_DIR: flowsState, KAPTN_LIMIT_MARGIN_SECS: "1" }],
 ];
-if (process.argv.includes("--e2e")) steps.push(["ui e2e", "node e2e.mjs", join(root, "app")]);
+if (process.argv.includes("--e2e")) steps.push(["ui e2e", "node e2e.mjs", join(root, "app")], ["ui e2e (public)", "node e2e.mjs", join(root, "app"), pub]);
 
 let failed = 0;
 for (const [name, cmd, cwd, extra] of steps) {

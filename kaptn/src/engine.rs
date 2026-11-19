@@ -136,10 +136,15 @@ pub(crate) fn dev_only(req: &Req) -> Option<&'static str> {
     })
 }
 
+/// The refusal of a request this edition doesn't have, if it's one.
+pub(crate) fn not_here(req: &Req) -> Option<Msg> {
+    dev_only(req).filter(|_| !crate::DEV).map(|what| Msg::error(format!("{what} is in kaptn's dev edition, not this one")))
+}
+
 /// Answers a request. Most are answered on the spot, in the order they come; slow ones later.
 pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
-    if let Some(what) = dev_only(&req).filter(|_| !crate::DEV) {
-        return Answer::Now(Msg::error(format!("{what} is in kaptn's dev edition, not this one")));
+    if let Some(no) = not_here(&req) {
+        return Answer::Now(no);
     }
     let (st2, from) = (st.clone(), by.conn);
     let on_pane = |id, f: &dyn Fn(&Arc<Pane>) -> Msg| st.pane(id).map_or_else(|| Msg::error(format!("no pane {id}")), |p| f(&p));
@@ -726,12 +731,17 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
                 Err(e) => eprintln!("pane {id}: its agent closed to restart, but it can't: {e}"),
             }
         }
+        let pane = st2.pane(id);
+        let closed = pane.as_ref().is_some_and(|p| p.was_killed());
+        // In the log: why a pane is gone is what's asked after it went (an agent that ended by itself).
+        let what = pane.as_ref().map_or_else(|| "pane".into(), |p| format!("{} \"{}\" in {}", p.agent.as_ref().map_or("shell", |(a, _)| a), p.title, p.cwd.lock().unwrap()));
+        eprintln!("{} pane {id} ({what}) {}{}", crate::resume::stamp(), if closed { "was closed" } else { "ended on its own" }, if ok { "" } else { ", exiting with an error" });
         // A helper that ended on its own (not closed): the pane or thread that started it hears of it.
-        if let Some(p) = st2.pane(id).filter(|p| !p.was_killed()) {
+        if let Some(p) = pane.filter(|_| !closed) {
             crate::wake::tell(&st2, &p, None);
         }
         saved::ended(&st2, id);
-        st2.emit(0, &Msg::Exit { id, ok });
+        st2.emit(0, &Msg::Exit { id, ok, closed });
     };
     let st3 = st.clone();
     let emit = move |m: Msg| {
@@ -800,7 +810,7 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     // changes to be told against (a pane brought back keeps the one it had). A flow's node takes
     // none: its run has one.
     let begun = s.start.clone().or_else(|| (spec.agent.is_some() && s.tree.is_none() && s.answer.is_none()).then(|| crate::worktrees::start_snapshot(Path::new(start.as_ref()))).flatten());
-    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), start: begun, cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()) };
+    let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), start: begun, cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()), scrollback: st.settings.lock().unwrap().scrollback as usize };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
         Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
@@ -1182,7 +1192,16 @@ fn device_set(st: &St, id: &str, name: Option<String>, perms: Option<crate::remo
 
 fn set_setting(st: &Arc<St>, key: &str, value: serde_json::Value) -> Msg {
     let m = crate::settings::set(st, key, value);
-    crate::remote::apply(st); // the door opens or closes as `remote` says
+    // The door opens or closes as `remote` says (the dev edition's: the public one has no remote
+    // access, whatever settings it was handed).
+    if crate::DEV {
+        crate::remote::apply(st);
+    }
+    // Each pane's terminal keeps as many lines back as the setting now says.
+    if key == "scrollback" && !matches!(m, Msg::Error { .. }) {
+        let n = st.settings.lock().unwrap().scrollback as usize;
+        st.all_panes().iter().for_each(|p| p.set_scrollback(n));
+    }
     m
 }
 

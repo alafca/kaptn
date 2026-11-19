@@ -12,6 +12,21 @@ pub fn info_path() -> PathBuf {
     state_dir().join("daemon.json")
 }
 
+/// How big the daemon's log grows before its older half goes.
+const LOG_MAX: u64 = 1 << 20;
+
+/// The daemon's log, opened to add to: what happened before a restart (a pane that ended, say) is
+/// what one looks for after it. Past `LOG_MAX`, it keeps its newer half, from a line's start.
+fn log_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_MAX) {
+        let all = std::fs::read(path)?;
+        let from = all.len() - (LOG_MAX / 2) as usize;
+        let from = all[from..].iter().position(|&b| b == b'\n').map_or(from, |i| from + i + 1);
+        write_atomic(path, &all[from..])?;
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path)
+}
+
 /// The daemon's info, if one answers.
 pub fn running() -> Option<DaemonInfo> {
     let info: DaemonInfo = read_json(&info_path())?;
@@ -33,7 +48,7 @@ pub fn ensure() -> anyhow::Result<()> {
         return print(&info);
     }
     std::fs::create_dir_all(state_dir())?;
-    let log = std::fs::File::create(state_dir().join("daemon.log"))?;
+    let log = log_file(&state_dir().join("daemon.log"))?;
     let mut cmd = std::process::Command::new(daemon_copy()?);
     cmd.arg("daemon").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(log);
     let mut daemon = detach(&mut cmd)?;
@@ -265,8 +280,11 @@ pub async fn daemon() -> anyhow::Result<()> {
     std::thread::spawn(move || saved::saver(s, asks));
     // Before the daemon is announced (daemon.json): a window connecting finds every pane back.
     saved::restore(&st);
-    crate::runner::resume(&st);
-    crate::runner::spawn_thread(st.clone());
+    // Flows are the dev edition's: the public one neither brings runs back nor ticks for them.
+    if crate::DEV {
+        crate::runner::resume(&st);
+        crate::runner::spawn_thread(st.clone());
+    }
     {
         // Back in shape over the panes that came back (a pane the layout lacked gets a tab, but a
         // Captain chat's agents: they're its).
@@ -277,7 +295,7 @@ pub async fn daemon() -> anyhow::Result<()> {
     }
     layout::persist(&st);
     write_atomic(&info_path(), &serde_json::to_vec(&info)?)?;
-    eprintln!("kaptn daemon on 127.0.0.1:{}", info.port);
+    eprintln!("{} kaptn {} daemon on 127.0.0.1:{}", crate::resume::stamp(), crate::BUILD, info.port);
     // Archiving worktrees and remote access are the dev edition's.
     if crate::DEV {
         let s = st.clone();
@@ -294,4 +312,30 @@ pub async fn daemon() -> anyhow::Result<()> {
     axum::serve(listener, crate::server::router(st)).await?;
     drop(lock);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_log_is_kept_across_starts_and_trimmed_from_a_line() {
+        let dir = std::env::temp_dir().join(format!("kaptn-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("daemon.log");
+        std::fs::write(&path, "before a restart\n").unwrap();
+        drop(super::log_file(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before a restart\n", "kept, not emptied");
+        // Past its size: its newer half, starting at a line.
+        let line = "x".repeat(99) + "\n";
+        std::fs::write(&path, line.repeat((super::LOG_MAX / 100 + 10) as usize)).unwrap();
+        drop(super::log_file(&path).unwrap());
+        let kept = std::fs::read_to_string(&path).unwrap();
+        assert!(kept.len() as u64 <= super::LOG_MAX / 2 && kept.starts_with(&line), "{}", kept.len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stamp_says_the_time_in_utc() {
+        let s = crate::resume::stamp();
+        assert!(s.len() == 20 && s.ends_with('Z') && s.as_bytes()[10] == b' ', "{s}");
+    }
 }

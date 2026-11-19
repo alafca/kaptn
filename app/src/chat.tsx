@@ -61,8 +61,13 @@ const READ: Record<string, (items: Item[], e: CaptainEvent) => void> = {
   // Tool results come back as the "user"'s.
   user: (items, e) => {
     for (const b of blocksOf(e).filter((b) => b.type === "tool_result")) {
-      // The newest step of that id (ids are the agent's own, unique in practice).
-      const t = [...items].reverse().find((i): i is Tool => i.kind === "tool" && i.id === b.tool_use_id);
+      // The newest step of that id (ids are the agent's own, unique in practice): from the end, where
+      // it nearly always is, without copying the chat's items for each result.
+      let t: Tool | undefined;
+      for (let i = items.length - 1; i >= 0 && !t; i--) {
+        const it = items[i];
+        if (it.kind === "tool" && it.id === b.tool_use_id) t = it;
+      }
       if (t) Object.assign(t, { result: resultText(b.content), error: !!b.is_error && !b.denied, denied: !!b.denied });
     }
   },
@@ -282,12 +287,20 @@ export type ComposerProps = MentionSource & {
   autoFocus?: boolean;
   /** Text put in the box from elsewhere (an example clicked), a new object each time. */
   seed?: { text: string };
+  /** The chat whose draft this is (null: a new chat's): what's typed and not sent is kept for it,
+   *  through another view shown and kaptn restarted. Callers key the box by it, so each chat's
+   *  draft comes back with it. */
+  draft: number | null;
 };
+
+/** Where a chat's unsent text is kept (this window's storage: a convenience, not the user's data). */
+const draftKey = (thread: number | null) => `captain-draft:${thread ?? "new"}`;
 
 /** The message box: what's typed, the agent and its model, send and stop. Enter sends, Shift+Enter
  *  starts a new line, Escape stops the Captain's turn. */
-export function Composer({ agents, settings, report, panes, known, locked, busy, onSend, onStop, autoFocus, seed }: ComposerProps) {
-  const [text, setText] = useState("");
+export function Composer({ agents, settings, report, panes, known, locked, busy, onSend, onStop, autoFocus, seed, draft }: ComposerProps) {
+  const [text, setText] = useState(() => stored(draftKey(draft), ""));
+  useEffect(() => store(draftKey(draft), text), [draft, text]);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!seed) return;

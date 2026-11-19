@@ -201,6 +201,11 @@ const panes = `[...document.querySelectorAll(".stage [data-pane]")].map((e) => +
 const where = `document.activeElement?.closest(".sidebar") ? "sidebar" : document.activeElement?.closest(".tabs") ? "tabs" : document.activeElement?.closest(".stage") ? "stage" : "none"`;
 const steps = [];
 const step = (name, fn) => steps.push([name, fn]);
+// The edition under test: the dev one (KAPTN_DEV_EDITION) has every feature, the public one leaves some
+// out. Their steps run in the dev one only; in the public one, a step of its own checks they're out.
+const DEV = !!process.env.KAPTN_DEV_EDITION;
+const devStep = (name, fn) => DEV && step(name, fn);
+console.log(`edition: ${DEV ? "dev" : "public"}`);
 
 step("starts on Home when nothing is open; its workspace shows the empty tab with the new-pane hint", async (t) => {
   await t.until(`!!document.querySelector(".home .composer")`, "Home");
@@ -546,7 +551,7 @@ step("the terminal font size setting applies to open terminals", async (t) => {
   await t.until(`${size}.then((s) => s.split(",").every((n) => n === "16"))`, "the terminals at 16");
   await set(13);
 });
-step("a flow run shows as its graph: its checkpoint answered there, a node opens its pane", async (t) => {
+devStep("a flow run shows as its graph: its checkpoint answered there, a node opens its pane", async (t) => {
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const file = join(state, "e2e-flow.toml");
   writeFileSync(file, 'name = "e2e"\n[[node]]\nid = "plan"\nagent = "fake"\nrole = "planner"\ntask = """plan it\nfake: answer {"summary": "the plan"}"""\n[[node]]\nid = "gate"\nask = "Go on?"\nafter = ["plan"]\n');
@@ -567,7 +572,7 @@ step("a flow run shows as its graph: its checkpoint answered there, a node opens
   await t.until(`!document.querySelector(".runs")`, "the view to close");
   assert.equal(await t.js(`+document.querySelector(".stage .leaf.focused")?.dataset.pane`), pane, "the node's pane in view, focused");
 });
-step("the flow factory: a flow drawn and saved to the folder; the orchestrator picks it, previewed, and runs it", async (t) => {
+devStep("the flow factory: a flow drawn and saved to the folder; the orchestrator picks it, previewed, and runs it", async (t) => {
   // The workspace's folder: a scratch one (it's C:\Windows by now), set as another window would (the
   // daemon doesn't echo an edit to the connection that made it), again if the window's came first.
   const folder = join(state, "flow-folder");
@@ -804,7 +809,7 @@ step("Open recent (the new-workspace picker) lists the folders worked in; one pi
   await t.until(`document.querySelector(".workspace.active")?.textContent.includes("folder-ws")`, "its workspace shown");
   assert.equal(await t.js(`document.querySelectorAll(".workspace").length`), 3, "no workspace added");
 });
-step("Changes and Files open beside an agent, once each, and close with it", async (t) => {
+devStep("Changes and Files open beside an agent, once each, and close with it", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   const agent = await t.js(`(async () => { const ids = ${panes}; return (await ${c}.request({ t: "list" })).panes.find((p) => p.agent === "fake" && ids.includes(p.id))?.id; })()`);
   assert.ok(agent, "the folder's agent pane");
@@ -868,7 +873,7 @@ async function openChanges(t, id) {
   await t.js(`[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Changes")).click()`);
 }
 const button = (label) => `[...document.querySelectorAll(".changes button")].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-step("Changes: a comment goes to the agent; once it's done, an edit is saved and a file undone", async (t) => {
+devStep("Changes: a comment goes to the agent; once it's done, an edit is saved and a file undone", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   const a = await agentInRepo(t, "chg-repo", "fake: write b.txt hello\nfake: answer ok");
   assert.equal(a.wait().status, 0, "it finished");
@@ -923,7 +928,7 @@ step("Changes: a comment goes to the agent; once it's done, an edit is saved and
   assert.ok(!existsSync(join(a.repo, "b.txt")), "undone");
   await axe(t, "the changes pane");
 });
-step("Files: the agent's folder, its changes marked, a file opens in the editor or its diff", async (t) => {
+devStep("Files: the agent's folder, its changes marked, a file opens in the editor or its diff", async (t) => {
   const a = await agentInRepo(t, "files-repo", "fake: write b.txt hello\nfake: answer ok");
   assert.equal(a.wait().status, 0, "it finished");
   await t.js(`(() => { const e = document.querySelector('.stage [data-pane="${a.id}"]'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.x + 40, clientY: r.y + 60 })); })()`);
@@ -952,7 +957,7 @@ step("Files: the agent's folder, its changes marked, a file opens in the editor 
   await t.js(`[...document.querySelectorAll(".files button")].find((b) => b.textContent.trim() === "Add comment").click()`);
   await t.until(`(document.querySelector(".changes:not(.files) .change-comments")?.textContent ?? "").includes("From the Files pane")`, "the comment in the Changes pane too");
 });
-step("Changes: while its agent works, read and comment only", async (t) => {
+devStep("Changes: while its agent works, read and comment only", async (t) => {
   const a = await agentInRepo(t, "busy-repo", "fake: write c.txt x\nfake: stall");
   await openChanges(t, a.id);
   await t.until(`(document.querySelector(".side-lock")?.textContent ?? "").includes("is working")`, "the line saying it works");
@@ -1155,12 +1160,18 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`(() => { const l = document.querySelector(".cap-log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 48; })() && !document.querySelector(".cap-latest")`, "back at the newest");
   assert.ok(await t.js(still), "the window unscrolled after Jump to latest");
   if (process.env.E2E_SHOTS) await t.shot(join(process.env.E2E_SHOTS, "captain-chat.png"));
-  // An alert (what a watch found) and a watch, set up once the user allows it: both on Home.
+  // An alert (what a watch found) and a watch, set up once the user allows it: both on Home. The public
+  // edition has no watches: the Captain is refused at once, the user not asked.
   await say("fake: run alert e2e-alert-text", "fake: run watch add --every 10m e2e-watch");
   const asked = `document.querySelector(".cap-ask:not(.answered)")`;
-  await t.until(`${asked}?.textContent.includes("Watch every 10 minutes: e2e-watch")`, "asked before a watch");
-  await t.js(`[...${asked}.querySelectorAll("button")].find((b) => b.textContent === "Allow").click()`);
-  await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "watches" }).then((m) => m.watches.some((w) => w.text === "e2e-watch")))()`, "the watch made");
+  if (DEV) {
+    await t.until(`${asked}?.textContent.includes("Watch every 10 minutes: e2e-watch")`, "asked before a watch");
+    await t.js(`[...${asked}.querySelectorAll("button")].find((b) => b.textContent === "Allow").click()`);
+    await t.until(`(async () => (await import("/src/client.ts")).client.request({ t: "watches" }).then((m) => m.watches.some((w) => w.text === "e2e-watch")))()`, "the watch made");
+  } else {
+    await t.until(`[...document.querySelectorAll(".msg-steps.failed summary")].some((e) => e.textContent.includes("dev edition"))`, "the watch refused, saying why");
+    assert.ok(await t.js(`!${asked}`), "no card for it");
+  }
   // Home's Captain box has the chat as it stands (its last reply's first line: the Markdown one, or
   // its word on the agent it started, which may have finished meanwhile); a recent folder opens its
   // workspace.
@@ -1172,14 +1183,41 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.until(`!!${homeLine("e2e-alert-text")}`, "the alert on Home");
   await press("e2e-alert-text", "Clear");
   await t.until(`!${homeLine("e2e-alert-text")}`, "cleared");
-  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("every 10 minutes")`, "the watch on Home");
-  await press("e2e-watch", "Pause");
-  await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("paused")`, "paused");
-  await press("e2e-watch", "Delete");
-  await t.until(`!${homeLine("e2e-watch")}`, "deleted");
+  if (DEV) {
+    await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("every 10 minutes")`, "the watch on Home");
+    await press("e2e-watch", "Pause");
+    await t.until(`!!${homeLine("e2e-watch")}?.textContent.includes("paused")`, "paused");
+    await press("e2e-watch", "Delete");
+    await t.until(`!${homeLine("e2e-watch")}`, "deleted");
+  }
   await t.until(`!!document.querySelector(${JSON.stringify(chip)})`, "the folders read again");
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
+});
+step("what's typed to the Captain and not sent stays through another view; an agent that ends on its own says so", async (t) => {
+  const box = (where) => `document.querySelector("${where} .composer textarea")`;
+  await t.key("Ctrl+Shift+K");
+  await t.until(`!!${box(".captain")}`, "the Captain view");
+  await t.js(`${box(".captain")}.focus()`);
+  await t.type("a draft kept");
+  // Another view in its place (Usage: the active workspace stays the one the steps after expect).
+  await t.key("Ctrl+Shift+U");
+  await t.until(`!document.querySelector(".captain") && !!document.querySelector(".usage")`, "another view shown");
+  await t.key("Ctrl+Shift+K");
+  await t.until(`${box(".captain")}?.value === "a draft kept"`, "the draft back");
+  // Home's message box is the same chat's: the same draft, cleared there for the steps after.
+  await t.key("Ctrl+Shift+H");
+  await t.until(`${box(".home")}?.value === "a draft kept"`, "on Home too");
+  await t.js(`(() => { const b = ${box(".home")}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(b, ""); b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  // An agent that ends by itself (not closed): said, not just gone.
+  const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+  const env = { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: "", KAPTN_PANE_TOKEN: "" };
+  // In the workspace the step before left shown (not a new one, for the steps after).
+  const spawned = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--cwd", join(state, "folder-ws"), "--prompt", "fake: sleep 1500\nfake: crash"], { encoding: "utf8", env });
+  assert.equal(spawned.status, 0, spawned.stderr);
+  await t.until(`(document.querySelector(".status")?.textContent ?? "").includes("(pane ${spawned.stdout.trim()}) ended on its own with an error")`, "said");
+  await t.click(".status");
+  await t.until(`!document.querySelector(".status")`, "the message closed");
 });
 step("the Captain's chats: a new one started, renamed, pinned, found, walked with arrows, deleted", async (t) => {
   const rows = `[...document.querySelectorAll(".cap-thread")]`;
@@ -1226,7 +1264,7 @@ step("the Captain's chats: a new one started, renamed, pinned, found, walked wit
   await t.click(".cap-chat-head .cap-fold");
   await t.until(`!!document.querySelector(".cap-list .cap-new")`, "the list back");
 });
-step("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
+devStep("memory: the folder's and the account's files, one written; one an agent changed meanwhile isn't saved over", async (t) => {
   const dir = join(state, "folder-ws");
   // The dev edition's (the one tested): in the sidebar, and on its shortcut.
   assert.ok(await t.js(`[...document.querySelectorAll(".sidebar .action")].some((e) => e.textContent.trim() === "Memory")`), "Memory in the sidebar");
@@ -1280,7 +1318,7 @@ step("usage limits: switching accounts lists them to tick and order", async (t) 
   await set("switch_accounts", []);
   await set("switch_auto", false);
 });
-step("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent, committed, a push without a remote said plainly; closing it merges its work back", async (t) => {
+devStep("worktree: an agent in a new worktree of the repo, its branch shown, .env copied; its changes reviewed, a comment sent, committed, a push without a remote said plainly; closing it merges its work back", async (t) => {
   // A repo, and a workspace on it (as "Choose folder…" would make).
   const repo = join(state, "wt-repo");
   mkdirSync(repo, { recursive: true });
@@ -1354,7 +1392,7 @@ step("worktree: an agent in a new worktree of the repo, its branch shown, .env c
   await t.js(`document.querySelector(".workspace").click()`); // back where the panes are, for the steps after
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("a worktree whose pane closed without ending it: in Home's Needs you, reviewed there, then deleted", async (t) => {
+devStep("a worktree whose pane closed without ending it: in Home's Needs you, reviewed there, then deleted", async (t) => {
   const repo = join(state, "wt-repo");
   const c = `(await import("/src/client.ts")).client`;
   const spawned = await t.js(`(async () => ${c}.request({ t: "spawn", cwd: ${JSON.stringify(repo)}, worktree: true }))()`);
@@ -1377,7 +1415,7 @@ step("a worktree whose pane closed without ending it: in Home's Needs you, revie
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("an archived worktree: under Conversations, restored from its branch on origin into a pane in its workspace, off the list", async (t) => {
+devStep("an archived worktree: under Conversations, restored from its branch on origin into a pane in its workspace, off the list", async (t) => {
   // As kaptn leaves one archived: its branch pushed (to a local origin), its folder and local branch gone.
   const repo = join(state, "wt-repo");
   const bare = join(state, "wt-origin.git");
@@ -1410,7 +1448,7 @@ step("an archived worktree: under Conversations, restored from its branch on ori
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("issues: two GitHub accounts, one signed in from Settings; a folder linked to one lists its issues; an agent started on one works on it in a worktree", async (t) => {
+devStep("issues: two GitHub accounts, one signed in from Settings; a folder linked to one lists its issues; an agent started on one works on it in a worktree", async (t) => {
   const repo = join(state, "issue-repo");
   mkdirSync(repo);
   const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
@@ -1498,7 +1536,7 @@ step("issues: two GitHub accounts, one signed in from Settings; a folder linked 
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("remote access: the door opened from Settings; a device paired with a one-time code may watch but only what it was allowed, and is cut off once removed", async (t) => {
+devStep("remote access: the door opened from Settings; a device paired with a one-time code may watch but only what it was allowed, and is cut off once removed", async (t) => {
   const port = 48259; // not the default: a kaptn of the user's may use that one
   await daemon({ t: "setsetting", key: "remote_port", value: port });
   await t.key("Ctrl+Shift+,");
@@ -1566,6 +1604,7 @@ step("remote access: the door opened from Settings; a device paired with a one-t
 step("a pane closed from outside the window (`kaptn pane close`, the Captain) takes the tab it was alone in along", async (t) => {
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const cli = (...a) => spawnSync(exe, ["pane", ...a], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
+  await t.key("Ctrl+Shift+1"); // the tabs, whatever the step before left shown
   const tabs = `document.querySelectorAll(".tabs .tab").length`;
   const before = await t.js(tabs);
   const id = cli("spawn", "--tab").stdout.trim();
@@ -1743,6 +1782,44 @@ step("Shift+arrows point at Settings' sections and on into Conversations' folder
   await t.key("Ctrl+Shift+1");
   await t.until(`!document.querySelector(".sessions")`, "back in a workspace");
 });
+if (!DEV)
+  step("the public edition leaves out the dev edition's features: not in the window, refused by the daemon", async (t) => {
+    const labels = (sel) => t.js(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((e) => e.textContent.trim())`);
+    const side = await labels(".sidebar .action");
+    for (const v of ["Issues", "Flows", "Memory"]) assert.ok(!side.includes(v), `no ${v} in the sidebar`);
+    await t.key("Ctrl+Shift+M");
+    await sleep(300);
+    assert.ok(await t.js(`!document.querySelector(".memory")`), "Memory's shortcut does nothing");
+    // The palette lists none of their commands.
+    await t.key("Ctrl+Shift+P");
+    await t.until(`!!document.querySelector(".palette")`, "the palette");
+    const listed = await labels(".palette li .label");
+    for (const c of ["Issues", "Flows", "Flow runs", "Memory", "Changes", "Files", "New pane in a worktree…"]) assert.ok(!listed.includes(c), `no ${c} in the palette`);
+    await t.key("Escape");
+    // Settings: no issue trackers, remote access or agent options; no retro themes.
+    await t.key("Ctrl+Shift+,");
+    await t.until(`!!document.querySelector(".settings")`, "settings");
+    assert.deepEqual(await labels(".settings-tabs [role=tab]"), ["General", "Theme", "Accounts", "Keyboard shortcuts"]);
+    await t.click(".settings-tabs button:nth-child(2)");
+    await t.until(`!!document.querySelector('[role="radiogroup"][aria-label="Theme"]')`, "the themes");
+    assert.ok(!(await t.js(`document.querySelector(".settings").textContent.includes("Retro palettes")`)), "no retro palettes");
+    await t.key("Escape");
+    await t.until(`!document.querySelector(".settings")`, "settings to close");
+    // Home: no issues, watches or worktrees.
+    await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
+    await t.until(`!!document.querySelector(".home")`, "Home");
+    const home = await t.js(`document.querySelector(".home").textContent`);
+    for (const w of ["Watches", "Your issues", "worktree"]) assert.ok(!home.includes(w), `no ${w} on Home`);
+    // The daemon refuses their requests, and `kaptn` with them.
+    const refused = (req) => t.js(`(async () => (await import("/src/client.ts")).client.request(${JSON.stringify(req)}).then(() => "answered", (e) => e.message))()`);
+    for (const req of [{ t: "flowruns" }, { t: "trackers" }, { t: "remotestatus" }, { t: "worktrees" }, { t: "memory", cwd: state }]) assert.match(await refused(req), /dev edition/, JSON.stringify(req));
+    const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
+    const env = { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: "", KAPTN_PANE_TOKEN: "" };
+    const cli = spawnSync(exe, ["home", "worktrees"], { encoding: "utf8", env });
+    assert.ok(cli.status !== 0 && /dev edition/.test(cli.stdout + cli.stderr), "kaptn home worktrees refused: " + cli.stdout + cli.stderr);
+    const tree = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--worktree", "--prompt", "hi"], { encoding: "utf8", env });
+    assert.ok(tree.status !== 0 && /dev edition/.test(tree.stdout + tree.stderr), "a worktree pane refused: " + tree.stdout + tree.stderr);
+  });
 step("the palette says when nothing matches", async (t) => {
   await t.key("Ctrl+Shift+P");
   await t.until(`!!document.querySelector(".palette")`, "the palette");

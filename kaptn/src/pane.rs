@@ -19,6 +19,13 @@ use tokio::sync::broadcast;
 /// How far back `shows` looks.
 const SHOWN_LINES: usize = 1000;
 
+/// The terminal a pane keeps: as many lines back as the user's scrollback setting (what a window
+/// attaching again gets back), and never fewer than `shows` reads. Each line kept costs a row of
+/// cells, about 24 bytes a column.
+fn term_config(scrollback: usize) -> Config {
+    Config { scrolling_history: scrollback.max(SHOWN_LINES), ..Config::default() }
+}
+
 pub const FG: Rgb = Rgb { r: 0xc7, g: 0xbb, b: 0xb2 };
 pub const BG: Rgb = Rgb { r: 0x07, g: 0x13, b: 0x24 };
 
@@ -161,6 +168,8 @@ pub struct Spawn<'a> {
     pub tree: Option<crate::worktrees::Tree>,
     pub start: Option<String>,
     pub cmd_kept: Option<Vec<String>>,
+    /// Lines of history its terminal keeps (the scrollback setting).
+    pub scrollback: usize,
 }
 
 /// The pane's program: PATHEXT-aware lookup (npm installs agents as `.cmd` shims on Windows),
@@ -250,7 +259,7 @@ impl Pane {
         on_exit: impl FnOnce(bool) + Send + 'static,
         emit: impl Fn(Msg) + Send + Sync + 'static,
     ) -> anyhow::Result<Arc<Pane>> {
-        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree, start, cmd_kept } = s;
+        let Spawn { id, title, cmd, env, cwd, cols, rows, activity, agent, login, account, parent, token, opts, tree, start, cmd_kept, scrollback } = s;
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let start_dir: PathBuf = cwd.map(Into::into).or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
         let (cb, program) = command(id, &token, cmd, &start_dir, env)?;
@@ -260,7 +269,7 @@ impl Pane {
         let writer: Writer = Arc::new(Mutex::new(pair.master.take_writer()?));
         let size = Arc::new(Mutex::new((cols, rows)));
         let term = Term::new(
-            Config::default(),
+            term_config(scrollback),
             &TermSize::new(cols as usize, rows as usize),
             Listener { writer: writer.clone(), size: size.clone() },
         );
@@ -683,6 +692,12 @@ impl Pane {
         if let Some(m) = &*self.master.lock().unwrap() {
             let _ = m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
         }
+    }
+
+    /// The scrollback setting changed: the terminal keeps that many lines back from now on (fewer:
+    /// the oldest go now).
+    pub fn set_scrollback(&self, scrollback: usize) {
+        self.term.lock().unwrap().set_options(term_config(scrollback));
     }
 
     /// The user closes the pane.

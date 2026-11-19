@@ -24,8 +24,15 @@ pub fn run(state_dir: &Path) -> anyhow::Result<()> {
         && v["rate_limits"].is_object()
     {
         let file = limits_file(state_dir, &config);
-        std::fs::create_dir_all(file.parent().unwrap())?;
-        crate::files::write_atomic(&file, serde_json::json!({"at": crate::resume::now(), "rate_limits": v["rate_limits"]}).to_string().as_bytes())?;
+        let now = crate::resume::now();
+        // Claude asks for its status line every few hundred ms while it works: written only when the
+        // limits changed, or once a minute (`at` says how recent they are).
+        let kept = crate::files::read_json::<serde_json::Value>(&file);
+        let same = kept.is_some_and(|k| k["rate_limits"] == v["rate_limits"] && k["at"].as_i64().is_some_and(|at| (0..60).contains(&(now - at))));
+        if !same {
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            crate::files::write_atomic(&file, serde_json::json!({"at": now, "rate_limits": v["rate_limits"]}).to_string().as_bytes())?;
+        }
     }
     // The user's own status line, from the account's settings (ours only comes in via --settings).
     let settings = crate::files::read_json::<serde_json::Value>(&config.join("settings.json"));

@@ -18,6 +18,14 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Now as the daemon's log stamps its lines: `2026-11-18 08:26:45Z` (UTC).
+pub fn stamp() -> String {
+    let s = now();
+    let (y, m, d) = civil(s.div_euclid(86_400));
+    let t = s.rem_euclid(86_400);
+    format!("{y}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", t / 3600, t / 60 % 60, t % 60)
+}
+
 /// The date (year, month, day) `days` days after 1970-01-01, without a date crate: Howard Hinnant's
 /// civil-from-days.
 pub fn civil(days: i64) -> (i64, i64, i64) {

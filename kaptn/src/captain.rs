@@ -357,9 +357,20 @@ pub fn delete(st: &St, id: u64) -> anyhow::Result<()> {
 /// Thread `id`'s events as kaptn kept them (the last 5000).
 // ponytail: the whole file is read each time; trim it if threads get that long.
 fn kept(id: u64) -> Vec<Value> {
-    let text = std::fs::read_to_string(dir().join(format!("{id}.jsonl"))).unwrap_or_default();
+    kept_of(id, &[])
+}
+
+/// Those of the types in `types` only (none: all), the others not parsed: kaptn's own events are a
+/// few among the agent's many (`log` writes them compact, `"type":"…"` as written here).
+fn kept_of(id: u64, types: &[&str]) -> Vec<Value> {
+    kept_in(&std::fs::read_to_string(dir().join(format!("{id}.jsonl"))).unwrap_or_default(), types)
+}
+
+fn kept_in(text: &str, types: &[&str]) -> Vec<Value> {
     let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(5000)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    let marks: Vec<String> = types.iter().map(|t| format!("\"type\":\"{t}\"")).collect();
+    let wanted = |l: &&&str| marks.is_empty() || marks.iter().any(|m| l.contains(m.as_str()));
+    lines[lines.len().saturating_sub(5000)..].iter().filter(wanted).filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
 /// The kinds of request a thread's log says it may make without asking. A kind kaptn no longer has
@@ -391,7 +402,7 @@ pub fn log_of(st: &St, id: u64) -> Msg {
 /// News thread `id` wasn't sent since the user's last message (it wasn't going): the last few, for
 /// their next message to carry.
 fn missed(id: u64) -> Option<String> {
-    let events = kept(id);
+    let events = kept_of(id, &["kaptn_user", "kaptn_news"]);
     let since = events.iter().rposition(|e| e["type"] == "kaptn_user").map_or(0, |i| i + 1);
     let news: Vec<&str> = events[since..].iter().filter(|e| e["type"] == "kaptn_news" && e["sent"] == false).filter_map(|e| e["text"].as_str()).collect();
     (!news.is_empty()).then(|| news[news.len().saturating_sub(10)..].join("\n"))
@@ -559,7 +570,7 @@ fn mentioned(text: &str, name: &str) -> bool {
 fn deliver(st: &Arc<St>, id: u64, message: String) -> anyhow::Result<()> {
     // A thread that wasn't going starts with what its log allows (read outside the lock, which the
     // tick and every `kaptn` request take).
-    let fresh = (!st.captain.running.lock().unwrap().contains_key(&id)).then(|| allowed(&kept(id)));
+    let fresh = (!st.captain.running.lock().unwrap().contains_key(&id)).then(|| allowed(&kept_of(id, &["kaptn_decided", "kaptn_revoked"])));
     let now = st.captain.running.lock().unwrap().entry(id).or_insert_with(|| Running::new(fresh.unwrap_or_default())).take(message);
     let Some(message) = now else { return Ok(()) };
     tell_threads(st);
@@ -1019,6 +1030,10 @@ fn fresh_id() -> u64 {
 /// starts has the thread for its parent (`by`), so the thread hears when that's done or needs the
 /// user (wake.rs).
 pub async fn request(st: &Arc<St>, thread: u64, req: Req, by: Caller) -> Msg {
+    // Before any card: the user isn't asked to allow what this edition would refuse anyway.
+    if let Some(no) = crate::engine::not_here(&req) {
+        return no;
+    }
     let agent = match &req {
         Req::Spawn(s) if s.agent.is_some() => Some(s.read_only),
         _ => None,
@@ -1215,6 +1230,17 @@ mod tests {
         let mut result = json!({"type": "result"});
         mark_denied(&mut result);
         assert_eq!(result, json!({"type": "result"}));
+    }
+
+    #[test]
+    fn a_log_read_for_some_types_parses_only_those() {
+        let user = json!({"type": "kaptn_user", "text": "hi"});
+        // An agent's event quoting one of kaptn's types inside it isn't one.
+        let said = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "\"type\":\"kaptn_user\""}]}});
+        let news = json!({"type": "kaptn_news", "text": "done", "sent": false});
+        let text = [&user, &said, &news].map(|e| e.to_string()).join("\n");
+        assert_eq!(kept_in(&text, &["kaptn_user", "kaptn_news"]), vec![user.clone(), news.clone()]);
+        assert_eq!(kept_in(&text, &[]), vec![user, said, news], "none named: all");
     }
 
     #[test]

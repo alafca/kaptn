@@ -52,7 +52,9 @@ results_outside = true
 # shell tool waits long. Given with --settings: a folder's own .claude/settings.json allows nothing
 # until someone trusts the folder in Claude, which nobody does for the Captain's.
 [headless]
-args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
+# --strict-mcp-config: none of the user's MCP servers. Its tools are only kaptn, reading and the web
+# (captain-settings.json), so they'd be started for nothing: often hundreds of MB a Captain.
+args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--settings", "{settings}"]
 message = '{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": {text}}]}}'
 instructions = "CLAUDE.md"
 settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)", "Grep({state}/**)", "Glob({state}/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']

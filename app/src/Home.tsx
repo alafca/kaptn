@@ -73,7 +73,9 @@ export function Home(p: Props) {
   const [known, setKnown, knownFailed, loadKnown] = useKnown(p.report);
   const now = useNow();
   const id = p.thread;
-  const items = useMemo(() => (id === null ? [] : read(p.log[id] ?? [])), [p.log, id]);
+  // Read again when this chat's events change, not another chat's.
+  const log = id === null ? undefined : p.log[id];
+  const items = useMemo(() => (log ? read(log) : []), [log]);
   // What the current chat asks is on the card, not again under Needs you.
   const onCard = p.threads.some((t) => t.id === id) ? pendingAsk(items) : undefined;
   const s: Shared = { trees, reloadTrees, known, setKnown, knownFailed, loadKnown, now, items, onCard };
@@ -190,7 +192,7 @@ function CaptainCard(p: Props & Shared) {
           </button>
         </header>
         {t ? <Said items={p.items} busy={busy} ask={p.onCard} acts={{ open: p.openUrl, approve: approve(p.report), revoke: () => undefined }} /> : <NoChat {...p} />}
-        <Composer {...p} known={p.known} locked={t?.agent} busy={busy} onSend={send} onStop={stop} />
+        <Composer key={p.thread ?? "new"} {...p} known={p.known} locked={t?.agent} busy={busy} onSend={send} onStop={stop} draft={p.thread} />
       </div>
     </section>
   );

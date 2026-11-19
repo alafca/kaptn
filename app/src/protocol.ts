@@ -274,7 +274,7 @@ export type Msg =
   | ({ t: "spawned" } & PaneInfo)
   /** A pane started (the daemon places the ones `kaptn pane` starts in the layout). */
   | ({ t: "pane" } & PaneInfo)
-  | { t: "exit"; id: number; ok: boolean }
+  | { t: "exit"; id: number; ok: boolean; closed: boolean }
   | { t: "state"; id: number; state: PaneState; asking?: string; since?: number }
   | { t: "cwd"; id: number; cwd: string }
   | { t: "resume"; id: number; at: number | null }

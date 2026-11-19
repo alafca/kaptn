@@ -635,7 +635,9 @@ pub enum Msg {
     Spawned(PaneInfo),
     /// A pane started.
     Pane(PaneInfo),
-    Exit { id: u32, ok: bool },
+    /// A pane ended: its program exited well (`ok`) or not; `closed`: someone closed it (the user,
+    /// an agent, the Captain), not on its own.
+    Exit { id: u32, ok: bool, closed: bool },
     /// `asking` and `since` as in `PaneInfo`.
     State {
         id: u32,
@@ -745,11 +747,13 @@ impl Msg {
 
     /// As JSON text, with the request's `rid` when it had one.
     pub fn to_json(&self, rid: Option<&serde_json::Value>) -> String {
-        let mut v = serde_json::to_value(self).expect("Msg serializes");
-        if let Some(rid) = rid {
-            v["rid"] = rid.clone();
+        // Written once, straight to text (not through a Value: a chat's log is thousands of events),
+        // `rid` put in first: every message is an object (tagged by `t`).
+        let text = serde_json::to_string(self).expect("Msg serializes");
+        match rid {
+            Some(rid) => format!("{{\"rid\":{rid},{}", &text[1..]),
+            None => text,
         }
-        v.to_string()
     }
 }
 

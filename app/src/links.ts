@@ -36,8 +36,8 @@ function columns(line: IBufferLine, cols: number, cell: ReturnType<Terminal["buf
 const RECHECK_MS = 10_000;
 
 /** Underlines `term`'s links and opens one on Ctrl+click: `ask` says which paths are there, `open`
- *  opens one. */
-export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string[]>, open: (target: string) => void) {
+ *  opens one. Only while it's on screen: what it returns scans it again (it's shown again). */
+export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string[]>, open: (target: string) => void): () => void {
   const key = navigator.userAgent.includes("Mac") ? "Cmd" : "Ctrl";
   // A program that takes the mouse (Claude Code full screen) gets the click and opens its own web
   // links: opening one here too opened it twice. A path it doesn't open: kaptn does.
@@ -103,14 +103,12 @@ export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string
     d.onDispose(() => marker.dispose());
     return d;
   };
-  const scan = () => {
+  /** The screen's rows: each known link underlined (`want`: kept), each path not yet known in `unsure`. */
+  const underlineAll = (want: Set<string>, unsure: string[]) => {
     const buf = term.buffer.active;
-    const want = new Set<string>();
-    const unsure: string[] = [];
     // A full-screen program's paths are asked about too: they're links under the pointer.
-    const rows = term.element ? term.rows : 0;
     const full = buf.type !== "normal";
-    for (let y = buf.viewportY; y < buf.viewportY + rows; y++) {
+    for (let y = buf.viewportY; y < buf.viewportY + term.rows; y++) {
       for (const l of linksOn(y)) {
         if (!known(l)) unsure.push(l.text);
         if (!known(l) || l.underlined || full) continue;
@@ -120,6 +118,13 @@ export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string
         if (d) shown.set(k, d);
       }
     }
+  };
+  const scan = () => {
+    // Off screen (another tab or workspace): nothing to underline, and output may come fast.
+    if (!term.element?.isConnected) return;
+    const want = new Set<string>();
+    const unsure: string[] = [];
+    underlineAll(want, unsure);
     for (const [k, d] of shown) {
       if (want.has(k)) continue;
       d.dispose();
@@ -133,4 +138,5 @@ export function linkify(term: Terminal, ask: (paths: string[]) => Promise<string
   term.onWriteParsed(later);
   term.onScroll(later);
   term.onResize(later);
+  return later;
 }

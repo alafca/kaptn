@@ -230,7 +230,7 @@ function Chat(p: ChatProps) {
       </p>
       {p.thread === null ? <Start known={p.known} accounts={p.accounts} agents={p.agents} onSetUp={p.onSetUp} onExample={(text) => setSeed({ text })} /> : <Log ts={ts} busy={busy} acts={acts} onRetry={retry} agents={{ panes: p.panes, thread: p.thread! }} />}
       <div className="cap-dock">
-        <Composer {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} autoFocus />
+        <Composer key={p.thread ?? "new"} {...p} known={p.known} locked={p.t?.agent} busy={busy} onSend={send} onStop={stop} seed={seed} draft={p.thread} autoFocus />
       </div>
     </section>
   );

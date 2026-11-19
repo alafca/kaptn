@@ -20,6 +20,8 @@ type Entry = {
   resizeTimer?: number;
   /** The size the daemon was last told. */
   sent?: string;
+  /** Scans it for links again (they're only looked for while it's on screen). */
+  links: () => void;
 };
 
 /** WebGL failed here once (no WebGL2): the DOM renderer from then on, without trying again. */
@@ -121,7 +123,7 @@ class Terminals {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     swallowQueries(term);
-    linkify(
+    const links = linkify(
       term,
       (paths) => client.request({ t: "linkpaths", id, paths }).then((m) => m.paths),
       (target) => void client.request({ t: "openlink", id, target }).catch(client.report),
@@ -143,7 +145,7 @@ class Terminals {
       e!.resizeTimer = window.setTimeout(() => (tell(), (e!.resizeTimer = undefined)), 120);
     });
     el.className = "term";
-    e = { term, fit, el, opened: false };
+    e = { term, fit, el, opened: false, links };
     this.terms.set(id, e);
     return e;
   }
@@ -169,6 +171,7 @@ class Terminals {
       }
     }
     e.fit.fit();
+    e.links();
     if (first) this.attach(id);
   }
 
