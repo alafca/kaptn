@@ -498,7 +498,7 @@ pub fn nearly_out(st: &St) -> bool {
     crate::usage::limits(agent.store, &dir, &crate::state_dir()).iter().any(|l| l.used_percent >= 90.0 && l.resets_at.is_none_or(|r| r > now))
 }
 
-/// What the `@` mentions in `text` stand for (`@in2ai` a group, `@api` a project by its folder's
+/// What the `@` mentions in `text` stand for (`@acme` a group, `@api` a project by its folder's
 /// name, `@pane 4`), as a line for the Captain. None: it mentions nothing kaptn knows.
 fn mentions(st: &St, text: &str) -> Option<String> {
     if !may_mention(text) {
@@ -548,7 +548,7 @@ fn may_mention(text: &str) -> bool {
     text.match_indices('@').any(|(i, _)| !text[..i].chars().next_back().is_some_and(word) && text[i + 1..].chars().next().is_some_and(word))
 }
 
-/// A character of a name (`@in2ai`, `@ASM2-client`).
+/// A character of a name (`@acme`, `@web-client`).
 fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '-' || c == '_'
 }
@@ -1296,9 +1296,9 @@ mod tests {
 
     #[test]
     fn mentions_say_what_they_stand_for() {
-        let known = [("in2ai", "the group of C:\\in2ai\\api"), ("ASM2-client", "C:\\w\\ASM2-client (group in2ai)"), ("api", "C:\\in2ai\\api"), ("pane 4", "codex \"fix\" in C:\\w, working"), ("pane 45", "shell")].map(|(a, b)| (a.to_string(), b.to_string()));
-        let line = expand("look at @asm2-client and @pane 4, like @in2ai.", &known).unwrap();
-        assert_eq!(line, "[context] @in2ai = the group of C:\\in2ai\\api; @ASM2-client = C:\\w\\ASM2-client (group in2ai); @pane 4 = codex \"fix\" in C:\\w, working");
+        let known = [("acme", "the group of C:\\acme\\api"), ("web-client", "C:\\w\\web-client (group acme)"), ("api", "C:\\acme\\api"), ("pane 4", "codex \"fix\" in C:\\w, working"), ("pane 45", "shell")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let line = expand("look at @web-client and @pane 4, like @acme.", &known).unwrap();
+        assert_eq!(line, "[context] @acme = the group of C:\\acme\\api; @web-client = C:\\w\\web-client (group acme); @pane 4 = codex \"fix\" in C:\\w, working");
         assert_eq!(expand("me@api.com, @apis, @pane 4x", &known), None, "an email, a longer name");
         assert!(expand("@pane 45", &known).unwrap().ends_with("@pane 45 = shell"), "not pane 4");
         assert_eq!(expand("no mentions", &known), None);

@@ -1,4 +1,4 @@
-//! Watches: the user's standing instructions for the Captain ("tell me when the in2ai PRs get
+//! Watches: the user's standing instructions for the Captain ("tell me when the acme PRs get
 //! reviews", "every morning at 9, what needs doing"). Each runs on its schedule as a Captain turn in
 //! a chat of its own (a new one each day); the Captain calls `kaptn alert` when something is worth
 //! telling. Set up from the chat (`kaptn watch add`), paused or deleted on Home.

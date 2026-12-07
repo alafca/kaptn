@@ -8,14 +8,14 @@ user can watch them and step in.
 
 Each message starts with a `<kaptn-now>` block: kaptn's workspaces, panes and what needs the user,
 as of now. Use it instead of listing things again. When the user mentions something with `@`
-(`@in2ai`, `@api`, `@pane 4`), a `[context]` line before their message says what each one is: a
+(`@acme`, `@api`, `@pane 4`), a `[context]` line before their message says what each one is: a
 group of projects, a project's folder, a pane.
 
 ## Commands
 
 ```
 kaptn home projects [--group <name>]       # the user's projects: folder, last active, agents, panes, branch, groups
-kaptn home groups                           # project groups (e.g. "in2ai"): their root folders and folders
+kaptn home groups                           # project groups (e.g. "acme"): their root folders and folders
 kaptn home group <name> --root <dir>        # make or extend a group (--folder <dir> for one project, --remove to drop it)
 kaptn home workspaces                       # workspaces: id, name, folder
 kaptn home open <folder> [--name <name>]    # a workspace for that folder (the one there is, else a new one)

@@ -154,30 +154,30 @@ mod tests {
 
     #[test]
     fn projects_merge_by_folder_newest_first_with_their_groups() {
-        let g = Groups { groups: vec![Group { name: "in2ai".into(), roots: vec!["/code/in2ai".into()], folders: vec!["/other/x".into()] }], hidden: vec!["/tmp/scratch".into()] };
+        let g = Groups { groups: vec![Group { name: "acme".into(), roots: vec!["/code/acme".into()], folders: vec!["/other/x".into()] }], hidden: vec!["/tmp/scratch".into()] };
         let seen = vec![
-            ("/code/in2ai/api".into(), 100, Some("claude".into())),
-            ("/code/in2ai/api/".into(), 300, Some("codex".into())),
+            ("/code/acme/api".into(), 100, Some("claude".into())),
+            ("/code/acme/api/".into(), 300, Some("codex".into())),
             ("/other/x".into(), 200, None),
             ("/tmp/scratch".into(), 900, None),
             ("/home/me".into(), 999, None),
             ("".into(), 0, None),
-            ("/code/in2ai-site".into(), 50, None),
+            ("/code/acme-site".into(), 50, None),
         ];
         let out = merge(seen, Some(Path::new("/home/me")), &g);
         let rows: Vec<_> = out.iter().map(|p| (p.path.as_str(), p.updated, p.agents.join(","), p.groups.join(","))).collect();
-        assert_eq!(rows, vec![("/code/in2ai/api", 300, "claude,codex".into(), "in2ai".into()), ("/other/x", 200, "".into(), "in2ai".into()), ("/code/in2ai-site", 50, "".into(), "".into())]);
+        assert_eq!(rows, vec![("/code/acme/api", 300, "claude,codex".into(), "acme".into()), ("/other/x", 200, "".into(), "acme".into()), ("/code/acme-site", 50, "".into(), "".into())]);
     }
 
     #[test]
     fn groups_edited_as_folders_compare() {
         let mut g = Groups::default();
-        edit_group(&mut g, "in2ai", vec!["/code/in2ai".into()], vec!["/x/a".into()], false).unwrap();
-        edit_group(&mut g, "IN2AI", vec!["/code/in2ai/".into()], vec![], false).unwrap();
+        edit_group(&mut g, "acme", vec!["/code/acme".into()], vec!["/x/a".into()], false).unwrap();
+        edit_group(&mut g, "ACME", vec!["/code/acme/".into()], vec![], false).unwrap();
         assert_eq!((g.groups.len(), g.groups[0].roots.len()), (1, 1), "the same group, the same root");
-        edit_group(&mut g, "in2ai", vec![], vec!["/x/a/".into()], true).unwrap();
+        edit_group(&mut g, "acme", vec![], vec!["/x/a/".into()], true).unwrap();
         assert!(g.groups[0].folders.is_empty(), "removed, written differently");
-        edit_group(&mut g, "in2ai", vec![], vec![], true).unwrap();
+        edit_group(&mut g, "acme", vec![], vec![], true).unwrap();
         assert!(g.groups.is_empty() && edit_group(&mut g, "nope", vec![], vec![], true).is_err());
     }
 }

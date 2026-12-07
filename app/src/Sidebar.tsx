@@ -40,7 +40,7 @@ type Props = {
   onToggle: () => void;
 };
 
-/** A workspace's first letters, for the collapsed sidebar: "ASM2-client" → "AS", "in2ai" → "IN". */
+/** A workspace's first letters, for the collapsed sidebar: "web-client" → "WE", "acme" → "AC". */
 const initials = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2).toUpperCase();
 
 /** How a workspace stands, beside its name: "needs you", "2 working", "done", or nothing. */

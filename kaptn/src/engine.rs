@@ -1255,6 +1255,6 @@ mod tests {
     #[test]
     fn a_helper_is_named_for_its_task() {
         assert_eq!(super::task_name("  List my open ClickUp tasks\nmore detail"), "List my open ClickUp tasks");
-        assert_eq!(super::task_name("Using the ClickUp MCP, list my open tasks in the in2ai workspace, assigned to me"), "Using the ClickUp MCP, list my open tasks in the…");
+        assert_eq!(super::task_name("Using the ClickUp MCP, list my open tasks in the acme workspace, assigned to me"), "Using the ClickUp MCP, list my open tasks in the…");
     }
 }
