@@ -1,13 +1,37 @@
-# kaptn
+<p align="center">
+  <img src="app/src-tauri/icons/app-icon.svg" width="112" alt="kaptn's logo: an anchor">
+</p>
 
-A desktop app for running several coding agents at once. kaptn runs the agents' own CLIs (Claude
-Code, Codex, opencode and others), unchanged, in real terminals side by side, and adds what they lack
+<h1 align="center">kaptn</h1>
+
+<p align="center">
+  <strong>Run a crew of coding agents side by side.</strong><br>
+  Claude Code, Codex, opencode and more, in real terminals, in one desktop app.
+</p>
+
+<p align="center">
+  <a href="https://github.com/alafca/kaptn/releases"><img src="https://img.shields.io/github/v/release/alafca/kaptn?style=flat-square&labelColor=071324&color=1f3a5f&logo=github&logoColor=e4dad2&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-1f3a5f?style=flat-square&labelColor=071324" alt="License: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1f3a5f?style=flat-square&labelColor=071324" alt="Platforms: Windows, macOS, Linux">
+  <img src="https://img.shields.io/badge/Rust-daemon-1f3a5f?style=flat-square&labelColor=071324&logo=rust&logoColor=e4dad2" alt="Rust daemon">
+  <img src="https://img.shields.io/badge/Tauri-window-1f3a5f?style=flat-square&labelColor=071324&logo=tauri&logoColor=e4dad2" alt="Tauri window">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#kaptn-dev">kaptn dev</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
+</p>
+
+kaptn runs the agents' own CLIs, unchanged, in real terminals side by side, and adds what they lack
 when you run a crew of them: what needs you at a glance, panes that survive a reboot, several
 accounts per agent, and the Captain, an agent that runs the others for you.
 
 kaptn never reads or copies the agents' credentials: each agent signs in itself.
 
-![Claude Code, Codex and opencode working side by side in kaptn: two need you (a folder to trust), then all three work and finish](docs/agents.gif)
+![Claude Code, Codex and opencode working side by side in kaptn: Claude Code stops to ask a question (it needs you), then all three finish](docs/agents.gif)
 
 > Status: early, and used daily by one person. Windows is where it's used and tested; the macOS and
 > Linux builds are untested. Bug reports and ideas are welcome in
