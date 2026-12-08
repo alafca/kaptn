@@ -87,14 +87,14 @@ pub struct Caller {
     pub parent: Option<crate::wake::Parent>,
 }
 
-/// What pane `p`'s agent reports (`Req::Notify`, its hooks): its state, what it asks, its
-/// conversation.
-fn notified(st: &St, p: &Pane, state: PaneState, session: Option<&str>, reason: Option<String>) -> Msg {
+/// What pane `p`'s agent reports (`Req::Notify`, its hooks): its state, what it asks (`question`: a
+/// question of its own, see `Pane::question`), its conversation.
+fn notified(st: &St, p: &Pane, state: PaneState, session: Option<&str>, reason: Option<String>, question: bool) -> Msg {
     if session.is_some_and(|s| sessions::valid_id(s) && p.set_session(s)) {
         saved::save(st);
     }
     match state {
-        PaneState::Needs => p.set_needs(reason),
+        PaneState::Needs => p.set_needs(reason, question),
         _ => p.set_state(state),
     }
     Msg::Ok
@@ -236,7 +236,7 @@ pub fn dispatch(st: &Arc<St>, req: Req, by: Caller) -> Answer {
         Req::FlowRun { .. } if helper(st, by).is_some() => Msg::error("a helper can't start a flow: the agent that started it can"),
         req @ (Req::FlowRun { .. } | Req::FlowBudget { .. } | Req::FlowMerge { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowDecide { .. } | Req::FlowStop { .. }) => return blocking(move || flows(&st2, req, by.parent)),
         Req::Notify { pane: id, .. } if by.pane.is_some_and(|c| c != id) => Msg::error(format!("a pane reports only its own state, not pane {id}'s")),
-        Req::Notify { pane: id, state, session, reason } => on_pane(id, &|p| notified(st, p, state, session.as_deref(), reason.clone())),
+        Req::Notify { pane: id, state, session, reason, question } => on_pane(id, &|p| notified(st, p, state, session.as_deref(), reason.clone(), question)),
         Req::Attach { .. } => Msg::error("attach needs a window's connection"),
         Req::Agents => accounts_msg(st),
         Req::AddAccount { agent, name, existing } => match st.accounts.add(&agent, &name, existing) {

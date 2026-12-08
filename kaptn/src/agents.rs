@@ -227,7 +227,7 @@ fn listed_models(cmd: &str, args: &[String], env: &[(String, String)]) -> Vec<St
 /// How an agent is made read-only by its own sandbox or permission rules, leaving one folder
 /// writable for its result. Placeholders: `{folder}`, the pane's folder as an absolute glob from the
 /// filesystem root (`//c/work/repo` on Windows); `{results}`, the result's folder (relative to the
-/// pane's folder when it's inside, else absolute).
+/// pane's folder when it's inside, else absolute; with `/` either way).
 #[derive(Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReadOnly {
@@ -278,7 +278,8 @@ pub fn opts_launch(agent: &Agent, o: &crate::protocol::AgentOpts, folder: &Path)
     let Some(results) = &o.read_only else { return Ok(Extra { args, ..Default::default() }) };
     let ro = agent.read_only.as_ref().ok_or_else(|| anyhow::anyhow!("{} can't be made read-only", agent.name))?;
     let results = Path::new(results);
-    let rel = results.strip_prefix(folder).map_or_else(|_| results.to_string_lossy().into_owned(), |r| r.to_string_lossy().replace('\\', "/"));
+    // Forward slashes either way: it may go inside a JSON string (`settings`), where a `\` would escape.
+    let rel = results.strip_prefix(folder).unwrap_or(results).to_string_lossy().replace('\\', "/");
     let fill = |s: &str| s.replace("{folder}", &root_glob(folder)).replace("{results}", &rel);
     args.extend(ro.args.iter().map(|a| fill(a)));
     let env = ro.env.iter().map(|(k, v)| (k.clone(), fill(v))).collect();
@@ -530,7 +531,8 @@ fn claude_hooks_file(state_dir: &Path, extra: Option<&serde_json::Value>) -> Pat
         "statusLine": { "type": "command", "command": format!("{} statusline", crate::statusline::shell_safe_exe()) },
     });
     // With extra settings, a file of their own (named by them): a Claude already running reads its file.
-    // ponytail: one small file per distinct read-only folder, never removed; prune if they pile up.
+    // ponytail: one small file per read-only folder (a flow's: per run), never removed; prune if they
+    // pile up.
     let path = match extra.and_then(|e| e.as_object()) {
         Some(e) => {
             settings.as_object_mut().unwrap().extend(e.clone());
@@ -594,8 +596,9 @@ mod tests {
         let o = |model: Option<&str>, effort: Option<&str>, ro: Option<&Path>| AgentOpts { model: model.map(String::from), effort: effort.map(String::from), read_only: ro.map(|p| p.to_string_lossy().into()) };
 
         let claude = opts_launch(agent("claude").unwrap(), &o(Some("opus"), Some("max"), Some(&outside)), folder).unwrap();
-        assert_eq!(claude.args, ["--model", "opus", "--effort", "max", "--add-dir", &*outside.to_string_lossy()]);
-        assert_eq!(claude.settings.unwrap(), serde_json::json!({"permissions": {"deny": [format!("Edit({glob}/**)")]}}), "its file tools can't touch the folder");
+        assert_eq!(claude.args, ["--model", "opus", "--effort", "max"], "no --add-dir: Claude asks to trust a folder added that way");
+        let results = outside.to_string_lossy().replace('\\', "/");
+        assert_eq!(claude.settings.unwrap(), serde_json::json!({"permissions": {"deny": [format!("Edit({glob}/**)")], "additionalDirectories": [results]}}), "its file tools can't touch the folder; its results folder is added");
 
         let codex = opts_launch(agent("codex").unwrap(), &o(None, Some("high"), Some(&inside)), folder).unwrap();
         assert!(codex.args.contains(&"model_reasoning_effort=high".to_string()));

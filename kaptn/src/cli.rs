@@ -637,15 +637,17 @@ pub fn notify(args: &[String]) -> anyhow::Result<()> {
         return Ok(()); // the agent's own side work (naming the conversation), not the turn it was given
     }
     let session = ["session_id", "thread-id", "thread_id"].iter().find_map(|k| v[k].as_str());
-    // Claude's question to the user is a tool: it needs the user from the moment it's asked.
-    if v["tool_name"] == "AskUserQuestion" && v["hook_event_name"] == "PreToolUse" {
+    // Claude's question to the user is a tool: it needs the user from the moment it's asked (its
+    // PreToolUse), and its PermissionRequest is the same question.
+    let question = v["tool_name"] == "AskUserQuestion" && (state == "needs" || v["hook_event_name"] == "PreToolUse");
+    if question {
         state = "needs".into();
     }
     let reason = reason(&v);
     let Some(pane) = std::env::var("KAPTN_PANE_ID").ok().and_then(|p| p.parse::<u32>().ok()) else { return Ok(()) };
     // One connection, no liveness probe first, and a short wait: hooks run on every tool call and
     // block Claude meanwhile.
-    let req = json!({"t": "notify", "pane": pane, "state": state, "session": session, "reason": reason});
+    let req = json!({"t": "notify", "pane": pane, "state": state, "session": session, "reason": reason, "question": question});
     let _ = ask_within(req, Duration::from_secs(3));
     Ok(())
 }

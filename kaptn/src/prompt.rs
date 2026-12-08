@@ -82,7 +82,7 @@ pub fn watch_asks(p: Arc<Pane>, asks: Vec<String>) {
             let screen = p.text(60);
             let ask = asks.iter().find(|a| screen.contains(a.as_str()));
             match (ask, asked) {
-                (Some(a), false) => p.set_needs(Some(question(&screen, a))),
+                (Some(a), false) => p.set_needs(Some(question(&screen, a)), false),
                 (None, true) => {
                     p.set_state(PaneState::Idle);
                     p.began();

@@ -87,9 +87,10 @@ Home.
 <!-- /dev -->
 ## How to work
 
-- One plain command per shell call. A command with `;`, `&&`, `$?` or another variable, or a `\` before
-  a space, is refused before it runs and costs you a step: run them as separate calls, and write folders
-  in a `--prompt` with `/`.
+- One plain command per shell call. A command with `;`, `&&`, `$?` or another variable (in PowerShell
+  too: no `$p = "…"` to pass on), or a `\` before a space, is refused before it runs and costs you a
+  step: run them as separate calls, write a `--prompt` out in full in the command, and write folders
+  in it with `/`.
 - Find out first (`projects`, `sessions`, reading files in a project) before you start agents. When
   what the user wants is unclear, ask them one short question.
 - One task per agent, in the project's folder (`--cwd`): it works there (the user sees it under you).

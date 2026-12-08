@@ -80,6 +80,21 @@ assert.equal(asking, "permission to use Bash", "a pane that needs you says what 
 const question = `'{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which database?"}]}}' | kaptn notify working --hook`;
 b.send({ t: "input", id, data: (process.platform === "win32" ? `kaptn notify working; ${question}` : `kaptn notify working; echo ${question}`) + "\r" });
 await b.until(() => b.msgs.find((m) => m.t === "state" && m.id === id && m.state === "needs" && m.asking === "Which database?"));
+// Enter may answer only one of its questions (it has tabs): it still needs you, until its PostToolUse.
+b.send({ t: "input", id, data: "\r" });
+await new Promise((r) => setTimeout(r, 300));
+b.send({ t: "list", rid: 62 });
+assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 62))).panes.find((p) => p.id === id).state, "needs", "Enter in its question isn't the end of it");
+const answered = `'{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}' | kaptn notify working --hook`;
+const before = b.msgs.length;
+b.send({ t: "input", id, data: (process.platform === "win32" ? answered : `echo ${answered}`) + "\r" });
+await b.until(() => b.msgs.slice(before).find((m) => m.t === "state" && m.id === id && m.state === "working"));
+// Past its question, Enter at a permission prompt goes on with the turn again.
+b.send({ t: "input", id, data: (process.platform === "win32" ? hook : `echo ${hook}`) + "\r" });
+await b.until(() => b.msgs.slice(before).find((m) => m.t === "state" && m.id === id && m.state === "needs"));
+const asked = b.msgs.length;
+b.send({ t: "input", id, data: "\r" });
+await b.until(() => b.msgs.slice(asked).find((m) => m.t === "state" && m.id === id && m.state === "working"));
 // Every request with a `rid` gets exactly one reply: "ok" when there's nothing to report, else an error.
 b.send({ t: "seen", id, rid: 21 });
 assert.equal((await b.until(() => b.msgs.find((m) => m.rid === 21))).t, "ok");

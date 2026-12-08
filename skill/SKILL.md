@@ -98,16 +98,19 @@ separate files.
 
 ## Example: a review from two other agents
 
+One command per shell call, with the ids they print (here 4 and 5): a shell variable, `$(…)` or `;`
+in a command makes Claude Code ask the user first, or refuse it where nobody can answer.
+
 ```
-a=$(kaptn pane spawn --agent codex --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
-b=$(kaptn pane spawn --agent opencode --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits.")
-kaptn pane wait $a $b
-kaptn pane result $a
-kaptn pane result $b
+kaptn pane spawn --agent codex --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits."
+kaptn pane spawn --agent opencode --prompt "Review the uncommitted changes in this repo (git diff). List real bugs only, most severe first, with file:line. No style nits."
+kaptn pane wait 4 5
+kaptn pane result 4
+kaptn pane result 5
 ```
 
 Then check each point against the code, fix the real ones, and tell the user which you fixed and which
-you rejected and why. (In PowerShell: `$a = kaptn pane spawn …`.)
+you rejected and why.
 
 ## Don'ts
 

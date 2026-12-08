@@ -18,7 +18,8 @@ prompt = ["{prompt}"]
 # Where it reads skills (relative to the account's config dir): kaptn puts its own there.
 skills_dir = "skills"
 # Questions it asks before its input box: kaptn waits for you instead of typing a prompt into them.
-asks = ["trust this folder"]
+# The second: a folder of its own to trust ("Is this a directory you created or one you trust?").
+asks = ["trust this folder", "you created or one you trust"]
 # What it shows when a permission question is answered "No": the turn is over (no hook says so).
 interrupted = "Interrupted"
 # Its status line while a shell it started in the background runs on after its turn ("· 1 shell").
@@ -40,24 +41,26 @@ undo = "\u001f"
 
 # Read-only (a flow node's `access`): its file tools may change nothing in the folder (a deny rule,
 # which nothing can reopen, so its result goes in a folder outside). Its shell isn't sandboxed on
-# Windows (Claude's sandbox is macOS/Linux only): kaptn still reports any change it makes.
+# Windows (Claude's sandbox is macOS/Linux only): kaptn still reports any change it makes. The results
+# folder is added in its settings, not with --add-dir: Claude asks to trust a folder added that way in
+# every new session, which would stop a helper nobody's watching.
 [read_only]
-settings = '{"permissions": {"deny": ["Edit({folder}/**)"]}}'
-args = ["--add-dir", "{results}"]
+settings = '{"permissions": {"deny": ["Edit({folder}/**)"], "additionalDirectories": ["{results}"]}}'
 results_outside = true
 
 # kaptn's Captain (Home): Claude without its screen, a message in on stdin and its events out as JSON
-# lines. Its tools: only the `kaptn` command, reading and the web (it hands coding to agents in panes);
-# kaptn's own files stay out of its reach. Its commands may wait for the user (approvals), so the
-# shell tool waits long. Given with --settings: a folder's own .claude/settings.json allows nothing
-# until someone trusts the folder in Claude, which nobody does for the Captain's.
+# lines. Its tools: only the `kaptn` command (by Bash, or PowerShell: Claude's shell on Windows),
+# reading and the web (it hands coding to agents in panes); kaptn's own files stay out of its reach.
+# Its commands may wait for the user (approvals), so the shell tool waits long. Given with --settings:
+# a folder's own .claude/settings.json allows nothing until someone trusts the folder in Claude, which
+# nobody does for the Captain's.
 [headless]
 # --strict-mcp-config: none of the user's MCP servers. Its tools are only kaptn, reading and the web
 # (captain-settings.json), so they'd be started for nothing: often hundreds of MB a Captain.
 args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--settings", "{settings}"]
 message = '{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": {text}}]}}'
 instructions = "CLAUDE.md"
-settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)", "Grep({state}/**)", "Glob({state}/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']
+settings = ["captain-settings.json", '{"permissions": {"allow": ["Bash(kaptn:*)", "Bash(kaptn.exe:*)", "PowerShell(kaptn *)", "PowerShell(kaptn.exe *)", "Read", "Grep", "Glob", "WebFetch", "WebSearch"], "deny": ["Edit", "Write", "NotebookEdit", "Read({state}/daemon.json)", "Read({state}/accounts/**)", "Grep({state}/**)", "Glob({state}/**)"]}, "env": {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "1800000"}}']
 
 # Settings kaptn can edit; paths are relative to the account's config dir (or start with ~/).
 [[settings]]

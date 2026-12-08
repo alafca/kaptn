@@ -364,6 +364,10 @@ pub enum Req {
         session: Option<String>,
         #[serde(default)]
         reason: Option<String>,
+        /// It needs the user for a question of its own (Claude's AskUserQuestion), not a
+        /// permission: a hook says when it's all answered, not the first Enter.
+        #[serde(default)]
+        question: bool,
     },
 }
 
@@ -770,7 +774,7 @@ mod tests {
         assert_eq!((v["t"].as_str(), v["id"].as_u64(), v["rid"].as_u64()), (Some("spawned"), Some(3), Some(7)));
         assert_eq!(Msg::Ok.to_json(None), r#"{"t":"ok"}"#);
         let r: Req = serde_json::from_str(r#"{"t":"notify","pane":2,"state":"needs","session":"s1"}"#).unwrap();
-        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_), reason: None }));
+        assert!(matches!(r, Req::Notify { pane: 2, state: PaneState::Needs, session: Some(_), reason: None, question: false }));
         // A worktree by its pane or, left behind, by its folder; a request with a `rid` too.
         let r: Req = serde_json::from_str(r#"{"t":"worktreeend","pane":4,"merge":true,"rid":9}"#).unwrap();
         assert!(matches!(r, Req::WorktreeEnd { of: Target::Pane(4), merge: true }));

@@ -114,6 +114,11 @@ pub struct Pane {
     /// The user answered its question yes or no with Enter: working, unless the screen soon says
     /// the turn was interrupted (`Agent::interrupted`).
     answered: AtomicBool,
+    /// It needs you for a question of its own (Claude's AskUserQuestion): Enter may answer one of
+    /// several, so it's working again only when a hook says so (Claude's PostToolUse or
+    /// PostToolUseFailure for it; without one it stays at needs until its next hook). Cleared once it
+    /// no longer needs you.
+    question: AtomicBool,
     /// Its turn ended while it still worked in the background: done once that's off the screen.
     done_behind: AtomicBool,
     /// It needs you for an approval on its screen (`Agent::approvals`), until that goes.
@@ -305,6 +310,7 @@ impl Pane {
             asking: Mutex::new(None),
             since: Mutex::new(None),
             answered: AtomicBool::new(false),
+            question: AtomicBool::new(false),
             done_behind: AtomicBool::new(false),
             approving: AtomicBool::new(false),
             restart: AtomicBool::new(false),
@@ -386,17 +392,20 @@ impl Pane {
     /// It needs the user, for `why` (if the agent said).
     /// Needs the user, for `why` as the agent says it: one line, short, so a pane's own words can't
     /// pass for kaptn's (`[kaptn]` news, the Captain's view of the panes).
-    pub fn set_needs(&self, why: Option<String>) {
+    /// `question`: a question of its own (`Pane::question`).
+    pub fn set_needs(&self, why: Option<String>, question: bool) {
         // Its first line, off a box's border.
         let line = |w: String| w.lines().next().unwrap_or_default().trim_matches(|c: char| c.is_whitespace() || "│┃║|[".contains(c)).chars().take(200).collect::<String>();
         // Asked already: what it said first stays (Claude's notification after its question only
-        // says it needs input).
+        // says it needs input), and so does whether it's a question of its own.
         // ponytail: a second question while still asking keeps the first's words; clear it when an
         // agent chains them.
         let mut asking = self.asking.lock().unwrap();
-        if self.state() != PaneState::Needs || asking.is_none() {
+        let already = self.state() == PaneState::Needs;
+        if !already || asking.is_none() {
             *asking = why.map(line).filter(|w| !w.is_empty());
         }
+        self.question.store(question || already && self.question.load(Ordering::Relaxed), Ordering::Relaxed);
         drop(asking);
         self.set_state(PaneState::Needs);
     }
@@ -409,6 +418,7 @@ impl Pane {
         let s = if behind { PaneState::Working } else { s };
         if s != PaneState::Needs {
             self.asking.lock().unwrap().take();
+            self.question.store(false, Ordering::Relaxed);
         }
         if s != PaneState::Working {
             self.answered.store(false, Ordering::Relaxed);
@@ -474,7 +484,7 @@ impl Pane {
         match (marks.iter().find(|m| screen.contains(m.as_str())), self.approving.load(Ordering::Relaxed)) {
             (Some(m), false) => {
                 self.approving.store(true, Ordering::Relaxed);
-                self.set_needs(Some(crate::prompt::question(&screen, m)));
+                self.set_needs(Some(crate::prompt::question(&screen, m)), false);
                 true
             }
             (Some(_), true) => true,
@@ -663,9 +673,11 @@ impl Pane {
             self.status.send_if_modified(|s| std::mem::replace(&mut s.finished, false));
             // Answering what it asked: Escape interrupts the turn (and Claude says nothing: no Stop
             // hook); Enter or an option's number goes on with it, the tool it allowed running before
-            // any hook says so. A no by Enter is read off the screen (`read_loop`).
+            // any hook says so. A no by Enter is read off the screen (`read_loop`). A question of its
+            // own may have more tabs after the one Enter answered: its PostToolUse says when it goes on.
             if self.state() == PaneState::Needs
                 && let Some(s) = answer(bytes)
+                && !(s == PaneState::Working && self.question.load(Ordering::Relaxed))
             {
                 self.answered.store(s == PaneState::Working, Ordering::Relaxed);
                 // Quiet counts from the answer (its output stopped while it asked); a no ends the
