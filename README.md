@@ -59,6 +59,8 @@ kaptn never reads or copies the agents' credentials: each agent signs in itself.
 - **Keyboard first.** A command palette (Ctrl+Shift+P) and shortcuts for panes, tabs and
   workspaces. Light and dark themes.
 
+![The Captain gets Claude Code and Codex to review a file: you allow its plan, its crew works beside the chat, and it sums up where the two reviews agree](docs/captain.gif)
+
 ## Install
 
 Download the installer for your platform from the
