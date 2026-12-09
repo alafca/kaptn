@@ -130,7 +130,13 @@ assert.equal(cli("wait", String(sid), "--text", win ? ">" : "$", "--timeout", "3
 assert.equal(cli("send", String(sid), win ? "echo (40+2)" : "echo $((40+2))").status, 0);
 const waited = cli("wait", String(sid), "--text", "42", "--timeout", "30s");
 assert.equal(waited.status, 0, waited.stderr);
-assert.match(cli("read", String(sid)).stdout, /^42$/m);
+// Read again for a moment: Windows' console may repaint the screen meanwhile (a slow shell profile).
+let shown = "";
+for (let i = 0; i < 50 && !/^42$/m.test(shown); i++) {
+  shown = cli("read", String(sid)).stdout;
+  if (!/^42$/m.test(shown)) await new Promise((r) => setTimeout(r, 100));
+}
+assert.match(shown, /^42$/m);
 assert.match(cli("list").stdout, new RegExp(`^${sid}\\tidle\\tshell\\t`, "m"));
 const noAnswer = cli("result", String(sid));
 assert.equal(noAnswer.status, 1);

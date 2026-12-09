@@ -1,5 +1,5 @@
-// The sidebar, in boxes like Home's: Home and the Captain (the dev edition's), the workspaces (each can open to list its
-// panes), and the app-wide views at the foot. Collapsed, a rail of square tiles.
+// The sidebar, in boxes: Home and the Captain (the dev edition's), the workspaces (each can open to
+// list its panes), and the app-wide views at the foot. Collapsed, a rail of square tiles.
 import { useEffect, useState } from "react";
 import { client } from "./client";
 import { K, type Main } from "./commands";

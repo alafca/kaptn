@@ -127,7 +127,7 @@ pub(crate) fn dev_only(req: &Req) -> Option<&'static str> {
         Req::WorktreeEnd { .. } | Req::Worktrees | Req::Commit { .. } | Req::Push { .. } | Req::PrCreate { .. } | Req::Ship { .. } => "worktrees",
         Req::Finished | Req::Archive { .. } | Req::Archives | Req::Restore { .. } | Req::ArchivedRemove { .. } | Req::PrKeep { .. } => "worktrees",
         Req::Memory { .. } | Req::MemorySave { .. } => "memory",
-        Req::CaptainSend { .. } | Req::CaptainStop { .. } | Req::CaptainEdit { .. } | Req::CaptainDelete { .. } | Req::CaptainRevoke { .. } | Req::Plan { .. } => "the Captain",
+        Req::CaptainSend { .. } | Req::CaptainStop { .. } | Req::CaptainEdit { .. } | Req::CaptainDelete { .. } | Req::CaptainRevoke { .. } | Req::Approve { .. } | Req::Plan { .. } => "the Captain",
         Req::Config { .. } | Req::SetConfig { .. } | Req::OpenConfig { .. } => "agent options",
         Req::WatchAdd { .. } | Req::WatchSet { .. } => "watches",
         Req::Roles { .. } | Req::RoleSave { .. } | Req::FlowRun { .. } | Req::FlowRuns | Req::FlowShow { .. } | Req::FlowBudget { .. } => "flows",

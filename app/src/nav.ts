@@ -1,8 +1,8 @@
-// The keyboard pointer (Shift+arrows): Up and Down walk the sidebar's rows (Home, the Captain, the
-// workspaces, the views under them) and on into a view's own list (Conversations' folders, Memory's
-// files), Left and Right the tabs (a workspace's; a view's own, as Flows' and the Captain's;
-// Settings' sections). Only the pointer moves (the row takes the keyboard, its focus ring shows
-// where); Enter goes there, Escape goes back.
+// The keyboard pointer (Shift+arrows): Up and Down walk the sidebar's rows (Home and the Captain in
+// the dev edition, the workspaces, the views under them) and on into a view's own list
+// (Conversations' folders, Memory's files), Left and Right the tabs (a workspace's; a view's own, as
+// Flows' and the Captain's; Settings' sections). Only the pointer moves (the row takes the keyboard,
+// its focus ring shows where); Enter goes there, Escape goes back.
 import { MAC } from "./client";
 
 const ROWS = { y: ".sidebar .action, .sidebar .workspace, .page .vs-nav .nav-item", x: ".tabs .tab-label, .page-tabs [role=tab], .settings-tabs [role=tab]:not(:disabled)" };

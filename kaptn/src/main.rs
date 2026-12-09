@@ -60,7 +60,8 @@ const BUILD: &str = match option_env!("KAPTN_BUILD") {
 };
 
 /// The dev edition (built with `KAPTN_DEV_EDITION` set): everything, the unpolished features too
-/// (flows, issues, changes and files, watches, remote access, worktree panes, memory, agent options).
+/// (Home and the Captain, flows, issues, changes and files, watches, remote access, worktree panes,
+/// memory, agent options).
 /// The public one refuses their requests (`engine::dev_only`) and runs none of their background work.
 const DEV: bool = match option_env!("KAPTN_DEV_EDITION") {
     Some(v) => !v.is_empty(),
@@ -167,8 +168,10 @@ mod tests {
 
     #[test]
     fn the_public_edition_refuses_what_is_the_devs() {
-        let req: crate::protocol::Req = serde_json::from_value(serde_json::json!({"t": "flowruns"})).unwrap();
-        assert!(super::engine::dev_only(&req).is_some());
+        for req in [serde_json::json!({"t": "flowruns"}), serde_json::json!({"t": "captainsend", "text": "hi"})] {
+            let req: crate::protocol::Req = serde_json::from_value(req).unwrap();
+            assert!(super::engine::dev_only(&req).is_some());
+        }
         let req: crate::protocol::Req = serde_json::from_value(serde_json::json!({"t": "list"})).unwrap();
         assert!(super::engine::dev_only(&req).is_none());
     }

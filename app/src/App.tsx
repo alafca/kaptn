@@ -11,7 +11,7 @@ import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section, type Signable } from "./Settings";
-import type { Account, Agent, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, Project, RunInfo, Target } from "./protocol";
+import type { Account, Agent, Alert, Archived, CaptainEvent, Conversation, Finished, Issue, PaneState, Project, RunInfo, Target } from "./protocol";
 import { Home, unsaved } from "./Home";
 import { ago, archivedNote, isHome, needsYou as waiting, shortPath } from "./format";
 import { remember, type Picked } from "./picks";
@@ -232,14 +232,19 @@ export default function App() {
   });
   const { panes, setPanes, agentInfo, setAgentInfo, settings, status, setStatus, stale, exitWaiters, runs, captainLog, captainAllowed, setCaptainLog, threads, setThreads, finished, setFinished, alerts, watches, notes } = useDaemon(replace, onState, onCaptain);
   // A new alert while you're not on Home: a notification (those there when the window opened aren't new).
+  // The public edition has no Home: the newest shows in the status line too.
   const alerted = useRef<number | null>(null);
+  const announce = (fresh: Alert[]) => {
+    if (!__KAPTN_DEV__) setStatus(fresh[fresh.length - 1].text);
+    if (document.hasFocus() && main === "home") return;
+    if (settings?.notifications) void mayNotify().then((ok) => ok && fresh.forEach((a) => sendNotification({ title: "kaptn", body: a.text })));
+    if (settings?.sound) chime();
+  };
   useEffect(() => {
     if (!alerts) return;
     const fresh = alerted.current === null ? [] : alerts.filter((a) => a.id > alerted.current!);
     alerted.current = Math.max(alerted.current ?? 0, ...alerts.map((a) => a.id));
-    if (!fresh.length || (document.hasFocus() && main === "home")) return;
-    if (settings?.notifications) void mayNotify().then((ok) => ok && fresh.forEach((a) => sendNotification({ title: "kaptn", body: a.text })));
-    if (settings?.sound) chime();
+    if (fresh.length) announce(fresh);
   }, [alerts]);
   // The Captain's chat open: the window's, kept across restarts.
   const [captainThread, setThreadState] = useState<number | null>(() => Number(stored("captain-thread", "")) || null);

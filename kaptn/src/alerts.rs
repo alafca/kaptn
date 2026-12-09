@@ -1,7 +1,7 @@
-//! Home's feed of what happened that the user should know: a flow run at a checkpoint or ended, an
-//! account out of usage, and what the Captain found on a watch (`kaptn alert`). Each window shows
-//! them under Needs you, with a desktop notification as one comes (and one on the phones that asked
-//! for them: push.rs), until the user clears it.
+//! What happened that the user should know: a flow run at a checkpoint or ended, an account out of
+//! usage, and what the Captain found on a watch (`kaptn alert`). The dev edition's windows show them
+//! on Home under Needs you, the public one's in its status line as one comes; with a desktop
+//! notification too (and one on the phones that asked for them: push.rs), until the user clears it.
 use crate::engine::St;
 use crate::protocol::Msg;
 use serde::{Deserialize, Serialize};

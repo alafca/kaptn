@@ -34,6 +34,7 @@ fn resolve(st: &St, which: Option<&str>, pane: Option<u32>, by: &Caller) -> anyh
     let which = which.map(str::trim).filter(|w| !w.is_empty());
     let captain = by.parent.and_then(crate::wake::Parent::thread).is_some() && by.pane.is_none();
     match which {
+        Some("home" | "captain") if !crate::DEV => anyhow::bail!("Home's and the Captain's notepads are in kaptn's dev edition, not this one"),
         Some(k @ ("home" | "captain")) => return Ok(k.into()),
         None if captain => return Ok("captain".into()),
         _ => {}

@@ -453,7 +453,7 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
       <Group title="Agents">
         <OnOff {...p} k="resume_last" title="Resume the folder's last conversation" help="A new agent pane picks up the agent's newest conversation in that folder." />
         <OnOff {...p} k="kaptn_skill" title="Agents can call other agents" help="They can open other agents beside them and hand them work." />
-        <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, the step's previous pane closes." />
+        {__KAPTN_DEV__ && <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, the step's previous pane closes." />}
       </Group>
       {__KAPTN_DEV__ && (
         <Group title="Captain">

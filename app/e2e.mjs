@@ -211,7 +211,7 @@ step("starts on Home (the dev edition) when nothing is open; its workspace shows
   if (DEV) {
     await t.until(`!!document.querySelector(".home .composer")`, "Home");
     await axe(t, "home");
-  }
+  } else await t.until(`!document.querySelector(".home") && !!document.querySelector(".empty")`, "the workspace, not Home");
   await t.key("Ctrl+Shift+1");
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
   await t.js(`document.activeElement?.blur()`);
@@ -1856,6 +1856,8 @@ if (!DEV)
     assert.ok(cli.status !== 0 && /dev edition/.test(cli.stdout + cli.stderr), "kaptn home worktrees refused: " + cli.stdout + cli.stderr);
     const tree = spawnSync(exe, ["pane", "spawn", "--agent", "fake", "--worktree", "--prompt", "hi"], { encoding: "utf8", env });
     assert.ok(tree.status !== 0 && /dev edition/.test(tree.stdout + tree.stderr), "a worktree pane refused: " + tree.stdout + tree.stderr);
+    const note = spawnSync(exe, ["note", "--home"], { encoding: "utf8", env });
+    assert.ok(note.status !== 0 && /dev edition/.test(note.stdout + note.stderr), "Home's notepad refused: " + note.stdout + note.stderr);
   });
 step("the palette says when nothing matches", async (t) => {
   await t.key("Ctrl+Shift+P");

@@ -287,9 +287,10 @@ pub async fn daemon() -> anyhow::Result<()> {
     }
     {
         // Back in shape over the panes that came back (a pane the layout lacked gets a tab, but a
-        // Captain chat's agents: they're its).
+        // Captain chat's agents: they're its; in the public edition, with no Captain to list them, a
+        // tab too).
         let alive: Vec<u32> = st.all_panes().iter().filter(|p| !p.login).map(|p| p.id).collect();
-        let apart: Vec<u32> = st.all_panes().iter().filter(|p| p.parent_thread().is_some()).map(|p| p.id).collect();
+        let apart: Vec<u32> = st.all_panes().iter().filter(|p| crate::DEV && p.parent_thread().is_some()).map(|p| p.id).collect();
         let mut cur = st.layout.lock().unwrap();
         cur.layout = layout::Layout::fit(Some(cur.layout.clone()), &alive, &apart);
     }
