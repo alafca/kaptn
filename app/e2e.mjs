@@ -207,9 +207,11 @@ const DEV = !!process.env.KAPTN_DEV_EDITION;
 const devStep = (name, fn) => DEV && step(name, fn);
 console.log(`edition: ${DEV ? "dev" : "public"}`);
 
-step("starts on Home when nothing is open; its workspace shows the empty tab with the new-pane hint", async (t) => {
-  await t.until(`!!document.querySelector(".home .composer")`, "Home");
-  await axe(t, "home");
+step("starts on Home (the dev edition) when nothing is open; its workspace shows the empty tab with the new-pane hint", async (t) => {
+  if (DEV) {
+    await t.until(`!!document.querySelector(".home .composer")`, "Home");
+    await axe(t, "home");
+  }
   await t.key("Ctrl+Shift+1");
   await t.until(`!!document.querySelector(".empty")`, "the empty tab");
   await t.js(`document.activeElement?.blur()`);
@@ -1017,7 +1019,7 @@ step("a conversation in a folder without a workspace continues in a new workspac
   await t.js(`document.querySelector(".workspace").click()`);
   await t.until(`${panes}.length > 0`, "a workspace with panes");
 });
-step("Home's message box opens the Captain view with the message sent; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
+devStep("Home's message box opens the Captain view with the message sent; the Captain answers, runs a kaptn command, and waits for the user to allow closing a pane (denied)", async (t) => {
   const c = `(await import("/src/client.ts")).client`;
   await t.js(`(async () => ${c}.request({ t: "setsetting", key: "captain_agent", value: "fake" }))()`);
   await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
@@ -1214,7 +1216,7 @@ step("Home's message box opens the Captain view with the message sent; the Capta
   await t.click(chip);
   await t.until(`!document.querySelector(".home")`, "the project's workspace");
 });
-step("what's typed to the Captain and not sent stays through another view; an agent that ends on its own says so", async (t) => {
+devStep("what's typed to the Captain and not sent stays through another view; an agent that ends on its own says so", async (t) => {
   const box = (where) => `document.querySelector("${where} .composer textarea")`;
   await t.key("Ctrl+Shift+K");
   await t.until(`!!${box(".captain")}`, "the Captain view");
@@ -1239,7 +1241,7 @@ step("what's typed to the Captain and not sent stays through another view; an ag
   await t.click(".status");
   await t.until(`!document.querySelector(".status")`, "the message closed");
 });
-step("the Captain's chats: a new one started, renamed, pinned, found, walked with arrows, deleted", async (t) => {
+devStep("the Captain's chats: a new one started, renamed, pinned, found, walked with arrows, deleted", async (t) => {
   const rows = `[...document.querySelectorAll(".cap-thread")]`;
   const titles = `${rows}.map((e) => e.querySelector(".cap-thread-title").textContent)`;
   // The chats are a menu from the title; its shortcut from another view opens the Captain view
@@ -1655,7 +1657,7 @@ step("right-click on a workspace offers rename, change folder, open in the file 
   await t.until(`!document.querySelector(".menu")`, "the menu to close");
 });
 
-step("notepads: a workspace's in a pop-up, then in a pane, with what an agent adds (`kaptn note`); Home's on Home; the Captain's a tab of its view", async (t) => {
+step("notepads: a workspace's in a pop-up, then in a pane, with what an agent adds (`kaptn note`); Home's on Home and the Captain's a tab of its view (dev)", async (t) => {
   const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
   const c = `(await import("/src/client.ts")).client`;
   const ws = await t.js(`(async () => (await ${c}.request({ t: "layout" })).layout.workspace)()`);
@@ -1674,6 +1676,7 @@ step("notepads: a workspace's in a pop-up, then in a pane, with what an agent ad
   assert.ok(await t.js(`!!document.querySelector(".tabs .has-notes")`), "the tab bar's notepad button marked");
   const shown = spawnSync(exe, ["note", "--workspace", ws], { encoding: "utf8", env: { ...process.env, KAPTN_STATE_DIR: state } });
   assert.equal(shown.stdout.trim(), "buy milk\nfrom an agent", shown.stderr);
+  if (!DEV) return; // Home and the Captain are the dev edition's
   // Home's is on Home (and no branches box there now).
   await t.key("Ctrl+Shift+H");
   await t.until(`!!document.querySelector(".home .notepad textarea")`, "Home's notepad");
@@ -1822,33 +1825,31 @@ if (!DEV)
   step("the public edition leaves out the dev edition's features: not in the window, refused by the daemon", async (t) => {
     const labels = (sel) => t.js(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((e) => e.textContent.trim())`);
     const side = await labels(".sidebar .action");
-    for (const v of ["Issues", "Flows", "Memory"]) assert.ok(!side.includes(v), `no ${v} in the sidebar`);
-    await t.key("Ctrl+Shift+M");
-    await sleep(300);
-    assert.ok(await t.js(`!document.querySelector(".memory")`), "Memory's shortcut does nothing");
+    for (const v of ["Home", "Captain", "Issues", "Flows", "Memory"]) assert.ok(!side.includes(v), `no ${v} in the sidebar`);
+    for (const [key, view] of [["Ctrl+Shift+M", ".memory"], ["Ctrl+Shift+H", ".home"], ["Ctrl+Shift+K", ".captain"]]) {
+      await t.key(key);
+      await sleep(300);
+      assert.ok(await t.js(`!document.querySelector("${view}")`), `${key} does nothing`);
+    }
     // The palette lists none of their commands.
     await t.key("Ctrl+Shift+P");
     await t.until(`!!document.querySelector(".palette")`, "the palette");
     const listed = await labels(".palette li .label");
-    for (const c of ["Issues", "Flows", "Flow runs", "Memory", "Changes", "Files", "New pane in a worktree…"]) assert.ok(!listed.includes(c), `no ${c} in the palette`);
+    for (const c of ["Home", "Captain", "The Captain's chats", "Issues", "Flows", "Flow runs", "Memory", "Changes", "Files", "New pane in a worktree…"]) assert.ok(!listed.includes(c), `no ${c} in the palette`);
     await t.key("Escape");
-    // Settings: no issue trackers, remote access or agent options; no retro themes.
+    // Settings: no issue trackers, remote access or agent options; no Captain; no retro themes.
     await t.key("Ctrl+Shift+,");
     await t.until(`!!document.querySelector(".settings")`, "settings");
     assert.deepEqual(await labels(".settings-tabs [role=tab]"), ["General", "Theme", "Accounts", "Keyboard shortcuts"]);
+    assert.ok(!(await t.js(`document.querySelector(".settings").textContent.includes("Captain")`)), "no Captain settings");
     await t.click(".settings-tabs button:nth-child(2)");
     await t.until(`!!document.querySelector('[role="radiogroup"][aria-label="Theme"]')`, "the themes");
     assert.ok(!(await t.js(`document.querySelector(".settings").textContent.includes("Retro palettes")`)), "no retro palettes");
     await t.key("Escape");
     await t.until(`!document.querySelector(".settings")`, "settings to close");
-    // Home: no issues, watches or worktrees.
-    await t.js(`[...document.querySelectorAll(".sidebar .action")].find((e) => e.textContent.trim() === "Home").click()`);
-    await t.until(`!!document.querySelector(".home")`, "Home");
-    const home = await t.js(`document.querySelector(".home").textContent`);
-    for (const w of ["Watches", "Your issues", "worktree"]) assert.ok(!home.includes(w), `no ${w} on Home`);
     // The daemon refuses their requests, and `kaptn` with them.
     const refused = (req) => t.js(`(async () => (await import("/src/client.ts")).client.request(${JSON.stringify(req)}).then(() => "answered", (e) => e.message))()`);
-    for (const req of [{ t: "flowruns" }, { t: "trackers" }, { t: "remotestatus" }, { t: "worktrees" }, { t: "memory", cwd: state }]) assert.match(await refused(req), /dev edition/, JSON.stringify(req));
+    for (const req of [{ t: "flowruns" }, { t: "trackers" }, { t: "remotestatus" }, { t: "worktrees" }, { t: "memory", cwd: state }, { t: "captainsend", text: "hi" }, { t: "plan", steps: ["a"] }]) assert.match(await refused(req), /dev edition/, JSON.stringify(req));
     const exe = join(TARGET, "debug", `kaptn${process.platform === "win32" ? ".exe" : ""}`);
     const env = { ...process.env, KAPTN_STATE_DIR: state, KAPTN_PANE_ID: "", KAPTN_PANE_TOKEN: "" };
     const cli = spawnSync(exe, ["home", "worktrees"], { encoding: "utf8", env });

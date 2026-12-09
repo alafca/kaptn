@@ -1,4 +1,4 @@
-// The sidebar, in boxes like Home's: Home and the Captain, the workspaces (each can open to list its
+// The sidebar, in boxes like Home's: Home and the Captain (the dev edition's), the workspaces (each can open to list its
 // panes), and the app-wide views at the foot. Collapsed, a rail of square tiles.
 import { useEffect, useState } from "react";
 import { client } from "./client";
@@ -146,36 +146,38 @@ export function Sidebar({ layout, panes, renaming, onRename, onStartRename, onRe
         </button>
       </div>
       <div className="side-body">
-        <div className="box">
-          {row(
-            "home",
-            `What needs you, what's running, and your recent folders (${K.home})`,
-            <>
-              <House size={14} aria-hidden /> <span className="side-label">Home</span>
-              <span className="grow" />
-              <Dot state={needs ? "needs" : undefined} />
-            </>,
-          )}
-          <div className="ws-line">
+        {__KAPTN_DEV__ && (
+          <div className="box">
             {row(
-              "captain",
-              `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
+              "home",
+              `What needs you, what's running, and your recent folders (${K.home})`,
               <>
-                <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
+                <House size={14} aria-hidden /> <span className="side-label">Home</span>
                 <span className="grow" />
-                <Dot state={captain} />
+                <Dot state={needs ? "needs" : undefined} />
               </>,
             )}
-            {helpers.length > 0 && <Chevron open={!!open.captain} what="the agents the Captain started" onToggle={() => setOpen((o) => ({ ...o, captain: !o.captain }))} />}
-          </div>
-          {open.captain && helpers.length > 0 && (
-            <div className="ws-panes">
-              {helpers.map((id) => (
-                <PaneRow key={id} id={id} layout={layout} panes={panes} onPane={onPane} />
-              ))}
+            <div className="ws-line">
+              {row(
+                "captain",
+                `Your chats with the Captain, the agent that runs kaptn for you (${K.captain})`,
+                <>
+                  <Anchor size={14} aria-hidden /> <span className="side-label">Captain</span>
+                  <span className="grow" />
+                  <Dot state={captain} />
+                </>,
+              )}
+              {helpers.length > 0 && <Chevron open={!!open.captain} what="the agents the Captain started" onToggle={() => setOpen((o) => ({ ...o, captain: !o.captain }))} />}
             </div>
-          )}
-        </div>
+            {open.captain && helpers.length > 0 && (
+              <div className="ws-panes">
+                {helpers.map((id) => (
+                  <PaneRow key={id} id={id} layout={layout} panes={panes} onPane={onPane} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <Box
           title="Workspaces"
           count={layout.workspaces.length}

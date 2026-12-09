@@ -109,8 +109,8 @@ type CommandActions = {
 export function commands(a: CommandActions) {
   const [go, pane, tab, ws, app] = GROUPS;
   return {
-    home: { label: "Home", group: go, keys: K.home, run: () => a.go("home") },
-    captain: { label: "Captain", group: go, keys: K.captain, run: () => a.go("captain") },
+    home: dev({ label: "Home", group: go, keys: K.home, run: () => a.go("home") }),
+    captain: dev({ label: "Captain", group: go, keys: K.captain, run: () => a.go("captain") }),
     conversations: { label: "Conversations", group: go, keys: K.conversations, run: () => a.go("conversations") },
     issues: dev({ label: "Issues", group: go, run: () => a.go("issues") }),
     memory: dev({ label: "Memory", group: go, keys: K.memory, run: () => a.go("memory") }),
@@ -156,7 +156,7 @@ export function commands(a: CommandActions) {
     accounts: { label: "Agent accounts", group: app, run: () => a.settings("accounts") },
     nextTheme: { label: "Next theme", group: app, keys: K.theme, run: a.nextTheme },
     sidebar: { label: "Collapse or expand the sidebar", group: app, keys: K.sidebar, run: a.toggleSidebar },
-    captainList: { label: "The Captain's chats", group: app, keys: K.captainList, run: a.toggleCaptainList },
+    captainList: dev({ label: "The Captain's chats", group: app, keys: K.captainList, run: a.toggleCaptainList }),
     nextArea: { label: "Focus the next area (sidebar, tabs, panes)", group: app, keys: K.nextArea, run: () => a.cycleArea(1) },
     prevArea: { label: "Focus the previous area", group: app, keys: K.prevArea, run: () => a.cycleArea(-1) },
     palette: { label: "Command palette", group: app, keys: K.palette, run: a.palette, hidden: true },

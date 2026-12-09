@@ -52,7 +52,10 @@ kaptn home my-issues                              # issues assigned to the user,
 <!-- /dev -->
 kaptn note                                        # your workspace's notepad, which the user keeps and sees in kaptn
 kaptn note add "…" | set "…"                      #   a line added at its end | all of it replaced (set, no text: stdin)
-         [--home | --workspace <name>]            #   Home's notepad, or another workspace's
+         [--workspace <name>]                     #   another workspace's
+<!-- dev -->
+         [--home]                                 #   Home's notepad
+<!-- /dev -->
 ```
 
 The notepad is the user's: read it when they point you to it, add to it when they ask (or to leave

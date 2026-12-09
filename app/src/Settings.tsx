@@ -16,6 +16,8 @@ const ALL_SECTIONS = ["general", "theme", "accounts", "agents", "trackers", "rem
 export type Section = (typeof ALL_SECTIONS)[number];
 /** Agent options, issue trackers and remote access are the dev edition's. */
 const SECTIONS = ALL_SECTIONS.filter((s) => __KAPTN_DEV__ || !["agents", "trackers", "remote"].includes(s));
+/** The window's text size: what it covers in this edition. */
+const TEXT_SIZE_HELP = `The window's own text: menus${__KAPTN_DEV__ ? ", Home, the Captain" : " and views"}. The terminals' font size is under General.`;
 const SECTION_NAME: Record<Section, string> = {
   general: "General",
   theme: "Theme",
@@ -150,7 +152,7 @@ export function Settings(props: {
               {section === "theme" && (
                 <>
                   <Group title="Text">
-                    <SetRow title="Text size" help="The window's own text: menus, Home, the Captain. The terminals' font size is under General.">
+                    <SetRow title="Text size" help={TEXT_SIZE_HELP}>
                       <Choice label="Text size" value={props.textSize} options={TEXT_SIZES.map((n) => [String(n), n === 100 ? "100% (default)" : `${n}%`])} set={props.setTextSize} />
                     </SetRow>
                   </Group>
@@ -453,11 +455,13 @@ function General({ settings, agents, accounts }: { settings: KaptnSettings | nul
         <OnOff {...p} k="kaptn_skill" title="Agents can call other agents" help="They can open other agents beside them and hand them work." />
         <OnOff {...p} k="flow_close_old_panes" title="Close a flow step's old pane" help="When a step runs again, the step's previous pane closes." />
       </Group>
-      <Group title="Captain">
-        <CaptainSettings {...p} agents={agents} accounts={accounts} />
-      </Group>
+      {__KAPTN_DEV__ && (
+        <Group title="Captain">
+          <CaptainSettings {...p} agents={agents} accounts={accounts} />
+        </Group>
+      )}
       <Group title="Notifications">
-        <SetRow title="When an agent needs you or finishes" help="Only while you're not looking at the agent. The Captain asking for something counts too.">
+        <SetRow title="When an agent needs you or finishes" help={"Only while you're not looking at the agent." + (__KAPTN_DEV__ ? " The Captain asking for something counts too." : "")}>
           <Choice
             label="When an agent needs you or finishes"
             value={settings.notifications ? (settings.sound ? "both" : "note") : "none"}

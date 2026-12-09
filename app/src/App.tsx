@@ -263,7 +263,7 @@ export default function App() {
   const toggleCaptainList = () => setCaptainListOpen((o) => !o);
   const closeCaptainList = useCallback(() => setCaptainListOpen(false), []);
   // A main view (Home, Flows…) fills the window instead of the tabs (this window's; the designer's
-  // draft is the layout's). kaptn starts on Home when no workspace has a pane.
+  // draft is the layout's). The dev edition starts on Home when no workspace has a pane.
   const [main, setMain] = useState<Main>(null);
   const [flowsTab, setFlowsTab] = useState<"design" | "runs">("design");
   /** A main view shown; "runs": Flows, on its Runs tab. */
@@ -271,7 +271,7 @@ export default function App() {
     if (to === "runs") setFlowsTab("runs");
     setMain(to === "runs" ? "flows" : to);
   };
-  useStartHome(layout, () => setMain("home"));
+  useStartHome(layout, () => __KAPTN_DEV__ && setMain("home"));
   // Bumped when a flow is saved: lists of flows, and panes showing one, read them again.
   const [flowsSaved, setFlowsSaved] = useState(0);
 

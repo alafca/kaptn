@@ -27,7 +27,7 @@
 
 kaptn runs the agents' own CLIs, unchanged, in real terminals side by side, and adds what they lack
 when you run a crew of them: what needs you at a glance, panes that survive a reboot, several
-accounts per agent, and the Captain, an agent that runs the others for you.
+accounts per agent, and agents that can start and drive each other.
 
 kaptn never reads or copies the agents' credentials: each agent signs in itself.
 
@@ -43,23 +43,17 @@ kaptn never reads or copies the agents' credentials: each agent signs in itself.
   agents and shells. Built in: Claude Code, Codex, opencode, Gemini CLI, GitHub Copilot CLI, Cursor
   Agent, Amp and Antigravity CLI. Any other CLI is one small TOML file in [`agents/`](agents).
 - **Shows what needs you.** Each pane shows whether its agent is working, waiting for you or done,
-  and you get a notification when one needs you. Home shows it across every workspace.
+  and you get a notification when one needs you. The sidebar shows it for every workspace.
 - **Panes that survive.** Closing the window or rebooting keeps your panes. Agents come back in their
   own conversations, and shells in their folders. Conversations lists past ones to search and resume.
-- **The Captain.** A chat with an agent (Claude Code, Codex or opencode) that runs kaptn for you: it
-  finds out what's going on, starts agents in panes and hands them the work, and tells you when they
-  finish. Its crew is listed beside the chat, and it asks before anything risky.
 - **Several accounts per agent**, each with its own usage and limit bars. When an account hits its
   limit, the conversation can go on in another account, offered or by itself.
 - **Agents driving agents.** The `kaptn pane` CLI, plus a skill installed into each agent, lets one
   agent start another, hand it work, wait for it and read its answer, e.g. "get a review of this
   from Codex". See [skill/SKILL.md](skill/SKILL.md).
-- **Notepads.** One for Home, one for the Captain and one per workspace. Agents read and add to them
-  with `kaptn note`.
+- **Notepads.** One per workspace. Agents read and add to them with `kaptn note`.
 - **Keyboard first.** A command palette (Ctrl+Shift+P) and shortcuts for panes, tabs and
   workspaces. Light and dark themes.
-
-![The Captain gets Claude Code and Codex to review a file: you allow its plan, its crew works beside the chat, and it sums up where the two reviews agree](docs/captain.gif)
 
 ## Install
 
@@ -75,6 +69,12 @@ Install the agents' CLIs yourself; kaptn finds them on your PATH.
 The installers are the public edition. A second edition, kaptn dev, adds the features that aren't
 polished yet. It installs beside the public one, with its own data folder:
 
+- **The Captain.** A chat with an agent (Claude Code, Codex or opencode) that runs kaptn for you: it
+  finds out what's going on, starts agents in panes and hands them the work, and tells you when they
+  finish. Its crew is listed beside the chat, and it asks before anything risky.
+- **Home.** What needs you and what's running across every workspace, your recent folders, and the
+  Captain's last reply. Home and the Captain each have a notepad too.
+
 - **Worktree per task.** A pane works in its own git worktree, so agents don't edit over each other.
   Merge it back or drop it when the pane closes.
 - **Review.** A Changes pane shows what an agent changed. Comment on lines and the comments go back
@@ -86,6 +86,8 @@ polished yet. It installs beside the public one, with its own data folder:
   your agents, with push notifications.
 - Issues from GitHub, watches for the Captain, Memory (the agents' instruction files) and agent
   options.
+
+![The Captain gets Claude Code and Codex to review a file: you allow its plan, its crew works beside the chat, and it sums up where the two reviews agree](docs/captain.gif)
 
 ![Reviewing Claude Code's change in its Changes pane: a comment on a line goes back to it, the folder is locked while it works, and the diff updates with its fix](docs/review.gif)
 
