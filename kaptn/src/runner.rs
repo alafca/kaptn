@@ -387,8 +387,9 @@ pub fn start(st: &Arc<St>, mut flow: Flow, input: String, set: BTreeMap<String, 
         Some(prev) => follow_up(&followed(&cwd, prev)?, &input),
         None => (None, input.clone(), input),
     };
-    // Its start: the run it follows's (one from before kaptn kept it has none: the folder now).
-    let begun = begun.or_else(|| crate::worktrees::start_snapshot(&cwd));
+    // Its start: the run it follows's, pinned (one from before kaptn pinned starts may not be yet;
+    // one from before kaptn kept it has none: the folder now).
+    let begun = begun.inspect(|b| crate::worktrees::pin_start(&cwd, b)).or_else(|| crate::worktrees::start_snapshot(&cwd));
     let id = format!("{}-{}", chrono_id(), &crate::lifecycle::secret()[..4]);
     let dir = run_dir(&cwd, &id);
     std::fs::create_dir_all(&dir)?;

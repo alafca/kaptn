@@ -107,7 +107,9 @@ pub fn ended(st: &Arc<St>, id: u32) {
         return;
     }
     crate::layout::drop_pane(st, id, p.was_killed());
-    if !p.was_killed() {
+    if p.was_killed() {
+        unpin(st, &p);
+    } else {
         st.held.lock().unwrap().insert(id, p.saved());
         let st = st.clone();
         std::thread::spawn(move || {
@@ -119,10 +121,23 @@ pub fn ended(st: &Arc<St>, id: u32) {
             st.held.lock().unwrap().remove(&id);
             save(&st);
             crate::layout::persist(&st);
+            unpin(&st, &p);
         });
     }
     // Written before anyone hears of the exit: a pane closed stays closed.
     write(st);
+}
+
+/// Pane `p` is gone for good: where it started may go (`git gc`), unless another pane open or held
+/// is told against it (one started again in its place).
+// ponytail: in the folder it's in now; one that cd'd into another repository leaves its pin behind
+// (disk only). Keep the start's repository beside it if that bites.
+fn unpin(st: &St, p: &crate::pane::Pane) {
+    let Some(start) = &p.start else { return };
+    let open = st.panes.lock().unwrap().values().any(|q| q.start.as_ref() == Some(start));
+    if !open && !st.held.lock().unwrap().values().any(|h| h.start.as_ref() == Some(start)) {
+        crate::worktrees::unpin_start(Path::new(&*p.cwd.lock().unwrap()), start);
+    }
 }
 
 /// Brings back the panes that were open when the last daemon stopped, with their old ids (the layout
@@ -140,6 +155,9 @@ pub fn restore(st: &Arc<St>) {
         if let Some(why) = never_back(st, &p) {
             eprintln!("not bringing back pane {id}: {why}");
             st.held.lock().unwrap().remove(&id);
+            if let Some(start) = &p.start {
+                crate::worktrees::unpin_start(Path::new(&p.cwd), start);
+            }
             continue;
         }
         let req = SpawnReq { agent: p.agent, account: p.account, cwd: Some(p.cwd), cols: p.cols, rows: p.rows, id: Some(id), session: p.session, parent: p.parent.map(Parent::Pane).or(p.thread.map(Parent::Thread)), opts: p.opts, tree: p.tree.map(Box::new), start: p.start, cmd: p.cmd, ..Default::default() };

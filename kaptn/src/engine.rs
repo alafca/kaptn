@@ -808,13 +808,19 @@ pub fn spawn_pane(st: &Arc<St>, mut s: SpawnReq, from: u64) -> Msg {
     spec.cmd.extend(tail);
     let start = start_dir.to_string_lossy();
     // An agent in a folder it shares (not a worktree of its own): where it started, for its
-    // changes to be told against (a pane brought back keeps the one it had). A flow's node takes
-    // none: its run has one.
-    let begun = s.start.clone().or_else(|| (spec.agent.is_some() && s.tree.is_none() && s.answer.is_none()).then(|| crate::worktrees::start_snapshot(Path::new(start.as_ref()))).flatten());
+    // changes to be told against (a pane brought back keeps the one it had, pinned again). A flow's
+    // node takes none: its run has one.
+    let begun = s.start.clone().inspect(|b| crate::worktrees::pin_start(Path::new(start.as_ref()), b)).or_else(|| (spec.agent.is_some() && s.tree.is_none() && s.answer.is_none()).then(|| crate::worktrees::start_snapshot(Path::new(start.as_ref()))).flatten());
+    let fresh = begun.clone().filter(|_| s.start.is_none());
     let spawn = Spawn { id, title: spec.title, cmd: &spec.cmd, env: &spec.env, cwd: Some(&start), cols: s.cols, rows: s.rows, activity: spec.activity, agent: spec.agent, login: spec.login, account: spec.account, parent: s.parent, token: crate::lifecycle::secret(), opts: s.opts.clone(), tree: s.tree.as_deref().cloned(), start: begun, cmd_kept: s.cmd.clone().filter(|c| s.terminal && s.agent.is_none() && !c.is_empty()), scrollback: st.settings.lock().unwrap().scrollback as usize };
     let p = match Pane::spawn(spawn, on_exit, emit) {
         Ok(p) => p,
-        Err(e) => return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0])),
+        Err(e) => {
+            if let Some(b) = &fresh {
+                crate::worktrees::unpin_start(Path::new(start.as_ref()), b);
+            }
+            return Msg::error(format!("Couldn't start {}: {e}", spec.cmd[0]));
+        }
     };
     made.0 = None; // started: the worktree is the pane's now
     // Kept, so it's listed as left behind if the pane goes without ending it (one brought back

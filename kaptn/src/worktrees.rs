@@ -65,11 +65,31 @@ pub fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> anyhow::Resu
 
 /// The folder as it is when an agent (or a flow's first run) starts in it, uncommitted work
 /// included: what its changes are told against, and what undoing them goes back to. None outside
-/// a git repository.
-// ponytail: an unreferenced commit; `git gc` prunes those after two weeks (gc.pruneExpire), so a
-// pane older than that loses its start (its Changes say so). A ref under refs/kaptn/ if that bites.
+/// a git repository. Pinned (`pin_start`), so `git gc` keeps it.
+// ponytail: a run's pin stays when the run is dropped from the list (a ref per run, never pruned).
 pub fn start_snapshot(dir: &Path) -> Option<String> {
-    snapshot(dir, None, "kaptn: where it started").ok()
+    // Its own commit, even of the same files at the same second as another's: each is pinned and
+    // let go of on its own (a pane's and a flow run's, say).
+    let start = snapshot(dir, None, &format!("kaptn: where it started ({})", crate::lifecycle::secret())).ok()?;
+    pin_start(dir, &start);
+    Some(start)
+}
+
+/// The ref that keeps a start from `git gc` (a commit nothing points to goes after two weeks).
+// ponytail: refs/kaptn/ shows in `git log --all` and is pushed by `push --mirror`; a hidden
+// namespace (e.g. under the worktree's own git dir) if that bothers anyone.
+fn start_ref(start: &str) -> String {
+    format!("refs/kaptn/starts/{start}")
+}
+
+/// Keeps `start` from `git gc`: again for a pane brought back, as its pin may have gone meanwhile.
+pub fn pin_start(dir: &Path, start: &str) {
+    let _ = run(git(dir).args(["update-ref", &start_ref(start), start]));
+}
+
+/// Lets `git gc` have `start` again: no pane is told against it any more.
+pub fn unpin_start(dir: &Path, start: &str) {
+    let _ = run(git(dir).args(["update-ref", "-d", &start_ref(start)]));
 }
 
 /// `snapshot`, leaving out what `exclude` names (`:(top,exclude)…` pathspecs).
@@ -505,6 +525,13 @@ mod tests {
         std::fs::write(repo.join("b.txt"), "its\n").unwrap();
         let now = start_snapshot(&repo).unwrap();
         assert_eq!(sh(&repo, &["diff", "--name-only", &start, &now]), "b.txt");
+        assert_ne!(start_snapshot(&repo), Some(now.clone()), "the same files again: a commit of its own");
+        // Pinned, git's cleanup keeps it (a commit nothing points to goes); unpinned, it may go.
+        sh(&repo, &["gc", "-q", "--prune=now"]);
+        assert!(commit_of(&repo, &start).is_some(), "kept while pinned");
+        unpin_start(&repo, &start);
+        sh(&repo, &["gc", "-q", "--prune=now"]);
+        assert_eq!(commit_of(&repo, &start), None, "let go once unpinned");
         let _ = std::fs::remove_dir_all(&repo);
     }
 
