@@ -83,8 +83,8 @@ export type Away = {
   /** Each move, with the item whose slot the pointer is over (not the dragged one). True: the
    *  pointer is somewhere else, and the row stays as it was. */
   move: (ev: PointerEvent, over: number | undefined) => boolean;
-  /** On release: true = it landed somewhere else, no reorder. */
-  drop: () => boolean;
+  /** On release (after a move somewhere else the row stays as it was). */
+  drop: () => void;
   cancel: () => void;
 };
 
@@ -106,14 +106,13 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     // The dragged item stays within the row: no further than the first and last slots.
     const min = lo(rects[0]) - lo(rects[index]);
     const max = lo(rects[rects.length - 1]) - lo(rects[index]);
+    const still: Drag = { from: index, to: index, delta: 0, size }; // the same object: no re-render per move
+
 
     const move = (ev: PointerEvent) => {
       const at = axis === "x" ? ev.clientX : ev.clientY;
       const over = rects.findIndex((r, i) => i !== index && at >= lo(r) && at < lo(r) + len(r));
-      if (away?.move(ev, over < 0 ? undefined : over)) {
-        live.current = { from: index, to: index, delta: 0, size };
-        return setDrag(live.current);
-      }
+      if (away?.move(ev, over < 0 ? undefined : over)) return setDrag((live.current = still));
       const raw = at - origin;
       const delta = Math.max(min, Math.min(max, raw));
       const center = mid(rects[index]) + raw; // the target follows the pointer; only the drawing is clamped
@@ -124,7 +123,8 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     const end = () => {
       const d = live.current;
       live.current = null;
-      if (!d || away?.drop()) return setDrag(null);
+      if (!d) return setDrag(null);
+      away?.drop();
       if (d.to !== d.from) onMove(d.from, d.to);
       // Where its new slot starts, from where it was: measured, as items can differ in size (a
       // workspace with its panes listed). Moving down, it ends where the item it passed ended.

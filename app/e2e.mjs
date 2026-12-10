@@ -448,8 +448,13 @@ step("a tab dragged onto another shows it, and down into its panes joins them", 
   await t.key("1"); // the last picked: the shell
   await t.until(`document.querySelectorAll(".tab").length === 3 && ${panes}.length === 1`, "a third tab, its pane");
   const [mine] = await t.js(panes);
+  const shown = `document.querySelector(".tab:nth-child(1)").matches(".drag-over.active") && !${panes}.includes(${mine})`;
+  // Dropped in the bar past the last tab (where it is already): nothing moves, and it shows again.
+  await t.dragVia(".tab:nth-child(3)", [[".tab:nth-child(1)"], [".tab-new"]], (i) => i === 0 && t.until(shown, "the tab under the dragged one shown", 3000));
+  await t.until(`document.querySelectorAll(".tab").length === 3 && ${panes}.join() === "${mine}"`, "the dragged tab shown again, nothing moved");
+  assert.equal(await t.js(`document.querySelector(".tab:nth-child(3)").matches(".active")`), true, "still the third tab");
   await t.dragVia(".tab:nth-child(3)", [[".tab:nth-child(1)"], [".stage [data-pane]", 0.9]], async (i) => {
-    if (i === 0) return t.until(`document.querySelector(".tab:nth-child(1)").matches(".drag-over.active") && !${panes}.includes(${mine})`, "the tab under the dragged one shown", 3000);
+    if (i === 0) return t.until(shown, "the tab under the dragged one shown", 3000);
     await t.until(`!!document.querySelector(".stage .drop-zone.right") && !!document.querySelector(".drag-ghost")`, "where it would go, previewed", 3000);
   });
   await t.until(`document.querySelectorAll(".tab").length === 2`, "the dragged tab gone into the other");

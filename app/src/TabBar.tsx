@@ -1,5 +1,5 @@
 // The active workspace's tabs, plus the palette's hint (every main view has it).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { K } from "./commands";
 import { useReorder, type Away } from "./drag";
 import { leaves, worst, type Layout, type Side, type Tab, type Workspace } from "./layout";
@@ -38,12 +38,15 @@ const DWELL = 400;
 /** A tab dragged onto another shows that one, after a moment; dragged on down into its panes, a
  *  preview shows where the dragged tab's panes would go, and dropping there moves them in. Dropped
  *  anywhere else, the tab that was showing shows again. */
-function useTabDrop({ ws, active, onSelect, onShow, onMerge }: Props, label: (t: Tab) => string) {
-  const bar = useRef<HTMLDivElement>(null);
+function useTabDrop(ws: Workspace, active: Tab, { onSelect, onShow, onMerge }: Pick<Props, "onSelect" | "onShow" | "onMerge">, label: (t: Tab) => string) {
   const [over, setOver] = useState<string>();
   const away = (src: Tab): Away => {
     const was = active.id;
-    let [hovered, switched, inPanes, timer] = [undefined as string | undefined, false, false, 0];
+    const mine = new Set(leaves(src.root));
+    const name = label(src);
+    let hovered: string | undefined;
+    let switched = false;
+    let timer = 0;
     let land: ReturnType<typeof landing> = {};
     const hover = (id?: string) => {
       if (id === hovered) return;
@@ -52,37 +55,38 @@ function useTabDrop({ ws, active, onSelect, onShow, onMerge }: Props, label: (t:
       setOver(id);
       if (id) timer = window.setTimeout(() => ((switched = true), onSelect(id)), DWELL);
     };
-    const stop = () => (hover(undefined), onShow(null));
+    const stop = () => (hover(undefined), onShow(null), switched && onSelect(was));
     return {
       move: (ev, i) => {
-        inPanes = ev.clientY > bar.current!.getBoundingClientRect().bottom;
-        hover(inPanes || i === undefined ? undefined : ws.tabs[i].id);
-        land = inPanes && src.root ? landing(ev.clientX, ev.clientY, (id) => leaves(src.root).includes(id), false) : {};
-        onShow(inPanes ? { label: label(src), x: ev.clientX, y: ev.clientY, ...land } : null);
+        const at = document.elementFromPoint(ev.clientX, ev.clientY);
+        const inPanes = !!at?.closest(".stage");
+        // Over the bar itself (not just in line with a tab), else a tab can't show by being passed.
+        hover(at?.closest(".tabs") && i !== undefined ? ws.tabs[i].id : undefined);
+        land = inPanes && mine.size ? landing(ev.clientX, ev.clientY, (id) => mine.has(id), false) : {};
+        onShow(inPanes ? { label: name, x: ev.clientX, y: ev.clientY, ...land } : null);
         return inPanes;
       },
-      drop: () => {
-        stop();
-        if (land.target !== undefined && land.zone && land.zone !== "center") onMerge(src.id, land.target, land.zone);
-        else if (switched) onSelect(was);
-        return inPanes;
-      },
-      cancel: () => (stop(), switched && onSelect(was)),
+      // The tab that was showing first: a merge shows its own (and one that can't happen, as its
+      // pane ended meanwhile, leaves things as they were).
+      drop: () => (stop(), land.zone && land.zone !== "center" && onMerge(src.id, land.target!, land.zone)),
+      cancel: stop,
     };
   };
-  return { bar, over, away };
+  return { over, away };
 }
 
 export function TabBar(props: Props) {
   const { layout, ws, active, panes, renaming, onRename, onStartRename, onReorder, onSelect, onMenu, onClose, onNew, onNotes, hasNotes } = props;
   const drag = useReorder("x", onReorder);
-  const drop = useTabDrop(props, (t) => tabName(layout, panes, t));
-  // The active tab in sight, also once tabs scroll.
+  const drop = useTabDrop(ws, active, props, (t) => tabName(layout, panes, t));
+  // The active tab in sight, also once tabs scroll; not while a tab is dragged onto another (the
+  // drag measured where the tabs are).
   useEffect(() => {
+    if (document.body.classList.contains("dragging")) return;
     void document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); // a promise in newer Chromium: not a cleanup
   }, [active.id]);
   return (
-    <div className="tabs" ref={drop.bar}>
+    <div className="tabs">
       {/* Tabs narrow as they add up, then scroll; + and the hints stay. */}
       <div className="tab-list">
         {ws.tabs.map((t, i) => (

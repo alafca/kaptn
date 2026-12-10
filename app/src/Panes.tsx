@@ -93,8 +93,9 @@ export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) =>
   const [drag, setDrag] = useState<PaneDrag>(null);
   const start = (e: React.PointerEvent, src: number) => {
     let cur: PaneDrag = null;
+    const label = name(src);
     const move = (ev: PointerEvent) => {
-      cur = { src, label: name(src), x: ev.clientX, y: ev.clientY, ...landing(ev.clientX, ev.clientY, (id) => id === src) };
+      cur = { src, label, x: ev.clientX, y: ev.clientY, ...landing(ev.clientX, ev.clientY, (id) => id === src) };
       setDrag(cur);
     };
     const end = () => {

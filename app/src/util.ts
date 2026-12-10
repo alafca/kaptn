@@ -39,8 +39,8 @@ export function tokens(n: number, fixed = false) {
 
 /** "5M", "500k", "2.5m" or a plain number → tokens; NaN when it's none of those. */
 export function parseTokens(s: string) {
-  const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([km]?)$/);
-  return m ? Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1)) : NaN;
+  const m = s.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([kmb]?)$/);
+  return m ? Math.round(Number(m[1]) * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]] ?? 1)) : NaN;
 }
 
 /** A window's on/off choice kept across restarts: on while `key` holds `on`. Its state, and a toggle. */
