@@ -47,13 +47,16 @@ const gone = keepView({ ...theirs, workspaces: [{ ...theirs.workspaces[0], tabs:
 assert.equal(gone.workspaces[0].tab, "t2", "a tab that's gone gives way");
 assert.equal(keepView(theirs, null), theirs, "the first layout is taken as is");
 // A tab dragged onto a pane of another: its panes go beside that pane, and the tab goes.
-const merged = mergeTab(mine, "t2", 3, "left").workspaces[0];
+const merged = mergeTab(mine, "t2", "t1", { pane: 3, side: "left" }).workspaces[0];
 assert.deepEqual([merged.tabs.length, merged.tab, merged.tabs[0].focus], [1, "t1", 4]);
 assert.deepEqual(leaves(merged.tabs[0].root), [1, 2, 4, 3]);
-assert.equal(mergeTab(mine, "t1", 1, "left"), mine, "not onto its own panes");
-assert.equal(mergeTab(mine, "t2", 99, "left"), mine, "a pane that's gone changes nothing");
+assert.equal(mergeTab(mine, "t1", "t1", { pane: 1, side: "left" }), mine, "not into itself");
+assert.equal(mergeTab(mine, "t2", "t1", { pane: 99, side: "left" }), mine, "a pane that's gone changes nothing");
+assert.deepEqual(leaves(mergeTab(mine, "t2", "t1").workspaces[0].tabs[0].root), [1, 2, 3, 4], "no pane named: right of them all");
+const withEmpty = { ...mine, workspaces: [{ ...mine.workspaces[0], tabs: [{ id: "t1", root: null }, mine.workspaces[0].tabs[1]] }] };
+assert.deepEqual(mergeTab(withEmpty, "t2", "t1").workspaces[0].tabs, [{ id: "t1", root: { pane: 4 }, focus: 4 }], "an empty tab: it fills it");
 const unfocused = { ...mine, workspaces: [{ ...mine.workspaces[0], tabs: [{ id: "t1", root: t }, mine.workspaces[0].tabs[1]] }] };
-assert.equal(mergeTab(unfocused, "t1", 4, "right").workspaces[0].tabs[0].focus, 1, "no focus: its first pane's");
+assert.equal(mergeTab(unfocused, "t1", "t2", { pane: 4, side: "right" }).workspaces[0].tabs[0].focus, 1, "no focus: its first pane's");
 const shown = reveal(mine, 4);
 assert.deepEqual([shown.workspace, shown.workspaces[0].tab, shown.workspaces[0].tabs[1].focus], ["w", "t2", 4], "a pane in another tab comes into view");
 assert.equal(reveal(mine, 99), mine, "a pane that isn't there changes nothing");

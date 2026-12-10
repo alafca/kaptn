@@ -7,7 +7,7 @@ import { client, MAC } from "./client";
 import { terminals } from "./terminals";
 import { chordMatches, commands, type Command, type Main } from "./commands";
 import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, mergeTab, move, namePane, newWorkspace, norm, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
-import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
+import { agentName, paneInfo, paneName, tabName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
 import { Settings, type Section, type Signable } from "./Settings";
@@ -751,6 +751,12 @@ export default function App() {
       ],
     });
   };
+  /** "Move into tab ›" another tab: its panes join that tab's, on the right (what dragging it there does). */
+  const intoTab = (t: Tab): MenuItem[] => {
+    const others = activeWs(ref.current!).tabs.filter((o) => o.id !== t.id);
+    if (!t.root || !others.length) return [];
+    return [{ label: "Move into tab", items: others.map((o) => ({ label: tabName(ref.current!, panes, o), run: () => update((l) => mergeTab(l, t.id, o.id)) })) }];
+  };
   const tabMenu = (e: React.MouseEvent | React.KeyboardEvent, t: Tab) =>
     setMenu({
       ...at(e),
@@ -758,6 +764,7 @@ export default function App() {
         cmd.newTab,
         { ...cmd.renameTab, run: () => setRenaming({ kind: "tab", id: t.id }) },
         ...moveItems(activeWs(ref.current!).tabs, t, "Move left", "Move right", (from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))),
+        ...intoTab(t),
         { ...cmd.closeTab, danger: true, run: () => closeTab(t.id) },
       ],
     });
@@ -937,7 +944,7 @@ export default function App() {
         onReorder={(from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))}
         onSelect={(id) => update((l) => mapWs(l, (w) => ({ ...w, tab: id })))}
         onShow={paneDrag.show}
-        onMerge={(src, target, side) => update((l) => mergeTab(l, src, target, side))}
+        onMerge={(src, into, at) => update((l) => mergeTab(l, src, into, at))}
         onMenu={tabMenu}
         onClose={(id) => closeTab(id)}
         onNew={() => spawnPane("tab")}
@@ -1082,6 +1089,11 @@ export default function App() {
 
   const renderStage = (tab: Tab) => (
     <div className="stage" onContextMenu={(e) => !tab.root && setMenu({ ...at(e), items: [{ label: "New pane", run: () => spawnPane("here") }] })}>
+      {paneDrag.drag?.fill && (
+        <div className="drop-zone fill">
+          <span>Move {paneDrag.drag.label} here</span>
+        </div>
+      )}
       {tab.root ? (
         <SplitView
           node={tab.root}

@@ -22,8 +22,8 @@ type Props = {
   onSelect: (id: string) => void;
   /** A tab dragged over the panes: the preview of where it would go (null: none). */
   onShow: (d: PaneDrag) => void;
-  /** It dropped there: its panes go beside `target`, into that pane's tab. */
-  onMerge: (tab: string, target: number, side: Side) => void;
+  /** It dropped there: its panes go into tab `into` (the one shown), beside its pane `at.pane` (none: an empty tab). */
+  onMerge: (tab: string, into: string, at?: { pane: number; side: Side }) => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent, t: Tab) => void;
   onClose: (id: string) => void;
   onNew: () => void;
@@ -45,30 +45,38 @@ function useTabDrop(ws: Workspace, active: Tab, { onSelect, onShow, onMerge }: P
     const mine = new Set(leaves(src.root));
     const name = label(src);
     let hovered: string | undefined;
-    let switched = false;
+    let shown = was; // the tab on screen
     let timer = 0;
     let land: ReturnType<typeof landing> = {};
+    let fill = false;
     const hover = (id?: string) => {
       if (id === hovered) return;
       clearTimeout(timer);
       hovered = id;
       setOver(id);
-      if (id) timer = window.setTimeout(() => ((switched = true), onSelect(id)), DWELL);
+      if (id) timer = window.setTimeout(() => ((shown = id), onSelect(id)), DWELL);
     };
-    const stop = () => (hover(undefined), onShow(null), switched && onSelect(was));
+    const stop = () => (hover(undefined), onShow(null), shown !== was && onSelect(was));
     return {
       move: (ev, i) => {
         const at = document.elementFromPoint(ev.clientX, ev.clientY);
-        const inPanes = !!at?.closest(".stage");
+        const inStage = !!at?.closest(".stage");
+        const inPanes = inStage && mine.size > 0; // an empty tab has nothing to move in
         // Over the bar itself (not just in line with a tab), else a tab can't show by being passed.
         hover(at?.closest(".tabs") && i !== undefined ? ws.tabs[i].id : undefined);
-        land = inPanes && mine.size ? landing(ev.clientX, ev.clientY, (id) => mine.has(id), false) : {};
-        onShow(inPanes ? { label: name, x: ev.clientX, y: ev.clientY, ...land } : null);
-        return inPanes;
+        // An empty tab shown: it would fill it.
+        fill = inPanes && !document.querySelector(".stage [data-pane]");
+        land = inPanes ? landing(ev.clientX, ev.clientY, (id) => mine.has(id), false) : {};
+        onShow(inStage ? { label: name, x: ev.clientX, y: ev.clientY, fill, ...land } : null);
+        return inStage;
       },
       // The tab that was showing first: a merge shows its own (and one that can't happen, as its
       // pane ended meanwhile, leaves things as they were).
-      drop: () => (stop(), land.zone && land.zone !== "center" && onMerge(src.id, land.target!, land.zone)),
+      drop: () => {
+        stop();
+        if (land.zone && land.zone !== "center") onMerge(src.id, shown, { pane: land.target!, side: land.zone });
+        else if (fill) onMerge(src.id, shown);
+      },
       cancel: stop,
     };
   };

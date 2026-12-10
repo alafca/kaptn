@@ -464,6 +464,35 @@ step("a tab dragged onto another shows it, and down into its panes joins them", 
   await t.key("Ctrl+Shift+W");
   await t.until(`${panes}.length === ${now.length - 1}`, "the joined pane closed");
 });
+step("a tab dragged into an empty tab fills it; Move into tab › joins a tab's panes to another's", async (t) => {
+  const newTab = async (n) => {
+    await t.key("Ctrl+Shift+T");
+    await t.until(`!!document.querySelector(".palette")`, "the picker");
+    await t.key("1"); // the last picked: the shell
+    await t.until(`document.querySelectorAll(".tab").length === ${n} && ${panes}.length === 1`, `tab ${n}, its pane`);
+  };
+  const before = await t.js(`(document.querySelector(".tab:nth-child(1)").click(), new Promise((r) => setTimeout(r, 300))).then(() => ${panes})`);
+  await newTab(3);
+  await t.key("Ctrl+Shift+W");
+  await t.until(`!!document.querySelector(".empty")`, "an empty third tab");
+  await newTab(4);
+  const [mine] = await t.js(panes);
+  await t.dragVia(".tab:nth-child(4)", [[".tab:nth-child(3)"], [".stage"]], async (i) => {
+    if (i === 0) return t.until(`document.querySelector(".tab:nth-child(3)").matches(".active") && !!document.querySelector(".empty")`, "the empty tab shown", 3000);
+    await t.until(`!!document.querySelector(".stage .drop-zone.fill")`, "the whole stage previewed", 3000);
+  });
+  await t.until(`document.querySelectorAll(".tab").length === 3 && ${panes}.join() === "${mine}"`, "the empty tab filled");
+  // From the keyboard's menu: into the first tab, right of its panes.
+  await t.js(`document.querySelector(".tab:nth-child(3) .tab-label").focus()`);
+  await t.click(".tab:nth-child(3)", "right");
+  await t.until(`[...document.querySelectorAll(".menu li button")].some((b) => b.textContent.startsWith("Move into tab"))`, "Move into tab");
+  await t.js(`[...document.querySelectorAll(".menu li button")].find((b) => b.textContent.startsWith("Move into tab")).click()`);
+  await t.until(`document.querySelectorAll(".menu").length === 2`, "the tabs to move into");
+  await t.js(`document.querySelectorAll(".menu")[1].querySelector("li button").click()`);
+  await t.until(`document.querySelectorAll(".tab").length === 2 && ${panes}.join() === "${[...before, mine]}"`, "joined, on the right");
+  await t.key("Ctrl+Shift+W"); // it's focused: back as it was
+  await t.until(`${panes}.join() === "${before}"`, "the joined pane closed");
+});
 step("right-click anywhere on an empty tab offers New pane", async (t) => {
   // An empty tab: a new tab whose only pane is then closed.
   await t.key("Ctrl+Shift+T");

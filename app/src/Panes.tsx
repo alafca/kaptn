@@ -12,8 +12,9 @@ import { time } from "./format";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
 export type Zone = Side | "center";
-/** A drag over the panes: a pane's (`src`), or a tab's; `label` names it by the pointer. */
-export type PaneDrag = { src?: number; label: string; x: number; y: number; target?: number; zone?: Zone } | null;
+/** A drag over the panes: a pane's (`src`), or a tab's; `label` names it by the pointer. `fill`: a
+ *  tab over an empty tab, which it would fill. */
+export type PaneDrag = { src?: number; label: string; fill?: boolean; x: number; y: number; target?: number; zone?: Zone } | null;
 /** What dropping in a zone does, said on it (before the target's name). */
 const ZONE_SAYS: Record<Zone, string> = { left: "Split left of", right: "Split right of", top: "Split above", bottom: "Split below", center: "Swap with" };
 

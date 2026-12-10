@@ -178,16 +178,16 @@ export function withoutTab(l: Layout, wsId: string, tabId: string): Layout {
   );
 }
 
-/** Tab `src`'s panes moved next to pane `target` (on `side`), into the active workspace's tab that
- *  holds it, which is shown; `src` goes. */
-export function mergeTab(l: Layout, src: string, target: number, side: Side): Layout {
+/** Tab `src`'s panes moved into tab `into` of the active workspace, which is shown: next to its pane
+ *  `at.pane` (on `at.side`), else right of all its panes (or filling it, empty); `src` goes. */
+export function mergeTab(l: Layout, src: string, into: string, at?: { pane: number; side: Side }): Layout {
   const w = activeWs(l);
   const from = w.tabs.find((t) => t.id === src);
-  const into = w.tabs.find((t) => t.id !== src && leaves(t.root).includes(target));
-  if (!from?.root || !into?.root) return l;
-  const root = beside(into.root, target, side, from.root);
-  const tabs = w.tabs.filter((t) => t !== from).map((t) => (t === into ? { ...t, root, focus: from.focus ?? leaves(from.root)[0] } : t));
-  return mapWs(l, () => ({ ...w, tabs, tab: into.id }));
+  const to = w.tabs.find((t) => t.id === into && t.id !== src);
+  if (!from?.root || !to || (at && !leaves(to.root).includes(at.pane))) return l;
+  const root: Node = !to.root ? from.root : at ? beside(to.root, at.pane, at.side, from.root) : { dir: "row", ratio: 0.5, a: to.root, b: from.root };
+  const tabs = w.tabs.filter((t) => t !== from).map((t) => (t === to ? { ...t, root, focus: from.focus ?? leaves(from.root)[0] } : t));
+  return mapWs(l, () => ({ ...w, tabs, tab: to.id }));
 }
 
 /** A workspace gone; the last one leaves an empty one behind. */
