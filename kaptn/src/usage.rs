@@ -111,7 +111,7 @@ pub fn session_tokens(source: Store, dir: &Path, session: &str) -> u64 {
 
 /// One opencode conversation's totals, from the same per-session table (nothing else is read).
 fn opencode_session(db: &Path, session: &str) -> u64 {
-    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return 0 };
+    let Ok(conn) = crate::sessions::open_ro(db) else { return 0 };
     conn.query_row(
         "SELECT COALESCE(tokens_input, 0) + COALESCE(tokens_output, 0) + COALESCE(tokens_reasoning, 0) + COALESCE(tokens_cache_read, 0) + COALESCE(tokens_cache_write, 0) FROM session WHERE id = ?1",
         [session],
@@ -270,7 +270,7 @@ fn claude_limits(file: &Path) -> (Option<i64>, Vec<Limit>) {
 /// (the same database holds credentials; those tables are never touched).
 fn opencode(db: &Path, offset: i32) -> Usage {
     let mut u = Usage::default();
-    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return u };
+    let Ok(conn) = crate::sessions::open_ro(db) else { return u };
     let since_ms = since().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
     let rows = conn
         .prepare(

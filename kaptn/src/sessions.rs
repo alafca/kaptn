@@ -100,7 +100,7 @@ pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
 pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64) -> Option<String> {
     let Store::OpencodeDb = source else { return None };
     let db = dir.join("opencode").join("opencode.db");
-    let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = open_ro(db).ok()?;
     let mut q = conn
         .prepare("SELECT id, directory FROM session WHERE parent_id IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC")
         .ok()?;
@@ -108,8 +108,13 @@ pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64) -> Opt
     rows.flatten().find(|(_, d)| same_dir(Path::new(d), cwd)).map(|(id, _)| id)
 }
 
+/// An agent's SQLite database, only to read: it's the agent's, written while it runs.
+pub(crate) fn open_ro(db: impl AsRef<Path>) -> rusqlite::Result<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
 fn opencode_has(db: &Path, id: &str) -> bool {
-    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
+    let Ok(conn) = open_ro(db) else { return false };
     conn.query_row("SELECT 1 FROM session WHERE id = ?1", [id], |_| Ok(())).is_ok()
 }
 
@@ -254,7 +259,7 @@ fn codex_head(path: &Path) -> Option<(String, String, String)> {
 
 /// opencode's own titles for its newest top-level, not archived sessions (only the session table).
 fn opencode_titles(db: &Path) -> Vec<Found> {
-    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
+    let Ok(conn) = open_ro(db) else { return vec![] };
     let Ok(mut q) = conn.prepare("SELECT id, directory, title, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT ?1") else { return vec![] };
     let rows = q.query_map([NEWEST as i64], |r| Ok(Found { id: r.get(0)?, cwd: r.get(1)?, title: r.get(2)?, updated: r.get(3)? }));
     rows.map(|r| r.flatten().collect()).unwrap_or_default()
@@ -372,7 +377,7 @@ fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Newest top-level, not archived session whose folder is `cwd`.
 fn opencode(db: &Path, cwd: &Path) -> Option<Session> {
-    let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = open_ro(db).ok()?;
     let mut q = conn
         .prepare("SELECT id, directory FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC")
         .ok()?;

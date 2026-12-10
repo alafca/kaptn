@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FolderOpen } from "lucide-react";
 import { client, MAC } from "./client";
-import { basename, type Workspace } from "./layout";
+import { basename, sameDir, type Workspace } from "./layout";
 import { agentName, wsName, type Panes } from "./names";
 import type { Account, Alert, CaptainEvent, Conversation, Event, Finished, Groups, Issue, Leftover, Listed, Project, RunInfo, Ship, Watch } from "./protocol";
 import { approve, Ask, chatActions, Composer, fold, lastReply, pendingAsk, read, StateChip, turns, useKnown, type Acts, type AskItem, type ComposerProps, type Item, type Known } from "./chat";
@@ -344,8 +344,6 @@ function Failed({ what, retry }: { what: string; retry: () => void }) {
 
 // ---- recent folders ----
 
-const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
-
 /** The recent folders, a row of names; "All folders" opens them all as cards, with their groups (a
  *  card's right-click adds it to one, or hides it). */
 function Folders(p: Props & Shared) {
@@ -354,15 +352,15 @@ function Folders(p: Props & Shared) {
   const [all, setAll] = useState(false);
   const save = (g: Groups) => client.request({ t: "projectssave", groups: g }).then(setKnown, report);
   const inGroup = (name: string, path: string, add: boolean) =>
-    save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => !samePath(f, path)) })) });
+    save({ ...groups, groups: groups.groups.map((g) => (g.name !== name ? g : { ...g, folders: add ? [...g.folders, path] : g.folders.filter((f) => !sameDir(f, path)) })) });
   // A project in a group by one of its root folders can't leave it on its own: only those picked by hand.
   const groupItems = (pr: Project): MenuItem[] =>
     groups.groups.flatMap((g) => {
       if (!pr.groups.includes(g.name)) return [{ label: `Add to ${g.name}`, run: () => void inGroup(g.name, pr.path, true) }];
-      return g.folders.some((f) => samePath(f, pr.path)) ? [{ label: `Remove from ${g.name}`, run: () => void inGroup(g.name, pr.path, false) }] : [];
+      return g.folders.some((f) => sameDir(f, pr.path)) ? [{ label: `Remove from ${g.name}`, run: () => void inGroup(g.name, pr.path, false) }] : [];
     });
   // The groups as they are by then (another change may have come in between).
-  const unhide = useLatest((path: string) => void save({ ...groups, hidden: groups.hidden.filter((h) => !samePath(h, path)) }));
+  const unhide = useLatest((path: string) => void save({ ...groups, hidden: groups.hidden.filter((h) => !sameDir(h, path)) }));
   const hide = (path: string) => {
     void save({ ...groups, hidden: [...groups.hidden, path] });
     note(`Hid ${basename(path)}`, () => unhide(path));

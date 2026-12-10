@@ -1007,7 +1007,7 @@ fn user_notes(a: &Active, n: &flow::Node) -> String {
         .iter()
         .filter(|c| c.kind() == Kind::Checkpoint && up.contains(&c.id))
         .filter_map(|c| {
-            let d: Decision = serde_json::from_str(&std::fs::read_to_string(a.file(&c.id, "json")).ok()?).ok()?;
+            let d: Decision = crate::files::read_json(&a.file(&c.id, "json"))?;
             let note = d.note.trim();
             (!note.is_empty()).then(|| format!("From the user, at the checkpoint \"{}\" ({}): {note}", c.ask.as_deref().unwrap_or(&c.id), if d.verdict == Verdict::Approve { "approved" } else { "rejected" }))
         })

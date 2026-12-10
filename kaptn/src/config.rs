@@ -91,7 +91,7 @@ fn edit_toml(old: &str, parts: &[&str], value: &Value) -> anyhow::Result<String>
     for p in path {
         table = table.entry(p).or_insert(toml_edit::table()).as_table_mut().ok_or_else(|| anyhow::anyhow!("{p} is not a table"))?;
     }
-    match to_toml(value) {
+    match crate::flowfile::toml_value(value) {
         Some(v) => drop(table.insert(last, toml_edit::Item::Value(v))),
         None => drop(table.remove(last)),
     }
@@ -117,24 +117,6 @@ fn set_json(node: &mut Value, parts: &[&str], value: &Value) {
     if child.as_object().is_some_and(|o| o.is_empty()) {
         obj.shift_remove(*first); // don't leave `"permissions": {}` behind after clearing its last key
     }
-}
-
-fn to_toml(v: &Value) -> Option<toml_edit::Value> {
-    Some(match v {
-        Value::Null => return None,
-        Value::Bool(b) => (*b).into(),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i.into(),
-            None => n.as_f64()?.into(),
-        },
-        Value::String(s) => s.as_str().into(),
-        Value::Array(a) => {
-            let mut arr = toml_edit::Array::new();
-            a.iter().filter_map(to_toml).for_each(|x| arr.push(x));
-            arr.into()
-        }
-        Value::Object(_) => return None, // ponytail: tables aren't edited from the UI
-    })
 }
 
 /// Removes `//` and `/* */` comments outside strings (for showing JSONC values read-only).

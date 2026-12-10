@@ -147,47 +147,46 @@ const NODE: &[&str] = &["id", "agent", "account", "role", "model", "effort", "ac
 pub fn to_toml(flow: &Value) -> String {
     let empty = serde_json::Map::new();
     let obj = flow.as_object().unwrap_or(&empty);
-    let mut out = String::new();
-    keys(&mut out, obj, TOP, &["vars", "node"]);
+    let mut doc = toml_edit::DocumentMut::new();
+    fill(doc.as_table_mut(), obj, TOP, &["vars", "node"]);
     if let Some(vars) = obj.get("vars").and_then(Value::as_object).filter(|v| !v.is_empty()) {
-        out += "\n[vars]\n";
-        keys(&mut out, vars, &[], &[]);
+        doc["vars"] = toml_edit::Item::Table(table(vars, &[]));
     }
-    for node in obj.get("node").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
-        out += "\n[[node]]\n";
-        keys(&mut out, node, NODE, &[]);
+    let nodes: toml_edit::ArrayOfTables = obj.get("node").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).map(|n| table(n, NODE)).collect();
+    if !nodes.is_empty() {
+        doc["node"] = toml_edit::Item::ArrayOfTables(nodes);
     }
-    out
+    doc.to_string()
 }
 
-/// `obj`'s keys as `key = value` lines: those in `first` in that order, then the rest as they come,
-/// but not those in `skip`.
-fn keys(out: &mut String, obj: &serde_json::Map<String, Value>, first: &[&str], skip: &[&str]) {
+/// A table of `obj`'s keys, after a blank line.
+fn table(obj: &serde_json::Map<String, Value>, first: &[&str]) -> toml_edit::Table {
+    let mut t = toml_edit::Table::new();
+    t.decor_mut().set_prefix("\n");
+    fill(&mut t, obj, first, &[]);
+    t
+}
+
+/// `obj`'s keys into `t`: those in `first` in that order, then the rest as they come, but not those
+/// in `skip`.
+fn fill(t: &mut toml_edit::Table, obj: &serde_json::Map<String, Value>, first: &[&str], skip: &[&str]) {
     let rest = obj.keys().map(String::as_str).filter(|k| !first.contains(k) && !skip.contains(k));
     for k in first.iter().copied().chain(rest.collect::<Vec<_>>()) {
-        if let Some(v) = obj.get(k).and_then(value) {
-            *out += &format!("{} = {v}\n", key(k));
+        if let Some(v) = obj.get(k).and_then(toml_value) {
+            t[k] = toml_edit::value(v);
         }
     }
 }
 
-fn key(k: &str) -> String {
-    if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { k.to_string() } else { serde_json::to_string(k).unwrap_or_default() }
-}
-
-/// A JSON value as TOML; None for null (TOML has none). A string with line breaks is a multi-line one.
-fn value(v: &Value) -> Option<String> {
+/// A JSON value as TOML; None for null (TOML has none). Also a setting's, edited in place (config.rs).
+pub(crate) fn toml_value(v: &Value) -> Option<toml_edit::Value> {
     Some(match v {
         Value::Null => return None,
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        // A literal multi-line string needs no escapes; one that holds ''' gets the escaped kind.
-        Value::String(s) if s.contains('\n') && !s.contains("'''") => format!("'''\n{s}'''"),
-        Value::String(s) if s.contains('\n') => format!("\"\"\"\n{}\"\"\"", s.replace('\\', "\\\\").replace("\"\"\"", "\"\"\\\"")),
-        // JSON's string escapes are TOML's too.
-        Value::String(s) => serde_json::to_string(s).ok()?,
-        Value::Array(a) => format!("[{}]", a.iter().filter_map(value).collect::<Vec<_>>().join(", ")),
-        Value::Object(o) => format!("{{ {} }}", o.iter().filter_map(|(k, v)| Some(format!("{} = {}", key(k), value(v)?))).collect::<Vec<_>>().join(", ")),
+        Value::Bool(b) => (*b).into(),
+        Value::Number(n) => n.as_i64().map(Into::into).or_else(|| n.as_f64().map(Into::into))?,
+        Value::String(s) => s.as_str().into(),
+        Value::Array(a) => toml_edit::Value::Array(a.iter().filter_map(toml_value).collect()),
+        Value::Object(o) => toml_edit::Value::InlineTable(o.iter().filter_map(|(k, v)| Some((k.as_str(), toml_value(v)?))).collect()),
     })
 }
 
