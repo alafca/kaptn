@@ -260,6 +260,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+/* a tab dragged onto this one: it shows in a moment */
+.tab.drag-over { color: var(--text); background: var(--accent-subtle); }
 .tab-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-new { flex: none; display: flex; align-items: center; padding: 0 var(--sp-4); color: var(--muted); }
 .tab-new:hover { color: var(--text); }

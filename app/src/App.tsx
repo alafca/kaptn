@@ -6,7 +6,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { client, MAC } from "./client";
 import { terminals } from "./terminals";
 import { chordMatches, commands, type Command, type Main } from "./commands";
-import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, move, namePane, newWorkspace, norm, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
+import { activeTab, activeWs, basename, sameDir, within, cyclePane, cycleTab, cycleWorkspace, focused, leaves, mapTab, mapWs, mergeTab, move, namePane, newWorkspace, norm, place, placed, placeNew, reveal, unplaced, setRatio, swap, withoutTab, withoutWorkspace, type Layout, type Tab, type Workspace } from "./layout";
 import { agentName, paneInfo, paneName, wsName, type Panes } from "./names";
 import { Confirm, ContextMenu, Keys, Page, Palette, type Confirmation, type Item, type MenuItem } from "./widgets";
 import { HelperPane, nearestPane, SplitView, useFileDrop, usePaneDrag, useShips, type Zone } from "./Panes";
@@ -625,7 +625,7 @@ export default function App() {
         focus: src,
       })),
     );
-  const paneDrag = usePaneDrag(dropPane);
+  const paneDrag = usePaneDrag(dropPane, (id) => paneName(ref.current, panes, id));
 
   // ---- accounts (settings) ----
 
@@ -936,6 +936,8 @@ export default function App() {
         onStartRename={(id) => setRenaming({ kind: "tab", id })}
         onReorder={(from, to) => update((l) => mapWs(l, (w) => ({ ...w, tabs: move(w.tabs, from, to) })))}
         onSelect={(id) => update((l) => mapWs(l, (w) => ({ ...w, tab: id })))}
+        onShow={paneDrag.show}
+        onMerge={(src, target, side) => update((l) => mergeTab(l, src, target, side))}
         onMenu={tabMenu}
         onClose={(id) => closeTab(id)}
         onNew={() => spawnPane("tab")}
@@ -1163,7 +1165,7 @@ export default function App() {
         {{ home: renderHome, captain: renderCaptain, conversations: renderConversations, issues: renderIssues, memory: renderMemory, usage: renderUsage, flows: renderFlows, tabs: renderTabs }[main ?? "tabs"]()}
         {paneDrag.drag && (
           <div className="drag-ghost" style={{ left: paneDrag.drag.x + 12, top: paneDrag.drag.y + 12 }}>
-            {paneName(layout, panes, paneDrag.drag.src)}
+            {paneDrag.drag.label}
           </div>
         )}
         <Toasts stale={stale} status={status} onClose={() => setStatus(null)} />

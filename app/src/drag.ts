@@ -78,11 +78,21 @@ export function startDrag(e: React.PointerEvent, g: Gesture) {
 
 type Drag = { from: number; to: number; delta: number; size: number; settling?: boolean };
 
+/** A drag that can also go somewhere other than the row (a tab onto the panes). */
+export type Away = {
+  /** Each move, with the item whose slot the pointer is over (not the dragged one). True: the
+   *  pointer is somewhere else, and the row stays as it was. */
+  move: (ev: PointerEvent, over: number | undefined) => boolean;
+  /** On release: true = it landed somewhere else, no reorder. */
+  drop: () => boolean;
+  cancel: () => void;
+};
+
 export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) => void) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const live = useRef<Drag | null>(null);
 
-  const start = (e: React.PointerEvent, index: number) => {
+  const start = (e: React.PointerEvent, index: number, away?: Away) => {
     // The item: the pressed element, or the one it sits in (a workspace's row in its item).
     const parent = (e.currentTarget as HTMLElement).closest("[data-reorder]")!.parentElement!;
     const rects = [...parent.querySelectorAll<HTMLElement>(":scope > [data-reorder]")].map((el) => el.getBoundingClientRect());
@@ -98,7 +108,13 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     const max = lo(rects[rects.length - 1]) - lo(rects[index]);
 
     const move = (ev: PointerEvent) => {
-      const raw = (axis === "x" ? ev.clientX : ev.clientY) - origin;
+      const at = axis === "x" ? ev.clientX : ev.clientY;
+      const over = rects.findIndex((r, i) => i !== index && at >= lo(r) && at < lo(r) + len(r));
+      if (away?.move(ev, over < 0 ? undefined : over)) {
+        live.current = { from: index, to: index, delta: 0, size };
+        return setDrag(live.current);
+      }
+      const raw = at - origin;
       const delta = Math.max(min, Math.min(max, raw));
       const center = mid(rects[index]) + raw; // the target follows the pointer; only the drawing is clamped
       const to = rects.filter((r, i) => i !== index && mid(r) < center).length;
@@ -108,7 +124,7 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
     const end = () => {
       const d = live.current;
       live.current = null;
-      if (!d) return setDrag(null);
+      if (!d || away?.drop()) return setDrag(null);
       if (d.to !== d.from) onMove(d.from, d.to);
       // Where its new slot starts, from where it was: measured, as items can differ in size (a
       // workspace with its panes listed). Moving down, it ends where the item it passed ended.
@@ -117,7 +133,7 @@ export function useReorder(axis: "x" | "y", onMove: (from: number, to: number) =
       setDrag({ ...d, settling: true, delta: d.delta - (at - lo(rects[d.from])) });
       requestAnimationFrame(() => requestAnimationFrame(() => setDrag(null)));
     };
-    const cancel = () => ((live.current = null), setDrag(null));
+    const cancel = () => ((live.current = null), setDrag(null), away?.cancel());
     startDrag(e, { cursor: "grabbing", move, end, cancel });
   };
 

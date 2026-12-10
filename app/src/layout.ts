@@ -67,21 +67,20 @@ export function swap(n: Node, a: number, b: number): Node {
 
 export type Side = "left" | "right" | "top" | "bottom";
 
+/** Puts `put` (a pane or a whole tree) next to pane `target`, on `side` of it. */
+function beside(n: Node, target: number, side: Side, put: Node): Node {
+  if (!("pane" in n)) return { ...n, a: beside(n.a, target, side, put), b: beside(n.b, target, side, put) };
+  if (n.pane !== target) return n;
+  const dir = side === "left" || side === "right" ? "row" : "col";
+  const first = side === "left" || side === "top";
+  return { dir, ratio: 0.5, a: first ? put : n, b: first ? n : put };
+}
+
 /** Moves pane `src` next to pane `target`, on `side` of it. */
 export function place(n: Node, src: number, target: number, side: Side): Node {
   if (src === target) return n;
   const without = remove(n, src);
-  if (!without) return n;
-  const put = (m: Node): Node => {
-    if ("pane" in m) {
-      if (m.pane !== target) return m;
-      const dir = side === "left" || side === "right" ? "row" : "col";
-      const first = side === "left" || side === "top";
-      return { dir, ratio: 0.5, a: first ? { pane: src } : m, b: first ? m : { pane: src } };
-    }
-    return { ...m, a: put(m.a), b: put(m.b) };
-  };
-  return put(without);
+  return without ? beside(without, target, side, { pane: src }) : n;
 }
 
 /** Returns `list` with the item at `from` moved to index `to`. */
@@ -177,6 +176,18 @@ export function withoutTab(l: Layout, wsId: string, tabId: string): Layout {
     },
     wsId,
   );
+}
+
+/** Tab `src`'s panes moved next to pane `target` (on `side`), into the active workspace's tab that
+ *  holds it, which is shown; `src` goes. */
+export function mergeTab(l: Layout, src: string, target: number, side: Side): Layout {
+  const w = activeWs(l);
+  const from = w.tabs.find((t) => t.id === src);
+  const into = w.tabs.find((t) => t.id !== src && leaves(t.root).includes(target));
+  if (!from?.root || !into?.root) return l;
+  const root = beside(into.root, target, side, from.root);
+  const tabs = w.tabs.filter((t) => t !== from).map((t) => (t === into ? { ...t, root, focus: from.focus ?? leaves(from.root)[0] } : t));
+  return mapWs(l, () => ({ ...w, tabs, tab: into.id }));
 }
 
 /** A workspace gone; the last one leaves an empty one behind. */

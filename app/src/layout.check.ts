@@ -1,7 +1,7 @@
 // usage: node app/src/layout.check.ts
 import assert from "node:assert";
 import { isHome, shortPath } from "./format.ts";
-import { activeTab, basename, sameDir, within, cyclePane, cycleTab, focused, mapTab, cycleWorkspace, keepView, leaves, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, unplaced, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
+import { activeTab, basename, sameDir, within, cyclePane, cycleTab, focused, mapTab, cycleWorkspace, keepView, leaves, mergeTab, move, namePane, place, placeNew, remove, reveal, setRatio, shellQuote, split, swap, unplaced, withoutTab, withoutWorkspace, type Layout } from "./layout.ts";
 
 let t = split(null, undefined, "row", 1);
 t = split(t, 1, "row", 2);
@@ -46,6 +46,11 @@ assert.deepEqual(leaves(seen.workspaces[0].tabs[0].root), [1, 2, 3, 5], "the new
 const gone = keepView({ ...theirs, workspaces: [{ ...theirs.workspaces[0], tabs: [{ id: "t2", root: { pane: 4 }, focus: 4 }] }] }, mine);
 assert.equal(gone.workspaces[0].tab, "t2", "a tab that's gone gives way");
 assert.equal(keepView(theirs, null), theirs, "the first layout is taken as is");
+// A tab dragged onto a pane of another: its panes go beside that pane, and the tab goes.
+const merged = mergeTab(mine, "t2", 3, "left").workspaces[0];
+assert.deepEqual([merged.tabs.length, merged.tab, merged.tabs[0].focus], [1, "t1", 4]);
+assert.deepEqual(leaves(merged.tabs[0].root), [1, 2, 4, 3]);
+assert.equal(mergeTab(mine, "t1", 1, "left"), mine, "not onto its own panes");
 const shown = reveal(mine, 4);
 assert.deepEqual([shown.workspace, shown.workspaces[0].tab, shown.workspaces[0].tabs[1].focus], ["w", "t2", 4], "a pane in another tab comes into view");
 assert.equal(reveal(mine, 99), mine, "a pane that isn't there changes nothing");

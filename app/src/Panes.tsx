@@ -12,19 +12,20 @@ import { time } from "./format";
 
 /** Where a dragged pane would land: beside the target on a side, or swapped with it ("center"). */
 export type Zone = Side | "center";
-type PaneDrag = { src: number; x: number; y: number; target?: number; zone?: Zone } | null;
+/** A drag over the panes: a pane's (`src`), or a tab's; `label` names it by the pointer. */
+export type PaneDrag = { src?: number; label: string; x: number; y: number; target?: number; zone?: Zone } | null;
 /** What dropping in a zone does, said on it (before the target's name). */
 const ZONE_SAYS: Record<Zone, string> = { left: "Split left of", right: "Split right of", top: "Split above", bottom: "Split below", center: "Swap with" };
 
 const paneEls = () => [...document.querySelectorAll<HTMLElement>(".stage [data-pane]")];
 const paneOf = (el: HTMLElement) => +el.dataset.pane!;
 
-/** Which zone of the pane under (x, y) the pointer is in: the middle swaps, the edges place beside. */
-function zoneAt(el: HTMLElement, x: number, y: number): Zone {
+/** Which zone of the pane under (x, y) the pointer is in: the middle swaps (if `center`), the edges place beside. */
+function zoneAt(el: HTMLElement, x: number, y: number, center: boolean): Zone {
   const r = el.getBoundingClientRect();
   const fx = (x - r.left) / r.width;
   const fy = (y - r.top) / r.height;
-  if (fx > 0.3 && fx < 0.7 && fy > 0.3 && fy < 0.7) return "center";
+  if (center && fx > 0.3 && fx < 0.7 && fy > 0.3 && fy < 0.7) return "center";
   const edges: [Zone, number][] = [["left", fx], ["right", 1 - fx], ["top", fy], ["bottom", 1 - fy]];
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
@@ -80,16 +81,20 @@ export function useFileDrop(onDrop: (pane: number) => void) {
   }, [onDrop]);
 }
 
-/** Dragging a pane by its header onto another pane: `onDrop` swaps them or places it beside. */
-export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) => void) {
+/** Where a drop at (x, y) would land: a pane on screen (not one `mine`) and the zone of it. */
+export function landing(x: number, y: number, mine: (id: number) => boolean, center = true): { target?: number; zone?: Zone } {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>(".stage [data-pane]");
+  return el && !mine(paneOf(el)) ? { target: paneOf(el), zone: zoneAt(el, x, y, center) } : {};
+}
+
+/** Dragging a pane by its header onto another pane: `onDrop` swaps them or places it beside.
+ *  `show` draws another drag's preview (a tab dragged onto the panes). */
+export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) => void, name: (id: number) => string) {
   const [drag, setDrag] = useState<PaneDrag>(null);
   const start = (e: React.PointerEvent, src: number) => {
     let cur: PaneDrag = null;
     const move = (ev: PointerEvent) => {
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>(".stage [data-pane]");
-      const target = el ? paneOf(el) : undefined;
-      const zone = el && target !== src ? zoneAt(el, ev.clientX, ev.clientY) : undefined;
-      cur = { src, x: ev.clientX, y: ev.clientY, target: zone ? target : undefined, zone };
+      cur = { src, label: name(src), x: ev.clientX, y: ev.clientY, ...landing(ev.clientX, ev.clientY, (id) => id === src) };
       setDrag(cur);
     };
     const end = () => {
@@ -98,7 +103,7 @@ export function usePaneDrag(onDrop: (src: number, target: number, zone: Zone) =>
     };
     startDrag(e, { cursor: "grabbing", move, end, cancel: () => setDrag(null) });
   };
-  return { drag, start };
+  return { drag, start, show: setDrag };
 }
 
 type SplitProps = {

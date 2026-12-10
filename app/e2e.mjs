@@ -134,15 +134,22 @@ async function connect(url) {
     for (const t of ["mouseMoved", "mousePressed", "mouseReleased"]) await mouse(t, at, button);
     await sleep(250);
   };
-  /** Press on `from`, move in steps to (fx, fy) of `to`, release. */
-  const drag = async (from, to, fx = 0.5, fy = 0.5) => {
-    const a = await center(from, 0.3, 0.5);
-    const b = await center(to, fx, fy);
+  /** Press on `from`, move in steps to (fx, fy) of each stop's element in turn (found once it's
+   *  reached: the page may change on the way), `then(i)` at each, release at the last. */
+  const dragVia = async (from, stops, then = async () => {}) => {
+    let a = await center(from, 0.3, 0.5);
     await mouse("mousePressed", a);
-    for (let s = 1; s <= 10; s++) await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: a[0] + ((b[0] - a[0]) * s) / 10, y: a[1] + ((b[1] - a[1]) * s) / 10, button: "left", buttons: 1 });
-    await mouse("mouseReleased", b);
+    for (const [i, [to, fx = 0.5, fy = 0.5]] of stops.entries()) {
+      const b = await center(to, fx, fy);
+      assert.ok(b, `nothing matches ${to}`);
+      for (let s = 1; s <= 10; s++) await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: a[0] + ((b[0] - a[0]) * s) / 10, y: a[1] + ((b[1] - a[1]) * s) / 10, button: "left", buttons: 1 });
+      await then(i);
+      a = b;
+    }
+    await mouse("mouseReleased", a);
     await sleep(400);
   };
+  const drag = (from, to, fx, fy) => dragVia(from, [[to, fx, fy]]);
   const until = async (expr, what, ms = 15000) => {
     for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) if (await js(expr)) return;
     throw new Error(`timed out waiting for ${what}`);
@@ -154,7 +161,7 @@ async function connect(url) {
   const shot = async (file) => writeFileSync(file, Buffer.from((await cmd("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
   /** The pointer to page point [x, y]. */
   const hover = (at) => mouse("mouseMoved", at);
-  return { js, key, type, click, dblclick, drag, hover, until, viewport, shot, errors, close: () => ws.close() };
+  return { js, key, type, click, dblclick, drag, dragVia, hover, until, viewport, shot, errors, close: () => ws.close() };
 }
 
 // axe-core (accessibility rules) run in the page: serious and critical issues fail. The terminals'
@@ -434,6 +441,23 @@ step("a new tab opens, and tabs reorder by dragging", async (t) => {
   await t.click(".tab:nth-child(3)", "middle");
   await t.until(`document.querySelectorAll(".tab").length === 2`, "the middle-clicked tab closed");
   assert.deepEqual(await labels(), [before[1], before[0]]);
+});
+step("a tab dragged onto another shows it, and down into its panes joins them", async (t) => {
+  await t.key("Ctrl+Shift+T");
+  await t.until(`!!document.querySelector(".palette")`, "the picker");
+  await t.key("1"); // the last picked: the shell
+  await t.until(`document.querySelectorAll(".tab").length === 3 && ${panes}.length === 1`, "a third tab, its pane");
+  const [mine] = await t.js(panes);
+  await t.dragVia(".tab:nth-child(3)", [[".tab:nth-child(1)"], [".stage [data-pane]", 0.9]], async (i) => {
+    if (i === 0) return t.until(`document.querySelector(".tab:nth-child(1)").matches(".drag-over.active") && !${panes}.includes(${mine})`, "the tab under the dragged one shown", 3000);
+    await t.until(`!!document.querySelector(".stage .drop-zone.right") && !!document.querySelector(".drag-ghost")`, "where it would go, previewed", 3000);
+  });
+  await t.until(`document.querySelectorAll(".tab").length === 2`, "the dragged tab gone into the other");
+  const now = await t.js(panes);
+  assert.equal(now[1], mine, `expected ${mine} right of the first pane: ${now}`);
+  // Back as it was: the joined pane closed (it's focused).
+  await t.key("Ctrl+Shift+W");
+  await t.until(`${panes}.length === ${now.length - 1}`, "the joined pane closed");
 });
 step("right-click anywhere on an empty tab offers New pane", async (t) => {
   // An empty tab: a new tab whose only pane is then closed.
