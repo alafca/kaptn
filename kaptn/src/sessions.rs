@@ -167,8 +167,7 @@ pub fn browse(source: Store, dir: &Path) -> Vec<Found> {
 /// The newest NEWEST files, each read by `head` (None: not a conversation to list). Helpers kaptn
 /// handed a task to aren't listed: you didn't start them.
 fn heads(files: Vec<PathBuf>, head: fn(&Path) -> Option<(String, String, String)>) -> Vec<Found> {
-    let ms = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-    let mut dated: Vec<(i64, PathBuf)> = files.into_iter().filter_map(|p| Some((ms(p.metadata().ok()?.modified().ok()?), p))).collect();
+    let mut dated: Vec<(i64, PathBuf)> = files.into_iter().filter_map(|p| Some((crate::resume::unix_ms(p.metadata().ok()?.modified().ok()?), p))).collect();
     dated.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
     dated.truncate(NEWEST);
     let found = dated.into_iter().filter_map(|(updated, p)| remembered(&p, head).map(|(id, cwd, title)| Found { id, cwd, title, updated }));

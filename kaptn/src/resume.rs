@@ -15,7 +15,12 @@ pub fn now() -> i64 {
 
 /// Now in unix ms.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    unix_ms(std::time::SystemTime::now())
+}
+
+/// `t` in unix ms (0 before 1970).
+pub fn unix_ms(t: std::time::SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Now as the daemon's log stamps its lines: `2026-11-18 08:26:45Z` (UTC).

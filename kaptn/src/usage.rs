@@ -271,7 +271,7 @@ fn claude_limits(file: &Path) -> (Option<i64>, Vec<Limit>) {
 fn opencode(db: &Path, offset: i32) -> Usage {
     let mut u = Usage::default();
     let Ok(conn) = crate::sessions::open_ro(db) else { return u };
-    let since_ms = since().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+    let since_ms = crate::resume::unix_ms(since());
     let rows = conn
         .prepare(
             "SELECT time_created, model, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write \

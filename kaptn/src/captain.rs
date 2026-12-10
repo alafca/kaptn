@@ -276,7 +276,7 @@ fn stored(dir: &Path) -> anyhow::Result<Vec<Thread>> {
 /// The threads as the window lists them (read from disk first: the locks are the tick's and every
 /// `kaptn` request's).
 pub fn listed(st: &St) -> Vec<Listed> {
-    let mtime = |id: u64| std::fs::metadata(dir().join(format!("{id}.jsonl"))).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64);
+    let mtime = |id: u64| std::fs::metadata(dir().join(format!("{id}.jsonl"))).and_then(|m| m.modified()).ok().map(crate::resume::unix_ms);
     let threads: Vec<(i64, Thread)> = threads().into_iter().map(|t| (mtime(t.id).unwrap_or(t.updated), t)).collect();
     let running = st.captain.running.lock().unwrap();
     let approvals = st.captain.approvals.lock().unwrap();

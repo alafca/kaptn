@@ -99,7 +99,7 @@ pub fn restart() {
 /// (see `remove_old_copies`).
 fn daemon_copy() -> anyhow::Result<PathBuf> {
     let bin = state_dir().join("bin");
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis();
+    let stamp = crate::resume::now_ms();
     let dir = bin.join(stamp.to_string());
     std::fs::create_dir_all(&dir)?;
     let exe = std::env::current_exe()?;
