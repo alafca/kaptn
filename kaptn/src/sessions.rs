@@ -95,9 +95,10 @@ pub fn exists(source: Store, dir: &Path, cwd: &Path, id: &str) -> bool {
     }
 }
 
-/// The newest conversation in `cwd` updated since `since_ms` (unix ms): how kaptn learns which one
-/// an opencode pane is in (Claude and Codex say so themselves, in their hooks and notifications).
-pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64) -> Option<String> {
+/// The newest conversation in `cwd` updated since `since_ms` (unix ms) and not `taken` (another
+/// pane's): how kaptn learns which one an opencode pane is in (Claude and Codex say so themselves,
+/// in their hooks and notifications).
+pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64, taken: impl Fn(&str) -> bool) -> Option<String> {
     let Store::OpencodeDb = source else { return None };
     let db = dir.join("opencode").join("opencode.db");
     let conn = open_ro(db).ok()?;
@@ -105,7 +106,7 @@ pub fn newest_since(source: Store, dir: &Path, cwd: &Path, since_ms: i64) -> Opt
         .prepare("SELECT id, directory FROM session WHERE parent_id IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC")
         .ok()?;
     let rows = q.query_map([since_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?;
-    rows.flatten().find(|(_, d)| same_dir(Path::new(d), cwd)).map(|(id, _)| id)
+    rows.flatten().find(|(id, d)| same_dir(Path::new(d), cwd) && !taken(id)).map(|(id, _)| id)
 }
 
 /// An agent's SQLite database, only to read: it's the agent's, written while it runs.
@@ -487,6 +488,24 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(project.join("helper.jsonl"), line(crate::prompt::hand_off(&dir, 7, "x", true, &dir.join(".kaptn/out")).unwrap())).unwrap();
         assert_eq!(last(Store::ClaudeTranscripts, &dir, &dir, cwd).as_deref(), Some("mine"), "the helper's is newer, yours goes on");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_opencode_pane_learns_the_newest_conversation_no_other_pane_is_in() {
+        let dir = tmp("oc-newest");
+        std::fs::create_dir_all(dir.join("opencode")).unwrap();
+        let db = rusqlite::Connection::open(dir.join("opencode").join("opencode.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, time_updated INTEGER);
+             INSERT INTO session VALUES ('mine', '/work/x', NULL, 200), ('theirs', '/work/x', NULL, 300), ('child', '/work/x', 'mine', 400), ('else', '/work/y', NULL, 500), ('old', '/work/x', NULL, 50);",
+        )
+        .unwrap();
+        drop(db);
+        let newest = |taken: &dyn Fn(&str) -> bool| newest_since(Store::OpencodeDb, &dir, Path::new("/work/x"), 100, taken);
+        assert_eq!(newest(&|_| false).as_deref(), Some("theirs"));
+        assert_eq!(newest(&|s| s == "theirs").as_deref(), Some("mine"), "another pane's is skipped");
+        assert_eq!(newest(&|s| s != "old").as_deref(), None, "not one from before the pane started");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

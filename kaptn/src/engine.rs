@@ -985,15 +985,17 @@ fn resume_last_session(st: &St, agent: &str, config: &Path, cwd: &Path, cmd: &mu
 }
 
 /// opencode doesn't say which conversation it's in: after each of its turns, the newest one in its
-/// folder since the pane started is the one (Claude's hooks and Codex's notification report theirs).
-// ponytail: two opencode panes of one account in one folder can swap conversations; a per-pane
-// session marker if that ever matters.
+/// folder since the pane started is the one, unless another pane is in it (Claude's hooks and
+/// Codex's notification report theirs).
+// ponytail: two opencode panes of one account in one folder can still take each other's when the
+// other's isn't known yet (it hasn't finished a turn) and was the newer one; a per-pane session
+// marker if that bites.
 fn learn_session(st: &St, id: u32) {
     let Some(p) = st.pane(id) else { return };
     let Some((agent, config)) = &p.agent else { return };
     let Some(a) = agents::agent(agent).filter(|a| a.session == agents::SessionSource::Newest) else { return };
     let cwd = PathBuf::from(&*p.cwd.lock().unwrap());
-    if let Some(s) = sessions::newest_since(a.store, config, &cwd, p.started_ms).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
+    if let Some(s) = sessions::newest_since(a.store, config, &cwd, p.started_ms, |s| open_in(st, s).is_some_and(|other| other != id)).filter(|s| sessions::valid_id(s) && p.set_session(s)) {
         eprintln!("pane {id}: in conversation {s}");
         saved::save(st);
     }
