@@ -4,7 +4,7 @@
 // pull request was done, to restore.
 import { useEffect, useId, useRef, useState } from "react";
 import { client } from "./client";
-import { basename } from "./layout";
+import { basename, norm } from "./layout";
 import { agentName } from "./names";
 import type { Account, Agent, Archived, Conversation } from "./protocol";
 import { Page, type Confirmation, type MenuItem } from "./widgets";
@@ -34,14 +34,11 @@ function dayGroup(t: number, today: number) {
   return month(t);
 }
 
-/** The folder a conversation was in, as one key (the OS's case and separators aside). */
-const folderKey = (cwd: string) => cwd.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
-
 /** The folders of `all`, newest first (as `all` comes), each with how many it has. */
 function foldersOf(all: Conversation[]) {
   const folders = new Map<string, { cwd: string; n: number }>();
   for (const c of all) {
-    const k = folderKey(c.cwd);
+    const k = norm(c.cwd);
     folders.set(k, { cwd: c.cwd, n: (folders.get(k)?.n ?? 0) + 1 });
   }
   return [...folders];
@@ -83,7 +80,7 @@ export function Conversations(p: Props) {
   const who = (c: Conversation) => [agentName(p.agents, c.agent), p.accounts.find((a) => a.id === c.account)?.name].filter(Boolean).join(" · ");
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = (all ?? []).filter((c) => {
-    if (folder && folderKey(c.cwd) !== folder) return false;
+    if (folder && norm(c.cwd) !== folder) return false;
     if (agent && c.agent !== agent) return false;
     const text = `${c.title} ${c.cwd} ${who(c)}`.toLowerCase();
     return words.every((w) => text.includes(w));

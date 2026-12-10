@@ -26,7 +26,7 @@ export function shellQuote(p: string, windows: boolean) {
   return /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`;
 }
 
-export const uid = () => Math.random().toString(36).slice(2, 10);
+const uid = () => Math.random().toString(36).slice(2, 10);
 
 export function leaves(n: Node | null): number[] {
   if (!n) return [];

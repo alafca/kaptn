@@ -2,7 +2,7 @@
 // Computed from the CGB boot ROM's own tables (ISSOtm/gb-bootroms disassembly: Palettes,
 // PaletteOffsets, JoypadCombosTripletIDsAndFlags), 5-bit color expanded to 8-bit as (v << 3) | (v >> 2).
 // Each palette: 4 shades, lightest to darkest (reverse: darkest first); bg = background, obj0 = sprites.
-export type GbcPalette = { name: string; bg: string[]; obj0: string[] };
+type GbcPalette = { name: string; bg: string[]; obj0: string[] };
 
 export const GBC: GbcPalette[] = [
   { name: "brown", bg: ["#ffffff", "#ffad63", "#843100", "#000000"], obj0: ["#ffffff", "#ffad63", "#843100", "#000000"] },

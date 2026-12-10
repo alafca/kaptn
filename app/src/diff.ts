@@ -2,7 +2,7 @@
 // new file; and review comments on lines, as the message an agent gets. Pure functions only.
 
 export type Line = { kind: "add" | "del" | "ctx"; text: string; old?: number; new?: number };
-export type Hunk = { header: string; lines: Line[] };
+type Hunk = { header: string; lines: Line[] };
 export type FileDiff = { path: string; from?: string; status: "added" | "deleted" | "modified" | "renamed"; binary: boolean; hunks: Hunk[]; adds: number; dels: number };
 
 /** `a/x` / `b/x` → `x`; `/dev/null` → undefined. git ends a name with a space in it with a tab. */

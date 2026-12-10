@@ -11,7 +11,7 @@ import { languages } from "@codemirror/language-data";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { useLatest } from "./util";
 
-export type EditorProps = {
+type EditorProps = {
   /** The text it starts from (given again, the editor takes it: a reload). */
   doc: string;
   /** How it was, for a diff; none: the file alone. */

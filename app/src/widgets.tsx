@@ -24,7 +24,7 @@ export function grouped<I extends { group?: string }>(items: I[]) {
 
 /** A main view's head (Home's, Conversations', Flows'…): its title (a string: the view's heading),
  *  and what's beside it. */
-export function PageHead({ title, children }: { title: React.ReactNode; children?: React.ReactNode }) {
+function PageHead({ title, children }: { title: React.ReactNode; children?: React.ReactNode }) {
   return (
     <header className="page-head">
       {typeof title === "string" ? <h1 className="page-title">{title}</h1> : <div className="page-title">{title}</div>}

@@ -8,7 +8,7 @@ import type { Account, Agent, Alert, CaptainEvent, Event, Finished, KaptnSetting
 
 /** The toast. "error": stays until dismissed; "note": goes by itself; "wait" (reconnecting…): stays
  *  until something replaces it. `undo`: a button on it. */
-export type StatusKind = "error" | "note" | "wait";
+type StatusKind = "error" | "note" | "wait";
 export type Status = { text: string; kind: StatusKind; undo?: () => void } | null;
 type AgentInfo = { agents: Agent[]; accounts: Account[] };
 
