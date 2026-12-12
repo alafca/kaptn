@@ -373,9 +373,10 @@ impl Pane {
         self.status.subscribe()
     }
 
+    /// A folder the same one spelled otherwise (`C:/x`, `C:\x`) is no move.
     fn set_cwd(&self, dir: String) {
-        let changed = std::mem::replace(&mut *self.cwd.lock().unwrap(), dir.clone()) != dir;
-        if changed {
+        let old = std::mem::replace(&mut *self.cwd.lock().unwrap(), dir.clone());
+        if !crate::sessions::same_dir(old.as_ref(), dir.as_ref()) {
             (self.emit)(Msg::Cwd { id: self.id, cwd: dir });
         }
     }

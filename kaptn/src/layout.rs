@@ -174,21 +174,24 @@ impl Layout {
         }
     }
 
-    /// A pane started by `kaptn pane spawn`: beside `near` (the pane that asked) wherever that is,
-    /// else (or with `tab`) in a new tab of `near`'s workspace, or the one for its folder `cwd`, or
-    /// the active one. Focus stays where it is.
+    /// A pane started by `kaptn pane spawn`: in a new tab of the workspace on its folder `cwd` when
+    /// `near` (the pane that asked) is in none on it; else beside `near` wherever that is, else (or
+    /// with `tab`) in a new tab of `near`'s workspace, or the one for `cwd`, or the active one. Focus
+    /// stays where it is.
     fn place_new(&mut self, id: u32, near: Option<u32>, tab: bool, cwd: Option<&str>) {
         if self.panes().contains(&id) {
             return;
         }
+        let dir = cwd.map(std::path::Path::new);
+        let theirs = self.workspace_for(None, dir).filter(|_| self.workspace_for(near, dir).is_none_or(|w| !self.workspaces[w].on(dir)));
         let holds = |t: &Tab| near.is_some_and(|n| t.leaves().contains(&n));
-        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| !tab && holds(t)) {
+        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| !tab && theirs.is_none() && holds(t)) {
             t.root = t.root.take().map(|r| r.split(near.unwrap(), id));
             return;
         }
         let new = Tab { id: uid(), name: None, root: Some(Node::Pane { pane: id }), focus: Some(id) };
         let active = self.workspace.clone();
-        let w = self.workspace_for(near, cwd.map(std::path::Path::new)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
+        let w = theirs.or_else(|| self.workspace_for(near, dir)).or_else(|| self.workspaces.iter().position(|w| w.id == active));
         if let Some(w) = w {
             self.workspaces[w].tabs.push(new);
         }
@@ -204,8 +207,7 @@ impl Layout {
     fn workspace_for(&self, pane: Option<u32>, dir: Option<&std::path::Path>) -> Option<usize> {
         let ws = &self.workspaces;
         let holds = |w: &Workspace| pane.is_some_and(|p| w.tabs.iter().any(|t| t.leaves().contains(&p)));
-        let on = |w: &Workspace| dir.is_some_and(|d| !w.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&w.path), d));
-        ws.iter().position(holds).or_else(|| ws.iter().position(on))
+        ws.iter().position(holds).or_else(|| ws.iter().position(|w| w.on(dir)))
     }
 
     /// A `cd` in a workspace's focused pane moves the workspace's folder (where new panes start).
@@ -377,6 +379,11 @@ impl Workspace {
         let folder = std::path::Path::new(&self.path).file_name().map(|n| n.to_string_lossy().into_owned());
         self.name.clone().or(folder).unwrap_or_else(|| "Scratch".into())
     }
+
+    /// Whether it's on folder `dir` (a Scratch one is on none).
+    fn on(&self, dir: Option<&std::path::Path>) -> bool {
+        dir.is_some_and(|d| !self.path.is_empty() && crate::sessions::same_dir(std::path::Path::new(&self.path), d))
+    }
 }
 
 /// The pane a view is tied to (a Changes or Files pane's `pane`), if it's one of those.
@@ -524,6 +531,21 @@ mod tests {
         one.workspaces[0].tabs[0].root = Some(leaf(5)); // its only tab
         one.drop_tabs_of(5);
         assert_eq!(one.workspaces[0].tabs.len(), 1, "a workspace keeps one tab");
+    }
+
+    #[test]
+    fn a_helper_for_another_workspaces_folder_starts_in_that_workspace() {
+        let mut l = Layout::fit(None, &[], &[]);
+        l.workspaces[0].path = "C:\\me\\app".into();
+        l.workspaces.push(new_workspace("C:\\me\\site"));
+        l.place_new(1, None, false, Some("C:\\me\\app"));
+        let at = |l: &Layout, p: u32| l.workspaces.iter().position(|w| w.tabs.iter().any(|t| t.leaves().contains(&p)));
+        l.place_new(2, Some(1), false, Some("C:/me/Site/"));
+        assert_eq!(at(&l, 2), Some(1), "the site's workspace, its folder however it's spelled");
+        l.place_new(3, Some(1), false, Some("C:\\me\\app"));
+        l.place_new(4, Some(1), false, Some("C:\\elsewhere"));
+        assert_eq!((at(&l, 3), at(&l, 4)), (Some(0), Some(0)), "its own folder or one no workspace is on: beside the pane that asked");
+        assert!(l.workspaces[0].tabs.iter().any(|t| t.leaves().len() == 3), "in its tab");
     }
 
     #[test]

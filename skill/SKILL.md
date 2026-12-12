@@ -76,6 +76,8 @@ Add `--json` to any command for the daemon's reply as JSON. When `wait` says `ne
 what for when the agent told kaptn ("permission to use Bash").
 
 Agents: `claude`, `codex`, `opencode`. A pane starts in your folder unless you pass `--cwd`.
+To work in another workspace, `kaptn home open <folder>`, then spawn with `--cwd <folder>`: a pane
+for a folder that has a workspace of its own opens in a new tab there.
 
 ## How to work with a helper
 
