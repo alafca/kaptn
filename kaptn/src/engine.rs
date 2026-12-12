@@ -1245,7 +1245,9 @@ fn place(st: &St, p: &Pane, s: &SpawnReq, from: u64) {
     if let Some(old) = s.instead {
         crate::layout::replace(st, old, p.id);
     } else if from == 0 && !p.login {
-        crate::layout::place_new(st, p.id, s.near, s.tab, s.name.as_deref(), s.cwd.as_deref());
+        // A worktree's pane goes where its repository's would (no workspace is on the worktree).
+        let folder = s.tree.as_ref().map(|t| t.repo.to_string_lossy().into_owned()).or_else(|| s.cwd.clone());
+        crate::layout::place_new(st, p.id, s.near, s.tab, s.name.as_deref(), folder.as_deref());
     }
 }
 

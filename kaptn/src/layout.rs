@@ -183,9 +183,13 @@ impl Layout {
             return;
         }
         let dir = cwd.map(std::path::Path::new);
-        let theirs = self.workspace_for(None, dir).filter(|_| self.workspace_for(near, dir).is_none_or(|w| !self.workspaces[w].on(dir)));
+        let mine = near.and_then(|n| self.workspace_for(Some(n), None));
+        let theirs = mine.filter(|&m| !self.workspaces[m].on(dir)).and_then(|_| self.workspace_for(None, dir));
         let holds = |t: &Tab| near.is_some_and(|n| t.leaves().contains(&n));
-        if let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| !tab && theirs.is_none() && holds(t)) {
+        if !tab
+            && theirs.is_none()
+            && let Some(t) = self.workspaces.iter_mut().flat_map(|w| w.tabs.iter_mut()).find(|t| holds(t))
+        {
             t.root = t.root.take().map(|r| r.split(near.unwrap(), id));
             return;
         }
@@ -540,8 +544,9 @@ mod tests {
         l.workspaces.push(new_workspace("C:\\me\\site"));
         l.place_new(1, None, false, Some("C:\\me\\app"));
         let at = |l: &Layout, p: u32| l.workspaces.iter().position(|w| w.tabs.iter().any(|t| t.leaves().contains(&p)));
-        l.place_new(2, Some(1), false, Some("C:/me/Site/"));
-        assert_eq!(at(&l, 2), Some(1), "the site's workspace, its folder however it's spelled");
+        // Spelled otherwise: as Windows has it (sessions::same_dir).
+        l.place_new(2, Some(1), false, Some(if cfg!(windows) { "C:/me/Site/" } else { "C:\\me\\site" }));
+        assert_eq!(at(&l, 2), Some(1), "the site's workspace");
         l.place_new(3, Some(1), false, Some("C:\\me\\app"));
         l.place_new(4, Some(1), false, Some("C:\\elsewhere"));
         assert_eq!((at(&l, 3), at(&l, 4)), (Some(0), Some(0)), "its own folder or one no workspace is on: beside the pane that asked");
