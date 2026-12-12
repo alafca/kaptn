@@ -4,3 +4,7 @@ dist/
 app/src-tauri/binaries/
 eval/results/
 .dev/
+# internal notes, kept on disk
+/PRODUCT.md
+/docs/PLAN.md
+/docs/superpowers/

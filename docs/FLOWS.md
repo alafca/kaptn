@@ -12,7 +12,7 @@ kaptn flow approve <run> <node>                                # a checkpoint (o
 kaptn flow check my-flow.toml                                  # what's wrong with a flow file, or "ok"
 ```
 
-**When a flow is worth it.** kaptn's evaluation (PLAN.md, M6) ran real past tasks both ways. The
+**When a flow is worth it.** kaptn's evaluation (`eval/`) ran real past tasks both ways. The
 flow didn't pass more hidden tests than one agent. It took 1.4–9× the time and more usage, but its
 reviews found real problems the tests don't cover. So use one for a change that warrants a second
 look (it's risky, broad, or easy to get subtly wrong), with your tests as its check. For a small

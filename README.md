@@ -126,6 +126,11 @@ WebSocket. Where everything lives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - In kaptn dev, the phone remote is off until you turn it on. You pair each device with a one-time
   code; it's reached through Tailscale's `serve`, never opened on your network.
 
+## Contributing
+
+Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues:
+[SECURITY.md](SECURITY.md).
+
 ## License
 
 [Apache 2.0](LICENSE)

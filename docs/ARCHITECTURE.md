@@ -1,6 +1,6 @@
 # kaptn architecture
 
-Where things live and the rules that keep them tidy. The *why* and the roadmap are in [PLAN.md](PLAN.md).
+Where things live and the rules that keep them tidy.
 
 ## Shape
 
